@@ -549,6 +549,7 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
 
     Then it is no symbol of its own. But it has the brightness of the rank, and it is nearer to the rank than
     the ink beside it. Under a digit in a badge comes the end of the badge, and that is farthest in the middle.
+    And a suit ends, and paper follows, unlike a dark table under a badge.
     """
     x, y, w, h = box.tolist()
     ink = np.percentile(picture[y : y + h, x : x + w], 10)
@@ -562,7 +563,10 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     if nearest > 0.6 * h or starts[:2].max() < nearest + max(2, 0.12 * h):
         return False
     solid = is_ink[nearest : nearest + h // 2, 2:-2].mean() >= 0.5
-    return bool(solid and abs(np.median(seen[is_ink]) - ink) <= 0.1 * paper)
+    if not solid or abs(np.median(seen[is_ink]) - ink) > 0.1 * paper:
+        return False
+    after = picture[y + h + nearest : y + round(3.2 * h), columns[columns < picture.shape[1]]]
+    return bool((after >= 0.75 * paper).any(axis=0).mean() >= 0.5)
 
 
 def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list[Rect | None]:

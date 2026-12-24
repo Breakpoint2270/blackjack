@@ -57,6 +57,7 @@ class Recogniser:
         patches = np.stack([cut_patch(dark, s.box, s.paper) for s in symbols])
         chances = self._chances(patches)
         chosen = _clearest(symbols, chances.max(axis=1))
+        chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
         cards = [self._card(frame, symbols[n], patches[n], chances[n]) for n in chosen]
         return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
@@ -123,11 +124,20 @@ def _clearest(symbols: list[Corner], clearness: np.ndarray) -> list[int]:
 def _bonus(symbol: Corner, rival: Corner) -> float:
     """How much less clear ``symbol`` may be than ``rival``, which belongs to the same card, and still win."""
     a, b = symbol.box, rival.box
+    if _frames(symbol, rival) or _frames(rival, symbol):
+        return 1.0 if _frames(rival, symbol) else -1.0
     if a.right <= b.x + 1 or b.right <= a.x + 1 or a.bottom <= b.y + 1 or b.bottom <= a.y + 1:
         # Two symbols. Court cards often show their letter a second time in the middle.
         return _INDEX_BONUS if a.x + a.y < b.x + b.y else 0.0
     # One is a part of the other. The upper half of a 3 can look like a Q.
     return _WHOLE_BONUS if a.h > 1.2 * b.h else 0.0
+
+
+def _frames(outer: Corner, inner: Corner) -> bool:
+    """Does the larger symbol contain the card's corner with the smaller one? Then it is the card's border."""
+    a, b = outer.box, inner.box
+    around = a.x < inner.face.x and a.y < inner.face.y and a.right >= b.right and a.bottom >= b.bottom
+    return inner.sure and around
 
 
 def _same_card(a: Corner, b: Corner) -> bool:
@@ -137,6 +147,26 @@ def _same_card(a: Corner, b: Corner) -> bool:
     if wide > 0 and high > 0 and wide * high > 0.2 * min(a.box.w * a.box.h, b.box.w * b.box.h):
         return True
     return abs(a.face.x - b.face.x) <= 4 and abs(a.face.y - b.face.y) <= 4
+
+
+def _without_second_index(symbols: list[Corner], chosen: list[int], labels: np.ndarray) -> list[int]:
+    """Some cards show their rank in both upper corners. Left of the second one the paper ends at the first.
+
+    In a fan of equal cards a rank can stand there, too. But then it is as far from the edge as the first.
+    """
+
+    def is_second(n: int, k: int) -> bool:
+        a, b, edge = symbols[k].box, symbols[n].box, symbols[n].face.x
+        slack = 2 + 0.1 * a.h
+        return (
+            labels[n] == labels[k]
+            and abs(a.right - edge) <= 2
+            and abs(a.y - b.y) <= slack
+            and abs(a.h - b.h) <= slack
+            and abs((b.x - edge) - (a.x - symbols[k].face.x)) > slack
+        )
+
+    return [n for n in chosen if not any(is_second(n, k) for k in chosen if k != n)]
 
 
 def _with_neighbours(symbols: list[Corner], chosen: list[int], with_suit: set[int]) -> list[int]:
@@ -171,7 +201,7 @@ def _covers(card: Corner, strip: Corner) -> bool:
         )
     )
     alike = (
-        0.72 <= card.box.h / strip.box.h <= 1.38  # the tail of a Q makes it higher
+        0.67 <= card.box.h / strip.box.h <= 1.5  # the tail of a Q or J makes it higher
         and min(left, middle) <= slack  # ranks of different widths stand flush left or in the middle
         and top <= slack
         and abs(card.paper - strip.paper) <= 0.08 * strip.paper

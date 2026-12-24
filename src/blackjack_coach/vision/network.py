@@ -50,7 +50,8 @@ def strokes(pictures: np.ndarray) -> np.ndarray:
         return out.reshape(tall.shape)[:, _RIM:-_RIM, _RIM:-_RIM].reshape(n * high, wide)
 
     right, down = filtered(_ACROSS, _ALONG), filtered(_ALONG, _ACROSS)
-    steep = np.float32(np.cos(np.pi / 4)) * cv2.magnitude(right, down)
+    # (cv2.magnitude would give slightly different numbers each time.)
+    steep = np.float32(np.cos(np.pi / 4)) * np.sqrt(right * right + down * down)
     fields = (wide // _FIELD, n * high // _FIELD)
     parts = []
     for k in range(_DIRECTIONS):

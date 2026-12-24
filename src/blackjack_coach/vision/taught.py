@@ -60,6 +60,8 @@ class Cutting:
     #: The user has confirmed it.
     proven: bool = False
     path: Path | None = None
+    #: How often the user was asked about it without confirming it, since the start of the app.
+    asked: int = 0
     #: The cutting as it is compared with a table of another size.
     fitted: tuple[tuple[int, int], np.ndarray, int, int] | None = None
 
@@ -141,8 +143,7 @@ class TaughtShuffles:
         self._lately.clear()  # these looks are not usual
         shown = [c for c in self.cuttings if any(c.likeness(look.picture) >= _ALIKE for look in lesson)]
         for cutting in shown:
-            cutting.proven = True
-            self._save(cutting)
+            self.trust(cutting)
         if shown:
             return
         if len(self._usually) >= _LEAST_USUAL:
@@ -155,6 +156,12 @@ class TaughtShuffles:
         found = [(c.likeness(table), n) for n, c in enumerate(self.cuttings)]
         likeness, n = max(found, default=(0.0, -1))
         return self.cuttings[n] if likeness >= _ALIKE else None
+
+    def trust(self, cutting: Cutting) -> None:
+        """The user has confirmed this cutting."""
+        if not cutting.proven:
+            cutting.proven = True
+            self._save(cutting)
 
     def drop(self, cutting: Cutting) -> None:
         """This cutting has proved wrong."""

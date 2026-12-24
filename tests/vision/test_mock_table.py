@@ -1,0 +1,261 @@
+"""The mock table: its looks, its buttons, and the program with its window and its truth file.
+
+The rules of its game are tested in ``test_mock_game``, a grab from a real screen in ``test_live_window``.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from collections import Counter
+
+import numpy as np
+import pytest
+
+from blackjack_coach.interfaces import Action, Rules
+from blackjack_coach.vision import mock_table
+from blackjack_coach.vision.mock.looks import THEMES, random_look, themed_look
+from blackjack_coach.vision.mock.play import ensure_qt, mock_scene
+
+
+def shown(scene, t: float) -> np.ndarray:
+    scene.timeline.advance(t)
+    return scene.frame(t)
+
+
+# -- Looks. --
+
+
+def test_every_theme_shows_the_same_game_in_another_look():
+    pictures, ranks = {}, set()
+    for name in THEMES:
+        ensure_qt()
+        scene = mock_scene(4, look=themed_look(name, seed=4), size=(900, 640))
+        pictures[name] = shown(scene, 5.0)
+        assert scene.look.name == name
+        ranks.add(tuple(sorted((c.label, c.suit) for c in scene.cards_at(5.0) if c.zone == "player")[:2]))
+    assert len(ranks) == 1
+    for a in THEMES:
+        for b in THEMES:
+            assert a == b or np.abs(pictures[a].astype(int) - pictures[b]).mean() > 5
+
+
+def test_a_seed_decides_everything():
+    first, again, other = (mock_scene(seed, seats=2) for seed in (11, 11, 12))
+    for t in (0.0, 3.0, 9.0):
+        picture = shown(first, t)
+        assert np.array_equal(picture, shown(again, t))
+        assert not np.array_equal(picture, shown(other, t))
+
+
+def test_random_looks_differ_in_what_matters():
+    ensure_qt()
+    looks = [random_look(seed, seats=seed % 4, max_hands=2) for seed in range(60)]
+    for part in ("font", "ten", "suit_place", "face", "back", "four_corners", "border"):
+        assert len({getattr(look.card, part) for look in looks}) >= 2, part
+    for part in ("arrival", "clear", "deal_at_once", "pointer", "shuffle_before_clearing"):
+        assert len({getattr(look.motion, part) for look in looks}) >= 2, part
+    assert len({look.my_fan.kind for look in looks}) >= 3
+    assert min(look.card.height for look in looks) < 90 < 150 < max(look.card.height for look in looks)
+    assert len({len(set(look.card.colours)) for look in looks}) >= 2  # two- and four-colour decks
+
+
+def test_what_is_held_out_never_turns_up_by_itself():
+    ensure_qt()
+    usual = [random_look(seed, seats=seed % 4, max_hands=2) for seed in range(80)]
+    strange = [random_look(seed, seats=0, max_hands=2, held_out=("font", "layout")) for seed in range(20)]
+    assert not {look.card.font for look in usual} & {look.card.font for look in strange}
+    assert "rows" not in {look.my_fan.kind for look in usual}
+    assert "sideways" not in {look.board.name for look in usual}
+    assert all(look.my_fan.kind == "rows" or look.board.name == "sideways" for look in strange)
+
+
+# -- A human player. --
+
+
+class Player:
+    """Presses the buttons of an interactive table."""
+
+    def __init__(self, seed: int) -> None:
+        ensure_qt()
+        self.line = mock_scene(seed, look=themed_look("classic", seed=seed), interactive=True).timeline
+        self.t = 0.0
+        self.facts: list[dict] = []
+
+    def wait(self, seconds: float = 6.0) -> None:
+        for _ in range(round(seconds / 0.05)):
+            self.t += 0.05
+            self.line.advance(self.t)
+            self.facts += [fact.data for fact in self.line.truth(self.t)]
+
+    def ready(self) -> set[str]:
+        return {text for text, _, ready in self.line.choices() if ready}
+
+    def press(self, text: str) -> None:
+        x, y, w, h = next(box for name, box, _ in self.line.choices() if name == text)
+        self.line.press(x + w / 2, y + h / 2, self.t)
+        self.wait()
+
+    def count(self, kind: str) -> int:
+        return sum(fact["type"] == kind for fact in self.facts)
+
+
+def test_nothing_happens_before_somebody_presses_deal():
+    player = Player(3)
+    player.wait(3)
+    assert player.facts == [] and player.ready() == {"Deal"}
+    player.line.press(5, 5, player.t)  # beside the buttons
+    player.press("Stand")  # not possible yet
+    assert player.facts == []
+    player.press("Deal")
+    assert player.count("card") >= 3 and player.count("hole") == 1
+
+
+def test_the_buttons_play_the_hand():
+    moves = Counter()
+    for seed in range(3, 30):
+        player = Player(seed)
+        player.press("Deal")
+        for wish in ("Split", "Double", "Hit", "Hit", "Stand", "Stand"):
+            if wish in player.ready():
+                cards = player.count("card")
+                player.press(wish)
+                assert player.count("card") >= cards + (wish != "Stand")
+                moves[wish] += 1
+        player.wait()
+        assert player.count("round_end") == 1 and player.ready() == {"Deal"}
+        taken = [Action(f["action"]) for f in player.facts if f["type"] == "decision"]
+        assert set(taken) <= {Action.SPLIT, Action.DOUBLE, Action.HIT, Action.STAND}
+        if set(moves) == {"Split", "Double", "Hit", "Stand"}:
+            return
+    pytest.fail(f"some buttons were never of use: {moves}")
+
+
+# -- Options. --
+
+
+def test_the_defaults_of_the_program():
+    options = mock_table._options([])
+    assert (options.decks, options.penetration, options.penetration_jitter) == (8, 0.5, 0.05)
+    assert (options.shoes, options.rounds, options.speed, options.autoplay) == (0, 0, 1.0, True)
+    assert (options.size, options.pos, options.truth) == ((1100, 720), None, None)
+    assert mock_table._options(["--no-autoplay"]).autoplay is False
+    assert mock_table._options(["--pos", "40,30", "--size", "900,640"]).pos == (40, 30)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [["--speed", "0"], ["--size", "100,100"], ["--pos", "4"], ["--seats", "7"], ["--theme", "none"],
+     ["--decision-delay", "-1"]],
+    ids=" ".join,
+)  # fmt: skip
+def test_options_that_make_no_sense_are_refused(wrong, capsys):
+    with pytest.raises(SystemExit) as stop:
+        mock_table._options(wrong)
+    assert stop.value.code == 2
+    assert "error" in capsys.readouterr().err
+
+
+# -- The program and its truth file. --
+
+KEYS = {
+    "window": {"x", "y", "w", "h", "dealer_zone", "player_zone"},
+    "card": {"seq", "label", "suit", "zone", "hand", "shoe", "round"},
+    "hole": {"shoe", "round"},
+    "split": {"shoe", "round"},
+    "decision": {"hand", "cards", "dealer", "action", "shoe", "round"},
+    "round_end": {"shoe", "round"},
+    "shuffle": {"shoe"},
+    "exit": set(),
+}
+
+
+def run(path, *options: str) -> list[dict]:
+    """The program as a user would start it, only without a screen."""
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen"}
+    command = [sys.executable, "-m", "blackjack_coach.vision.mock_table", "--truth", str(path), *options]
+    before = time.monotonic()
+    done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    facts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    times = [fact.pop("mono") for fact in facts]
+    assert times == sorted(times) and before < times[0] and times[-1] < time.monotonic()
+    return facts
+
+
+@pytest.fixture(scope="module")
+def facts(tmp_path_factory):
+    """Two short shoes at high speed."""
+    path = tmp_path_factory.mktemp("mock table") / "truth.jsonl"
+    return run(
+        path, "--seed", "21", "--theme", "modern", "--seats", "1", "--size", "900,640", "--shoes", "2",
+        "--penetration", "0.1", "--penetration-jitter", "0", "--speed", "16", "--decision-delay", "0.02",
+    )  # fmt: skip
+
+
+def test_the_truth_file_has_the_format_of_the_spec(facts):
+    for fact in facts:
+        extra = {"theme", "seed", "seats", "decks"} if fact["type"] == "window" else set()
+        assert set(fact) == {"type"} | KEYS[fact["type"]] | extra
+    assert facts[0]["type"] == "window" and facts[-1] == {"type": "exit"}
+    window = facts[0]
+    assert (window["w"], window["h"]) == (900, 640)
+    for zone in (window["dealer_zone"], window["player_zone"]):
+        left, top, right, bottom = zone
+        assert 0 <= left < right <= 1 and 0 <= top < bottom <= 1
+    kinds = Counter(fact["type"] for fact in facts)
+    assert kinds["window"] == kinds["exit"] == 1 and kinds["card"] > 60 and kinds["decision"] > 5
+
+
+def test_the_truth_tells_a_possible_game(facts):
+    cards = [f for f in facts if f["type"] == "card"]
+    assert sorted(f["seq"] for f in cards) == sorted({f["seq"] for f in cards})
+    assert {f["zone"] for f in cards} == {"player", "dealer", "other"}
+    assert {f["suit"] for f in cards} == set("shdc")
+    rounds = [f["round"] for f in facts if f["type"] == "round_end"]
+    assert rounds == list(range(1, len(rounds) + 1))
+    assert [f["shoe"] for f in facts if f["type"] == "shuffle"] == [1, 2]
+    assert {f["shoe"] for f in cards} == {1, 2}
+    for n in rounds:
+        mine = [f for f in facts if f.get("round") == n]
+        dealer = [f for f in mine if f["type"] == "card" and f["zone"] == "dealer"]
+        holes = sum(f["type"] == "hole" for f in mine)
+        assert holes == 1 and len(dealer) >= 1
+        first = next((f for f in mine if f["type"] == "decision"), None)
+        if first is not None:
+            before = mine[: mine.index(first)]
+            assert first["dealer"] == dealer[0]["label"]
+            assert Counter(first["cards"]) == Counter(
+                f["label"] for f in before if f["type"] == "card" and f["zone"] == "player"
+            )
+
+
+def test_the_window_shows_the_same_game_as_the_virtual_clock(facts):
+    rules = Rules(penetration=0.1)
+    look = themed_look("modern", seed=21, seats=1)
+    scene = mock_scene(
+        21, seats=1, size=(900, 640), rules=rules, look=look, shoes=2, penetration_jitter=0.0, speed=16
+    )
+    expected, t = [], 0.0
+    while scene.timeline.finished_at is None:
+        t += 0.05
+        scene.timeline.advance(t)
+        expected += [fact.data for fact in scene.timeline.truth(t)]
+
+    def order(items):
+        return [(f["type"], f["round"], f.get("label"), f.get("zone")) for f in items if "round" in f]
+
+    assert order(facts) == order(expected)
+
+
+def test_it_stops_after_the_given_number_of_rounds(tmp_path):
+    options = ("--rounds", "2", "--speed", "20", "--decision-delay", "0", "--theme", "random", "--seed", "5")
+    facts = run(tmp_path / "truth.jsonl", *options)
+    assert [f["round"] for f in facts if f["type"] == "round_end"] == [1, 2]
+
+
+def test_impossible_rules_are_explained(capsys):
+    ensure_qt()
+    assert mock_table.main(["--penetration", "3"]) == 2
+    assert "penetration" in capsys.readouterr().err

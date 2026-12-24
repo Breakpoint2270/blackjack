@@ -108,12 +108,18 @@ class _Cue:
 
     says: str
     confidence: float
-    doubt: str = ""
+    #: Nobody can say for certain what it is.
+    vague: str = ""
+    #: It is clear, but it comes at a strange time.
+    strange: str = ""
+    #: What was seen: lettering, or a look that the user has taught.
     sign: _Sign | None = None
+    cutting: Cutting | None = None
 
     def event(self, t: float) -> ShuffleSeen:
-        reason = f"{self.says}, but {self.doubt}." if self.doubt else f"{self.says}."
-        return ShuffleSeen(t, Source.SCREEN, self.confidence, bool(self.doubt), reason)
+        doubt = self.vague or self.strange
+        reason = f"{self.says}, but {doubt}." if doubt else f"{self.says}."
+        return ShuffleSeen(t, Source.SCREEN, self.confidence, bool(doubt), reason)
 
 
 class ShuffleSpotter:
@@ -135,12 +141,13 @@ class ShuffleSpotter:
         self._cutting: Cutting | None = None  # the one that the table looks like now
         self._held: _Cue | None = None
         self._last: ShuffleSeen | None = None
+        self._last_cutting: Cutting | None = None  # what the last event was about, if it was a taught look
         self._rounds = 0
         self._round_began = 0.0
         #: Since the last event. The third counts events that came too soon, one after the other.
         self._cards_since = self._rounds_since = self._hasty = 0
-        #: Since the last shuffle that was no mere question.
-        self._rounds_since_shuffle = _LEAST_ROUNDS
+        #: Since the last event with a clear cue.
+        self._rounds_since_clear = _LEAST_ROUNDS
         self._taught.forget_table()
 
     def look(
@@ -165,7 +172,7 @@ class ShuffleSpotter:
             cue, self._held = self._held, None
         elif cue is not None and stage is Stage.PLAYING and not cleared:
             if t - self._round_began <= _BEGINNING:
-                cue = replace(cue, doubt=cue.doubt or "this round has already begun")
+                cue = replace(cue, strange="this round has already begun")
             else:
                 cue, self._held = None, cue
         if cue is None:
@@ -173,14 +180,14 @@ class ShuffleSpotter:
         else:
             place = cleared or (0 if stage is Stage.EMPTY else len(events))
             before, after = [*events[:place], cue.event(t)], events[place:]
-            self._last = before[-1]
+            self._last, self._last_cutting = before[-1], cue.cutting
             self._held = None
             self._cards_since = self._rounds_since = 0
-            if not cue.doubt:
-                self._rounds_since_shuffle = 0
+            if not cue.vague:
+                self._rounds_since_clear = 0
         self._rounds += cleared is not None
         self._rounds_since += cleared is not None and cue is None
-        self._rounds_since_shuffle += cleared is not None and (cue is None or bool(cue.doubt))
+        self._rounds_since_clear += cleared is not None and (cue is None or bool(cue.vague))
         self._cards_since += sum(isinstance(e, CardSeen) for e in (events if cue is None else after))
         return [*before, *after]
 
@@ -188,13 +195,15 @@ class ShuffleSpotter:
         """The user says that the shoe is being shuffled or was just now."""
         asked = self._last is not None and self._last.needs_confirmation and self._rounds_since == 0
         just_told = self._last is not None and self._cards_since == 0
-        if asked or just_told or any(not s.usual for s in self._signs):
-            self._quick = self._quick or self._hasty > 0  # what was said on the table is right
+        if asked or just_told or any(not s.usual for s in self._signs):  # what I have seen is right
+            self._quick = self._quick or self._hasty > 0
+            if self._last_cutting is not None:
+                self._taught.trust(self._last_cutting)
         else:
             self._taught.learn()
-        self._last = ShuffleSeen(t, Source.MANUAL)
+        self._last, self._last_cutting = ShuffleSeen(t, Source.MANUAL), None
         self._held = None
-        self._cards_since = self._rounds_since = self._rounds_since_shuffle = self._hasty = 0
+        self._cards_since = self._rounds_since = self._rounds_since_clear = self._hasty = 0
 
     # .. what the table says ..
 
@@ -239,14 +248,14 @@ class ShuffleSpotter:
                 continue
             sign = _Sign(phrase.text, phrase.box, self._rounds)
             self._signs.append(sign)
-            doubt = "" if phrase.confidence >= _CERTAIN else "it is hard to read"
-            cues.append(_Cue(f"The table says “{phrase.text}”", phrase.confidence, doubt, sign))
+            vague = "" if phrase.confidence >= _CERTAIN else "it is hard to read"
+            cues.append(_Cue(f"The table says “{phrase.text}”", phrase.confidence, vague, sign=sign))
         for sign in gone:
             if not sign.usual:
                 self._signs.remove(sign)
                 if sign.from_start and self._rounds == sign.since and self._cards_since == 0:
-                    doubt = "that was already there when I began to watch"
-                    cues.append(_Cue(f"The table said “{sign.text}”", _DOUBTFUL, doubt))
+                    vague = "that was already there when I began to watch"
+                    cues.append(_Cue(f"The table said “{sign.text}”", _DOUBTFUL, vague))
         return cues
 
     def _compare(self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect]) -> list[_Cue]:
@@ -260,20 +269,26 @@ class ShuffleSpotter:
         if not changed:
             return []
         before, self._cutting = self._cutting, self._taught.recognise(self._small)
-        if self._cutting is None or self._cutting is before:
+        cutting = self._cutting
+        if cutting is None or cutting is before:
             return []
-        doubt = "" if self._cutting.proven else "I have seen that only once"
         says = "The table looks as it did when you told me that the shoe was shuffled"
-        return [_Cue(says, 0.97 if self._cutting.proven else 0.7, doubt)]
+        if cutting.proven:
+            return [_Cue(says, 0.97, cutting=cutting)]
+        if cutting.asked == _USUAL_AFTER:  # nobody has ever confirmed it
+            self._taught.drop(cutting)
+            return []
+        cutting.asked += 1
+        return [_Cue(says, 0.7, "I have seen that only once", cutting=cutting)]
 
     def _weighed(self, cue: _Cue | None) -> _Cue | None:
         """Compares a cue with the last shuffle: is it the same one, or does it come suspiciously soon?"""
         if cue is None or self._last is None:
             return cue
-        if self._cards_since == 0 and (cue.doubt or not self._last.needs_confirmation):
+        if self._cards_since == 0 and (cue.vague or not self._last.needs_confirmation):
             return None  # the same announcement, moved or blinking or in other words
         # Something that was hard to read may have been nothing at all. It casts no doubt on what is clear.
-        rounds = self._rounds_since if cue.doubt else self._rounds_since_shuffle
+        rounds = self._rounds_since if cue.vague else self._rounds_since_clear
         if rounds >= _LEAST_ROUNDS or self._quick:
             self._hasty = 0
             return cue
@@ -282,7 +297,7 @@ class ShuffleSpotter:
             if cue.sign is not None:
                 cue.sign.usual = True
             return None
-        return replace(cue, doubt=cue.doubt or "the last shuffle was hardly a round ago")
+        return replace(cue, strange="the last shuffle was hardly a round ago")
 
 
 def _whole_squares(frame: np.ndarray) -> np.ndarray:

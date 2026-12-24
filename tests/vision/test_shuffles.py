@@ -1,0 +1,324 @@
+"""Shuffles: the words that announce one, when an announcement counts, and looks that the user has taught."""
+
+import random
+
+import numpy as np
+import pytest
+
+from blackjack_coach import paths
+from blackjack_coach.config import VisionConfig
+from blackjack_coach.interfaces import FACE_LABELS, Calibration, CardSeen, NewRound, Rect, ShuffleSeen
+from blackjack_coach.vision import TableWatcher, words
+from blackjack_coach.vision.mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
+from blackjack_coach.vision.taught import TaughtShuffles
+from blackjack_coach.vision.words import LABELS, SIZE, find_words, shuffle_phrases
+
+from .felt import WHITE, Felt
+
+DARK = (20, 20, 26)
+FONTS = ("Liberation Sans", "DejaVu Serif", "Liberation Mono")
+OTHERS = (*BET_TEXTS, *(text for texts in RESULT_TEXTS.values() for text in texts), "Insurance?", "Show hints",
+          "New player", "Dealer must stand on all 17s", "Last hand", "Balance 1,250", "Show me", "Shop", "Hustle")  # fmt: skip
+
+
+# -- Words. --
+
+
+def sign(text: str, family: str = FONTS[0], size: int = 30, **style) -> np.ndarray:
+    return Felt(640, 120).panel(text, 20, 25, 600, 70, size=size, family=family, **style).picture()
+
+
+def certainty(picture: np.ndarray) -> float:
+    return max((p.confidence for p in shuffle_phrases(picture, words.built_in())), default=0.0)
+
+
+@pytest.mark.parametrize("family", FONTS)
+def test_words_about_a_shuffle_are_read(family):
+    for text in SHUFFLE_TEXTS:
+        for style in ({}, {"fill": DARK, "ink": WHITE}, {"fill": None, "ink": (250, 220, 90)}):
+            assert certainty(sign(text, family, **style)) >= 0.9, (text, style)
+
+
+@pytest.mark.parametrize("family", FONTS)
+def test_other_words_are_not_taken_for_a_shuffle(family):
+    for text in OTHERS:
+        for style in ({}, {"fill": DARK, "ink": WHITE}, {"fill": None, "ink": (250, 220, 90)}):
+            assert certainty(sign(text, family, **style)) < 0.5, (text, style)
+
+
+@pytest.mark.parametrize("size", [13, 20, 48])
+def test_small_and_large_letters(size):
+    assert certainty(sign("Shuffling the shoe", size=size)) >= 0.9
+    assert certainty(sign("Dealer wins", size=size)) < 0.5
+
+
+def test_new_and_shoe_count_only_together():
+    assert certainty(sign("NEW SHOE")) >= 0.9 and certainty(sign("New deck")) >= 0.9
+    for text in ("New", "Shoe 3", "New game", "Deck", "Shoe"):
+        assert certainty(sign(text)) < 0.5, text
+
+
+def test_the_words_of_a_line_are_found():
+    found = {(w.box.x // 40, w.box.w // 40) for w in find_words(sign("Cards are being shuffled"))}
+    assert len(found) >= 4
+    assert all(w.picture.shape == SIZE and w.picture.dtype == np.uint8 for w in find_words(sign("Shoe")))
+    assert find_words(np.zeros((4, 4, 3), np.uint8)) == []
+
+
+# -- When an announcement counts. --
+
+
+class Show:
+    """A table that is played on, 15 pictures per second."""
+
+    def __init__(self, seed: int = 1) -> None:
+        self.watcher = TableWatcher(
+            Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 0.6, 1)), VisionConfig()
+        )
+        self.t = 0.0
+        self.rng = random.Random(seed)
+        self.show(Felt())
+
+    def show(self, table: Felt, seconds: float = 0.4) -> list:
+        picture, events = table.picture(), []
+        for _ in range(round(15 * seconds)):
+            self.t += 1 / 15
+            events += self.watcher.process(picture, self.t)
+        return events
+
+    def deal(self, extra=lambda table: table) -> tuple[Felt, list]:
+        """Four cards, one after the other."""
+        table, events = Felt(), []
+        for x, y in ((300, 380), (400, 60), (334, 380), (368, 380)):
+            table.card(self.rng.choice(FACE_LABELS) + self.rng.choice("shdc"), x, y)
+            events += self.show(extra(table))
+        return table, events
+
+    def rounds(self, count: int = 1, extra=lambda table: table) -> list:
+        events = []
+        for _ in range(count):
+            events += self.deal(extra)[1]
+            events += self.show(extra(Felt()), 1)
+        return events
+
+
+def banner(text: str = "Shuffling...", table: Felt | None = None, x: int = 300, y: int = 270) -> Felt:
+    return (table or Felt()).panel(text, x, y, 300, 60, size=30, fill=DARK, ink=WHITE)
+
+
+def shuffles(events) -> list[ShuffleSeen]:
+    return [e for e in events if isinstance(e, ShuffleSeen)]
+
+
+@pytest.fixture(autouse=True)
+def nothing_taught():
+    yield
+    for path in paths.shuffle_cues_dir().iterdir():
+        path.unlink()
+
+
+def test_one_banner_is_one_shuffle():
+    show = Show()
+    show.rounds(1)
+    (event,) = shuffles(show.show(banner(), 2.5) + show.show(Felt(), 1) + show.rounds(1))
+    assert not event.needs_confirmation and event.confidence >= 0.9
+    assert event.reason == "The table says “shuffling”."
+
+
+def test_a_banner_that_moves_and_blinks_is_one_shuffle():
+    show = Show()
+    show.rounds(1)
+    events = []
+    for n in range(12):
+        events += show.show(banner(x=60 + 40 * n), 0.13)
+    for _ in range(3):
+        events += show.show(banner(x=500), 0.5) + show.show(Felt(), 0.3)
+    assert len(shuffles(events + show.rounds(1))) == 1
+
+
+def test_other_banners_are_no_shuffles():
+    show = Show()
+    show.rounds(1)
+    for text in ("Place your bets", "Good luck!", "Dealer wins", "New round", "Insurance?"):
+        assert show.show(banner(text), 0.6) + show.show(Felt()) == []
+
+
+def test_during_a_round_the_shuffle_waits_for_its_end():
+    show = Show()
+    table, _ = show.deal()
+    show.show(table, 3)
+    assert show.show(banner(table=table), 1.5) == []
+    kinds = [type(e) for e in show.show(Felt(), 1)]
+    assert kinds == [NewRound, ShuffleSeen]
+
+
+def test_a_button_that_is_always_there_says_nothing():
+    def with_button(table: Felt) -> Felt:
+        return table.panel("Shuffle", 700, 540, 120, 40)
+
+    show = Show()
+    show.watcher.reset()
+    show.show(with_button(Felt()))
+    assert shuffles(show.rounds(3, with_button)) == []
+    (event,) = shuffles(show.show(banner(table=with_button(Felt())), 2))  # but a banner still does
+    assert not event.needs_confirmation
+
+
+def test_a_button_that_comes_after_every_round_is_soon_ignored():
+    show, events = Show(), []
+    show.rounds(1)
+    for _ in range(7):
+        events.append(shuffles(show.show(Felt().panel("Shuffle", 700, 540, 120, 40), 1)))
+        show.rounds(1)
+    assert len(events[0]) == 1 and events[-3:] == [[], [], []]
+    assert all(e.needs_confirmation for some in events[1:] for e in some)
+
+
+def test_a_second_shuffle_after_one_round_is_asked_about():
+    show = Show()
+    show.rounds(1)
+    assert not shuffles(show.show(banner(), 2))[0].needs_confirmation
+    show.show(Felt(), 1)
+    show.rounds(1)
+    (event,) = shuffles(show.show(banner(), 2))
+    assert event.needs_confirmation and "hardly a round ago" in event.reason
+
+
+class Reader:
+    """Takes every word for "shuffling", but is not always sure."""
+
+    labels = LABELS
+
+    def __init__(self) -> None:
+        self.chance = 0.0
+
+    def predict_proba(self, pictures: np.ndarray) -> np.ndarray:
+        chances = np.zeros((len(pictures), len(LABELS)))
+        chances[:, LABELS.index("shuffling")] = self.chance
+        chances[:, LABELS.index("other")] = 1 - self.chance
+        return chances
+
+
+def test_what_is_hard_to_read_is_asked_about_and_casts_no_doubt_on_what_is_clear(monkeypatch):
+    reader = Reader()
+    monkeypatch.setattr(words, "built_in", lambda: reader)
+    show = Show()
+    show.rounds(1)
+    reader.chance = 0.6
+    (event,) = shuffles(show.show(banner("Shufleboard"), 1))
+    assert (
+        event.needs_confirmation and "hard to read" in event.reason and event.confidence == pytest.approx(0.6)
+    )
+    reader.chance = 0.0
+    show.show(Felt(), 1)
+    show.rounds(1)
+    reader.chance = 0.97
+    (event,) = shuffles(show.show(banner(), 1))
+    assert not event.needs_confirmation
+
+
+def test_a_shuffle_that_was_going_on_when_the_watching_began_is_asked_about():
+    show = Show()
+    show.watcher.reset()
+    assert show.show(banner(), 1) == []
+    (event,) = shuffles(show.show(Felt(), 1))
+    assert event.needs_confirmation and "already there" in event.reason
+
+
+# -- What the user has taught. --
+
+
+def picture_of_a_shuffle(table: Felt | None = None) -> Felt:
+    """An announcement that the word reader does not understand."""
+    return (table or Felt()).panel(
+        "Karten werden gemischt", 250, 260, 400, 70, size=28, fill=(140, 20, 30), ink=WHITE
+    )
+
+
+def test_a_taught_look_is_asked_about_once_and_then_known_for_good():
+    show = Show()
+    show.rounds(12)
+    assert show.show(picture_of_a_shuffle(), 2) == []
+    show.watcher.teach_shuffle(show.t)
+    assert len(list(paths.shuffle_cues_dir().iterdir())) == 1
+    show.show(Felt(), 1)
+    assert shuffles(show.rounds(3)) == []
+
+    (event,) = shuffles(show.show(picture_of_a_shuffle(), 2))
+    assert event.needs_confirmation and "only once" in event.reason
+    show.watcher.teach_shuffle(show.t)  # "yes, that was one"
+    show.show(Felt(), 1)
+    assert shuffles(show.rounds(3)) == []
+    (event,) = shuffles(show.show(picture_of_a_shuffle(), 2))
+    assert not event.needs_confirmation
+
+    later = Show(seed=2)  # the app was started again
+    assert shuffles(later.rounds(3)) == []
+    (event,) = shuffles(later.show(picture_of_a_shuffle(), 2))
+    assert not event.needs_confirmation
+
+
+def test_a_late_answer_confirms_what_was_asked_about():
+    show = Show()
+    show.rounds(12)
+    show.show(picture_of_a_shuffle(), 2)
+    show.watcher.teach_shuffle(show.t)
+    show.rounds(3)
+    assert shuffles(show.show(picture_of_a_shuffle(), 2))
+    show.show(Felt(), 14)
+    show.watcher.teach_shuffle(show.t)
+    assert [c.proven for c in TaughtShuffles().cuttings] == [True]
+
+
+def test_a_taught_look_that_is_never_confirmed_is_forgotten():
+    show = Show()
+    show.rounds(12)
+    show.show(picture_of_a_shuffle(), 2)
+    show.watcher.teach_shuffle(show.t)
+    asked = 0
+    for _ in range(5):
+        show.show(Felt(), 1)
+        show.rounds(2)
+        asked += len(shuffles(show.show(picture_of_a_shuffle(), 1)))
+    assert asked == 3
+    assert TaughtShuffles().cuttings == []
+
+
+def test_a_lesson_at_the_very_beginning_is_kept_until_it_can_be_understood():
+    show = Show()
+    show.show(picture_of_a_shuffle(), 1)
+    show.watcher.teach_shuffle(show.t)
+    assert not list(paths.shuffle_cues_dir().iterdir())
+    show.show(Felt(), 1)
+    show.rounds(10)
+    assert len(list(paths.shuffle_cues_dir().iterdir())) == 1
+    assert len(shuffles(show.show(picture_of_a_shuffle(), 1))) == 1
+
+
+def test_nothing_is_learned_if_nothing_was_unusual():
+    show = Show()
+    show.rounds(12)
+    show.watcher.teach_shuffle(show.t)
+    assert not list(paths.shuffle_cues_dir().iterdir())
+
+
+def test_what_the_reader_understands_need_not_be_learned():
+    show = Show()
+    show.rounds(12)
+    assert len(shuffles(show.show(banner(), 1))) == 1
+    show.watcher.teach_shuffle(show.t)
+    assert not list(paths.shuffle_cues_dir().iterdir())
+    assert shuffles(show.show(Felt(), 1) + show.rounds(1)) == []  # it was the same shuffle
+
+
+def test_a_damaged_file_is_ignored(caplog):
+    (paths.shuffle_cues_dir() / "shuffle-0001.npz").write_bytes(b"nothing of use")
+    assert TaughtShuffles().cuttings == []
+    assert "Ignoring" in caplog.text
+
+
+def test_cards_are_counted_afresh_after_the_user_says_that_the_shoe_was_shuffled():
+    show = Show()
+    show.rounds(1)
+    show.watcher.teach_shuffle(show.t)
+    assert sum(isinstance(e, CardSeen) for e in show.rounds(1)) == 4

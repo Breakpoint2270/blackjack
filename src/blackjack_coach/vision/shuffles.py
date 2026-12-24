@@ -38,6 +38,7 @@ _BEGINNING = 3.0
 #: Two shuffles are at least this many rounds apart, or else the user is asked.
 _LEAST_ROUNDS = 2
 #: Lettering that stays for so many rounds, or comes too soon so many times in a row, belongs to the table.
+#: So does what the user was asked about so many times without confirming it.
 _USUAL_AFTER = 3
 
 
@@ -130,6 +131,8 @@ class ShuffleSpotter:
         self._taught = taught or TaughtShuffles()
         #: The user has confirmed that shuffles may follow each other quickly.
         self._quick = False
+        #: Where there was something hard to read, and how often the user was asked about it.
+        self._asked: list[tuple[Rect, int]] = []
         self.reset()
 
     def reset(self) -> None:
@@ -141,7 +144,7 @@ class ShuffleSpotter:
         self._cutting: Cutting | None = None  # the one that the table looks like now
         self._held: _Cue | None = None
         self._last: ShuffleSeen | None = None
-        self._last_cutting: Cutting | None = None  # what the last event was about, if it was a taught look
+        self._last_cue: _Cue | None = None  # what the last event was about
         self._rounds = 0
         self._round_began = 0.0
         #: Since the last event. The third counts events that came too soon, one after the other.
@@ -180,7 +183,7 @@ class ShuffleSpotter:
         else:
             place = cleared or (0 if stage is Stage.EMPTY else len(events))
             before, after = [*events[:place], cue.event(t)], events[place:]
-            self._last, self._last_cutting = before[-1], cue.cutting
+            self._last, self._last_cue = before[-1], cue
             self._held = None
             self._cards_since = self._rounds_since = 0
             if not cue.vague:
@@ -197,11 +200,14 @@ class ShuffleSpotter:
         just_told = self._last is not None and self._cards_since == 0
         if asked or just_told or any(not s.usual for s in self._signs):  # what I have seen is right
             self._quick = self._quick or self._hasty > 0
-            if self._last_cutting is not None:
-                self._taught.trust(self._last_cutting)
+            cue = self._last_cue
+            if cue is not None and cue.cutting is not None:
+                self._taught.trust(cue.cutting)
+            elif asked and cue is not None and cue.vague:  # next time it need not be read
+                self._taught.learn()
         else:
             self._taught.learn()
-        self._last, self._last_cutting = ShuffleSeen(t, Source.MANUAL), None
+        self._last, self._last_cue = ShuffleSeen(t, Source.MANUAL), None
         self._held = None
         self._cards_since = self._rounds_since = self._rounds_since_clear = self._hasty = 0
 
@@ -249,7 +255,8 @@ class ShuffleSpotter:
             sign = _Sign(phrase.text, phrase.box, self._rounds)
             self._signs.append(sign)
             vague = "" if phrase.confidence >= _CERTAIN else "it is hard to read"
-            cues.append(_Cue(f"The table says “{phrase.text}”", phrase.confidence, vague, sign=sign))
+            if not vague or self._may_ask_about(phrase.box):
+                cues.append(_Cue(f"The table says “{phrase.text}”", phrase.confidence, vague, sign=sign))
         for sign in gone:
             if not sign.usual:
                 self._signs.remove(sign)
@@ -257,6 +264,17 @@ class ShuffleSpotter:
                     vague = "that was already there when I began to watch"
                     cues.append(_Cue(f"The table said “{sign.text}”", _DOUBTFUL, vague))
         return cues
+
+    def _may_ask_about(self, box: Rect) -> bool:
+        """Something hard to read is there. Has the user not been asked about it too often?"""
+        times = 0
+        for n, (known, asked) in enumerate(self._asked):
+            if _same_place(known, box) and _same_size(known, box):
+                times = asked
+                del self._asked[n]
+                break
+        self._asked.append((box, times + 1))
+        return times < _USUAL_AFTER
 
     def _compare(self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect]) -> list[_Cue]:
         """Does the table look like a shuffle that the user has pointed out?"""

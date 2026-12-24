@@ -36,8 +36,8 @@ _LEAST_SIDE = 48
 #: Something of a hidden card is still there if this share of its printed details looks as before. Colours may
 #: differ by so much, because a soft shadow may fall on it.
 _LEAST_LEFT, _SAME_COLOUR = 0.25, 14
-#: A part of a rank is that of a known card if no more of its pixels have changed than this share.
-_MOST_CHANGED = 0.05
+#: A place looks as before if the two pictures agree so well, 1.0 being the best.
+_LEAST_ALIKE = 0.93
 #: Details are compared in squares of this many pixels.
 _SQUARE = 4
 
@@ -114,32 +114,31 @@ class TableWatcher:
 
     def _still_there(self, card: DetectedCard) -> bool:
         """Can a part of this card still be seen at its place, although its rank is not found?"""
-        changes = self._changes(card)
-        if changes is None:
+        if not isinstance(card, ReadCard) or card.picture is None or self._frame is None:
             return False
-        details = _details(card.picture)
-        left = np.count_nonzero(details & (_in_squares(changes) <= _SAME_COLOUR))
-        return left > 0 and left >= _LEAST_LEFT * np.count_nonzero(details)
+        before = card.picture
+        left, top = card.box.x - card.inset[0], card.box.y - card.inset[1]
+        height, width = before.shape[:2]
+        if left < 0 or top < 0:
+            return False
+        now = self._frame[top : top + height, left : left + width]
+        if now.shape != before.shape:
+            return False
+        details = _details(before)
+        same = _in_squares(cv2.absdiff(now, before).max(axis=2)) <= _SAME_COLOUR
+        left_over = np.count_nonzero(details & same)
+        return left_over > 0 and left_over >= _LEAST_LEFT * np.count_nonzero(details)
 
     def _unchanged(self, card: DetectedCard, place: Rect) -> bool:
-        """Does this part of a rank look as it did when the card was read?"""
-        changes = self._changes(card)
-        if changes is None:
+        """Did this place look the same when the card was read? One or two pixels aside are all right."""
+        if not isinstance(card, ReadCard) or card.whole is None or self._frame is None:
             return False
         x, y = place.x - card.box.x + card.inset[0], place.y - card.box.y + card.inset[1]
-        part = changes[max(0, y) : y + place.h, max(0, x) : x + place.w]
-        return part.size > 0 and np.count_nonzero(part > _SAME_COLOUR) <= _MOST_CHANGED * part.size
-
-    def _changes(self, card: DetectedCard) -> np.ndarray | None:
-        """By how much the colours differ now from those in the picture of the card, where it should lie."""
-        if not isinstance(card, ReadCard) or card.picture is None or self._frame is None:
-            return None
-        left, top = card.box.x - card.inset[0], card.box.y - card.inset[1]
-        height, width = card.picture.shape[:2]
-        if left < 0 or top < 0:
-            return None
-        now = self._frame[top : top + height, left : left + width]
-        return cv2.absdiff(now, card.picture).max(axis=2) if now.shape == card.picture.shape else None
+        before = card.whole[max(0, y - 2) : y + place.h + 2, max(0, x - 2) : x + place.w + 2]
+        now = self._frame[place.y : place.bottom, place.x : place.right]
+        if min(x, y) < 0 or before.shape[0] < now.shape[0] or before.shape[1] < now.shape[1]:
+            return False
+        return cv2.matchTemplate(before, now, cv2.TM_CCOEFF_NORMED).max() >= _LEAST_ALIKE
 
 
 def _usable(frame: np.ndarray) -> np.ndarray | None:

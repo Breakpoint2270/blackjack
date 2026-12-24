@@ -169,7 +169,7 @@ def _together(chances: np.ndarray, first: np.ndarray) -> list[float]:
     """
     odds = np.log((chances + _LEAST_CHANCE) / (1 - chances + _LEAST_CHANCE))
     mean = np.add.reduceat(odds, first) / np.diff([*first, len(odds)])
-    return (1 / (1 + np.exp(-mean))).tolist()
+    return ((1 + 2 * _LEAST_CHANCE) / (1 + np.exp(-mean)) - _LEAST_CHANCE).tolist()
 
 
 def _places_of_words(ink: np.ndarray) -> list[Rect]:

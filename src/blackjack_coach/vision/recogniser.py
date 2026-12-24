@@ -37,8 +37,10 @@ class ReadCard(DetectedCard):
 
     #: Where the card itself lies, as far as it can be seen.
     face: Rect | None = field(default=None, compare=False)
-    #: Where the rank stands in ``picture``.
+    #: Where the rank stands in ``picture``, and in ``whole``.
     inset: tuple[int, int] = field(default=(0, 0), compare=False)
+    #: All of the card that can be seen, from the same corner on as ``picture``.
+    whole: np.ndarray | None = field(default=None, compare=False, repr=False)
 
 
 class Recogniser:
@@ -93,7 +95,9 @@ class Recogniser:
         # The card's corner with rank and suit, for showing it to the user.
         left, top = max(0, symbol.face.x - 2), max(0, symbol.face.y - 2)
         right, bottom = symbol.box.right + symbol.box.h, symbol.box.bottom + round(1.4 * symbol.box.h)
-        picture = frame[top:bottom, left:right].copy()  # not a view, which would keep the whole frame alive
+        # Copies, because a view would keep the whole frame alive.
+        picture = frame[top:bottom, left:right].copy()
+        whole = frame[top : symbol.face.bottom, left : symbol.face.right].copy()
         return ReadCard(
             box=symbol.box,
             label=FACE_LABELS[best[0]],
@@ -104,6 +108,7 @@ class Recogniser:
             picture=picture,
             face=symbol.face,
             inset=(symbol.box.x - left, symbol.box.y - top),
+            whole=whole,
         )
 
 

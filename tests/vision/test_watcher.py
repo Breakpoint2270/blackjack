@@ -114,6 +114,16 @@ def test_a_window_that_covers_the_table_for_a_while_does_not_change_the_count():
     assert told(show.show(first_deal().card("2c", 368, 380))) == ["2 player"]
 
 
+@pytest.mark.parametrize("style", [{}, {"court": "letter"}, {"court": "letter", "font": "DejaVu Sans"}])
+def test_an_equal_card_on_one_whose_rank_is_covered_is_new(style):
+    for second in range(320, 385, 5):  # its rank may lie where the first one has its letter in the middle
+        show = Show()
+        show.show(Felt(**style))
+        show.show(Felt(**style).card("Kh", 300, 380))
+        both = Felt(**style).card("Kh", 300, 380).card("Kh", second, 410 if second < 335 else 380)
+        assert told(show.show(both.panel("", 280, 370, 36, 32, fill=(30, 30, 50)))) == ["K player"], second
+
+
 def ranks_in_a_row(**style) -> Felt:
     """All thirteen ranks side by side, black and red in turns."""
     row = Felt(1100, 600, **style)
@@ -122,18 +132,27 @@ def ranks_in_a_row(**style) -> Felt:
     return row
 
 
-@pytest.mark.parametrize("style", [{}, {"italic": True}, {"font": "DejaVu Sans"}, {"suit_place": "none"}])
-def test_a_banner_over_a_part_of_the_ranks_makes_no_new_cards(style):
+@pytest.mark.parametrize(
+    "style",
+    [
+        {},
+        {"italic": True},
+        {"font": "DejaVu Sans", "court": "letter"},
+        {"suit_place": "none", "court": "crown"},
+    ],
+)
+def test_a_banner_over_a_part_of_the_cards_makes_no_new_ones(style):
     show = Show()
     show.show(Felt(1100, 600))
     assert count(show.show(ranks_in_a_row(**style))) == sorted(FACE_LABELS)
     ranks = [c.box for c in show.watcher.last_observation.cards]
-    top, bottom = min(r.y for r in ranks), max(r.bottom for r in ranks)
-    for part in (0.25, 0.4, 0.55, 0.7):  # the lower half of an 8 could be a Q, and that of a 9 a 3
-        edge = top + round(part * (bottom - top))
-        for y, height in ((edge - 80, 80), (edge, 80)):  # it comes from above, then from below
-            banner = ranks_in_a_row(**style).panel("", -10, y, 1120, height, fill=(30, 30, 50))
-            assert show.show(banner, 0.8) == [], (part, y < top)
+    top, high = min(r.y for r in ranks), max(r.h for r in ranks)
+    # The lower half of an 8 could be a Q, and that of a 9 a 3. Court cards have a second letter in the middle.
+    for part in (0.25, 0.4, 0.55, 0.7, 1.3, 2.0, 2.7):
+        edge = top + round(part * high)
+        for y in (edge - 120, edge):  # it comes from above, then from below
+            banner = ranks_in_a_row(**style).panel("", -10, y, 1120, 120, fill=(30, 30, 50))
+            assert show.show(banner, 0.8) == [], (part, y < edge)
             assert show.show(ranks_in_a_row(**style), 0.3) == []
 
 

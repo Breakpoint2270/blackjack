@@ -40,7 +40,7 @@ from ..interfaces import (
 
 #: Asked about a card that was not found: is something of it still visible where it lay?
 type StillThere = Callable[[DetectedCard], bool]
-#: Asked about a card that was not found, and a part of its rank: does it look just as when the card was read?
+#: Asked about such a card and a place on it: did it look the same when the card was read?
 type Unchanged = Callable[[DetectedCard, Rect], bool]
 
 #: A round has at least two cards of mine and one of the dealer.
@@ -121,7 +121,8 @@ class _Card:
     label: str
     confidence: float
     zone: Zone
-    #: As it was last read, at the place where it is believed to lie.
+    #: As it was read when it was counted, and as it was last read, at the place where it is believed to lie.
+    first: DetectedCard
     latest: DetectedCard
     #: Counted before or after which shuffle.
     shoe: int
@@ -369,11 +370,18 @@ class Tracker:
                 _take(out.rest, [out.doubted[card]])
 
     def _leave_out_parts(self, explained: _Explained, unchanged: Unchanged) -> None:
-        """Forgets readings that are a part of a covered rank. What is left of an 8 may look like a Q."""
+        """Forgets readings that belong to a card whose rank is covered.
+
+        What is left of an 8 may look like a Q. And many court cards show their letter again in the middle.
+        """
         for card in [c for h in (*self._hands, *self._leftovers) for c in h.cards if c not in explained.seen]:
 
             def is_part(found: DetectedCard, card: _Card = card) -> bool:
-                return _is_part(found.box, card.box) and unchanged(card.latest, found.box)
+                if _touch(found.box, card.box):
+                    piece = found.box.w * found.box.h <= 0.85 * card.box.w * card.box.h
+                    return piece and unchanged(card.latest, found.box)
+                # Another card may lie on it by now, so what counts is how it looked at first.
+                return found.label == card.label and unchanged(replace(card.first, box=card.box), found.box)
 
             _take(explained.rest, [d for d in explained.rest if is_part(d)])
             if card in explained.doubted and is_part(explained.doubted[card]):
@@ -585,6 +593,7 @@ class Tracker:
             label=label,
             confidence=confidence,
             zone=reading.latest.zone,
+            first=reading.latest,
             latest=reading.latest,
             shoe=self._shoe,
             unsure=confidence < self._ask_below,
@@ -872,15 +881,8 @@ def _room(box: Rect) -> float:
     return max(3.0, 0.5 * box.h)
 
 
-def _is_part(piece: Rect, whole: Rect) -> bool:
-    """Does it lie within the other one, and is clearly smaller?"""
-    inside = (
-        piece.x >= whole.x - 2
-        and piece.y >= whole.y - 2
-        and piece.right <= whole.right + 2
-        and piece.bottom <= whole.bottom + 2
-    )
-    return inside and piece.w * piece.h <= 0.85 * whole.w * whole.h
+def _touch(a: Rect, b: Rect) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
 def _is_still(a: Rect, b: Rect) -> bool:

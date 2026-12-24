@@ -218,6 +218,38 @@ def test_what_is_hard_to_read_is_asked_about_and_casts_no_doubt_on_what_is_clear
     assert not event.needs_confirmation
 
 
+def test_what_is_hard_to_read_is_not_asked_about_for_ever(monkeypatch):
+    reader = Reader()
+    monkeypatch.setattr(words, "built_in", lambda: reader)
+    show, asked = Show(), []
+    for _ in range(6):
+        show.rounds(2)
+        reader.chance = 0.6
+        asked.append(len(shuffles(show.show(banner("Shufleboard"), 1))))
+        reader.chance = 0.0
+        show.show(Felt(), 1)
+    assert asked == [1, 1, 1, 0, 0, 0]
+    show.rounds(2)
+    reader.chance = 0.6
+    assert len(shuffles(show.show(banner("Shufleboard", x=20, y=500), 1))) == 1  # this is something else
+
+
+def test_what_is_hard_to_read_is_learned_when_the_user_confirms_it(monkeypatch):
+    reader, asked = Reader(), []
+    monkeypatch.setattr(words, "built_in", lambda: reader)
+    show = Show()
+    show.rounds(12)
+    for _ in range(3):
+        reader.chance = 0.8
+        (event,) = shuffles(show.show(banner("Mischen"), 1))
+        asked.append(event.needs_confirmation)
+        show.watcher.teach_shuffle(show.t)
+        reader.chance = 0.0
+        show.show(Felt(), 1)
+        assert shuffles(show.rounds(3)) == []
+    assert asked == [True, True, False]
+
+
 def test_a_shuffle_that_was_going_on_when_the_watching_began_is_asked_about():
     show = Show()
     show.watcher.reset()

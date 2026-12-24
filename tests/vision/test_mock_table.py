@@ -15,6 +15,7 @@ import pytest
 
 from blackjack_coach.interfaces import Action, Rules
 from blackjack_coach.vision import mock_table
+from blackjack_coach.vision.mock.drawn import drawn_ranks
 from blackjack_coach.vision.mock.looks import THEMES, random_look, themed_look
 from blackjack_coach.vision.mock.play import ensure_qt, mock_scene
 
@@ -69,6 +70,25 @@ def test_what_is_held_out_never_turns_up_by_itself():
     assert "rows" not in {look.my_fan.kind for look in usual}
     assert "sideways" not in {look.board.name for look in usual}
     assert all(look.my_fan.kind == "rows" or look.board.name == "sideways" for look in strange)
+    # Some of the usual looks have ranks from no font at all. An unknown font must be a font.
+    assert 5 <= sum(look.card.drawn is not None for look in usual) <= 30
+    assert all(look.card.drawn is None for look in strange)
+
+
+def test_made_up_alphabets():
+    ensure_qt()
+    shapes = set()
+    for seed in range(30):
+        ranks = drawn_ranks(seed)
+        assert set(ranks) == {"A", *"23456789", "10", "T", *"JQK"}
+        for text, path in ranks.items():
+            box = path.boundingRect()
+            assert abs(box.left()) < 0.01 and 0.15 < box.width() < 1.4, (seed, text)
+            assert abs(box.top() + 1) < 0.01, (seed, text)  # as high as a capital letter
+            assert abs(box.bottom()) < 0.01 or (text == "Q" and 0 < box.bottom() < 0.4), (seed, text)
+        shapes.add(round(ranks["3"].boundingRect().width(), 3))
+    assert len(shapes) > 25
+    assert drawn_ranks(7)["4"] == drawn_ranks.__wrapped__(7)["4"] != drawn_ranks(8)["4"]
 
 
 # -- A human player. --

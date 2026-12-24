@@ -140,7 +140,17 @@ SCREEN: tuple[Field, ...] = (
     ),
 )
 
-_CONSOLE_KEYS = " F1 to F6 are left out, because on Linux they switch to a text console."
+
+def hotkey_note(platform: str) -> str:
+    """How the hotkeys are pressed while another program has the keyboard."""
+    both = "Control + Option" if platform == "darwin" else "Ctrl + Alt"
+    note = f"With {both} added: {both} + 5 enters a five. The app only listens, it never presses a key."
+    if platform.startswith("linux"):
+        note += " F1 to F6 are left out, because on Linux they switch to a text console."
+    elif platform == "win32":
+        note += " Only the left Alt key counts."
+    return note
+
 
 APP: tuple[Field, ...] = (
     Choice(
@@ -157,8 +167,7 @@ APP: tuple[Field, ...] = (
     Switch(
         "ui.global_hotkeys",
         "Hotkeys also work while the simulator has the keyboard",
-        note="With Ctrl + Alt added: Ctrl + Alt + 5 enters a five. The app only listens, it never presses a key."
-        + (_CONSOLE_KEYS if sys.platform.startswith("linux") else ""),
+        note=hotkey_note(sys.platform),
     ),
     Switch(
         "learning.log_decisions",

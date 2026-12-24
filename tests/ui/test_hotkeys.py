@@ -197,7 +197,7 @@ class FakeListener:
 @pytest.fixture
 def pynput(monkeypatch):
     """A pynput that works without a keyboard."""
-    names = ("ctrl", "alt", "backspace", "enter", "tab", *(f"f{n}" for n in range(1, 7)))
+    names = ("ctrl", "alt", "alt_gr", "backspace", "enter", "tab", *(f"f{n}" for n in range(1, 7)))
     keys = types.SimpleNamespace(**{name: FakeKey(n) for n, name in enumerate(names, start=1000)})
     keyboard = types.ModuleType("pynput.keyboard")
     keyboard.Key, keyboard.Listener = keys, FakeListener
@@ -242,6 +242,24 @@ class TestGlobal:
         )
         qtbot.waitUntil(lambda: heard != [])
         assert [command for command, _ in heard] == [AddCard(4)]
+
+    def test_letters_typed_with_altgr_are_not_hotkeys(self, pynput, global_keys, heard, qtbot):
+        """Windows reports AltGr as Ctrl and AltGr together. Typing the Polish "ś" must not shuffle the shoe."""
+        global_keys.start()
+        key = pynput.Key
+        FakeListener.made[0].type(key.ctrl, key.alt_gr, FakeKeyCode(char="s"))
+        FakeListener.made[0].type(key.ctrl, key.alt, FakeKeyCode(char="4"))
+        qtbot.waitUntil(lambda: heard != [])
+        assert [command for command, _ in heard] == [AddCard(4)]
+
+    def test_number_pad_on_windows(self, pynput, global_keys, heard, qtbot, monkeypatch):
+        """There pynput gives these keys no character, only the number Windows has for them."""
+        monkeypatch.setattr(sys, "platform", "win32")
+        global_keys.start()
+        key = pynput.Key
+        FakeListener.made[0].type(key.ctrl, key.alt, FakeKeyCode(vk=0x67), FakeKeyCode(vk=0x60))
+        qtbot.waitUntil(lambda: len(heard) == 2)
+        assert [command for command, _ in heard] == [AddCard(7), AddCard(10)]
 
     def test_nothing_after_stop(self, pynput, global_keys, heard, qtbot):
         global_keys.start()

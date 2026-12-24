@@ -256,6 +256,16 @@ def test_global_hotkeys_reach_us_through_another_window(screen):
     ]
     assert "5a" in other.heard()[-1]["typed"], "the other program still gets its keys"
 
+    screen.xdotool("key", "Num_Lock")
+    screen.xdotool("key", "ctrl+alt+79", "ctrl+alt+90")  # the keys 7 and 0 of the number pad
+    screen.xdotool("keydown", "ctrl", "keydown", "alt", "keydown", "9", "sleep", 1)  # the system repeats it
+    screen.xdotool("keyup", "9", "keyup", "alt", "keyup", "ctrl")
+    assert [m["command"] for m in hotkeys.heard(0.6) if "command" in m] == [
+        "AddCard(value=7)",
+        "AddCard(value=10)",
+        "AddCard(value=9)",
+    ]
+
     hotkeys.order("stop")
     assert hotkeys.wait_for("running") == {"running": False}
     screen.xdotool("key", "ctrl+alt+5")

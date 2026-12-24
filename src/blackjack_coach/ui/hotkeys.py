@@ -94,6 +94,9 @@ def install(window: QWidget, sink: Sink) -> None:
 #: Ctrl and Alt are taken as released after this many seconds without a hotkey, see ``ChordReader``.
 CHORD_LIFETIME = 10.0
 
+#: The number Windows has for the 0 of the number pad. The other digits follow it.
+_VK_NUMPAD0 = 0x60
+
 
 class ChordReader:
     """Finds Ctrl + Alt + hotkey in a stream of key presses and releases.
@@ -195,6 +198,10 @@ class GlobalHotkeys(QObject):
             return _refused(exc)
         special = {key.lower() for b in BINDINGS for key in b.keys if len(key) > 1}
         self._names = {getattr(keyboard.Key, name).value.vk: name for name in special}
+        if sys.platform == "win32":  # there the digits of the number pad come without their character
+            self._names |= {_VK_NUMPAD0 + digit: str(digit) for digit in range(10)}
+        # AltGr is left out on purpose. Windows reports it together with Ctrl, so that typing a letter such as
+        # "ś" would look like a hotkey.
         self._modifiers = {keyboard.Key.ctrl: "ctrl", keyboard.Key.alt: "alt"}
         self._reader = ChordReader()
         self._listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)

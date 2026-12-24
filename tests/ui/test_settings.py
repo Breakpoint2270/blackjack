@@ -1,6 +1,7 @@
 """The settings dialog: everything a user would change, and no way to save nonsense."""
 
 import dataclasses
+import sys
 from dataclasses import replace
 
 import pytest
@@ -19,7 +20,7 @@ from blackjack_coach.interfaces import (
     Rules,
     SurrenderRule,
 )
-from blackjack_coach.ui.settings import TABS, SettingsDialog, parse_number
+from blackjack_coach.ui.settings import TABS, SettingsDialog, hotkey_note, parse_number
 
 LEFT_BUTTON = Qt.MouseButton.LeftButton
 
@@ -334,7 +335,19 @@ class TestLooks:
         qapp.sendEvent(decks, turn)
         assert save(window).rules.decks == 8
 
-    def test_global_hotkeys_are_explained(self, dialog, monkeypatch):
+    def test_global_hotkeys_are_explained(self, dialog):
         window = dialog()
         said = " ".join(label.text() for label in window.findChildren(QLabel))
-        assert "Ctrl + Alt + 5" in said and "only listens" in said
+        assert hotkey_note(sys.platform) in said
+
+    @pytest.mark.parametrize(
+        ("platform", "wording"),
+        [
+            ("linux", ("Ctrl + Alt + 5", "text console")),
+            ("win32", ("Ctrl + Alt + 5", "Only the left Alt key")),
+            ("darwin", ("Control + Option + 5",)),
+        ],
+    )
+    def test_every_system_has_its_own_explanation(self, platform, wording):
+        note = hotkey_note(platform)
+        assert all(part in note for part in (*wording, "only listens"))

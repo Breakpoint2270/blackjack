@@ -91,7 +91,9 @@ def advise(q: HandQuery, rules: Rules) -> Advice:
         evs=evs,
         next_card=next_card,
         bust_if_hit=sum(p for v, p in enumerate(next_card, start=1) if hard + v > 21),
-        dealer=DealerOdds(*map(float, odds), bust=float(1.0 - odds.sum() - blackjack), blackjack=blackjack),
+        dealer=DealerOdds(
+            *map(float, odds), bust=max(0.0, float(1.0 - odds.sum() - blackjack)), blackjack=blackjack
+        ),
         insurance_ev=_insurance_ev(shoe) if up == 1 and first_decision else None,
         compute_ms=(perf_counter() - began) * 1000.0,
     )

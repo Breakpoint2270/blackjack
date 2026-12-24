@@ -406,7 +406,11 @@ def rules_from(args: argparse.Namespace) -> Rules:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Print basic strategy and the Hi-Lo index plays.")
     add_rule_options(parser)
-    rules = rules_from(parser.parse_args(argv))
+    args = parser.parse_args(argv)
+    try:
+        rules = rules_from(args)
+    except ValueError as problem:
+        parser.error(str(problem))
     print(f"Basic strategy: {describe(rules)}\n\n{format_chart(basic_strategy(rules))}\n")
     print("Changes with the Hi-Lo true count (running count per 52 unseen cards)\n")
     print(f"{'hand':10} {'dealer':7} {'from':>5}  {'move':13} below that")

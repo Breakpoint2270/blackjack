@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter
 
 from ..interfaces import (
@@ -201,6 +201,29 @@ def card_corner(label: str, *, blur: bool = True) -> np.ndarray:
     shown = shown.convertToFormat(QImage.Format.Format_BGR888)
     rows = np.frombuffer(shown.constBits(), np.uint8).reshape(shown.height(), shown.bytesPerLine())
     return rows[:, : 3 * shown.width()].reshape(shown.height(), shown.width(), 3).copy()
+
+
+def table_picture(width: int, height: int) -> QImage:
+    """A plain blackjack table filling the middle of a desktop, for the region selector."""
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(theme.color("#8A99A8"))
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(width / 1280, height / 800)
+    painter.fillRect(180, 110, 760, 560, theme.color("#D9DDE0"))  # the window of the simulator
+    painter.fillRect(184, 136, 752, 530, theme.color("#2C6B4A"))
+    piles = (((500, 170), "K"), ((470, 480), "10 6"), ((250, 400), "9 5"), ((740, 400), "A 7 2"))
+    for (x, y), labels in piles:
+        for n, label in enumerate(labels.split()):
+            card = QRectF(x + 30 * n, y - 4 * n, 64, 92)
+            painter.setPen(theme.color("#4A4A4A"))
+            painter.setBrush(theme.color("#FBFAF6"))
+            painter.drawRoundedRect(card, 6, 6)
+            painter.setPen(theme.color("#B3261E" if n % 2 else "#1E1E1E"))
+            painter.setFont(theme.font(24, theme.STRONG))
+            painter.drawText(card.topLeft() + QPointF(6, 26), label)
+    painter.end()
+    return image
 
 
 FIRST_START = "Preparing the maths, this takes up to a minute the first time"

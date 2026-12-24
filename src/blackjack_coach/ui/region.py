@@ -292,7 +292,8 @@ class _Sheet(QWidget):
         box = QRectF(drag.fixed, corner).normalized()
         if not self._too_small(box):  # a click, or a slip of the hand, changes nothing
             self._selector.selection.draw(box, self._number)
-            self.banner.hide()  # out of the way
+            # Out of the way, but not hidden: Qt would drop the rest of a drag that began on it.
+            self.banner.move(-self.banner.width(), -self.banner.height())
             self._selector.refresh()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -420,13 +421,16 @@ class _Sheet(QWidget):
 
 
 class _Banner(QWidget):
-    """What to do in this step, on paper, and the same three commands for the mouse."""
+    """What to do in this step, on paper, and the same three commands for the mouse.
+
+    It may cover the corner where a box has to begin. A drag on it therefore goes to the sheet underneath.
+    """
 
     def __init__(self, sheet: _Sheet, selector: RegionSelector) -> None:
         super().__init__(sheet)
         self._sheet = sheet
         self._selector = selector
-        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setCursor(Qt.CursorShape.CrossCursor)
         self.title = Text(self, 20, weight=theme.STRONG, ink=theme.INK)
         self.progress = Text(self, 14, weight=theme.MEDIUM, ink=theme.INK_SOFT, align=RIGHT)
         self.detail = Text(self, 14, ink=theme.INK)
@@ -435,9 +439,13 @@ class _Banner(QWidget):
         self.use = Key(self, "Use this box", size=14, look=Looks.ON_PAPER_STRONG, hint="Enter")
         self.back = Key(self, "Back", size=14, look=Looks.ON_PAPER, hint="Backspace")
         self.cancel = Key(self, "Cancel", size=14, look=Looks.ON_PAPER, hint="Esc")
-        self.use.clicked.connect(selector.accept)
-        self.back.clicked.connect(selector.back)
-        self.cancel.clicked.connect(selector.cancel)
+        for key, command in (
+            (self.use, selector.accept),
+            (self.back, selector.back),
+            (self.cancel, selector.cancel),
+        ):
+            key.setCursor(Qt.CursorShape.ArrowCursor)
+            key.clicked.connect(command)
 
     def show_step(self) -> None:
         step, here = self._selector.selection.step, self._sheet.is_current
@@ -466,9 +474,6 @@ class _Banner(QWidget):
         self.detail.put(18, 52, 456)
         self.help.put(18, 72, 456)
         self.setFixedSize(*((480, 62) if small else (870, 86) if low else (480, 146)))
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        """A click on the banner is not the start of a box underneath."""
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)

@@ -278,7 +278,10 @@ def test_global_hotkeys_reach_us_through_another_window(screen):
 class TestChooseTheTable:
     """The table picture covers (60, 40) to (1160, 740) of the screen."""
 
-    def test_the_drawn_box_is_the_captured_region(self, screen):
+    @pytest.mark.parametrize("scale", ["1", "2"])
+    def test_the_drawn_box_is_the_captured_region(self, screen, scale):
+        """Also when the desktop is enlarged to 200%: positions here are pixels of the screen, always."""
+        screen.env["QT_SCALE_FACTOR"] = scale
         program = screen.start("calibrate")
         screen.window("Simulator")
         panel = screen.window("Blackjack Coach")
@@ -288,16 +291,16 @@ class TestChooseTheTable:
         assert "_NET_WM_STATE_FULLSCREEN" in screen.state(selector)
         assert panel not in screen.stacking(), "the panel is not in the picture"
 
-        screen.drag((200, 150), (900, 650))
+        screen.drag((240, 50), (940, 650))  # begins behind the instructions at the top
         screen.xdotool("key", "Return")
         screen.drag((400, 180), (700, 290))
         screen.xdotool("key", "Return")
-        screen.drag((410, 450), (690, 640))
+        screen.drag((440, 450), (690, 640))
         screen.xdotool("key", "Return")
         got = program.wait_for("region")
-        assert got["region"] == pytest.approx([200, 150, 700, 500], abs=1)
-        assert got["dealer"] == pytest.approx([200 / 700, 30 / 500, 500 / 700, 140 / 500], abs=0.003)
-        assert got["mine"] == pytest.approx([210 / 700, 300 / 500, 490 / 700, 490 / 500], abs=0.003)
+        assert got["region"] == pytest.approx([240, 50, 700, 600], abs=1)
+        assert got["dealer"] == pytest.approx([160 / 700, 130 / 600, 460 / 700, 240 / 600], abs=0.003)
+        assert got["mine"] == pytest.approx([200 / 700, 400 / 600, 450 / 700, 590 / 600], abs=0.003)
         assert got["panel"] is True, "the panel is back"
 
     def test_escape(self, screen):

@@ -363,9 +363,21 @@ class TestLooks:
         sheet = selector.sheets[0]
         QTest.mousePress(sheet, LEFT_BUTTON, pos=QPoint(100, 300))
         QTest.mouseMove(sheet, QPoint(300, 500))
-        assert not sheet.banner.isVisible()
+        assert not sheet.rect().intersects(sheet.banner.geometry())
         QTest.mouseRelease(sheet, LEFT_BUTTON, pos=QPoint(300, 500))
-        assert sheet.banner.isVisible()
+        assert sheet.rect().contains(sheet.banner.geometry())
+
+    def test_a_box_can_begin_under_the_banner(self, select):
+        """The corner of the table may well be behind the instructions, above all on a small screen."""
+        selector = select(shot())
+        sheet, banner = selector.sheets[0], selector.sheets[0].banner
+        grabbed = banner.title.geometry().center()
+        start = banner.mapTo(sheet, grabbed)
+        QTest.mousePress(banner, LEFT_BUTTON, pos=grabbed)
+        QTest.mouseMove(banner, banner.mapFrom(sheet, QPoint(500, 300)))
+        QTest.mouseMove(banner, banner.mapFrom(sheet, QPoint(780, 590)))
+        QTest.mouseRelease(banner, LEFT_BUTTON, pos=banner.mapFrom(sheet, QPoint(780, 590)))
+        assert box_of(selector) == (start.x(), start.y(), 780 - start.x(), 590 - start.y())
 
     def test_the_chosen_part_is_bright_and_the_rest_is_dimmed(self, select):
         selector = select(shot())

@@ -113,8 +113,10 @@ def test_wrong_answers_do_not_spoil_the_recogniser(folders, reader):
 def test_one_that_learnt_my_cards_and_forgot_the_others_is_not_installed(folders, reader, monkeypatch):
     train = reader.train_rank_model
 
-    def forgetful(pictures, labels, *, sample_weight, seed):
-        return train(pictures, labels, sample_weight=np.where(sample_weight == 1.0, 1e-4, 1.0), seed=seed)
+    def forgetful(pictures, labels, *, sample_weight=None, seed):
+        if sample_weight is not None:
+            sample_weight = np.where(sample_weight == 1.0, 1e-4, 1.0)
+        return train(pictures, labels, sample_weight=sample_weight, seed=seed)
 
     monkeypatch.setattr(reader, "train_rank_model", forgetful)
     answer_my_cards(folders[0])
@@ -140,17 +142,18 @@ class TestVerdict:
     """``Score(pictures, right, sure)``: read right, and of those sure enough to count without asking."""
 
     SAME = Score(2_000, 1_998, 1_980)
+    WORSE, BETTER = Score(9, 2, 0), Score(9, 9, 9)
 
     @pytest.mark.parametrize(
         ("before", "after"),
         [
-            (Score(9, 2, 0), Score(9, 9, 9)),
+            (WORSE, BETTER),
             (Score(9, 2, 0), Score(9, 3, 0)),
             (Score(9, 9, 2), Score(9, 9, 3)),  # as many right, fewer questions
         ],
     )
     def test_better_on_my_cards_and_no_worse_on_the_others(self, before, after):
-        assert judge(Exam(before, self.SAME), Exam(after, self.SAME))[0]
+        assert judge(Exam(before, self.SAME), Exam(after, self.SAME), without=self.SAME)[0]
 
     @pytest.mark.parametrize(
         ("before", "after"),
@@ -161,25 +164,33 @@ class TestVerdict:
         ],
     )
     def test_no_better_on_my_cards(self, before, after):
-        assert not judge(Exam(before, self.SAME), Exam(after, self.SAME))[0]
+        assert not judge(Exam(before, self.SAME), Exam(after, self.SAME), without=self.SAME)[0]
 
     @pytest.mark.parametrize(
-        ("after", "fine"),
+        ("others", "fine"),
         [
-            (Score(2_000, 1_996, 1_980), True),  # one more mistake in 1,000 pictures is allowed ...
-            (Score(2_000, 1_995, 1_980), False),  # ... and no more
+            (Score(2_000, 1_992, 1_980), True),  # three more mistakes in 1,000 pictures can be luck ...
+            (Score(2_000, 1_991, 1_980), False),  # ... and more cannot
             (Score(2_000, 1_998, 1_880), True),  # one more question in 20 pictures is allowed ...
             (Score(2_000, 1_998, 1_879), False),  # ... and no more
         ],
     )
-    def test_how_much_worse_it_may_be_on_the_others(self, after, fine):
-        better = Score(9, 2, 0), Score(9, 9, 9)
-        assert judge(Exam(better[0], self.SAME), Exam(better[1], after))[0] is fine
+    def test_how_much_worse_it_may_be_on_the_others(self, others, fine):
+        verdict, _ = judge(Exam(self.WORSE, self.SAME), Exam(self.BETTER, others), without=self.SAME)
+        assert verdict is fine
 
     def test_with_few_pictures_not_a_single_new_mistake_is_allowed(self):
-        better = Score(9, 2, 0), Score(9, 9, 9)
-        before, after = Score(999, 999, 999), Score(999, 998, 998)
-        assert not judge(Exam(better[0], before), Exam(better[1], after))[0]
+        all_right, one_wrong = Score(333, 333, 333), Score(333, 332, 332)
+        assert not judge(Exam(self.WORSE, all_right), Exam(self.BETTER, one_wrong), without=all_right)[0]
+
+    def test_the_built_in_one_has_seen_the_ordinary_cards_before(self):
+        """So it reads them better than anything trained without them. That says nothing against my answers."""
+        learnt_by_heart, fairly = Score(2_000, 2_000, 2_000), Score(2_000, 1_970, 1_800)
+        assert judge(Exam(self.WORSE, learnt_by_heart), Exam(self.BETTER, fairly), without=fairly)[0]
+
+    def test_it_only_has_to_be_as_good_as_the_one_it_replaces(self):
+        poor = Score(2_000, 1_900, 1_700)
+        assert judge(Exam(self.WORSE, poor), Exam(self.BETTER, poor), without=self.SAME)[0]
 
 
 class TestKeptAside:
@@ -207,25 +218,32 @@ class TestKeptAside:
         retrain(*folders, reader=reader)
         answer(folders[0], *many(["9", "7", "Q"], 5, 2, MINE))
         retrain(*folders, reader=reader)
-        assert [self.blocks(t) for t in reader.trained_with] == [0, 0]
+        assert [self.blocks(t) for t in reader.trained_with] == [0] * 4
 
-    def test_a_fifth_of_the_shipped_pictures_is_kept_aside_always_the_same(self, folders, reader):
+    def test_a_tenth_of_the_shipped_pictures_is_kept_aside_always_the_same(self, folders, reader):
         shipped = {p.tobytes() for p in reader.load_base_patches()[0]}
         answer_my_cards(folders[0])
-        aside = []
-        for seed in (0, 1):
-            report = retrain(*folders, seed=seed, reader=reader)
-            aside.append(shipped - {p.tobytes() for p in reader.trained_with[-1][0]})
-            assert len(aside[-1]) == report.after.shipped.pictures
-        assert aside[0] == aside[1]
-        assert 0.15 < len(aside[0]) / len(shipped) < 0.25
+        reports = [retrain(*folders, seed=seed, reader=reader) for seed in (0, 1)]
+        aside = [shipped - {p.tobytes() for p in pictures} for pictures, _, _ in reader.trained_with]
+        assert len(aside) == 4  # each time one with my answers and one without
+        assert all(a == aside[0] for a in aside)
+        assert {r.after.shipped.pictures for r in reports} == {len(aside[0])}
+        assert 0.07 < len(aside[0]) / len(shipped) < 0.13
+
+    def test_the_one_to_compare_with_has_not_seen_my_answers(self, folders, reader):
+        answer_my_cards(folders[0])
+        retrain(*folders, reader=reader)
+        with_mine, without = ({p.tobytes() for p in pictures} for pictures, _, _ in reader.trained_with)
+        shipped = {p.tobytes() for p in reader.load_base_patches()[0]}
+        assert without == with_mine & shipped
+        assert len(with_mine - shipped) > 100
 
 
 class TestExtraWeight:
     def weights(self, folders, reader, copies):
         answer(folders[0], *many(["Q"], copies, 1, MINE))
         retrain(*folders, reader=reader)
-        pictures, labels, weights = reader.trained_with[-1]
+        pictures, labels, weights = reader.trained_with[0]
         shipped = {p.tobytes() for p in reader.load_base_patches()[0]}
         mine = np.array([p.tobytes() not in shipped for p in pictures])
         assert set(labels[mine]) == {"Q"}
@@ -359,7 +377,7 @@ def test_the_same_seed_gives_the_same_report(folders, reader):
     use_built_in_model(folders[1])
     second = retrain(*folders, seed=4, reader=reader)
     assert replace(second, version=1, seconds=first.seconds) == replace(first, version=1)
-    assert np.array_equal(reader.trained_with[0][0], reader.trained_with[1][0])
+    assert np.array_equal(reader.trained_with[0][0], reader.trained_with[2][0])
 
 
 def test_it_leaves_the_other_cores_to_the_game(folders, reader):

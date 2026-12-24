@@ -8,9 +8,14 @@ The new one has to pass an exam on pictures kept aside: it must read the user's 
 recogniser in use, and ordinary cards no worse. Otherwise nothing changes. Older versions are kept, and
 ``use_built_in_model`` goes back to the recogniser that came with the app.
 
-**What is kept aside.** Every fifth shipped picture and every third answer to the same card. Answers are
+**What is kept aside.** One shipped picture in ten and every third answer to the same card. Answers are
 counted, not pictures: a simulator that draws a card the same way each time will show the same picture again,
 and then it is right to ask how the new recogniser reads it.
+
+**What "no worse" means.** The built-in recogniser has seen all shipped pictures in its own training, those
+kept aside included. Nothing trained without them can keep up with that. So the same training is done a second
+time without the user's answers, and the new recogniser may be no worse than either that one or the one in
+use, whichever reads less. What it then lacks is what the answers have spoiled.
 """
 
 from __future__ import annotations
@@ -38,14 +43,13 @@ from .corrections import CorrectionStore
 log = logging.getLogger(__name__)
 
 _ANSWERS_PER_ONE_ASIDE = 3
-_SHIPPED_PER_ONE_ASIDE = 5
+_SHIPPED_PER_ONE_ASIDE = 10
 #: An exam on fewer answers would say nothing. This takes at least three times as many answers in all.
 MIN_KEPT_ASIDE = 4
 
-#: How much worse the new recogniser may read ordinary cards: one more mistake in 1,000 pictures, one more
-#: question in 20. Not zero, because the built-in one has seen these pictures in its own training.
-_PICTURES_PER_NEW_MISTAKE = 1_000
-_PICTURES_PER_NEW_QUESTION = 20
+#: Two trainings never end alike. Differences on ordinary cards up to this size are put down to luck.
+_MORE_MISTAKES_IN_1000 = 3
+_MORE_QUESTIONS_IN_1000 = 50
 #: Surer than this, and the app counts a card without asking.
 _SURE = VisionConfig().ask_below
 
@@ -68,7 +72,7 @@ class Reader(Protocol):
 
     def load_base_patches(self) -> tuple[np.ndarray, np.ndarray]: ...
     def train_rank_model(
-        self, patches: np.ndarray, labels: np.ndarray, *, sample_weight: np.ndarray, seed: int
+        self, patches: np.ndarray, labels: np.ndarray, *, sample_weight: np.ndarray | None = None, seed: int
     ) -> RankModel: ...
     def save_rank_model(self, model: RankModel, path: Path) -> None: ...
     def load_rank_model(self, path: Path | None = None) -> RankModel: ...
@@ -104,6 +108,8 @@ class RetrainReport:
     #: Exams of the recogniser that was in use and of the new one. None if there were too few corrections.
     before: Exam | None = None
     after: Exam | None = None
+    #: How the same training without the user's answers reads the shipped pictures.
+    without: Score | None = None
     seconds: float = 0.0
 
 
@@ -123,21 +129,25 @@ def retrain(corrections: Path, models: Path, *, seed: int = 0, reader: Reader | 
     with threadpool_limits(1):
         shipped, shipped_labels = reader.load_base_patches()
         spare = np.array([zlib.crc32(p.tobytes()) % _SHIPPED_PER_ONE_ASIDE == 0 for p in shipped])
+        ordinary, ordinary_labels = shipped[~spare], shipped_labels[~spare]
         pictures, labels, weights = _add_answers(
-            shipped[~spare], shipped_labels[~spare], own[~aside], own_labels[~aside], seed
+            ordinary, ordinary_labels, own[~aside], own_labels[~aside], seed
         )
         new = reader.train_rank_model(pictures, labels, sample_weight=weights, seed=seed)
-        before, after = (
+        twin = reader.train_rank_model(ordinary, ordinary_labels, seed=seed)
+        before, after, plain = (
             Exam(
                 own=_score(model, own[aside], own_labels[aside]),
                 shipped=_score(model, shipped[spare], shipped_labels[spare]),
             )
-            for model in (reader.load_rank_model(), new)
+            for model in (reader.load_rank_model(), new, twin)
         )
-        good, reason = judge(before, after)
+        good, reason = judge(before, after, without=plain.shipped)
         version = _install(new, Path(models), reader, sample=shipped[spare]) if good else None
-    log.info("Retraining: %s Before: %s. After: %s.", reason, before, after)
-    return RetrainReport(good, reason, len(own), version, before, after, time.monotonic() - start)
+    log.info("Retraining: %s Before: %s. After: %s. Without the answers: %s.", reason, before, after, plain)
+    return RetrainReport(
+        good, reason, len(own), version, before, after, plain.shipped, time.monotonic() - start
+    )
 
 
 def use_built_in_model(models: Path) -> None:
@@ -149,8 +159,11 @@ def use_built_in_model(models: Path) -> None:
         os.replace(path, models / _RETIRED / path.name)
 
 
-def judge(before: Exam, after: Exam) -> tuple[bool, str]:
-    """Whether the new recogniser may replace the one in use, and why."""
+def judge(before: Exam, after: Exam, *, without: Score) -> tuple[bool, str]:
+    """Whether the new recogniser may replace the one in use, and why.
+
+    ``without`` is how the same training without the user's answers reads the shipped pictures.
+    """
     old, new = before.own, after.own
     on_mine = (
         f"Of {new.pictures} answers kept aside as a check it reads {new.right} right, {new.sure} of them "
@@ -158,17 +171,20 @@ def judge(before: Exam, after: Exam) -> tuple[bool, str]:
     )
     if (new.right, new.sure) <= (old.right, old.sure):
         return False, f"Nothing changed. The new recogniser is not better at your cards. {on_mine}"
+
     old, new = before.shipped, after.shipped
-    if old.right - new.right > new.pictures // _PICTURES_PER_NEW_MISTAKE:
+    enough = min(old.right, without.right)
+    if new.right + new.pictures * _MORE_MISTAKES_IN_1000 // 1000 < enough:
         return False, (
             "Nothing changed. The new recogniser is better at your cards, but worse at ordinary cards: it "
-            f"reads {new.right:,} of {new.pictures:,} right, the one in use {old.right:,}. "
+            f"reads {new.right:,} of {new.pictures:,} right, where {enough:,} are possible. "
             "Perhaps some of your answers were slips."
         )
-    if old.sure - new.sure > new.pictures // _PICTURES_PER_NEW_QUESTION:
+    enough = min(old.sure, without.sure)
+    if new.sure + new.pictures * _MORE_QUESTIONS_IN_1000 // 1000 < enough:
         return False, (
             "Nothing changed. The new recogniser is better at your cards, but it would ask too often about "
-            f"ordinary cards: it is sure of {new.sure:,} of {new.pictures:,}, the one in use of {old.sure:,}."
+            f"ordinary cards: it is sure of {new.sure:,} of {new.pictures:,}, where {enough:,} are possible."
         )
     return True, f"The new recogniser is in use. {on_mine}"
 

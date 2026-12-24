@@ -173,12 +173,11 @@ class CorrectionStore:
         ok, png = cv2.imencode(".png", patch)
         if not ok:
             raise RuntimeError("could not encode the picture as PNG")
-        unfinished = self.folder / f"{name}.tmp"
-        with open(unfinished, "wb") as f:
+        # No need for a temporary file: half a picture does not match its name and will be ignored.
+        with open(self.folder / f"{name}.png", "wb") as f:
             f.write(png.tobytes())
             f.flush()
             os.fsync(f.fileno())
-        os.replace(unfinished, self.folder / f"{name}.png")
 
     def _read_picture(self, name: str) -> np.ndarray | None:
         """The picture, or None if the file is missing or does not hold what its name says."""

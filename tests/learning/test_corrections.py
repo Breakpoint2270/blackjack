@@ -2,6 +2,8 @@
 
 import json
 import logging
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -168,6 +170,41 @@ def test_a_crash_at_any_byte_of_the_index_loses_at_most_the_entry_being_written(
         assert np.array_equal(patches[-1], picture(99))
 
 
+def test_a_full_disk_costs_only_the_correction_being_saved(store, monkeypatch):
+    add(store, 1, "Q")
+
+    def write(name, patch):
+        (store.folder / f"{name}.png").write_bytes(b"\x89PNG and no more")
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as full:
+        full.setattr(store, "_write_picture", write)
+        with pytest.raises(OSError, match="No space"):
+            add(store, 2, "7")
+    for s in (store, reopened(store)):
+        assert (len(s), s.load_answers()[1].tolist()) == (1, ["Q"])
+    add(store, 2, "7")  # there is room again
+    assert np.array_equal(reopened(store).load()[0][1], picture(2))
+
+
+def test_two_threads_cannot_leave_memory_and_file_at_odds(store, monkeypatch):
+    append, first_line_is_written = store._append, threading.Event()
+
+    def slowly(line):
+        append(line)
+        if '"Q"' in line:
+            first_line_is_written.set()
+            time.sleep(0.1)
+
+    monkeypatch.setattr(store, "_append", slowly)
+    first = threading.Thread(target=add, args=(store, 1, "Q"))
+    first.start()
+    assert first_line_is_written.wait(5)
+    add(store, 1, "K")
+    first.join()
+    assert store.load()[1].tolist() == reopened(store).load()[1].tolist() == ["K"]
+
+
 def test_a_picture_without_index_entry_does_no_harm(store):
     """The crash came after the picture and before its line in the index."""
     add(store, 1)
@@ -243,11 +280,11 @@ def test_an_entry_with_an_unknown_label_is_skipped(store, caplog):
 def test_pictures_made_for_another_recogniser_are_left_out(store, caplog):
     """After an update the recogniser may want another size. Old pictures must not stop the app."""
     add(store, 1, "Q")
-    newer = CorrectionStore(store.folder, shape=(40, 30))
+    newer = CorrectionStore(store.folder, shape=(24, 32))
     with caplog.at_level(logging.WARNING):
         patches, labels = newer.load()
-    assert (patches.shape, len(labels)) == ((0, 40, 30), 0)
-    assert "32" in caplog.text
-    newer.add(picture(2, (40, 30)), "7", "9", 0.5, "asked")
+    assert (patches.shape, len(labels)) == ((0, 24, 32), 0)
+    assert "(32, 24)" in caplog.text
+    newer.add(picture(1).reshape(24, 32), "7", "9", 0.5, "asked")  # the same bytes, another picture
     assert newer.load()[1].tolist() == ["7"]
     assert reopened(store).load()[1].tolist() == ["Q"]

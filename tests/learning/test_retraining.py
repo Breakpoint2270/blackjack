@@ -294,6 +294,10 @@ class TestVariations:
         levels = variations(np.full(SHAPE, 200, np.uint8), 40, np.random.default_rng(2)).mean(axis=(1, 2))
         assert 165 < levels.min() < 180 < 210 < levels.max() < 225
 
+    def test_brighter_than_white_is_white(self):
+        """And does not start again at black."""
+        assert variations(np.full(SHAPE, 255, np.uint8), 40, np.random.default_rng(2)).min() > 210
+
 
 def _likeness(a, b):
     """Correlation of two pictures at the best of all shifts by up to two pixels. 1.0 is the same."""

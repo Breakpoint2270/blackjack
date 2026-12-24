@@ -32,7 +32,7 @@ from ..interfaces import (
 from . import hotkeys, theme
 from .parts import HintPlace, Icon, IconButton, Key, Looks, Text
 from .windows import ToolWindow
-from .wording import MOVE_NAMES, insurance_line, pad_echo
+from .wording import MOVE_NAMES, AdviceMemory, insurance_line, pad_echo
 
 PAD_WIDTH = 240
 PAD_HEIGHT = 226
@@ -53,6 +53,7 @@ class ManualPad(ToolWindow):
         self.setFixedSize(PAD_WIDTH, PAD_HEIGHT)
         # Closing the pad only puts it away; the button on the panel brings it back.
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        self._memory = AdviceMemory()
 
         self.echo = Text(self, 13, ink=theme.DUST)
         self.next_hand = self._key("Next hand", NextHand(), size=12)
@@ -131,15 +132,16 @@ class ManualPad(ToolWindow):
     # .. showing ..
 
     def render(self, state: PanelState) -> None:
-        self.echo.setText(pad_echo(state))
+        self._memory.update(state)
         for zone, key in self.targets.items():
             key.setChecked(zone is state.target)
         split = len(state.hands) > 1
         self.next_hand.setVisible(split)
-        offered = not split and any(insurance_line(hand.advice) for hand in state.hands)
+        offered = not split and any(insurance_line(self._memory.advice(h, state)[0]) for h in state.hands)
         self.insured.setVisible(offered)
         self.undo.setEnabled(state.can_undo)
         neighbour = self.next_hand if split else self.insured if offered else self.close_button
+        self.echo.setText(pad_echo(state, insurance=offered))
         self.echo.put(_LEFT + 2, 21, neighbour.x() - _LEFT - 8)
 
 

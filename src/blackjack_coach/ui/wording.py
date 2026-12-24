@@ -13,7 +13,17 @@ import re
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from ..interfaces import LABEL_TO_VALUE, Action, Advice, BetAdvice, HandView, Level, Mode, PanelState
+from ..interfaces import (
+    LABEL_TO_VALUE,
+    Action,
+    Advice,
+    BetAdvice,
+    HandView,
+    Level,
+    Mode,
+    PanelState,
+    hand_total,
+)
 
 #: A real minus sign: as wide as a plus, so columns of signed numbers line up.
 MINUS = "\u2212"
@@ -265,19 +275,35 @@ def guidance(state: PanelState) -> str:
     return "Cards are picked up as soon as they lie on the table. Click a card here to correct it."
 
 
-def pad_echo(state: PanelState) -> str:
-    """What has been entered so far, in a few words: the answer to "did it take my card?"."""
+def pad_echo(state: PanelState, *, insurance: bool = False) -> str:
+    """What has been entered so far, in a few words: the answer to "did it take my card?".
+
+    A key may stand beside it: "Next hand" at a split, "Insured" while there is ``insurance``. The line is then
+    shortened by what the user knows anyway, never by the cards just entered.
+    """
+    count = len(state.others)
+    others = f"{count} other{'' if count == 1 else 's'}" if count else ""
+    tight = count > 0 and (insurance or len(state.hands) > 1)
+    return ", ".join(part for part in (_table_echo(state, tight), others) if part) or "Nothing dealt yet"
+
+
+def _table_echo(state: PanelState, tight: bool) -> str:
+    """My cards and the dealer's, as totals. Once the dealer draws, theirs is the one that changes."""
+    dealer = [LABEL_TO_VALUE[c.label] for c in state.dealer]
+    drawn = hand_total(dealer)[0] if len(dealer) > 1 else None
+    if not state.hands:
+        return f"Dealer {drawn or state.dealer[0].label}" if dealer else ""
+    mine = state.hands[active_number(state)]
     if len(state.hands) > 1:
-        number = active_number(state)
-        return f"Hand {number + 1} of {len(state.hands)}: {state.hands[number].total}"
-    said = []
-    if state.hands:
-        said.append(_situation_text(state.hands[0], state) if state.dealer else f"You {state.hands[0].total}")
-    elif state.dealer:
-        said.append(f"Dealer {state.dealer[0].label}")
-    if state.others:
-        said.append(f"{len(state.others)} other{'' if len(state.others) == 1 else 's'}")
-    return ", ".join(said) or "Nothing dealt yet"
+        if drawn:
+            return f"Dealer {drawn}"
+        of_all = "" if tight else f" of {len(state.hands)}"
+        return f"Hand {active_number(state) + 1}{of_all}: {mine.total}"
+    if not dealer:
+        return f"You {mine.total}"
+    if drawn:
+        return f"{mine.total} against {drawn}"
+    return str(mine.total) if tight else _situation_text(mine, state)
 
 
 def edge_text(state: PanelState) -> str:

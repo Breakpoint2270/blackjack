@@ -39,6 +39,8 @@ ACE_UP = PanelState(
     can_undo=True,
 )
 
+MANY = cards(*["2", "10", "K", "5"] * 4, first_id=500)
+
 BUTTONS = [
     ("A", AddCard(1)),
     *((str(n), AddCard(n)) for n in range(2, 11)),
@@ -171,13 +173,33 @@ class TestShows:
             (PanelState(dealer=cards("K")), "Dealer K"),
             (sixteen_against_ten(), "16 against 10"),
             (sixteen_against_ten(others=cards("5", first_id=50)), "16 against 10, 1 other"),
+            (sixteen_against_ten(dealer=cards("K", "7", first_id=90)), "16 against 17"),
             (PanelState(others=cards("5", "6")), "2 others"),
+            (PanelState(dealer=cards("K", "7"), others=cards("5", first_id=50)), "Dealer 17, 1 other"),
+            (ACE_UP, "19 against an ace"),
+            (replace(ACE_UP, others=MANY), "19, 16 others"),
             (replace(SPLIT, active_hand=1), "Hand 2 of 2: 8"),
+            (replace(SPLIT, others=MANY), "Hand 1: 11, 16 others"),
+            (replace(SPLIT, dealer=cards("7", "K", first_id=90), others=MANY), "Dealer 17, 16 others"),
         ],
     )
     def test_echoes_what_was_entered(self, pad, state, echo):
         pad.render(state)
         assert texts(pad)[0] == echo
+        assert overflow(pad) == []
+
+    def test_the_insurance_key_does_not_blink_while_the_engine_works(self, pad):
+        """Every card typed for somebody else sends the engine back to work on the same decision."""
+        thinking = replace(ACE_UP.hands[0], advice=None, pending=True)
+        pad.render(ACE_UP)
+        pad.render(replace(ACE_UP, hands=(thinking,), others=cards("5", first_id=50)))
+        assert pad.insured in visible(pad, QAbstractButton)
+        assert texts(pad)[0] == "19, 1 other"
+
+    def test_the_insurance_key_goes_with_the_first_decision(self, pad):
+        pad.render(ACE_UP)
+        pad.render(replace(ACE_UP, hands=(replace(hand("10", "4", "3"), pending=True),)))
+        assert pad.insured not in visible(pad, QAbstractButton)
 
 
 class TestFits:

@@ -1,12 +1,308 @@
-"""stub, being written"""
+"""Notices that the shoe is shuffled.
+
+When that happens is different each time, so it must be seen on the table. There are two signs:
+
+* Words such as "Shuffling" or "New shoe". Only lettering that has just appeared counts. A "Shuffle" button
+  that is always there says nothing, so whatever stays for a few rounds is no longer noticed.
+* Something the user has pointed out before, see ``taught``.
+
+One announcement gives one event, however long it stays and however often it moves or blinks. If it appears
+in the middle of a round, it is about what comes after the round, and so the event waits until then. When a
+sign is hard to read, or comes again surprisingly soon, the user is asked.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+import cv2
+import numpy as np
+
+from ..interfaces import CardSeen, NewRound, Rect, ShuffleSeen, Source, TableEvent
+from . import words
+from .network import Network
+from .taught import SCALE, Cutting, TaughtShuffles
+from .tracker import Stage
+from .words import shuffle_phrases
+
+#: Changes are noted in squares of this many pixels. A smaller change of colour than this is just noise.
+_SQUARE = 8
+_NOISE = 16
+#: Something new is read once it has been still for so many seconds, or has kept changing for so long.
+_STILL, _RESTLESS = 0.12, 0.7
+#: From this chance on a word counts at all, and from this one on it is certain.
+_DOUBTFUL, _CERTAIN = 0.5, 0.9
+#: An announcement in the first seconds of a round is probably about the shuffle before it.
+_BEGINNING = 3.0
+#: Two shuffles are at least this many rounds apart, or else the user is asked.
+_LEAST_ROUNDS = 2
+#: Lettering that stays for so many rounds, or comes too soon so many times in a row, belongs to the table.
+_USUAL_AFTER = 3
+
+
+class Areas:
+    """Finds the parts of the picture where something new has come to rest."""
+
+    def __init__(self, frame: np.ndarray) -> None:
+        self._size = frame.shape
+        self._last = _whole_squares(frame).copy()
+        rows, columns = (side // _SQUARE for side in frame.shape[:2])
+        self._new = np.zeros((rows, columns), bool)
+        self._since, self._moved = np.zeros((rows, columns)), np.zeros((rows, columns))
+
+    def fits(self, frame: np.ndarray) -> bool:
+        return frame.shape == self._size
+
+    @property
+    def quiet(self) -> bool:
+        """Has everything new been given out?"""
+        return not self._new.any()
+
+    def see(self, frame: np.ndarray, t: float) -> None:
+        now = _whole_squares(frame)
+        _, changed = cv2.threshold(cv2.absdiff(now, self._last), _NOISE, 255, cv2.THRESH_BINARY)
+        rows, columns = self._new.shape
+        moved = cv2.resize(changed, (columns, rows), interpolation=cv2.INTER_AREA).max(axis=2) > 0
+        self._since[moved & ~self._new] = t
+        self._moved[moved] = t
+        self._new |= moved
+        self._last = now.copy()
+
+    def ready(self, t: float) -> list[tuple[Rect, np.ndarray]]:
+        """What can be read now: places in the picture, and which of its squares are new. Each comes once."""
+        if self.quiet:
+            return []
+        # Letters and words that stand near each other belong together.
+        joined = cv2.dilate(self._new.astype(np.uint8), np.ones((3, 5), np.uint8))
+        count, spots = cv2.connectedComponents(joined, connectivity=8)
+        areas = []
+        for n in range(1, count):
+            new = (spots == n) & self._new
+            if self._moved[new].max() > t - _STILL and self._since[new].min() > t - _RESTLESS:
+                continue
+            self._new &= ~new
+            y, x = np.nonzero(new)
+            left, top = max(0, int(x.min()) - 1) * _SQUARE, max(0, int(y.min()) - 1) * _SQUARE
+            right, bottom = (int(x.max()) + 2) * _SQUARE, (int(y.max()) + 2) * _SQUARE
+            areas.append((Rect(left, top, right - left, bottom - top), new))
+        return areas
+
+
+@dataclass(slots=True, eq=False)
+class _Sign:
+    """Lettering about a shuffle that is on the table."""
+
+    text: str
+    box: Rect
+    since: int  # the round in which it came
+    #: It was there when the watching began, so nobody knows what it means.
+    from_start: bool = False
+    #: It belongs to the table, like the name of a button.
+    usual: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Cue:
+    """Something that speaks for a shuffle, and what speaks against it."""
+
+    says: str
+    confidence: float
+    doubt: str = ""
+    sign: _Sign | None = None
+
+    def event(self, t: float) -> ShuffleSeen:
+        reason = f"{self.says}, but {self.doubt}." if self.doubt else f"{self.says}."
+        return ShuffleSeen(t, Source.SCREEN, self.confidence, bool(self.doubt), reason)
 
 
 class ShuffleSpotter:
-    def look(self, frame, t, *, changed, cards):
-        return None
+    """Is shown every picture of the table, together with what the tracker made of it."""
 
-    def teach(self, t):
-        pass
+    def __init__(self, reader: Network | None = None, taught: TaughtShuffles | None = None) -> None:
+        self._reader = reader or words.built_in()
+        self._taught = taught or TaughtShuffles()
+        #: The user has confirmed that shuffles may follow each other quickly.
+        self._quick = False
+        self.reset()
 
-    def reset(self):
-        pass
+    def reset(self) -> None:
+        """Forget the table, but not what a shuffle looks like."""
+        self._areas: Areas | None = None
+        self._signs: list[_Sign] = []
+        self._small: np.ndarray | None = None
+        self._moving = False
+        self._cutting: Cutting | None = None  # the one that the table looks like now
+        self._held: _Cue | None = None
+        self._last: ShuffleSeen | None = None
+        self._rounds = 0
+        self._round_began = 0.0
+        #: Since the last event. The third counts events that came too soon, one after the other.
+        self._cards_since = self._rounds_since = self._hasty = 0
+        self._taught.forget_table()
+
+    def look(
+        self,
+        frame: np.ndarray,
+        t: float,
+        *,
+        changed: bool,
+        cards: Sequence[Rect],
+        stage: Stage,
+        events: Sequence[TableEvent],
+    ) -> list[TableEvent]:
+        """The events of this picture, and among them the shuffle if one is announced.
+
+        ``cards`` is where cards lie now, ``stage`` how far the round was before these events.
+        """
+        cleared = next((n + 1 for n, e in enumerate(events) if isinstance(e, NewRound)), None)
+        if any(isinstance(e, CardSeen) for e in events) and (cleared or stage is Stage.EMPTY):
+            self._round_began = t
+        cue = self._announced(frame, t, changed, cards)
+        if cue is None and cleared:
+            cue, self._held = self._held, None
+        elif cue is not None and stage is Stage.PLAYING and not cleared:
+            if t - self._round_began <= _BEGINNING:
+                cue = replace(cue, doubt=cue.doubt or "this round has already begun")
+            else:
+                cue, self._held = None, cue
+        if cue is None:
+            before, after = list(events), []
+        else:
+            place = cleared or (0 if stage is Stage.EMPTY else len(events))
+            before, after = [*events[:place], cue.event(t)], events[place:]
+            self._last = before[-1]
+            self._held = None
+            self._cards_since = self._rounds_since = 0
+        self._rounds += cleared is not None
+        self._rounds_since += cleared is not None and cue is None
+        self._cards_since += sum(isinstance(e, CardSeen) for e in (events if cue is None else after))
+        return [*before, *after]
+
+    def teach(self, t: float) -> None:
+        """The user says that the shoe is being shuffled or was just now."""
+        asked = self._last is not None and self._last.needs_confirmation and self._rounds_since == 0
+        just_told = self._last is not None and self._cards_since == 0
+        if asked or just_told or any(not s.usual for s in self._signs):
+            self._quick = self._quick or self._hasty > 0  # what was said on the table is right
+        else:
+            self._taught.learn()
+        self._last = ShuffleSeen(t, Source.MANUAL)
+        self._held = None
+        self._cards_since = self._rounds_since = self._hasty = 0
+
+    # .. what the table says ..
+
+    def _announced(self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect]) -> _Cue | None:
+        if self._areas is None or not self._areas.fits(frame):
+            self._areas = Areas(frame)
+            self._signs = [
+                _Sign(p.text, p.box, self._rounds, from_start=True)
+                for p in shuffle_phrases(frame, self._reader)
+                if p.confidence >= _DOUBTFUL
+            ]
+            self._small = _small(frame)
+            self._cutting = self._taught.recognise(self._small)
+            return None
+        if changed:
+            self._areas.see(frame, t)
+        cues = [cue for place, new in self._areas.ready(t) for cue in self._read(frame, place, new)]
+        cues += self._compare(frame, t, changed, cards)
+        for sign in self._signs:
+            sign.usual |= self._rounds - sign.since >= _USUAL_AFTER
+        return self._weighed(max(cues, key=lambda cue: cue.confidence, default=None))
+
+    def _read(self, frame: np.ndarray, place: Rect, new: np.ndarray) -> list[_Cue]:
+        """Reads one part of the picture and compares it with the lettering that is known to be there."""
+        part = frame[place.y : place.bottom, place.x : place.right]
+        phrases = [
+            replace(p, box=Rect(p.box.x + place.x, p.box.y + place.y, p.box.w, p.box.h))
+            for p in shuffle_phrases(part, self._reader)
+            if p.confidence >= _DOUBTFUL
+        ]
+        phrases.sort(key=lambda p: -p.confidence)
+        touched = [s for s in self._signs if _share(s.box, new) >= 0.4]
+        gone = [s for s in touched if not any(_same_place(s.box, p.box) for p in phrases)]
+        cues = []
+        for phrase in phrases:
+            if any(_same_place(s.box, phrase.box) for s in self._signs) or _share(phrase.box, new) < 0.4:
+                continue
+            moved = next((s for s in gone if s.text == phrase.text and _same_size(s.box, phrase.box)), None)
+            if moved is not None:  # like the lines of a list to which something is added
+                moved.box = phrase.box
+                gone.remove(moved)
+                continue
+            sign = _Sign(phrase.text, phrase.box, self._rounds)
+            self._signs.append(sign)
+            doubt = "" if phrase.confidence >= _CERTAIN else "it is hard to read"
+            cues.append(_Cue(f"The table says “{phrase.text}”", phrase.confidence, doubt, sign))
+        for sign in gone:
+            if not sign.usual:
+                self._signs.remove(sign)
+                if sign.from_start and self._rounds == sign.since and self._cards_since == 0:
+                    doubt = "that was already there when I began to watch"
+                    cues.append(_Cue(f"The table said “{sign.text}”", _DOUBTFUL, doubt))
+        return cues
+
+    def _compare(self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect]) -> list[_Cue]:
+        """Does the table look like a shuffle that the user has pointed out?"""
+        if changed:
+            self._small, self._moving = _small(frame), True
+            self._taught.see(self._small, t, still=False, cards=cards)
+        elif self._moving and self._areas.quiet:
+            self._moving = False
+            self._taught.see(self._small, t, still=True, cards=cards)
+        if not changed:
+            return []
+        before, self._cutting = self._cutting, self._taught.recognise(self._small)
+        if self._cutting is None or self._cutting is before:
+            return []
+        doubt = "" if self._cutting.proven else "I have seen that only once"
+        says = "The table looks as it did when you told me that the shoe was shuffled"
+        return [_Cue(says, 0.97 if self._cutting.proven else 0.7, doubt)]
+
+    def _weighed(self, cue: _Cue | None) -> _Cue | None:
+        """Compares a cue with the last shuffle: is it the same one, or does it come suspiciously soon?"""
+        if cue is None or self._last is None:
+            return cue
+        if self._cards_since == 0 and (cue.doubt or not self._last.needs_confirmation):
+            return None  # the same announcement, moved or blinking or in other words
+        if self._rounds_since >= _LEAST_ROUNDS or self._quick:
+            self._hasty = 0
+            return cue
+        self._hasty += 1
+        if self._hasty >= _USUAL_AFTER:
+            if cue.sign is not None:
+                cue.sign.usual = True
+            return None
+        return replace(cue, doubt=cue.doubt or "the last shuffle was hardly a round ago")
+
+
+def _whole_squares(frame: np.ndarray) -> np.ndarray:
+    """The picture without the rest that fills no square."""
+    height, width = (side // _SQUARE * _SQUARE for side in frame.shape[:2])
+    return frame[:height, :width]
+
+
+def _small(frame: np.ndarray) -> np.ndarray:
+    height, width = frame.shape[:2]
+    grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(grey, (width // SCALE, height // SCALE), interpolation=cv2.INTER_AREA)
+
+
+def _share(box: Rect, squares: np.ndarray) -> float:
+    """How much of a box lies in the marked squares."""
+    top, left = box.y // _SQUARE, box.x // _SQUARE
+    part = squares[top : (box.bottom - 1) // _SQUARE + 1, left : (box.right - 1) // _SQUARE + 1]
+    return float(part.mean()) if part.size else 0.0
+
+
+def _same_place(a: Rect, b: Rect) -> bool:
+    wide = min(a.right, b.right) - max(a.x, b.x)
+    high = min(a.bottom, b.bottom) - max(a.y, b.y)
+    common = max(0, wide) * max(0, high)
+    return common > 0.5 * min(a.w * a.h, b.w * b.h)
+
+
+def _same_size(a: Rect, b: Rect) -> bool:
+    return abs(a.w - b.w) <= 2 + 0.05 * a.w and abs(a.h - b.h) <= 2 + 0.05 * a.h

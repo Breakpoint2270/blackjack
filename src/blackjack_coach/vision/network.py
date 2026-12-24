@@ -131,7 +131,7 @@ def load(path: Path, kind: str, labels: tuple[str, ...], size: tuple[int, int]) 
             network = Network(
                 labels=tuple(str(label) for label in saved["labels"]),
                 size=size,
-                into=saved["into"],
+                into=_without_dust(saved["into"]),
                 into_offset=saved["into_offset"],
                 out=saved["out"],
                 out_offset=saved["out_offset"],
@@ -231,9 +231,13 @@ def fit(
                     m += 0.1 * (slope - m)
                     s += 0.001 * (slope * slope - s)
                     value -= np.float32(size) * m / (np.sqrt(s) + np.float32(1e-8))
-    return replace(
-        start, into=now[0], into_offset=now[1], out=now[2], out_offset=now[3]
-    )  # with the same temperature
+    # The temperature stays the same.
+    return replace(start, into=_without_dust(now[0]), into_offset=now[1], out=now[2], out_offset=now[3])
+
+
+def _without_dust(weights: np.ndarray) -> np.ndarray:
+    """Weights that shrank to almost nothing become zero. Tiny numbers make a processor ten times slower."""
+    return np.where(np.abs(weights) < 1e-9, 0, weights).astype(np.float32)
 
 
 def with_best_temperature(network: Network, pictures: np.ndarray, labels: np.ndarray) -> Network:

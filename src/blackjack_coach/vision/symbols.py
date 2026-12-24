@@ -62,8 +62,10 @@ class Symbol:
     face: Rect
     #: Brightness of the paper around it.
     paper: float
-    #: False when so little of the card is visible below it that another card must vouch for it.
+    #: False when so little of the card is visible below it that something else must vouch for it.
     sure: bool
+    #: A symbol to the right of it that has the size of a suit.
+    beside: Rect | None = None
 
 
 def darkness_image(frame: np.ndarray) -> np.ndarray:
@@ -101,10 +103,8 @@ def _candidates(dark: np.ndarray) -> np.ndarray:
         return np.empty((0, 4), int)
     boxes = np.concatenate(found)
     # The same symbol at different limits differs by a pixel or so. Keep the first, from the highest limit.
-    keys = np.round(np.column_stack([boxes[:, :2] * 0.5 + 0.25, (boxes[:, :2] + boxes[:, 2:]) * 0.5])).astype(
-        int
-    )
-    _, first = np.unique(keys, axis=0, return_index=True)
+    keys = np.round(np.column_stack([boxes[:, :2] * 0.5 + 0.25, (boxes[:, :2] + boxes[:, 2:]) * 0.5]))
+    _, first = np.unique(keys.astype(int), axis=0, return_index=True)
     return boxes[np.sort(first)]
 
 
@@ -198,7 +198,7 @@ class _Canvas:
     def __init__(self, dark: np.ndarray) -> None:
         rim = _FAR_REACH + 4
         padded = cv2.copyMakeBorder(dark, rim, rim, rim, rim, cv2.BORDER_CONSTANT, value=0)
-        self._pixels = padded.astype(np.int16).ravel()
+        self._pixels = padded.ravel()
         self._stride = padded.shape[1]
         self._origin = rim * self._stride + rim
 
@@ -213,7 +213,7 @@ class _Canvas:
         return np.percentile(self._pixels[self._place(xs, ys)], 70, axis=1)
 
     def brightness(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-        return self._pixels[self._place(x, y)]
+        return self._pixels[self._place(x, y)].astype(np.int16)
 
     def is_paper(self, x: np.ndarray, y: np.ndarray, paper: np.ndarray, slack: float = 0.1) -> np.ndarray:
         """Does each pixel have the brightness of the paper that belongs to its row?"""
@@ -264,7 +264,7 @@ class _Canvas:
     ) -> np.ndarray:
         steps = np.arange(reach)
         start = start[..., None]
-        seen = self._pixels[start + steps * (direction[0] + direction[1] * self._stride)]
+        seen = self._pixels[start + steps * (direction[0] + direction[1] * self._stride)].astype(np.int16)
         before = np.empty_like(seen)
         before[..., _JUMP:] = seen[..., :-_JUMP]
         before[..., :_JUMP] = seen[..., :1]
@@ -275,10 +275,12 @@ class _Canvas:
             near = halo + _JUMP + 1
             before[..., :near] = np.where(steps[:near] - _JUMP < out, first, before[..., :near])
             seen[..., :halo] = np.where(steps[:halo] < out, first, seen[..., :halo])
-        level = paper[:, None, None].astype(np.float32)
-        ended = (np.abs(seen - before) > drop * level) | (np.abs(seen - level) > 0.3 * level)
+        level = paper[:, None, None]
+        ended = np.abs(seen - before) > (drop * level).astype(np.int16)
+        # Not paper any more: more than 30% darker or lighter.
+        ended |= (seen < np.ceil(0.7 * level).astype(np.int16)) | (seen > (1.3 * level).astype(np.int16))
         first = ended.argmax(axis=-1)
-        return np.where(ended.any(axis=-1), first, FAR)
+        return np.where(np.take_along_axis(ended, first[..., None], axis=-1)[..., 0], first, FAR)
 
     def _place(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._origin + y * self._stride + x
@@ -292,8 +294,8 @@ def _in_card_corners(dark: np.ndarray, boxes: np.ndarray) -> list[Symbol]:
     canvas = _Canvas(dark)
     everything = boxes
     paper = canvas.paper_level(boxes)
-    left_gap, top_gap, corner = _corner(canvas, boxes, paper)
-    boxes, paper, left_gap, top_gap = (v[corner] for v in (boxes, paper, left_gap, top_gap))
+    left_gap, top_gap, corner, faint = _corner(canvas, boxes, paper)
+    boxes, paper, left_gap, top_gap, faint = (v[corner] for v in (boxes, paper, left_gap, top_gap, faint))
     if len(boxes) == 0:
         return []
     x, y, w, h = boxes.T
@@ -324,11 +326,13 @@ def _in_card_corners(dark: np.ndarray, boxes: np.ndarray) -> list[Symbol]:
 
     above, below = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
 
-    good = np.flatnonzero((up <= top_gap + 3) & has_strip & ~_starts_a_line(boxes, x + right, everything))
+    edge_above = (up <= top_gap + 3) | faint
+    good = np.flatnonzero(edge_above & has_strip & ~_starts_a_line(boxes, x + right, everything))
     boxes, paper, left_gap, top_gap, right, above, below = (
         v[good] for v in (boxes, paper, left_gap, top_gap, right, above, below)
     )
     suit_below = _has_suit_below(canvas, boxes, paper, everything)
+    beside = _symbol_beside(boxes, right, everything)
     # On cards with a jumbo index the suits below the rank can fill nearly the whole width. Then it helps to
     # look for a bit of paper in each row.
     for n in np.flatnonzero(boxes[:, 3] >= 0.5 * (left_gap + right)):
@@ -347,7 +351,7 @@ def _in_card_corners(dark: np.ndarray, boxes: np.ndarray) -> list[Symbol]:
             far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
             fairly_far = under >= max(0.6 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
             sure = suit_below[n] or (face.h >= _LEAST_CARD and (far or fairly_far))
-            out.append(Symbol(box, face, float(paper[n]), bool(sure)))
+            out.append(Symbol(box, face, float(paper[n]), bool(sure), beside[n]))
     return out
 
 
@@ -432,11 +436,37 @@ def _has_suit_below(
     return fits.any(axis=1)
 
 
+def _symbol_beside(boxes: np.ndarray, right: np.ndarray, everything: np.ndarray) -> list[Rect | None]:
+    """For each symbol the next one on the same paper to its right, if it has the size of a suit."""
+    if len(boxes) == 0:
+        return []
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in everything.T)
+    fits = (
+        (left >= x + w - 1)
+        & (left <= x + w + 0.6 * h)
+        & (left <= x + right[:, None] + 2)  # nothing lies between them
+        & (np.minimum(top + high, y + h) - np.maximum(top, y) >= 0.7 * high)
+        & (high >= 0.45 * h)
+        & (high <= 1.1 * h)
+        & (wide >= 0.65 * high)
+        & (wide <= 1.4 * high)
+    )
+    found: list[Rect | None] = []
+    for row in fits:
+        near = everything[row]
+        found.append(Rect(*near[np.argmax(near[:, 3] - near[:, 0])].tolist()) if len(near) else None)
+    return found
+
+
 def _corner(
     canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Distance to the paper's end on the left and above, and whether that looks like a card's corner."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Distance to the paper's end on the left and above, whether that looks like a card's corner, and whether
+    the upper edge is too faint to be seen left of the symbol."""
     x, y, w, h = boxes.T
+    near = 1.5 * h + 2
+    good = paper >= MIN_PAPER
 
     # Left edge: the same distance in most rows. The rows reach below the symbol, not above it, because a
     # rounded corner bends the edge there.
@@ -444,32 +474,60 @@ def _corner(
     left = canvas.left(x, y[:, None] + shares * (h[:, None] - 1), paper)
     left_gap = np.median(left, axis=1)
     slack = np.maximum(1, 0.07 * h)[:, None]
-    straight = (np.abs(left - left_gap[:, None]) <= slack).sum(axis=1) >= 5
+    good &= (np.abs(left - left_gap[:, None]) <= slack).sum(axis=1) >= 5
+    good &= (left_gap <= near) & (left_gap >= 1)
 
     # Top edge: the same distance along most of the symbol's width, again leaning away from the corner.
+    n = np.flatnonzero(good)  # each step only for those that are left
     shares = np.array([0.1, 0.35, 0.6, 0.85, 1.1])
-    above = canvas.up(x[:, None] + shares * (w[:, None] - 1), y, paper)
-    top_gap = np.median(above, axis=1)
-    level = (np.abs(above - top_gap[:, None]) <= 2).sum(axis=1) >= 3
+    above = canvas.up(x[n, None] + shares * (w[n, None] - 1), y[n], paper[n])
+    top_gap = np.zeros(len(boxes))
+    top_gap[n] = np.median(above, axis=1)
+    good[n] = (np.abs(above - top_gap[n, None]) <= 2).sum(axis=1) >= 3
+    good &= (top_gap <= near) & (top_gap >= 1)
 
-    near = (left_gap <= 1.5 * h + 2) & (top_gap <= 1.5 * h + 2) & (left_gap >= 1) & (top_gap >= 1)
-    good = near & straight & level & (paper >= MIN_PAPER)
-
-    # An edge has no holes. Other ink beside the symbol, such as the previous letter of a word, a pip or the
-    # frame of a court picture, can look like an edge in a few rows, but paper goes on above or below it.
     n = np.flatnonzero(good)
-    if len(n):
-        steps = np.linspace(0, 1, _EDGE_SAMPLES)
-        first, last = (y - top_gap + 1)[n, None], (y + 1.1 * h)[n, None]
-        rows = canvas.left(x[n], first + steps * (last - first), paper[n])
-        # Not checked is the outer half of the margin, where a rounded corner may show the card below.
-        first, last = (x - left_gap / 2)[n, None], (x + 1.1 * w)[n, None]
-        columns = canvas.up(first + steps * (last - first), y[n], paper[n])
-        holes = np.maximum(
-            (rows > left_gap[n, None] + 3).sum(axis=1), (columns > top_gap[n, None] + 3).sum(axis=1)
-        )
-        good[n] = holes <= 1
-    return left_gap, top_gap, good
+    faint = np.zeros(len(boxes), bool)
+    top_gap[n], good[n], faint[n] = _without_holes(canvas, boxes[n], paper[n], left_gap[n], top_gap[n])
+    return left_gap, top_gap, good, faint
+
+
+def _without_holes(
+    canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, left_gap: np.ndarray, top_gap: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The distance to the upper edge, corrected where that cannot be seen, whether both edges are whole, and
+    whether the upper one is faint at the corner.
+
+    Other ink beside the symbol, such as the previous letter of a word, a pip or the frame of a court picture,
+    can look like an edge in a few rows. But then the paper goes on above or below it.
+    """
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top = left_gap[:, None], top_gap[:, None]
+    steps = np.linspace(0, 1, _EDGE_SAMPLES)
+    heights = y - top + 1 + steps * (1.1 * h + top - 1)
+    rows = canvas.left(boxes[:, 0], heights, paper)
+    # Not checked is the outer half of the margin, where a rounded corner may show the card below.
+    columns = canvas.up(x - left / 2 + steps * (1.1 * w + left / 2), boxes[:, 1], paper)
+    open_rows, open_columns = rows > left + 3, columns > top + 3
+    # A soft shadow may be too faint to be seen right at the corner.
+    faint = open_columns[:, :2].all(axis=1) & (open_columns.sum(axis=1) == 2)
+    top_whole = (open_columns.sum(axis=1) <= 1) | faint
+    good = top_whole & (open_rows.sum(axis=1) <= 1)
+
+    # The first rows may lie above a round corner. After them the edge comes from the right, in a bow.
+    start = open_rows.argmin(axis=1)
+    every = np.arange(len(boxes))
+    bow = (
+        (start >= 2)
+        & (start <= 0.4 * _EDGE_SAMPLES)
+        & (open_rows.sum(axis=1) == start)
+        & (rows[every[:, None], start[:, None] + np.arange(3)].min(axis=1) <= 0.7 * left_gap)
+    )
+    good |= bow & top_whole
+    # Where a white card lies on a white card, its upper edge can be invisible except for that bow.
+    height = boxes[:, 1] - heights[every, start]
+    hidden = bow & ~top_whole & (columns[:, :2] <= height[:, None] + 2).all(axis=1)
+    return np.where(hidden, height, top_gap), good | hidden, faint
 
 
 def _parts(dark: np.ndarray, box: np.ndarray, paper: float) -> list[Rect]:

@@ -26,7 +26,9 @@ from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
 from .network import Network, fit, untrained, with_best_temperature
 from .words import FRESH, LABELS, MODEL, NEW, OTHER, SHUFFLE_WORDS, SIZE, find_words, save
 
-_HIDDEN = 64
+_HIDDEN = 96
+#: Most finds are parts of words. So many of them are taken from each text.
+_OTHERS = 6
 #: Seeds of the texts for tuning start here, those for reported results at 2,000,000.
 _TUNING = 1_000_000
 #: Lettering that banners like, but that is too odd for cards.
@@ -48,15 +50,14 @@ _TABLE_TEXTS = (
     "Show count", "Show hints", "Menu", "Sound on", "Rules", "Exit", "Chips", "Min 5 Max 500", "You have 16",
     "Waiting for players", "Round 12", "Game over", "Next round", "Hand 2", "Deck penetration 50%", "Speed",
 )  # fmt: skip
-#: Words that resemble those that matter, and a mixture of ordinary ones.
+#: Words that resemble those that matter, and a mixture of ordinary ones. "Scuffle" and "ruffle" are left out:
+#: they are as good as the same, and nobody writes them on a card table.
 _LOOKALIKES = (
-    "scuffling snuffling ruffling muffling shuttling stuffing stifling shifting sniffing shilling shelling baffling "
-    "reshaping refueling resettling shuttle snuffle souffle truffle ruffle raffle waffle baffle scuffle duffle "
-    "muffle shutting shutter shouting shuttled scuffled ruffled muffled baffled restful reshaped rebuffed remuffle "
-    "showing shaving sharing shining shipping shopping shoving hustle hustling bustling rustling skulling "
+    "stifling shifting sniffing shilling shelling reshaping refueling resettling shutting shutter shouting restful "
+    "reshaped rebuffed showing sharing shining shipping shopping hustle hustling skill "
     "now how mew net view few news dew sew hew no next need nice nova wow raw row men hen when "
     "show shot shoes shore shop shone phone hoe toe those house whose shame shape share shake store stone "
-    "desk dock duck neck peck check decks dech clock block dark tuck deal dealt deep"
+    "desk dock duck neck peck check decks clock block dark tuck deal dealt deep"
 )
 _ORDINARY = (
     "about after again all also always amount and another any ask away back balance bank best better between big "
@@ -81,13 +82,13 @@ _ORDINARY = (
 
 def _phrase(rng: random.Random) -> str:
     kind = rng.random()
-    if kind < 0.42:
+    if kind < 0.6:
         text = rng.choice(_ANNOUNCEMENTS)
-    elif kind < 0.62:
+    elif kind < 0.75:
         text = rng.choice(_TABLE_TEXTS)
-    elif kind < 0.72:
+    elif kind < 0.82:
         text = " ".join(rng.choices(_LOOKALIKES.split(), k=rng.randint(1, 3)))
-    elif kind < 0.92:
+    elif kind < 0.95:
         text = " ".join(rng.choices(_ORDINARY.split(), k=rng.randint(1, 4)))
     else:
         text = rng.choice(["{}", "+{}", "${}", "{}%", "x{}", "Bet {}", "{}/312", "{}:15", "{},000", "#{}"])
@@ -155,10 +156,11 @@ def written(seed: int, fonts: Sequence[str]) -> tuple[np.ndarray, list[tuple[str
             p.drawText(QPointF(x, y), line)
         start = 0
         for word in line.split(" "):
+            letters = word.rstrip(".…:!")
             shape = QPainterPath()
-            shape.addText(QPointF(x + metrics.horizontalAdvance(line[:start]), y), font, word)
-            if word:
-                places.append((word, shape.boundingRect()))
+            shape.addText(QPointF(x + metrics.horizontalAdvance(line[:start]), y), font, letters)
+            if letters:
+                places.append((letters, shape.boundingRect()))
             start += len(word) + 1
         y += step
     p.end()
@@ -244,7 +246,13 @@ def _texts(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarra
     ensure_qt()
     cv2.setNumThreads(1)
     fonts = families(held_out=held_out) if held_out else (*families(), *_FANCY)
-    return [pair for seed in seeds for pair in labelled_words(*written(seed, fonts))]
+    out = []
+    for seed in seeds:
+        found = labelled_words(*written(seed, fonts))
+        out += [pair for pair in found if pair[1] != OTHER]
+        others = [pair for pair in found if pair[1] == OTHER]
+        out += random.Random(seed).sample(others, min(_OTHERS, len(others)))
+    return out
 
 
 def _tables(seeds: Sequence[int]) -> list[tuple[np.ndarray, str]]:
@@ -278,25 +286,24 @@ def _shares(model: Network, pictures: np.ndarray, labels: np.ndarray) -> str:
     chances = model.predict_proba(pictures)
     names = list(model.labels)
     shuffle = chances[:, [names.index(w) for w in SHUFFLE_WORDS]].sum(axis=1)
-    is_shuffle = np.isin(labels, SHUFFLE_WORDS)
-    parts = [
-        f"shuffle words found {np.mean(shuffle[is_shuffle] >= 0.9):.2%} (doubtful "
-        f"{np.mean((shuffle[is_shuffle] >= 0.5) & (shuffle[is_shuffle] < 0.9)):.2%}) of {is_shuffle.sum():,}",
-        f"other words mistaken {np.mean(shuffle[~is_shuffle] >= 0.9):.3%} (doubtful "
-        f"{np.mean((shuffle[~is_shuffle] >= 0.5) & (shuffle[~is_shuffle] < 0.9)):.3%}) of {(~is_shuffle).sum():,}",
-    ]
-    for name in (NEW, *FRESH):
-        chance = chances[:, names.index(name)]
-        parts.append(
-            f"{name} {np.mean(chance[labels == name] >= 0.9):.2%} of {np.count_nonzero(labels == name):,}, "
-            f"mistaken {np.mean(chance[labels != name] >= 0.9):.3%}"
-        )
+    parts = []
+    for name, chance, right in (
+        ("shuffle words", shuffle, np.isin(labels, SHUFFLE_WORDS)),
+        *((name, chances[:, names.index(name)], labels == name) for name in (NEW, *FRESH)),
+    ):
+        for text, some in ((f"{name} found", right), ("others taken for it", ~right)):
+            if some.any():
+                sure, doubtful = (
+                    np.mean(chance[some] >= 0.9),
+                    np.mean((chance[some] >= 0.5) & (chance[some] < 0.9)),
+                )
+                parts.append(f"{text} {sure:.2%} + {doubtful:.2%} doubtful of {some.sum():,}")
     return "; ".join(parts)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m blackjack_coach.vision.train_words", description=__doc__)
-    parser.add_argument("--texts", type=int, default=40_000)
+    parser.add_argument("--texts", type=int, default=24_000)
     parser.add_argument("--tables", type=int, default=600, help="how many mock tables to cut pieces from")
     parser.add_argument("--processes", type=int, default=2)
     parser.add_argument("--out", type=Path, default=MODEL)

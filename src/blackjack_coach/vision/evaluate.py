@@ -105,7 +105,8 @@ def compare(seen: FrameObservation, cards: Sequence[VisibleCard], ask_below: flo
         if right and visible:
             tally.right += 1
             tally.asked_right += asked
-            tally.wrong_zone += reading.zone is not card.zone
+            # A card on its way crosses other zones.
+            tally.wrong_zone += card.resting and reading.zone is not card.zone
         elif right:
             tally.covered_right += 1
         else:

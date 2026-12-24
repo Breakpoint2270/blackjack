@@ -15,7 +15,15 @@ import cv2
 import numpy as np
 
 from ..config import VisionConfig
-from ..interfaces import Calibration, DetectedCard, FrameObservation, RankModel, Rect, TableEvent
+from ..interfaces import (
+    Calibration,
+    DetectedCard,
+    FrameObservation,
+    RankModel,
+    Rect,
+    ShuffleSeen,
+    TableEvent,
+)
 from .ranks import load_rank_model
 from .recogniser import ReadCard, Recogniser
 from .shuffles import ShuffleSpotter
@@ -69,13 +77,20 @@ class TableWatcher:
             observation = self._recogniser.observe(picture, t)
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
 
-        events = self._tracker.update(observation, self._still_there)
-        cue = self._shuffles.look(self._frame, t, changed=not same, cards=observation.cards)
-        if cue is not None:
-            observation = replace(observation, shuffle_cue=(cue.reason, cue.confidence))
-            events.append(cue)
-            if not cue.needs_confirmation:
-                self._tracker.shuffled()
+        stage = self._tracker.stage
+        events = self._shuffles.look(
+            self._frame,
+            t,
+            changed=not same,
+            cards=[c.face or c.box for c in observation.cards if isinstance(c, ReadCard)],
+            stage=stage,
+            events=self._tracker.update(observation, self._still_there),
+        )
+        for event in events:
+            if isinstance(event, ShuffleSeen):
+                observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
+                if not event.needs_confirmation:
+                    self._tracker.shuffled()
         self._observation = observation
         return events
 

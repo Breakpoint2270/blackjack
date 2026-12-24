@@ -4,8 +4,8 @@ Everything the detector finds in card corners is cut out, brought to a standard 
 classifier, all at once. One card usually gives several finds: "1", "0" and "10", or a rank with and without
 its suit. Of those that share a place or a card corner only the clearest is kept.
 
-A strip of card that shows little more than the rank could just as well be a white badge with a number. It
-counts only if the card that covers the rest of it is there, too.
+A piece of card that shows little more than the rank could just as well be a white badge with a number. It
+counts only if there is a suit beside the rank, or if the card that covers the rest of it is there, too.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ LEAST_CHANCE = 0.45
 _INDEX_BONUS = 0.3
 #: The same for a whole symbol, compared with a part of it that looks like a rank, too.
 _WHOLE_BONUS = 0.05
+#: Of smaller symbols, in pixels, nobody can say whether they are suits.
+_LEAST_SUIT = 8
 #: How many guesses a card keeps for the question to the user.
 _GUESSES = 3
 
@@ -52,13 +54,28 @@ class Recogniser:
         if not symbols:
             return FrameObservation(t, ())
         patches = np.stack([cut_patch(dark, s.box, s.paper) for s in symbols])
-        chances = self.model.predict_proba(patches)
-        labels = tuple(self.model.labels)
-        ranks = [labels.index(label) for label in FACE_LABELS]
-        chances = chances[:, ranks]
-        chosen = _with_neighbours(symbols, _clearest(symbols, chances.max(axis=1)))
+        chances = self._chances(patches)
+        chosen = _clearest(symbols, chances.max(axis=1))
+        chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, [symbols[n] for n in chosen]))
         cards = [self._card(frame, symbols[n], patches[n], chances[n]) for n in chosen]
         return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
+
+    def _chances(self, patches: np.ndarray) -> np.ndarray:
+        """How likely each patch shows each of the ranks, in the order of ``FACE_LABELS``."""
+        labels = tuple(self.model.labels)
+        return self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
+
+    def _with_suit(self, dark: np.ndarray, symbols: list[Symbol]) -> set[Rect]:
+        """Places of the doubtful ranks beside which there is a suit: something solid that is no rank."""
+        doubtful = [
+            s
+            for s in symbols
+            if not s.sure and s.beside is not None and _is_suit_shaped(dark, s.beside, s.paper)
+        ]
+        if not doubtful:
+            return set()
+        chances = self._chances(np.stack([cut_patch(dark, s.beside, s.paper) for s in doubtful]))
+        return {s.box for s, chance in zip(doubtful, chances.sum(axis=1), strict=True) if chance < 0.1}
 
     def _card(self, frame: np.ndarray, symbol: Symbol, patch: np.ndarray, chances: np.ndarray) -> ReadCard:
         height, width = frame.shape[:2]
@@ -79,6 +96,19 @@ class Recogniser:
             face=symbol.face,
             inset=(symbol.box.x - left, symbol.box.y - top),
         )
+
+
+def _is_suit_shaped(dark: np.ndarray, box: Rect, paper: float) -> bool:
+    """Suits are solid and somewhere in the middle as broad as they are at all. A 1 is not, nor is a 0."""
+    ink = dark[box.y : box.bottom, box.x : box.right] < 0.7 * paper
+    middle = ink[int(0.3 * box.h) : int(0.7 * box.h) + 1]
+    core = middle[:, int(0.35 * box.w) : int(0.65 * box.w) + 1]
+    return bool(
+        box.h >= _LEAST_SUIT
+        and ink.mean() >= 0.42
+        and core.mean() >= 0.85
+        and middle.mean(axis=1).max() >= 0.8
+    )
 
 
 def _clearest(symbols: list[Symbol], clearness: np.ndarray) -> list[int]:
@@ -114,10 +144,14 @@ def _same_card(a: Symbol, b: Symbol) -> bool:
     return abs(a.face.x - b.face.x) <= 4 and abs(a.face.y - b.face.y) <= 4
 
 
-def _with_neighbours(symbols: list[Symbol], chosen: list[int]) -> list[int]:
-    """Drops narrow strips unless they end where another card begins."""
+def _with_neighbours(symbols: list[Symbol], chosen: list[int], with_suit: set[Rect]) -> list[int]:
+    """Drops narrow strips unless they have a suit or end where another card begins."""
     # The same symbol is often found several times. It is enough if one of these finds could see the card.
-    sure = [n for n in chosen if any(s.sure and _same_symbol(s.box, symbols[n].box) for s in symbols)]
+    sure = [
+        n
+        for n in chosen
+        if symbols[n].box in with_suit or any(s.sure and _same_symbol(s.box, symbols[n].box) for s in symbols)
+    ]
     doubtful = [n for n in chosen if n not in sure]
     while found := [n for n in doubtful if any(_covers(symbols[k], symbols[n]) for k in sure)]:
         sure += found
@@ -132,7 +166,7 @@ def _same_symbol(a: Rect, b: Rect) -> bool:
 
 
 def _covers(card: Symbol, strip: Symbol) -> bool:
-    """Is this a card of the same kind whose upper edge lies where the strip ends?"""
+    """Is this a card of the same kind whose upper or left edge lies where the strip ends?"""
     slack = 2 + 0.12 * strip.box.h
     left, middle, top = (
         abs(a - b)
@@ -143,11 +177,16 @@ def _covers(card: Symbol, strip: Symbol) -> bool:
     )
     alike = (
         0.72 <= card.box.h / strip.box.h <= 1.38  # the tail of a Q makes it higher
-        and strip.face.w >= 0.6 * card.face.w  # above the next card the whole width is free
         and min(left, middle) <= slack  # ranks of different widths stand flush left or in the middle
         and top <= slack
         and abs(card.paper - strip.paper) <= 0.08 * strip.paper
     )
-    shift = card.face.x - strip.face.x
+    across, down = card.face.x - strip.face.x, card.face.y - strip.face.y
     wide = max(strip.box.w, strip.box.h)
-    return alike and -5 <= card.face.y - strip.face.bottom <= 8 and -6 <= shift <= 1.5 * wide
+    above_it = (
+        -5 <= card.face.y - strip.face.bottom <= 8
+        and -6 <= across <= 1.5 * wide
+        and strip.face.w >= 0.6 * card.face.w  # above the next card the whole width is free
+    )
+    beside_it = -5 <= card.face.x - strip.face.right <= 8 and abs(down) <= 3
+    return alike and (above_it or beside_it)

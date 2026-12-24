@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from enum import Enum
 
 from ..config import VisionConfig
 from ..interfaces import (
@@ -56,6 +57,14 @@ _PATIENCE = 5
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+
+
+class Stage(Enum):
+    """How far a round is."""
+
+    EMPTY = "no cards on the table"
+    PLAYING = "the dealer has not drawn yet"
+    OVER = "the dealer has drawn, but the cards are still there"
 
 
 @dataclass(slots=True, eq=False)
@@ -198,6 +207,12 @@ class Tracker:
     def shuffled(self) -> None:
         """The shoe was shuffled. Cards that still lie on the table are known and stay known."""
         self._shoe += 1
+
+    @property
+    def stage(self) -> Stage:
+        """How far the round is. The dealer draws last, so with two cards he is as good as done."""
+        dealer = sum(len(h.cards) for h in self._hands if h.zone is Zone.DEALER)
+        return Stage.EMPTY if not self._hands else Stage.PLAYING if dealer < 2 else Stage.OVER
 
     @property
     def places(self) -> dict[int, Rect]:

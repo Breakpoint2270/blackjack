@@ -1,6 +1,7 @@
 """Training and gate must look at the positions a player really meets, as often as they really come up."""
 
 from collections import Counter
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 import pytest
@@ -15,11 +16,49 @@ from blackjack_coach.interfaces import (
     legal_actions,
     remove_cards,
 )
-from blackjack_coach.learning.situations import play_shoe
+from blackjack_coach.learning import situations
+from blackjack_coach.learning.situations import GATE_SEEDS, TRAINING_SEEDS, play_shoe
 
 from .standins import AlwaysStands, ToyEngine
 
 ENGINE = ToyEngine()
+
+
+@dataclass(frozen=True)
+class Always(ToyEngine):
+    """Makes the same move whenever it is allowed, and otherwise stands."""
+
+    move: Action
+
+    def advise(self, q, rules):
+        allowed = self.move in legal_actions(q, rules)
+        return replace(super().advise(q, rules), best=self.move if allowed else Action.STAND)
+
+
+@pytest.fixture
+def shoes(monkeypatch):
+    """Every shoe played in a test, with the cards in the order they were dealt: (card, face down)."""
+    watched = []
+
+    class Watched(situations._Shoe):
+        def __init__(self, seed, rules):
+            self.dealt = []
+            super().__init__(seed, rules)
+            watched.append(self)
+
+        def deal(self, *, face_down=False):
+            card = super().deal(face_down=face_down)
+            self.dealt.append((card, face_down))
+            return card
+
+    monkeypatch.setattr(situations, "_Shoe", Watched)
+    return watched
+
+
+def rounds_of(shoe):
+    """The cards of each round. The fourth one is the hole card, the only one dealt face down."""
+    starts = [n - 3 for n, (_, face_down) in enumerate(shoe.dealt) if face_down]
+    return [[card for card, _ in shoe.dealt[a:b]] for a, b in pairwise([*starts, None])]
 
 
 @pytest.fixture(scope="module")
@@ -53,6 +92,65 @@ def test_the_hole_card_counts_as_unseen():
     first = [play_shoe(s, Rules(penetration=0.1, decks=1), ENGINE, rounds=1) for s in range(200)]
     seen = Counter(52 - sum(a.query.unseen) - len(a.query.cards) for shoe in first for a in shoe[:1])
     assert min(seen) == 1  # only the dealer's face-up card besides my own
+
+
+def test_unseen_is_the_shoe_without_every_card_dealt_so_far_but_the_hole_card(shoes):
+    """Over several rounds: the hole card is unseen until the dealer turns it over, and seen from then on."""
+
+    class Checks(ToyEngine):
+        def advise(self, q, rules):
+            dealt = [card for card, _ in shoes[-1].dealt]
+            [*_, hole] = [card for card, face_down in shoes[-1].dealt if face_down]
+            dealt.remove(hole)
+            assert q.unseen == remove_cards(full_shoe(8), dealt)
+            return super().advise(q, rules)
+
+    assert sum(len(play_shoe(seed, Rules(), Checks(), rounds=10)) for seed in range(50)) > 400
+
+
+@pytest.mark.parametrize("move", [Action.STAND, Action.DOUBLE])
+@pytest.mark.parametrize("hit_soft_17", [False, True])
+def test_the_dealer_draws_by_the_rules_after_the_player_is_done(shoes, move, hit_soft_17):
+    """The cards of these hands leave the shoe, so they decide what is left for the next round."""
+
+    def draws(hand):
+        total, soft = hand_total(hand)
+        return total < 17 or (hit_soft_17 and soft and total == 17)
+
+    rules = Rules(hit_soft_17=hit_soft_17)
+    met = [a for seed in range(150) for a in play_shoe(seed, rules, Always(move), rounds=10)]
+    assert {a.best for a in met} == {move}
+    played = [cards for shoe in shoes for cards in rounds_of(shoe)]
+    assert len(played) > 1_000
+    for first, up, second, hole, *rest in played:
+        over_at_once = {first, second} == {1, 10} or {up, hole} == {1, 10}
+        mine = 1 if move is Action.DOUBLE and not over_at_once else 0
+        dealer = [up, hole, *rest[mine:]]
+        assert not draws(dealer)
+        assert all(draws(dealer[:n]) for n in range(2, len(dealer)))
+
+
+def test_both_hands_of_a_split_are_played(shoes):
+    met = [a.query for seed in range(300) for a in play_shoe(seed, Rules(), Always(Action.SPLIT), rounds=10)]
+    pairs = Counter(q.cards[0] for q in met if not q.from_split and q.cards[0] == q.cards[1])
+    hands = Counter(q.cards[0] for q in met if q.from_split)
+    assert sum(pairs.values()) > 200
+    for card in range(2, 10):  # a split ten can become 21, where there is nothing to decide
+        assert hands[card] == 2 * pairs[card]
+
+
+def test_the_cut_card_is_not_always_in_the_same_place(shoes):
+    """50% plus or minus 5 points, so the last round of a shoe can start before or after the middle."""
+    for seed in range(400):
+        play_shoe(seed, Rules(), AlwaysStands(), rounds=10)
+    stopped = [len(s.dealt) / 416 for s in shoes if len(rounds_of(s)) < 10]
+    assert len(stopped) > 50
+    assert min(stopped) < 0.48
+    assert max(stopped) > 0.54
+
+
+def test_training_and_gate_never_share_a_shoe():
+    assert TRAINING_SEEDS.stop <= 1_000_000 < 2_000_000 <= GATE_SEEDS.start
 
 
 def test_situations_follow_each_other_as_the_engine_plays(played):

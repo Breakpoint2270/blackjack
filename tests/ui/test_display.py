@@ -30,29 +30,37 @@ class Screen:
         missing = [tool for tool in TOOLS if not shutil.which(tool)]
         if missing:
             pytest.fail(f'these tests need {", ".join(missing)}; leave them out with -m "not display"')
+        home.mkdir(exist_ok=True)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("QT_", "XDG_", "WAYLAND"))}
+        self.env |= {"QT_QPA_PLATFORM": "xcb", "HOME": str(home), "PYTHONPATH": str(REPO)}
+        self._processes: list[subprocess.Popen] = []
+
+    def open(self) -> None:
         read, write = os.pipe()
-        self._server = subprocess.Popen(
-            ["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        # Without -noreset the server starts afresh whenever its last client leaves. The first clients here are
+        # the short calls of xprop below, and now and then such a restart threw out openbox while it came up.
+        self._start(
+            ["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x800x24", "-nolisten", "tcp", "-noreset"],
             pass_fds=[write],
-            stderr=subprocess.DEVNULL,
         )
         os.close(write)
         with os.fdopen(read) as pipe:
             number = pipe.readline().strip()  # Xvfb picks a free number and tells when it is ready
         assert number, "Xvfb did not start"
-        home.mkdir(exist_ok=True)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("QT_", "XDG_", "WAYLAND"))}
-        self.env |= {
-            "DISPLAY": f":{number}",
-            "QT_QPA_PLATFORM": "xcb",
-            "HOME": str(home),
-            "PYTHONPATH": str(REPO),
-        }
-        self._manager = subprocess.Popen(
-            ["openbox", "--sm-disable"], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-        self.programs: list[Program] = []
-        until(lambda: "window id" in self.run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"))
+        self.env["DISPLAY"] = f":{number}"
+        manager = self._start(["openbox", "--sm-disable"])
+
+        def managed() -> bool:
+            assert manager.poll() is None, "openbox gave up"
+            return "window id" in self.run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+
+        until(managed)
+
+    def _start(self, command: list[str], **kwargs) -> subprocess.Popen:
+        quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        process = subprocess.Popen(command, env=self.env, **{**quiet, **kwargs})
+        self._processes.append(process)
+        return process
 
     def run(self, *command: str) -> str:
         done = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=20)
@@ -63,9 +71,12 @@ class Screen:
         return self.run("xdotool", *map(str, arguments)).strip()
 
     def start(self, role: str) -> "Program":
-        program = Program(self, role)
-        self.programs.append(program)
-        return program
+        """One of the programs of ``display_app``."""
+        process = self._start(
+            [sys.executable, "-m", "tests.ui.display_app", role],
+            cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, text=True,
+        )  # fmt: skip
+        return Program(process)
 
     def window(self, title: str) -> int:
         """The id of the visible window with exactly this title."""
@@ -107,20 +118,18 @@ class Screen:
         self.xdotool("sleep", 0.05, "mouseup", 1)
 
     def close(self) -> None:
-        for process in (*(p.process for p in self.programs), self._manager, self._server):
+        """Stop what was started, the server last."""
+        for process in reversed(self._processes):
             process.terminate()
-        for process in (*(p.process for p in self.programs), self._manager, self._server):
+        for process in self._processes:
             process.wait(timeout=20)
 
 
 class Program:
-    """One of the programs of ``display_app``."""
+    """A running program: orders go in, messages come out."""
 
-    def __init__(self, screen: Screen, role: str) -> None:
-        self.process = subprocess.Popen(
-            [sys.executable, "-m", "tests.ui.display_app", role],
-            cwd=REPO, env=screen.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-        )  # fmt: skip
+    def __init__(self, process: subprocess.Popen) -> None:
+        self.process = process
         self._lines: queue.Queue[dict] = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         ready = self.wait_for("ready")
@@ -165,8 +174,11 @@ def until(true, timeout: float = 20) -> None:
 @pytest.fixture
 def screen(tmp_path):
     screen = Screen(tmp_path / "home")
-    yield screen
-    screen.close()
+    try:
+        screen.open()
+        yield screen
+    finally:
+        screen.close()
 
 
 def test_on_top_and_out_of_the_way(screen):

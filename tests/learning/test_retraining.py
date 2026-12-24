@@ -81,7 +81,7 @@ def test_a_simulator_that_draws_a_card_the_same_way_every_time(folders, reader):
     assert len(CorrectionStore(folders[0])) == 2
     report = retrain(*folders, reader=reader)
     assert report.installed, report.reason
-    assert report.after.own == Score(pictures=4, right=4, sure=4)
+    assert report.after.own == Score(4, 4, 4, by_card=(("9", 2, 2), ("Q", 2, 2)))
 
 
 @pytest.mark.parametrize(
@@ -148,8 +148,9 @@ class TestVerdict:
         ("before", "after"),
         [
             (WORSE, BETTER),
-            (Score(9, 2, 0), Score(9, 3, 0)),
+            (Score(9, 5, 0), Score(9, 6, 0)),
             (Score(9, 9, 2), Score(9, 9, 3)),  # as many right, fewer questions
+            (Score(12, 0, 0), Score(12, 6, 0)),
         ],
     )
     def test_better_on_my_cards_and_no_worse_on_the_others(self, before, after):
@@ -160,37 +161,58 @@ class TestVerdict:
         [
             (Score(9, 9, 9), Score(9, 9, 9)),
             (Score(9, 9, 5), Score(9, 9, 4)),
-            (Score(9, 5, 0), Score(9, 4, 4)),  # fewer questions, but more mistakes
+            (Score(9, 7, 0), Score(9, 6, 6)),  # fewer questions, but more mistakes
         ],
     )
     def test_no_better_on_my_cards(self, before, after):
         assert not judge(Exam(before, self.SAME), Exam(after, self.SAME), without=self.SAME)[0]
 
+    def test_better_but_still_wrong_about_most_of_my_answers(self):
+        """It has been shown the answers. If it does not believe them, something is wrong with them."""
+        before, after = Score(13, 0, 0), Score(13, 6, 0)
+        verdict, reason = judge(Exam(before, self.SAME), Exam(after, self.SAME), without=self.SAME)
+        assert not verdict
+        assert "slips" in reason
+
     @pytest.mark.parametrize(
         ("others", "fine"),
         [
-            (Score(2_000, 1_992, 1_980), True),  # three more mistakes in 1,000 pictures can be luck ...
-            (Score(2_000, 1_991, 1_980), False),  # ... and more cannot
-            (Score(2_000, 1_998, 1_880), True),  # one more question in 20 pictures is allowed ...
-            (Score(2_000, 1_998, 1_879), False),  # ... and no more
+            (Score(2_000, 1_978, 1_970), True),  # one more mistake in 100 pictures can be luck ...
+            (Score(2_000, 1_977, 1_970), False),  # ... and more cannot
+            (Score(2_000, 1_998, 1_780), True),  # one more question in 10 pictures is allowed ...
+            (Score(2_000, 1_998, 1_779), False),  # ... and no more
         ],
     )
     def test_how_much_worse_it_may_be_on_the_others(self, others, fine):
         verdict, _ = judge(Exam(self.WORSE, self.SAME), Exam(self.BETTER, others), without=self.SAME)
         assert verdict is fine
 
-    def test_with_few_pictures_not_a_single_new_mistake_is_allowed(self):
-        all_right, one_wrong = Score(333, 333, 333), Score(333, 332, 332)
-        assert not judge(Exam(self.WORSE, all_right), Exam(self.BETTER, one_wrong), without=all_right)[0]
+    @pytest.mark.parametrize(
+        ("eights", "right", "fine"),
+        [(100, 95, True), (100, 94, False), (10, 9, True), (10, 8, False)],
+    )
+    def test_a_loss_on_one_card_does_not_hide_among_the_others(self, eights, right, fine):
+        """Wrong answers hit one card. Among all pictures its new mistakes would hardly show."""
+
+        def score(right):
+            return Score(2_000, 1_880 + right, 1_800, by_card=(("7", 150, 149), ("8", eights, right)))
+
+        before, after = Exam(self.WORSE, score(eights)), Exam(self.BETTER, score(right))
+        verdict, reason = judge(before, after, without=score(eights))
+        assert verdict is fine
+        assert fine or "8" in reason
+
+    LEARNT_BY_HEART = Score(2_000, 2_000, 2_000, by_card=(("8", 100, 100),))
+    FAIRLY = Score(2_000, 1_960, 1_700, by_card=(("8", 100, 90),))
 
     def test_the_built_in_one_has_seen_the_ordinary_cards_before(self):
         """So it reads them better than anything trained without them. That says nothing against my answers."""
-        learnt_by_heart, fairly = Score(2_000, 2_000, 2_000), Score(2_000, 1_970, 1_800)
-        assert judge(Exam(self.WORSE, learnt_by_heart), Exam(self.BETTER, fairly), without=fairly)[0]
+        before, after = Exam(self.WORSE, self.LEARNT_BY_HEART), Exam(self.BETTER, self.FAIRLY)
+        assert judge(before, after, without=self.FAIRLY)[0]
 
     def test_it_only_has_to_be_as_good_as_the_one_it_replaces(self):
-        poor = Score(2_000, 1_900, 1_700)
-        assert judge(Exam(self.WORSE, poor), Exam(self.BETTER, poor), without=self.SAME)[0]
+        before, after = Exam(self.WORSE, self.FAIRLY), Exam(self.BETTER, self.FAIRLY)
+        assert judge(before, after, without=self.LEARNT_BY_HEART)[0]
 
 
 class TestKeptAside:

@@ -323,7 +323,11 @@ class Tracker:
                 found[hand.cards[n]] = out.rest[m]
         if hand.away and 2 * len(found) < len(hand.cards):
             return  # one card where a whole hand was taken away is a new card
-        # While some cards were covered, their hand may have moved. If that explains more of them, it is so.
+        # In a narrow hand that moves a little, a card can come to lie where an equal one was. And while some
+        # cards were covered, their hand may have moved. If that explains more of them, it is so.
+        if len(found) < len(hand.cards):
+            moved, _ = self._best_move(hand, hand.cards, out.rest, _SMALL_SHIFT)
+            found = moved if len(moved) > max(1, len(found)) else found
         back = [c for c in found if c.gone]
         moved, _ = self._best_move(hand, [c for c in hand.cards if c.gone], out.rest)
         if back and len(moved) > len(back):
@@ -347,11 +351,12 @@ class Tracker:
         _take(out.rest, found.values())
 
     def _best_move(
-        self, hand: _Hand, cards: list[_Card], seen: list[DetectedCard]
+        self, hand: _Hand, cards: list[_Card], seen: list[DetectedCard], farthest: float = _FARTHEST
     ) -> tuple[dict[_Card, DetectedCard], tuple[float, float]]:
         """The shift with which most of these cards are found again, and where they are then."""
         places = [d for d in seen if d.zone is hand.zone]
-        reach = (_ONE_SEAT if hand.zone is Zone.OTHER else _FARTHEST) * self._width(hand.cards[0].box)
+        farthest = min(farthest, _ONE_SEAT) if hand.zone is Zone.OTHER else farthest
+        reach = farthest * self._width(hand.cards[0].box)
         moves = [
             (_moved_along(cards, c, d, places), _shift(c.box, d.box))
             for c in cards
@@ -603,6 +608,7 @@ class Tracker:
             counted_at=reading.since,
             seen_at=t,
             there_since=reading.since,
+            still=len(reading.lately) - 1,
         )
         neighbour = self._join(card)
         clearest = reading.clearest or reading.latest

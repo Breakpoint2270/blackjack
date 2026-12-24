@@ -315,6 +315,7 @@ def test_what_is_left_of_the_print_on_the_cloth_is_nothing_new(monkeypatch):
         show.show(cloth(), 0.4)
         reader.chance = 0.97  # it takes everything for a shuffle
         assert show.show(cloth().panel("", 100, y, 700, 62, fill=DARK), 0.4) == [], y
+        assert show.show(cloth(), 0.4) == [], y  # and then the whole line is there again
     for panel in ({"fill": DARK, "ink": WHITE}, {"fill": None, "ink": WHITE}):
         reader.chance = 0.0
         show.show(cloth(), 0.4)

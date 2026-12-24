@@ -4,12 +4,14 @@ A card is written as rank, zone and place: ``"10p@500,400"`` is a ten in my zone
 ``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful.
 """
 
+import random
 import re
 
 import pytest
 
 from blackjack_coach.config import VisionConfig
 from blackjack_coach.interfaces import (
+    FACE_LABELS,
     CardRelabelled,
     CardRetracted,
     CardSeen,
@@ -277,6 +279,13 @@ def test_a_lone_card_that_makes_room_is_the_same_card():
     assert labels(table.show("8p@450,400 3p@540,400", pictures=6)) == ["3"]
 
 
+def test_equal_cards_in_a_narrow_hand_that_moves_by_half_a_card():
+    """The second jack comes to lie where the first one was."""
+    table = Table()
+    table.show("10p@500,400 Jd@500,100 Jd@518,100 3d@536,100", pictures=4)
+    assert labels(table.show("10p@500,400 Jd@491,100 Jd@509,100 3d@527,100 8d@545,100", pictures=5)) == ["8"]
+
+
 @pytest.mark.parametrize("pictures", [1, 2, 3, 5])
 def test_a_lone_card_that_makes_room_when_the_new_one_already_lies_there(pictures):
     table = Table()
@@ -308,6 +317,54 @@ def test_a_long_hand_that_moved_while_it_was_covered():
     table.show("10p@500,400 7p@520,400", pictures=8)
     events = table.show("10p@500,400 7p@520,400 3d@320,100 4d@410,100 4d@500,100 5d@590,100", pictures=5)
     assert sorted(labels(events)) == ["4", "5"]
+
+
+def hand_of(labels: list[str], y: float, width: float, step: float, zone: Zone) -> list[ReadCard]:
+    """A hand in the middle of the table, each card ``step`` to the right of the one before."""
+    left, cards = 400 - (width + step * (len(labels) - 1)) / 2, []
+    for n, label in enumerate(labels):
+        x, high = left + n * step, 0.23 * width
+        rank = Rect(round(x + 0.06 * width), round(y + 0.07 * width), round(0.6 * high), round(high))
+        face = Rect(round(x), round(y), round(width), round(1.43 * width))
+        cards.append(ReadCard(rank, label, 0.99, zone, ((label, 0.99),), face=face))
+    return cards
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_hands_of_any_width_that_are_centred_again_and_shrink_when_they_are_long(seed):
+    rng = random.Random(seed)
+    width, step = rng.choice([63, 84, 112]), rng.choice([0.25, 0.4, 1.1])
+    smaller, moves = rng.choice([1.0, 1.0, 0.9, 0.8]), rng.choice([1, 3, 5])
+    tracker, t, dealt, seen = Tracker(VisionConfig()), 0.0, 0, []
+
+    def show(mine: list[str], dealers: list[str], size: float = 1.0, pictures: int = 1) -> None:
+        nonlocal t
+        for _ in range(pictures):
+            t += 1 / 15
+            cards = hand_of(mine, 400, size * width, size * width * step, Zone.PLAYER)
+            cards += hand_of(dealers, 60, width, width * step, Zone.DEALER)
+            seen.extend(tracker.update(FrameObservation(t, tuple(cards))))
+
+    for _ in range(4):
+        cards = [rng.choice(FACE_LABELS) for _ in range(rng.randrange(4, 12))]
+        mine, dealers, size = cards[:1], [], 1.0
+        show(mine, dealers, pictures=6)
+        dealers = cards[1:2]
+        show(mine, dealers, pictures=6)
+        enough = rng.randrange(3, len(cards) + 1)
+        for label in cards[2:enough]:
+            before, size = size, size * (smaller if len(mine) >= 3 else 1.0)
+            for n in range(1, moves):
+                show(mine, dealers, before + (size - before) * n / moves)
+            mine = [*mine, label]
+            show(mine, dealers, size, pictures=8)
+        for label in cards[enough:]:
+            dealers = [*dealers, label]
+            show(mine, dealers, size, pictures=8)
+        dealt += len(cards)
+        show([], [], pictures=12)
+    assert len(labels(seen)) == dealt and rounds(seen) == 4
+    assert not [e for e in seen if isinstance(e, CardRetracted | CardRelabelled)]
 
 
 # --------------------------------------------------------------------------------------------------

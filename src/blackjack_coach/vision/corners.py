@@ -18,6 +18,8 @@ All walks are done for all symbols at once with numpy, which takes a few millise
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -64,8 +66,16 @@ class Corner:
     beside: Rect | None = None
 
 
-def find_corners(frame: np.ndarray, dark: np.ndarray) -> list[Corner]:
-    """Everything that could be the rank of a card in a BGR picture; ``dark`` is its ``darkness_image``."""
+def find_corners(
+    frame: np.ndarray,
+    dark: np.ndarray,
+    like_ranks: Callable[[list[tuple[Rect, float]]], np.ndarray] | None = None,
+) -> list[Corner]:
+    """Everything that could be the rank of a card in a BGR picture; ``dark`` is its ``darkness_image``.
+
+    ``like_ranks`` tells which of some symbols, given with the brightness of their paper, look like a rank. It
+    only saves time.
+    """
     symbols, canvas = symbols_on_paper(dark), _Canvas(dark)
     paper = canvas.paper_level(symbols.boxes)
     possible = ~symbols.centred & (paper >= MIN_PAPER) & _on_white(frame, symbols.boxes, paper)
@@ -74,10 +84,13 @@ def find_corners(frame: np.ndarray, dark: np.ndarray) -> list[Corner]:
     # another one hardly at all. To look for them takes time and could find edges where there are none, so it is
     # done only for symbols that have what looks like their suit.
     left_over = possible & ~symbols.solid & _has_suit_near(symbols)
-    for channel, edge in ((0, _EDGE), (1, _EDGE), (2, _EDGE), (None, _FAINT_EDGE)):
+    for turn, (channel, edge) in enumerate(((0, _EDGE), (1, _EDGE), (2, _EDGE), (None, _FAINT_EDGE))):
         for n in np.flatnonzero(left_over):
             box = Rect(*symbols.boxes[n].tolist())
             left_over[n] = not any(_overlap(box, corner.box) for corner in corners)
+            if turn == 0 and left_over[n] and like_ranks is not None:
+                shapes = [box, *_parts(dark, symbols.boxes[n], paper[n])]
+                left_over[n] = like_ranks([(shape, float(paper[n])) for shape in shapes]).any()
         if not left_over.any():
             break
         picture = dark if channel is None else cv2.extractChannel(frame, channel)
@@ -219,7 +232,7 @@ class _Canvas:
 
     def paper_level(self, boxes: np.ndarray) -> np.ndarray:
         """Typical brightness of the paper around each symbol."""
-        return np.percentile(self._pixels[self._place(*_rim(boxes))], 70, axis=1)
+        return _quantiles(self._pixels[self._place(*_rim(boxes))], 0.7)
 
     def brightness(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._pixels[self._place(x, y)].astype(np.int16)
@@ -300,6 +313,15 @@ class _Canvas:
 
 def _whole(values: np.ndarray) -> np.ndarray:
     return np.rint(values).astype(int)
+
+
+def _quantiles(values: np.ndarray, share: float) -> np.ndarray:
+    """The value in each row that this share of the others lies below. ``np.percentile`` takes much longer."""
+    place = share * (values.shape[1] - 1)
+    lower, upper = math.floor(place), math.ceil(place)
+    ordered = np.partition(values, (lower, upper), axis=1)
+    below, above = ordered[:, lower].astype(float), ordered[:, upper].astype(float)
+    return below + (place - lower) * (above - below)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -550,7 +572,7 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     And a suit ends, and paper follows, unlike a dark table under a badge.
     """
     x, y, w, h = box.tolist()
-    ink = np.percentile(picture[y : y + h, x : x + w], 10)
+    ink = _quantiles(picture[y : y + h, x : x + w].reshape(1, -1), 0.1)[0]
     columns = _whole(np.linspace(x - 0.6 * left_gap, x + w, 11))
     under = picture[y + h : y + round(3.2 * h), columns[columns < picture.shape[1]]].astype(float)
     seen = under[:h]

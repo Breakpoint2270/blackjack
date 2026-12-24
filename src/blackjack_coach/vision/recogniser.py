@@ -57,11 +57,12 @@ class Recogniser:
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
         dark = darkness_image(frame)
-        symbols = find_corners(frame, dark)
+        symbols = find_corners(
+            frame, dark, lambda shapes: self._read(dark, shapes)[1].max(axis=1) >= LEAST_CHANCE
+        )
         if not symbols:
             return FrameObservation(t, ())
-        patches = np.stack([cut_patch(dark, s.box, s.paper) for s in symbols])
-        chances = self._chances(patches)
+        patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
@@ -69,10 +70,17 @@ class Recogniser:
         cards = [self._card(frame, symbols[n], patches[n], chances[n], faces) for n in chosen]
         return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
 
-    def _chances(self, patches: np.ndarray) -> np.ndarray:
-        """How likely each patch shows each of the ranks, in the order of ``FACE_LABELS``."""
+    def _read(self, dark: np.ndarray, symbols: list[tuple[Rect, float]]) -> tuple[np.ndarray, np.ndarray]:
+        """The patch of each symbol, and how likely it shows each of the ranks, in the order of ``FACE_LABELS``.
+
+        A symbol is given by its place and the brightness of its paper. The same one often comes several times.
+        """
+        different = {symbol: n for n, symbol in enumerate(dict.fromkeys(symbols))}
+        patches = np.stack([cut_patch(dark, box, paper) for box, paper in different])
         labels = tuple(self.model.labels)
-        return self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
+        chances = self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
+        numbers = [different[symbol] for symbol in symbols]
+        return patches[numbers], chances[numbers]
 
     def _with_suit(self, dark: np.ndarray, symbols: list[Corner], chosen: list[int]) -> set[int]:
         """Those of the chosen finds beside which there is a suit: something solid that is no rank.
@@ -90,7 +98,7 @@ class Recogniser:
         ]
         if not beside:
             return set()
-        chances = self._chances(np.stack([cut_patch(dark, s.beside, s.paper) for _, s in beside]))
+        _, chances = self._read(dark, [(s.beside, s.paper) for _, s in beside])
         return {n for (n, _), chance in zip(beside, chances.sum(axis=1), strict=True) if chance < 0.1}
 
     def _card(

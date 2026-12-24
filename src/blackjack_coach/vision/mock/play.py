@@ -95,12 +95,17 @@ def random_moments(
 
 def same_symbol(box: Box, rank: Box) -> bool:
     """Does the box frame exactly this rank? Blur may make it a little larger, but hardly any ink may be cut off."""
-    larger, smaller = 1.7 + 0.08 * rank[3], 0.8 + 0.05 * rank[3]
+    larger, smaller = 1.3 + 0.05 * rank[3], 0.8 + 0.05 * rank[3]
     return all(-smaller <= extra <= larger for extra in _overhang(box, rank))
 
 
-def _nearly_the_same(box: Box, rank: Box) -> bool:
-    return all(abs(extra) <= 2 * (1.7 + 0.08 * rank[3]) for extra in _overhang(box, rank))
+def _hard_to_say(box: Box, card: VisibleCard) -> bool:
+    """Almost the rank, or a piece that may well look like all of it, such as the upper half of a 7."""
+    extra = _overhang(box, card.rank)
+    if all(abs(e) <= 2 * (1.7 + 0.08 * card.rank[3]) for e in extra):
+        return True
+    piece = all(e <= 1 for e in extra) and box[2] * box[3] >= 0.4 * card.rank[2] * card.rank[3]
+    return piece and card.label != "10"
 
 
 def _overhang(box: Box, rank: Box) -> tuple[float, float, float, float]:
@@ -135,7 +140,7 @@ def labelled_patches(frame: np.ndarray, cards: Sequence[VisibleCard]) -> list[tu
                 continue
             label = match.label
         elif near:
-            if any(_nearly_the_same(box, c.rank) or c.clear < READABLE or not c.flat for c in near):
+            if any(_hard_to_say(box, c) or c.clear < READABLE or not c.flat for c in near):
                 continue
             label = "junk"
         elif symbol.sure:

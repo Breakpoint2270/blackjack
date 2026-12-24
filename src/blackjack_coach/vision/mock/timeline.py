@@ -83,7 +83,7 @@ class Path:
 
 @dataclass(slots=True)
 class CardSprite:
-    number: int  # deal order, which is also the stacking order
+    number: int  # deal order
     card: g.Card
     owner: int
     hand: int
@@ -379,7 +379,9 @@ class Timeline:
                 sprite.fade_in = self._time(0.2)
                 sprite.at_rest = start + sprite.fade_in
         self._changes.add(start, sprite.at_rest)
-        self.cards.append(sprite)
+        # A card laid to the left of another is tucked under it, or it would hide that card's index.
+        place = hand.index(sprite) + 1
+        self.cards.insert(self.cards.index(hand[place]) if place < len(hand) else len(self.cards), sprite)
         self._dealt = [*self._dealt[-20:], (start, self._dealt[-1][1] + 1)]
         if step.face_up:
             self._tell(sprite.at_rest, self._card_line(sprite))

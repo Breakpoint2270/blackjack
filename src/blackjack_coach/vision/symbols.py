@@ -32,6 +32,8 @@ LEVELS = (205, 160, 105, 70)
 
 #: Rank heights that are looked for, in pixels.
 MIN_HEIGHT, MAX_HEIGHT = 7, 96
+#: Paper is at least this bright, even on a dimmed card. A light felt is darker.
+MIN_PAPER = 105
 
 #: The paper ends where the brightness changes by this share within ``_JUMP`` pixels.
 EDGE_DROP = 0.045
@@ -111,7 +113,8 @@ def _components(ink: np.ndarray) -> np.ndarray:
         -1, 4
     )
     w, h = boxes[:, 2], boxes[:, 3]
-    return boxes[(h >= MIN_HEIGHT) & (h <= MAX_HEIGHT) & (w >= 2) & (w <= 1.9 * h)]
+    inside = (boxes[:, 0] > 0) & (boxes[:, 1] > 0)  # what touches the border is cut off
+    return boxes[inside & (h >= MIN_HEIGHT) & (h <= MAX_HEIGHT) & (w >= 2) & (w <= 1.9 * h)]
 
 
 def _ink_around(total: np.ndarray, boxes: np.ndarray, reach: int = 2) -> np.ndarray:
@@ -248,7 +251,7 @@ def _in_card_corners(dark: np.ndarray, boxes: np.ndarray) -> list[Symbol]:
     boxes, paper, left_gap, top_gap = (v[corner] for v in (boxes, paper, left_gap, top_gap))
     if len(boxes) == 0:
         return []
-    x, y, _, h = boxes.T
+    x, y, w, h = boxes.T
 
     # The strip of paper between the left edge and the symbol runs along the whole side of the card. Upwards
     # it must end where the paper above the symbol ends; otherwise that was a printed suit, not the edge.
@@ -261,11 +264,15 @@ def _in_card_corners(dark: np.ndarray, boxes: np.ndarray) -> list[Symbol]:
     )
     below = down - (h - h // 2)
 
-    # The strip above the symbol runs along the top of the card and tells how wide its visible part is.
-    line = _whole(y - np.maximum(1.0, top_gap / 2))
-    right = canvas.walk(x[:, None], line[:, None], (1, 0), paper, reach=_FAR_REACH)[:, 0]
+    # The strip above the symbol runs along the top of the card and tells how wide its visible part is. If it
+    # ends above the symbol, that was no edge but other ink, such as the big corner index of a small card.
+    # It starts some way in, because of rounded corners. A strip of only a few pixels says nothing.
+    lines = _whole(y[:, None] - np.maximum(1.0, top_gap)[:, None] * np.array([0.3, 0.5, 0.75, 1.0]))
+    start = x + w // 4
+    right = canvas.walk(start[:, None], lines, (1, 0), paper, reach=_FAR_REACH).max(axis=1) + w // 4
+    has_strip = (right >= 0.75 * w) | (top_gap <= 3)
 
-    good = (up <= top_gap + 3) & ~_starts_a_line(boxes, x + right)
+    good = (up <= top_gap + 3) & has_strip & ~_starts_a_line(boxes, x + right)
     out = []
     for n in np.flatnonzero(good):
         face = Rect(
@@ -301,7 +308,7 @@ def _corner(
     level = (np.abs(above - top_gap[:, None]) <= 2).sum(axis=1) >= 3
 
     near = (left_gap <= 1.5 * h + 2) & (top_gap <= 1.5 * h + 2)
-    good = near & straight & level
+    good = near & straight & level & (paper >= MIN_PAPER)
 
     # An edge has no holes. Other ink beside the symbol, such as the previous letter of a word, a pip or the
     # frame of a court picture, can look like an edge in a few rows, but paper goes on above or below it.

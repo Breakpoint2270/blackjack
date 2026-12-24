@@ -1,0 +1,498 @@
+"""The tracker alone: hand-written tables for each rule, and random games with tired eyes.
+
+A card is written as rank, zone and place: ``"10p@500,400"`` is a ten in my zone. ``p`` is the player's zone,
+``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful.
+"""
+
+import re
+
+import pytest
+
+from blackjack_coach.config import VisionConfig
+from blackjack_coach.interfaces import (
+    CardRelabelled,
+    CardRetracted,
+    CardSeen,
+    FrameObservation,
+    HandsLayout,
+    NewRound,
+    Rect,
+    Rules,
+    Source,
+    Zone,
+)
+from blackjack_coach.vision.mock.play import mock_scene
+from blackjack_coach.vision.mock.referee import Referee, Score
+from blackjack_coach.vision.recogniser import ReadCard
+from blackjack_coach.vision.tracker import Tracker
+
+from .eyes import Eyes, TiredEyes
+
+ZONES = {"p": Zone.PLAYER, "d": Zone.DEALER, "o": Zone.OTHER}
+WIDTH, HEIGHT = 80, 112  # of a card; its rank is 14 x 20
+
+
+def card(text: str) -> ReadCard:
+    label, zone, x, y, doubt = re.fullmatch(r"(\w+?)([pdo])@(\d+),(\d+)(\?)?", text).groups()
+    x, y, confidence = int(x), int(y), 0.6 if doubt else 0.98
+    face = Rect(x - 5, y - 5, WIDTH, HEIGHT)
+    chances = ((label, confidence), ("Q" if label != "Q" else "K", 1 - confidence))
+    return ReadCard(Rect(x, y, 14, 20), label, confidence, ZONES[zone], chances, face=face)
+
+
+class Table:
+    """Shows pictures to a tracker, 15 per second, and keeps what it reports."""
+
+    def __init__(self, still_there=None, **config) -> None:
+        self.tracker = Tracker(VisionConfig(**config))
+        self.still_there = still_there
+        self.t = 100.0
+        self.events = []
+
+    def show(self, cards: str = "", *, pictures: int = 1) -> list:
+        """The same cards for some pictures. Returns the events of these pictures."""
+        new = []
+        for _ in range(pictures):
+            self.t += 1 / 15
+            seen = FrameObservation(self.t, tuple(card(c) for c in cards.split()))
+            new += self.tracker.update(seen, self.still_there)
+        self.events += new
+        return new
+
+    def seconds(self, seconds: float, cards: str = "") -> list:
+        return self.show(cards, pictures=round(seconds * 15))
+
+
+def labels(events) -> list[str]:
+    return [e.label for e in events if isinstance(e, CardSeen)]
+
+
+def rounds(events) -> int:
+    return sum(isinstance(e, NewRound) for e in events)
+
+
+ROUND = "10p@500,400 6p@520,400 9d@500,100"
+
+
+# --------------------------------------------------------------------------------------------------
+# Single cards
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_card_is_reported_once_after_three_equal_pictures():
+    table = Table()
+    assert table.show("7p@500,400", pictures=2) == []
+    first_seen = 100 + 1 / 15
+    [seen] = table.show("7p@500,400")
+    assert (seen.label, seen.zone, seen.source) == ("7", Zone.PLAYER, Source.SCREEN)
+    assert seen.t == pytest.approx(first_seen)
+    assert seen.card_id > 0
+    assert seen.confidence == pytest.approx(0.98)
+    assert not seen.needs_confirmation
+    assert seen.joins is None
+    assert table.seconds(5, "7p@500,400") == []
+
+
+def test_the_number_of_pictures_is_a_setting():
+    table = Table(confirm_frames=5)
+    assert table.show("7p@500,400", pictures=4) == []
+    assert labels(table.show("7p@500,400")) == ["7"]
+
+
+def test_a_card_that_slides_in_is_reported_when_it_has_come_to_rest():
+    table = Table()
+    for x in (900, 800, 700, 620, 560, 520, 504):
+        assert table.show(f"7p@{x},{x // 2}") == []
+    at_rest = table.t + 1 / 15
+    [seen] = table.show("7p@500,250", pictures=3)
+    assert seen.t == pytest.approx(at_rest)
+
+
+def test_cards_dealt_together_are_all_reported_in_their_zones():
+    seen = Table().show("8o@100,300 10p@500,400 6p@520,400 9d@500,100", pictures=3)
+    assert {(e.label, e.zone) for e in seen} == {
+        ("8", Zone.OTHER),
+        ("10", Zone.PLAYER),
+        ("6", Zone.PLAYER),
+        ("9", Zone.DEALER),
+    }
+    assert len({e.card_id for e in seen}) == 4
+
+
+def test_two_cards_of_the_same_rank_side_by_side_are_two_cards():
+    assert labels(Table().show("8p@500,400 8p@518,400", pictures=5)) == ["8", "8"]
+
+
+def test_the_picture_of_a_card_is_passed_on():
+    table = Table()
+    patches = [object(), object(), object()]
+    for patch, confidence in zip(patches, (0.93, 0.99, 0.95), strict=True):
+        table.t += 1 / 15
+        plain = card("7p@500,400")
+        shown = ReadCard(plain.box, "7", confidence, plain.zone, patch=patch, picture=patch, face=plain.face)
+        events = table.tracker.update(FrameObservation(table.t, (shown,)))
+    assert events[0].patch is patches[1]  # the clearest one
+    assert events[0].picture is patches[1]
+
+
+# --------------------------------------------------------------------------------------------------
+# Doubts
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_doubtful_card_gets_more_time_and_is_then_asked_about():
+    table = Table()
+    assert table.show("7p@500,400?", pictures=8) == []
+    [seen] = table.show("7p@500,400?")
+    assert seen.needs_confirmation
+    assert seen.label == "7"
+    assert [label for label, _ in seen.candidates] == ["7", "Q"]
+    assert seen.confidence == pytest.approx(0.6)
+
+
+def test_the_question_is_withdrawn_when_the_card_becomes_clear():
+    table = Table()
+    [seen] = table.show("7p@500,400?", pictures=9)
+    assert table.show("7p@500,400", pictures=3) == [CardRelabelled(seen.card_id, "7", pytest.approx(0.98))]
+    assert table.show("7p@500,400", pictures=30) == []
+
+
+def test_a_short_misreading_changes_nothing():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    assert table.show("10p@500,400 8p@520,400 9d@500,100", pictures=6) == []
+    assert table.seconds(2, ROUND) == []
+
+
+def test_a_card_that_is_read_as_something_else_for_long_is_corrected():
+    table = Table()
+    [seen] = table.show("6p@500,400?", pictures=9)
+    events = table.seconds(2, "8p@500,400")
+    assert events == [CardRelabelled(seen.card_id, "8", pytest.approx(0.98))]
+
+
+def test_a_doubtful_second_opinion_is_not_believed():
+    table = Table()
+    table.show("6p@500,400", pictures=3)
+    assert table.seconds(3, "8p@500,400?") == []
+
+
+def test_a_misreading_before_a_card_is_reported_is_forgotten():
+    table = Table()
+    table.show("6p@500,400")
+    [seen] = table.show("8p@500,400", pictures=3)
+    assert seen.label == "8"
+    assert not seen.needs_confirmation
+
+
+# --------------------------------------------------------------------------------------------------
+# Things in the way
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_covered_card_is_not_counted_again():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    for pictures in (1, 2, 5, 30, 150):
+        table.show("10p@500,400 9d@500,100", pictures=pictures)
+        table.show(ROUND, pictures=5)
+    assert len(table.events) == 3
+
+
+def test_a_covered_hand_is_not_counted_again():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.seconds(3, "9d@500,100")
+    table.show("10p@500,400 9d@500,100")  # it is uncovered bit by bit
+    table.seconds(1, ROUND)
+    assert len(table.events) == 3
+
+
+def test_a_table_that_was_covered_for_long_keeps_the_count_right():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.seconds(3)
+    table.seconds(1, ROUND)
+    counted = {e.card_id: e.label for e in table.events if isinstance(e, CardSeen)}
+    for event in table.events:
+        if isinstance(event, CardRetracted):
+            del counted[event.card_id]
+    assert sorted(counted.values()) == ["10", "6", "9"]
+    latest = max(counted)
+    mine = next(
+        e for e in table.events if isinstance(e, CardSeen) and e.card_id in counted and e.label == "6"
+    )
+    assert mine.joins in counted
+    assert latest == max(e.card_id for e in table.events if isinstance(e, CardSeen))
+
+
+def test_a_card_dealt_while_an_equal_one_is_covered_is_new():
+    table = Table()
+    table.show("8p@500,400 5p@520,400 9d@500,100", pictures=3)
+    table.show("5p@520,400 9d@500,100", pictures=5)
+    assert labels(table.show("5p@520,400 8p@540,400 9d@500,100", pictures=5)) == ["8"]
+    assert table.seconds(1, "8p@500,400 5p@520,400 8p@540,400 9d@500,100") == []
+
+
+def test_what_can_still_be_seen_of_a_hidden_card_decides():
+    """The first 8 is half covered: it cannot be read, but it is still there."""
+    table = Table(still_there=lambda c: c.box.x == 500)
+    table.show("8p@500,400 9d@500,100", pictures=3)
+    table.show("9d@500,100", pictures=5)
+    assert labels(table.show("8p@516,400 9d@500,100", pictures=5)) == ["8"]
+
+
+def test_something_that_was_no_card_is_taken_back():
+    table = Table(still_there=lambda c: False)
+    table.show(ROUND, pictures=3)
+    [ghost] = table.show(ROUND + " Ao@900,300", pictures=4)
+    assert table.seconds(4, ROUND) == [CardRetracted(ghost.card_id)]
+
+
+# --------------------------------------------------------------------------------------------------
+# Hands that move
+# --------------------------------------------------------------------------------------------------
+
+
+def test_only_the_new_card_counts_when_the_hand_is_centred_again():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    for x in (498, 494, 490):
+        assert table.show(f"10p@{x},400 6p@{x + 20},400 9d@500,100 5p@{2 * x - 200},300") == []
+    six = next(e for e in table.events if e.label == "6")
+    [seen] = table.show("10p@490,400 6p@510,400 5p@530,400 9d@500,100", pictures=5)
+    assert (seen.label, seen.joins) == ("5", six.card_id)
+
+
+def test_a_hand_that_jumps_aside_is_the_same_hand():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    [seen] = table.show("10p@460,400 6p@480,400 5p@500,400 9d@500,100", pictures=5)
+    assert seen.label == "5"
+
+
+def test_a_lone_card_that_makes_room_is_the_same_card():
+    table = Table()
+    table.show("8p@500,400", pictures=3)
+    assert labels(table.show("8p@450,400 3p@540,400", pictures=6)) == ["3"]
+
+
+def test_the_upcard_makes_room_for_the_hole_card():
+    table = Table()
+    table.show("10p@500,400 9d@500,100 6p@520,400", pictures=3)
+    assert table.show("10p@500,400 9d@545,100 6p@520,400", pictures=30) == []
+    assert labels(table.show("10p@500,400 Kd@455,100 9d@545,100 6p@520,400", pictures=3)) == ["K"]
+
+
+def test_a_hand_that_moves_while_one_of_its_cards_is_covered():
+    table = Table()
+    table.show("10p@500,400 6p@520,400 2p@540,400 9d@500,100", pictures=3)
+    table.show("10p@500,400 2p@540,400 9d@500,100", pictures=3)
+    table.show("10p@490,400 2p@530,400 3p@550,400 9d@500,100", pictures=4)
+    assert table.show("10p@490,400 6p@510,400 2p@530,400 3p@550,400 9d@500,100", pictures=20) == []
+
+
+# --------------------------------------------------------------------------------------------------
+# Rounds
+# --------------------------------------------------------------------------------------------------
+
+
+def test_a_cleared_table_is_a_new_round():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    cleared = table.t + 1 / 15
+    [event] = table.seconds(1.0)
+    assert event == NewRound(pytest.approx(cleared))
+    assert table.seconds(10) == []
+    assert labels(table.show("10p@500,400", pictures=3)) == ["10"]  # the same rank at the same place
+
+
+@pytest.mark.parametrize("empty", [0, 1, 2, 4, 8])
+def test_a_new_deal_after_a_short_pause_or_none(empty):
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.show("", pictures=empty)
+    table.show("10p@500,400", pictures=8)
+    table.show("10p@500,400 4d@500,100", pictures=8)
+    events = table.show("10p@500,400 4d@500,100 2p@520,400", pictures=8)
+    assert rounds(table.events) == 1
+    after = table.events[table.events.index(next(e for e in table.events if isinstance(e, NewRound))) :]
+    assert labels(after) == ["10", "4", "2"]
+    assert events[-1].joins == after[1].card_id
+
+
+def test_a_new_deal_with_everybodys_cards_at_once():
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300", pictures=5)
+    table.show("10p@500,400 4p@520,400 Kd@500,100 7o@100,300 2o@120,300", pictures=5)
+    assert rounds(table.events) == 1
+    assert sorted(labels(table.events[6:])) == ["10", "2", "4", "7", "K"]
+
+
+def test_my_hand_is_cleared_while_the_round_goes_on():
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)
+    table.show("9d@500,100 7o@100,300 8o@120,300", pictures=15)
+    events = table.show("9d@500,100 5d@520,100 7o@100,300 8o@120,300", pictures=15)
+    assert labels(events) == ["5"]
+    assert rounds(table.events) == 0
+    table.seconds(1.0)
+    assert rounds(table.events) == 1
+    assert labels(table.show("10p@500,400", pictures=3)) == ["10"]
+
+
+def test_a_lone_upcard_that_is_covered_for_a_moment_does_not_end_the_round():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.seconds(1.0, "9d@500,100")
+    assert table.seconds(1.0) == []
+    assert table.seconds(1.0, "9d@500,100") == []
+
+
+def test_another_players_hand_that_stays_longer_is_not_counted_again():
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)
+    table.seconds(3.0, "7o@100,300 8o@120,300")
+    assert rounds(table.events) == 1
+    table.seconds(1.0)
+    table.show("3o@100,300", pictures=3)
+    assert sorted(labels(table.events)) == ["10", "3", "6", "7", "8", "9"]
+
+
+# --------------------------------------------------------------------------------------------------
+# Splits
+# --------------------------------------------------------------------------------------------------
+
+
+def split_table() -> Table:
+    table = Table()
+    table.show("8p@460,400", pictures=5)
+    table.show("8p@415,400 9d@500,100", pictures=5)
+    table.show("8p@415,400 8p@505,400 9d@500,100", pictures=20)  # far apart, but one hand
+    return table
+
+
+def test_a_pair_is_one_hand_however_far_apart_its_cards_lie():
+    table = split_table()
+    assert not any(isinstance(e, HandsLayout) for e in table.events)
+    first, second = [e for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.PLAYER]
+    assert second.joins == first.card_id
+
+
+def test_a_split_is_reported_before_the_cards_dealt_to_the_new_hands():
+    table = split_table()
+    first, second = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.PLAYER]
+    events = table.show("8p@300,400 8p@620,400 9d@500,100", pictures=6)
+    assert events == [HandsLayout(((first,), (second,)))]
+    [three] = table.show("8p@300,400 3p@390,400 8p@620,400 9d@500,100", pictures=6)
+    [ten] = table.show("8p@300,400 3p@390,400 8p@620,400 10p@710,400 9d@500,100", pictures=6)
+    [two] = table.show("8p@300,400 3p@390,400 2p@480,400 8p@620,400 10p@710,400 9d@500,100", pictures=6)
+    assert (three.joins, ten.joins, two.joins) == (first, second, three.card_id)
+
+
+def test_a_split_where_the_first_card_stays():
+    table = split_table()
+    events = table.show("8p@415,400 8p@700,400 9d@500,100", pictures=6)
+    assert len(events) == 1
+    assert isinstance(events[0], HandsLayout)
+
+
+def test_a_split_that_is_followed_by_a_card_of_the_same_rank():
+    table = split_table()
+    first = next(e.card_id for e in table.events if isinstance(e, CardSeen))
+    table.show("8p@300,400 8p@620,400 9d@500,100", pictures=6)
+    [third] = table.show("8p@255,400 8p@345,400 8p@620,400 9d@500,100", pictures=6)
+    assert third.joins == first
+    assert labels(table.show("8p@255,400 8p@345,400 8p@575,400 8p@665,400 9d@500,100", pictures=6)) == ["8"]
+    assert rounds(table.events) == 0
+
+
+def test_a_third_card_beside_a_pair_is_no_split():
+    table = Table()
+    table.show("2p@500,400 2p@520,400 9d@500,100", pictures=20)
+    [third] = table.show("2p@490,400 2p@510,400 2p@530,400 9d@500,100", pictures=20)
+    assert third.label == "2"
+
+
+# --------------------------------------------------------------------------------------------------
+# Shuffles and restarts
+# --------------------------------------------------------------------------------------------------
+
+
+def test_cards_that_still_lie_there_after_a_shuffle_are_not_counted_again():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.tracker.shuffled()
+    assert table.seconds(2, ROUND) == []
+    table.seconds(1)
+    assert sorted(labels(table.show("10p@500,400 2p@520,400 5d@500,100", pictures=3))) == ["10", "2", "5"]
+
+
+def test_ids_are_never_used_twice():
+    table = Table()
+    before = {e.card_id for e in table.show(ROUND, pictures=3)}
+    table.tracker.reset()
+    after = {e.card_id for e in table.show(ROUND, pictures=3)}
+    assert len(after) == 3
+    assert min(after) > max(before)
+
+
+def test_places_tell_where_the_counted_cards_are():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    ids = {e.label: e.card_id for e in table.events}
+    assert table.tracker.places[ids["9"]] == Rect(500, 100, 14, 20)
+    table.show("10p@500,400 6p@520,400")
+    assert set(table.tracker.places) == {ids["10"], ids["6"]}
+
+
+# --------------------------------------------------------------------------------------------------
+# Random games
+# --------------------------------------------------------------------------------------------------
+
+
+def play(seed: int, eyes: Eyes, *, held_out=(), penetration=0.1) -> tuple[Score, Referee]:
+    """One shoe with a random look, watched by the given eyes."""
+    rules = Rules(penetration=penetration)
+    scene = mock_scene(seed, seats=seed % 4, rules=rules, shoes=1, held_out=held_out)
+    tracker, referee, t = Tracker(VisionConfig()), Referee(), 0.0
+    while scene.timeline.finished_at is None or t < scene.timeline.finished_at + 1.0:
+        t += 1 / 15
+        scene.timeline.advance(t)
+        truth, cards = scene.timeline.truth(t), scene.cards_at(t)
+        seen = eyes.look(t, cards)
+        events = tracker.update(seen) if seen else []
+        referee.watch(t, truth, cards, events, tracker.places)
+    return referee.score(), referee
+
+
+def mistakes(score: Score) -> dict[str, int]:
+    kinds = (
+        "missed",
+        "doubled",
+        "phantoms",
+        "misread",
+        "wrong_zone",
+        "wrong_hand",
+        "rounds_joined",
+        "rounds_torn",
+    )
+    return {kind: getattr(score, kind) for kind in kinds if getattr(score, kind)}
+
+
+@pytest.mark.parametrize("seed", range(3100, 3108))
+def test_whole_shoes_with_good_eyes(seed):
+    score, _ = play(seed, Eyes())
+    assert mistakes(score) == {}, score.notes
+    assert score.rounds_found == score.rounds > 0
+    assert max(score.delays) <= 0.4
+
+
+@pytest.mark.parametrize("seed", range(41000, 41018))
+def test_whole_shoes_with_tired_eyes(seed):
+    """Dropped pictures, missed and misread cards, things that pass in front of the table."""
+    eyes = TiredEyes(seed, (1100, 720), trouble=1.5)
+    score, referee = play(seed, eyes, held_out=("layout",) if seed % 6 == 0 else ())
+    hopeless = [n for n in referee.unreported() if eyes.best_view[n] < 3]
+    score.missed -= len(hopeless)
+    assert mistakes(score) == {}, score.notes

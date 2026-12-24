@@ -1,0 +1,858 @@
+"""Follows the cards from picture to picture and says what happened on the table.
+
+One picture only shows ranks at places. The tracker keeps a list of the physical cards on the table and uses
+it to explain every new picture: which of them are known, and which must be new? It relies on a few things
+that hold at any table:
+
+* A card that is dealt comes to rest. It is judged once it has been still and has read the same for a few
+  pictures; until then it is only a *reading*.
+* A hand only grows. When it is moved to make room, its cards keep their order, and they never move apart. The
+  exception is a pair that is split.
+* Cards leave the table by whole hands. A single card that disappears is covered by something and will be back.
+* A round is over when the dealer's cards and mine are gone.
+* Two cards of the same rank need not be told apart, because the count is the same either way.
+
+This is pure logic. It gets ``FrameObservation``s and knows nothing about pixels, except that it may ask
+whether something of a hidden card can still be seen at its place.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+
+from ..config import VisionConfig
+from ..interfaces import (
+    LABEL_TO_VALUE,
+    CardRelabelled,
+    CardRetracted,
+    CardSeen,
+    DetectedCard,
+    FrameObservation,
+    HandsLayout,
+    NewRound,
+    Rect,
+    TableEvent,
+    Zone,
+)
+
+#: Asked about a card that was not found: is something of it still visible where it lay?
+type StillThere = Callable[[DetectedCard], bool]
+
+#: A round has at least two cards of mine and one of the dealer.
+_LEAST_ROUND = 3
+#: So many seconds the dealer's cards and mine must be gone before the table counts as cleared.
+_CLEARED, _CLEARED_DOUBTFUL = 0.6, 1.5
+#: My hand must have been gone this long before a card that is dealt to me belongs to a new round, although
+#: the dealer still has his.
+_HAND_CLEARED = 1.0
+#: How long another reading of a counted card must last before it is believed.
+_SECOND_THOUGHTS = 1.0
+#: A lone card that was only seen this long and then is gone for that long was none.
+_PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
+#: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
+_PATIENCE = 5
+#: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
+#: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
+_SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+
+
+@dataclass(slots=True, eq=False)
+class _Reading:
+    """A rank that is read at the same place in successive pictures, but does not belong to a known card."""
+
+    first: DetectedCard
+    latest: DetectedCard
+    since: float
+    pictures: int = 0
+    missed: int = 0
+    #: How likely each label was in every picture since the last change of mind, and before that.
+    lately: list[dict[str, float]] = field(default_factory=list)
+    earlier: list[dict[str, float]] = field(default_factory=list)
+    clearest: DetectedCard | None = None
+
+    @classmethod
+    def of(cls, card: DetectedCard, t: float) -> _Reading:
+        reading = cls(card, card, t)
+        reading.add(card)
+        return reading
+
+    def add(self, card: DetectedCard) -> None:
+        if card.label != self.latest.label:
+            self.earlier += self.lately
+            self.lately = []
+        self.lately.append(dict(card.candidates) or {card.label: card.confidence})
+        self.pictures += 1
+        self.missed = 0
+        self.latest = card
+        best = self.clearest
+        if best is None or best.label != card.label or card.confidence > best.confidence:
+            self.clearest = card
+
+    def chances(self, enough: int) -> list[tuple[str, float]]:
+        """The likely labels, the likeliest first. After ``enough`` equal readings the ones before are forgotten."""
+        pictures = self.lately if len(self.lately) >= enough else self.earlier + self.lately
+        total: dict[str, float] = {}
+        for picture in pictures:
+            for label, chance in picture.items():
+                total[label] = total.get(label, 0.0) + chance / len(pictures)
+        return sorted(total.items(), key=lambda item: -item[1])
+
+
+@dataclass(slots=True, eq=False)
+class _Card:
+    """A physical card that has been counted."""
+
+    id: int
+    label: str
+    confidence: float
+    zone: Zone
+    #: As it was last read, at the place where it is believed to lie.
+    latest: DetectedCard
+    #: Counted before or after which shuffle.
+    shoe: int
+    unsure: bool
+    counted_at: float
+    #: When it was seen last, and since when it has been there without a longer break.
+    seen_at: float
+    there_since: float
+    #: Pictures in a row in which it was not found, was found, lay still, and read clearly.
+    hidden: int = 0
+    shown: int = 0
+    still: int = 0
+    clear: int = 0
+    #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
+    neighbour: _Card | None = None
+    offset: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def gone(self) -> bool:
+        """Not found for more than one picture. A single one is just an accident."""
+        return self.hidden >= 2
+
+    @property
+    def value(self) -> int:
+        return LABEL_TO_VALUE[self.label]
+
+    @property
+    def box(self) -> Rect:
+        return self.latest.box
+
+
+@dataclass(slots=True, eq=False)
+class _Hand:
+    zone: Zone
+    cards: list[_Card]
+    #: Distance of the first two cards while they were surely one hand.
+    apart: float | None = None
+
+    @property
+    def pair(self) -> list[_Card]:
+        """My first two cards, if they could be split."""
+        first = self.cards[:2]
+        same = len(first) == 2 and first[0].value == first[1].value
+        return first if same and self.zone is Zone.PLAYER else []
+
+    @property
+    def away(self) -> bool:
+        """Several cards that are all gone at once: the hand was taken off the table, not covered."""
+        return len(self.cards) >= 2 and all(c.gone for c in self.cards)
+
+
+@dataclass(slots=True)
+class _Explained:
+    """How a picture fits the known cards."""
+
+    seen: dict[_Card, DetectedCard] = field(default_factory=dict)
+    #: At the place of a known card something else was read.
+    doubted: dict[_Card, DetectedCard] = field(default_factory=dict)
+    #: Hidden cards whose hand was moved.
+    shifted: dict[_Card, tuple[float, float]] = field(default_factory=dict)
+    rest: list[DetectedCard] = field(default_factory=list)
+
+
+class Tracker:
+    """Turns observations into table events. Every physical card gives exactly one ``CardSeen``."""
+
+    def __init__(self, vision: VisionConfig) -> None:
+        self._confirm = max(1, vision.confirm_frames)
+        self._ask_below = vision.ask_below
+        self._next_id = 1
+        self._shoe = 0
+        self.reset()
+
+    def reset(self) -> None:
+        """Forget the table. Card ids go on, they are never used twice."""
+        self._hands: list[_Hand] = []
+        self._readings: list[_Reading] = []
+        #: Cards of the last round that still lie there, such as those of another player not yet cleared.
+        self._leftovers: list[_Hand] = []
+        #: The last round, in case it was not over but only covered.
+        self._last_round: list[_Hand] = []
+        self._bare_since: float | None = None
+        #: After a picture without any card: those that lay there until then, as long as most are missing.
+        self._vanished: list[_Card] = []
+        self._card_width: float | None = None
+
+    def shuffled(self) -> None:
+        """The shoe was shuffled. Cards that still lie on the table are known and stay known."""
+        self._shoe += 1
+
+    @property
+    def places(self) -> dict[int, Rect]:
+        """Where the rank of each counted card is, as far as it can be seen right now."""
+        return {c.id: c.box for c in self._cards() if not c.hidden}
+
+    # .. one picture ..
+
+    def update(self, seen: FrameObservation, still_there: StillThere | None = None) -> list[TableEvent]:
+        """What happened since the last picture, in the order in which it happened."""
+        t = seen.t
+        self._measure_cards(seen.cards)
+        explained = self._explain([*self._hands, *self._leftovers], seen.cards)
+        events = self._follow(explained, t)
+        self._read([*explained.rest, *explained.doubted.values()], t)
+        self._note_vanished(seen)
+        ready = [r for r in self._readings if self._is_ready(r)]
+
+        if ready and self._last_round and not self._hands:
+            back = self._round_goes_on(seen)
+            if back is not None:
+                return events + back
+        moves, unclear = self._lone_moves(ready, still_there)
+        new = [r for r in ready if r not in moves.values() and r not in unclear]
+        # Where something else is read for a moment, the known card is probably still there.
+        misread = [c for c, d in explained.doubted.items() if all(d is not r.latest for r in ready)]
+        if new and self._is_new_deal(new, misread, still_there):
+            events.append(self._clear_table(min(r.since for r in new)))
+            new = [r for r in self._readings if self._is_ready(r)]
+        else:
+            for card, reading in moves.items():
+                self._found(card, reading.latest, t)
+                self._readings.remove(reading)
+            if self._is_bare(seen, still_there):
+                events.append(self._clear_table(self._bare_since or t))
+        events += self._separated_pairs()
+        for reading in sorted(new, key=lambda r: (r.since, r.latest.box.x)):
+            doubted = next((c for c, d in explained.doubted.items() if d is reading.latest), None)
+            if doubted is not None and doubted in self._cards():
+                events += self._second_thoughts(doubted, reading, t)
+            elif doubted is None or not self._is_leftover(doubted):
+                events.append(self._count(reading, t))
+        events += self._phantoms(t, still_there)
+        return events
+
+    # .. known cards ..
+
+    def _cards(self, zone: Zone | None = None) -> Iterator[_Card]:
+        """The counted cards of this round."""
+        return (c for h in self._hands if zone in (None, h.zone) for c in h.cards)
+
+    def _hand_of(self, card: _Card) -> _Hand:
+        return next(h for h in self._hands if card in h.cards)
+
+    def _is_leftover(self, card: _Card) -> bool:
+        return any(card in h.cards for h in self._leftovers)
+
+    def _measure_cards(self, cards: Sequence[DetectedCard]) -> None:
+        """The width of a card, taken from those that nothing covers."""
+        faces = [face for c in cards if (face := getattr(c, "face", None)) is not None]
+        widths = [f.w for f in faces if f.w <= 0.9 * f.h]
+        if widths:
+            self._card_width = max(max(widths), 0.98 * (self._card_width or 0.0))
+
+    def _width(self, box: Rect) -> float:
+        return self._card_width or 4.0 * box.h
+
+    def _explain(self, hands: Sequence[_Hand], cards: Sequence[DetectedCard]) -> _Explained:
+        """Finds the known cards in a picture."""
+        out = _Explained(rest=list(cards))
+        for hand in hands:
+            self._find_in_place(hand, out)
+        for hand in hands:
+            self._find_moved(hand, out)
+        for hand in hands:
+            self._find_misread(hand, out)
+        return out
+
+    def _find_in_place(self, hand: _Hand, out: _Explained) -> None:
+        pairs = sorted(
+            (_distance(c.box, d.box), n, m)
+            for n, c in enumerate(hand.cards)
+            for m, d in enumerate(out.rest)
+            # Two cards of the same rank never lie so close that their ranks touch.
+            if d.label == c.label and d.zone is hand.zone and _distance(c.box, d.box) <= _room(c.box)
+        )
+        found: dict[_Card, DetectedCard] = {}
+        for _, n, m in pairs:
+            if hand.cards[n] not in found and not _is_in(out.rest[m], found.values()):
+                found[hand.cards[n]] = out.rest[m]
+        if hand.away and 2 * len(found) < len(hand.cards):
+            return  # one card where a whole hand was taken away is a new card
+        out.seen |= found
+        _take(out.rest, found.values())
+
+    def _find_moved(self, hand: _Hand, out: _Explained) -> None:
+        """A hand that was moved as a whole, to make room or closer together.
+
+        At least two of its cards must turn up. A single one could just as well be a new card of that rank, so
+        it is not judged before it has come to rest; see ``_lone_moves``.
+        """
+        missing = [c for c in hand.cards if c not in out.seen]
+        rest = [d for d in out.rest if d.zone is hand.zone]
+        moves = [
+            (_moved_along(missing, c, d, rest), _distance(c.box, d.box), _shift(c.box, d.box))
+            for c in missing
+            for d in rest
+            if d.label == c.label
+        ]
+        reach = (_ONE_SEAT if hand.zone is Zone.OTHER else _FARTHEST) * self._width(hand.cards[0].box)
+        moves = [m for m in moves if m[1] <= reach]
+        found, _, shift = max(moves, key=lambda m: (len(m[0]), -m[1]), default=({}, 0.0, (0.0, 0.0)))
+        if len(found) < 2 or 2 * len(found) < len(missing):
+            return
+        if len(missing) == len(hand.cards):
+            out.shifted |= {c: shift for c in missing if c not in found}
+        out.seen |= found
+        _take(out.rest, found.values())
+
+    def _find_misread(self, hand: _Hand, out: _Explained) -> None:
+        """Something else is read exactly where a known card must be."""
+        for card in hand.cards:
+            if card in out.seen:
+                continue
+            box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
+            near = [d for d in out.rest if d.zone is hand.zone and _same_place(box, d.box)]
+            if near:
+                out.doubted[card] = min(near, key=lambda d: _distance(box, d.box))
+                _take(out.rest, [out.doubted[card]])
+
+    def _follow(self, explained: _Explained, t: float) -> list[TableEvent]:
+        """Notes where the known cards are now."""
+        events: list[TableEvent] = []
+        for hand in [*self._hands, *self._leftovers]:
+            before = {c: c.box for c in hand.cards if not c.gone}
+            for card in hand.cards:
+                found = explained.seen.get(card)
+                if found is not None:
+                    self._found(card, found, t)
+                    if card.unsure and card.clear >= self._confirm:
+                        card.unsure = False
+                        events.append(CardRelabelled(card.id, card.label, card.confidence))
+                    continue
+                if not card.hidden:
+                    self._remember_place(card, before)
+                card.hidden += 1
+                card.clear = card.still = card.shown = 0
+                if card in explained.shifted:
+                    card.latest = replace(card.latest, box=_moved(card.box, explained.shifted[card]))
+            self._carry_along(hand)
+        self._leftovers = [h for h in self._leftovers if any(c.hidden < self._confirm for c in h.cards)]
+        return events
+
+    def _remember_place(self, card: _Card, places: dict[_Card, Rect]) -> None:
+        """For a card that is hidden from now on."""
+        others = [c for c in places if c is not card]
+        card.neighbour = min(others, key=lambda c: _distance(places[c], card.box), default=None)
+        if card.neighbour is not None:
+            card.offset = _shift(places[card.neighbour], card.box)
+
+    def _carry_along(self, hand: _Hand) -> None:
+        """A hidden card moves with the card next to it, unless they are a pair that may be split."""
+        for card in hand.cards:
+            mate = card.neighbour
+            split = card in hand.pair and mate in hand.pair
+            if card.hidden and mate is not None and not mate.hidden and not split:
+                x, y = mate.box.center
+                box = Rect(0, 0, card.box.w, card.box.h)
+                place = _moved(box, (x + card.offset[0] - box.center[0], y + card.offset[1] - box.center[1]))
+                card.latest = replace(card.latest, box=place)
+
+    def _found(self, card: _Card, place: DetectedCard, t: float) -> None:
+        if card.hidden >= self._confirm:
+            card.there_since = t
+        card.shown += 1
+        card.still = card.still + 1 if _is_still(card.box, place.box) else 0
+        card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
+        card.confidence = max(card.confidence, place.confidence)
+        card.latest, card.hidden, card.seen_at = place, 0, t
+
+    # .. readings ..
+
+    def _read(self, cards: list[DetectedCard], t: float) -> None:
+        """Adds what is not explained to the readings at the same places."""
+        for reading in self._readings:
+            near = [c for c in cards if _is_still(reading.first.box, c.box)]
+            if near:
+                card = min(near, key=lambda c: _distance(reading.first.box, c.box))
+                reading.add(card)
+                _take(cards, [card])
+            else:
+                reading.missed += 1
+        self._readings = [r for r in self._readings if r.missed <= 1] + [_Reading.of(c, t) for c in cards]
+
+    def _is_ready(self, reading: _Reading) -> bool:
+        if reading.missed:
+            return False
+        if len(reading.lately) >= self._confirm and self._best(reading)[1] >= self._ask_below:
+            return True
+        # Give an unclear one some more time. Perhaps something is just passing by.
+        return reading.pictures >= 3 * self._confirm
+
+    def _best(self, reading: _Reading) -> tuple[str, float]:
+        """What the card is, and how sure that is."""
+        label, chance = reading.chances(self._confirm)[0]
+        return label, min(1.0, chance)
+
+    def _second_thoughts(self, card: _Card, reading: _Reading, t: float) -> list[TableEvent]:
+        """A counted card reads as something else now."""
+        label, confidence = self._best(reading)
+        halfway = card.confidence + 0.5 * (1 - card.confidence)
+        if t - reading.since < _SECOND_THOUGHTS or confidence < halfway:
+            return []
+        self._readings.remove(reading)
+        card.label, card.confidence, card.unsure = label, confidence, False
+        self._found(card, reading.latest, t)
+        return [CardRelabelled(card.id, card.label, card.confidence)]
+
+    # .. single cards that moved ..
+
+    def _lone_moves(
+        self, readings: list[_Reading], still_there: StillThere | None
+    ) -> tuple[dict[_Card, _Reading], list[_Reading]]:
+        """Known cards that are gone from their places and lie somewhere else now.
+
+        Also returns the readings of which that is not clear yet. They have to wait.
+        """
+        pairs = []
+        for n, card in enumerate(cards := [c for c in self._cards() if c.gone]):
+            for m, reading in enumerate(readings):
+                if (reading.latest.label, reading.latest.zone) == (card.label, card.zone):
+                    moved = self._has_moved(card, reading, still_there)
+                    if moved is not False:
+                        pairs.append((moved is None, _distance(card.box, reading.latest.box), n, m))
+        moves: dict[_Card, _Reading] = {}
+        unclear: list[_Reading] = []
+        for doubt, _, n, m in sorted(pairs):
+            if cards[n] not in moves and readings[m] not in moves.values():
+                if doubt:
+                    unclear.append(readings[m])
+                else:
+                    moves[cards[n]] = readings[m]
+        for hand in self._hands:
+            moves |= self._laid_out_anew(hand, [r for r in readings if r not in moves.values()], moves)
+        return moves, [r for r in unclear if r not in moves.values()]
+
+    def _laid_out_anew(
+        self, hand: _Hand, readings: list[_Reading], moves: dict[_Card, _Reading]
+    ) -> dict[_Card, _Reading]:
+        """All cards that are missing from a hand are found again at the same time, only in other places.
+
+        That happens when a pair is split, and when a long hand gets another shape, such as two rows of four
+        instead of three.
+        """
+        missing, reach = [c for c in hand.pair if c.gone and c not in moves], math.inf
+        if len(missing) < 2 and not hand.away:
+            missing = [c for c in hand.cards if c.gone and c not in moves]
+            reach = _FARTHEST * self._width(hand.cards[0].box)
+        if len(missing) < 2:
+            return {}
+        found: dict[_Card, _Reading] = {}
+        for card in missing:
+            near = [
+                r
+                for r in readings
+                if r not in found.values()
+                and (r.latest.label, r.latest.zone) == (card.label, card.zone)
+                and _distance(card.box, r.latest.box) <= reach
+            ]
+            if not near:
+                return {}
+            found[card] = min(near, key=lambda r: _distance(card.box, r.latest.box))
+        return found
+
+    def _has_moved(self, card: _Card, reading: _Reading, still_there: StillThere | None) -> bool | None:
+        """Did the card move there, or is it covered and that is a new card of the same rank? None: unclear."""
+        if still_there is not None and still_there(card.latest):
+            return False
+        place, width = reading.latest.box, self._width(card.box)
+        far = _distance(card.box, place)
+        if far <= card.box.h:
+            return True
+        near = far <= _SMALL_SHIFT * width
+        # A hand grows to the right or downwards. When it is centred again, its cards move the other way.
+        dx, dy = _shift(card.box, place)
+        backwards = dx < -_room(card.box) or (abs(dx) <= _room(card.box) and dy < 0)
+        patient = reading.pictures < _PATIENCE * self._confirm
+
+        hand = self._hand_of(card)
+        if hand.zone is Zone.OTHER:
+            # Other players do not change seats. Their hands may be mixed up here, so the rest of the hand says
+            # nothing.
+            return far <= (_ONE_SEAT if len(hand.cards) <= 2 else _SMALL_SHIFT) * width
+        # The cards that were laid next to it since it was last seen say nothing about its place.
+        mates = [c for c in hand.cards if c is not card and c.counted_at < card.seen_at]
+        visible = [c for c in mates if not c.gone]
+        if mates and not visible:
+            # Perhaps the hand was cleared. But then the other side would be gone as well, or get no card.
+            other_side = Zone.DEALER if hand.zone is Zone.PLAYER else Zone.PLAYER
+            if all(c.gone for c in self._cards(other_side)):
+                return False
+        if card in hand.pair:
+            other = next(c for c in hand.pair if c is not card)
+            if other.gone:
+                return True if backwards or not near or not patient else None
+            if self._is_apart(hand, _distance(other.box, place)):
+                return True
+            if len(hand.cards) == 2:
+                return None if patient else near  # it may be the third card
+        if visible:
+            nearest = min(visible, key=lambda c: _distance(c.box, card.box))
+            return near and _came_closer(nearest.box, card.box, place)
+        if mates and near and not backwards:
+            return None if patient else False
+        if mates:
+            return near
+        others = [c for c in self._cards(hand.zone) if c not in hand.cards and not c.gone]
+        if (
+            not near
+            and min((_distance(c.box, place) for c in others), default=math.inf) <= _NEIGHBOURS * width
+        ):
+            return False
+        # The upcard may make room for a hole card on its left.
+        return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    # .. new cards ..
+
+    def _count(self, reading: _Reading, t: float) -> CardSeen:
+        self._readings.remove(reading)
+        self._last_round = []
+        label, confidence = self._best(reading)
+        card = _Card(
+            id=self._new_id(),
+            label=label,
+            confidence=confidence,
+            zone=reading.latest.zone,
+            latest=reading.latest,
+            shoe=self._shoe,
+            unsure=confidence < self._ask_below,
+            counted_at=reading.since,
+            seen_at=t,
+            there_since=reading.since,
+        )
+        neighbour = self._join(card)
+        clearest = reading.clearest or reading.latest
+        return CardSeen(
+            card.id,
+            card.label,
+            card.zone,
+            reading.since,
+            confidence=confidence,
+            joins=neighbour.id if neighbour is not None and card.zone is Zone.PLAYER else None,
+            needs_confirmation=card.unsure,
+            candidates=tuple(reading.chances(self._confirm)),
+            patch=clearest.patch,
+            picture=clearest.picture,
+        )
+
+    def _new_id(self) -> int:
+        self._next_id += 1
+        return self._next_id - 1
+
+    def _join(self, card: _Card) -> _Card | None:
+        """Puts the card into the hand where it lies. Returns the card it was laid next to."""
+        hands = [h for h in self._hands if h.zone is card.zone]
+        if card.zone is Zone.OTHER:
+            near = _NEIGHBOURS * self._width(card.box)
+            hands = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
+        # The dealer has one hand. Mine is one, however far apart its cards lie, until a pair is split.
+        if not hands:
+            self._hands.append(_Hand(card.zone, [card]))
+            return None
+        hand = min(hands, key=lambda h: min(_step(c.box, card.box) for c in h.cards))
+        neighbour = min(hand.cards, key=lambda c: _step(c.box, card.box))
+        hand.cards.append(card)
+        return neighbour
+
+    def _separated_pairs(self) -> list[TableEvent]:
+        """My pair was split: its two cards have moved apart."""
+        split = False
+        for hand in [h for h in self._hands if h.pair]:
+            first, second, *more = hand.cards
+            if first.hidden or second.hidden:
+                continue
+            apart = _distance(first.box, second.box)
+            if hand.apart is None and not more and min(first.still, second.still) >= 2:
+                hand.apart = apart
+            elif self._is_apart(hand, apart):
+                halves = _Hand(Zone.PLAYER, [first]), _Hand(Zone.PLAYER, [second])
+                for card in more:  # the separation was noticed late
+                    min(halves, key=lambda h: min(_step(c.box, card.box) for c in h.cards)).cards.append(card)
+                self._hands.remove(hand)
+                self._hands += halves
+                split = True
+        return [self._layout()] if split else []
+
+    def _is_apart(self, hand: _Hand, distance: float) -> bool:
+        """Are the first two cards too far apart for one hand?"""
+        return hand.apart is not None and distance > 1.3 * hand.apart + 0.5 * hand.cards[0].box.h
+
+    def _my_hands(self) -> list[_Hand]:
+        """From left to right."""
+        return sorted(
+            (h for h in self._hands if h.zone is Zone.PLAYER),
+            key=lambda h: (h.cards[0].box.x, h.cards[0].box.y),
+        )
+
+    def _layout(self) -> HandsLayout:
+        return HandsLayout(tuple(tuple(c.id for c in h.cards) for h in self._my_hands()))
+
+    # .. rounds ..
+
+    def _note_vanished(self, seen: FrameObservation) -> None:
+        """Remembers the cards that vanished all at once, the dealer's and mine, until most of them are back."""
+        if not seen.cards and not self._vanished:
+            together = [c for c in self._cards() if c.hidden == 1]
+            if {Zone.DEALER, Zone.PLAYER} <= {c.zone for c in together}:
+                self._vanished = together
+        if 2 * sum(not c.hidden for c in self._vanished) >= len(self._vanished):
+            self._vanished = []
+
+    def _is_new_deal(self, new: list[_Reading], misread: list[_Card], still_there: StillThere | None) -> bool:
+        """Were the cards replaced by a new deal, without the table being empty for long, or ever?
+
+        A few cards may look as if they had stayed: the new deal can have the same ranks at the same places.
+        """
+        if len(self._vanished) >= _LEAST_ROUND:
+            return True  # if something had covered them, they would be back by now
+        moving, unclear = self._lone_moves(self._readings, still_there)
+        waiting = [r.latest.label for r in unclear]
+
+        def stays(card: _Card) -> bool:
+            if not card.gone or card in moving or card in misread or card.label in waiting:
+                return True
+            return still_there is not None and still_there(card.latest)
+
+        def share(zone: Zone | None) -> float:
+            cards = list(self._cards(zone))
+            return sum(stays(c) for c in cards) / max(1, len(cards))
+
+        if sum(1 for _ in self._cards(Zone.PLAYER)) < 2 or not any(self._cards(Zone.DEALER)):
+            # The round is not complete yet, or not all of its cards are known.
+            return sum(1 for _ in self._cards()) > 2 and share(None) == 0
+        mine, dealers = share(Zone.PLAYER), share(Zone.DEALER)
+        dealt = min((r.since for r in new if r.latest.zone is Zone.PLAYER), default=0.0)
+        if mine == 0 and dealers == 0 and dealt:
+            return True
+        others = [h for h in self._hands if h.zone is Zone.OTHER]
+        if any(stays(c) and stays(_nearest(c, h.cards)) for h in others for c in h.cards):
+            return False
+        if mine <= 0.5 and dealers <= 0.5:
+            return True
+        # When my hand is over and cleared, the dealer's card stays. Then I get no card before the next round.
+        gone = dealt - max(c.seen_at for c in self._cards(Zone.PLAYER))
+        return mine == 0 and gone > _HAND_CLEARED and sum(stays(c) for c in self._cards(Zone.DEALER)) == 1
+
+    def _is_bare(self, seen: FrameObservation, still_there: StillThere | None) -> bool:
+        """Have the dealer's cards and mine been gone for a while?"""
+        mine, dealers = list(self._cards(Zone.PLAYER)), list(self._cards(Zone.DEALER))
+        others = list(self._cards(Zone.OTHER))
+        complete = len(mine) >= 2 and bool(dealers)
+        cards = mine + dealers if complete else mine + dealers + others
+        zones = {c.zone for c in cards}
+        # Something that is read there may be one of them on its way to a new place.
+        if not cards or any(not c.hidden for c in cards) or any(d.zone in zones for d in seen.cards):
+            self._bare_since = None
+            return False
+        if self._bare_since is None:
+            self._bare_since = seen.t
+        # A round is over when everything goes. If the last single card goes, or if other players still have
+        # theirs, something may just be in the way.
+        end = max(c.seen_at for c in cards)
+        together = sum(c.seen_at >= end - 0.3 for c in cards) >= 2
+        clear = complete and together and all(c.hidden for c in others)
+        if seen.t - self._bare_since < (_CLEARED if clear else _CLEARED_DOUBTFUL):
+            return False
+        return min(c.hidden for c in cards) >= self._confirm and not (
+            still_there and any(still_there(c.latest) for c in cards)
+        )
+
+    def _clear_table(self, since: float) -> NewRound:
+        """Closes the round. Only another player's whole hand may stay for a while."""
+        gone = [c for c in self._cards() if c.hidden or c.there_since >= since > c.counted_at]
+        others_gone = min(since, max((c.seen_at for c in gone if c.hidden), default=since))
+        for hand in self._hands:
+            for card in hand.cards:
+                if hand.zone is Zone.OTHER and card not in gone and _nearest(card, hand.cards) not in gone:
+                    self._leftovers.append(_Hand(Zone.OTHER, [card]))
+                elif not card.hidden:
+                    # It was dealt since, even if it looks like a card of the last round.
+                    reading = _Reading.of(card.latest, max(others_gone, card.there_since))
+                    since = min(since, reading.since)
+                    for _ in range(1, min(card.shown, self._confirm)):
+                        reading.add(card.latest)
+                    self._readings.append(reading)
+        self._last_round, self._hands, self._bare_since, self._vanished = self._hands, [], None, []
+        return NewRound(since)
+
+    def _round_goes_on(self, seen: FrameObservation) -> list[TableEvent] | None:
+        """The table was not cleared after all; something had covered it, or it was drawn again.
+
+        The round was reported as finished, so its cards are taken back and reported again for the round that
+        has now begun. That leaves the count as it was.
+        """
+        old = [c for h in self._last_round for c in h.cards]
+        hidden = [c.hidden for c in old]
+        for card in old:
+            card.hidden = 0  # all were covered together, so this does not mean that they were taken away
+        explained = self._explain(self._last_round, seen.cards)
+        # What lay there until the end must be there again: several cards, or the dealer's only one.
+        end = max(c.seen_at for c in old)
+        last = [c for c in old if c.seen_at >= end - 0.3]
+        back = [c for c in last if c in explained.seen]
+        alone = len(last) == 1 and last[0].zone is Zone.DEALER and len(seen.cards) == 1
+        if len(back) < 0.6 * len(last) or (len(back) < 2 and not alone):
+            for card, pictures in zip(old, hidden, strict=True):
+                card.hidden = pictures
+            return None
+        self._hands, self._last_round, self._leftovers = self._last_round, [], []
+        self._readings = [r for r in self._readings if not _is_in(r.latest, explained.seen.values())]
+        again = sorted((c for c in old if c.shoe == self._shoe), key=lambda c: c.id)
+        events: list[TableEvent] = [CardRetracted(c.id) for c in again]
+        for card in again:
+            card.id = self._new_id()
+        events += self._follow(explained, seen.t)
+        return events + self._report_again(again)
+
+    def _report_again(self, cards: list[_Card]) -> list[TableEvent]:
+        """Announces known cards under new ids, my hands in the order in which they came about."""
+        events: list[TableEvent] = []
+        mine = self._my_hands()
+        reported: dict[int, list[_Card]] = {n: [] for n in range(len(mine))}
+        for card in cards:
+            joins = None
+            if card.zone is Zone.PLAYER:
+                n = next(n for n, h in enumerate(mine) if card in h.cards)
+                before = reported[n] or [c for group in reported.values() for c in group]
+                joins = before[-1].id if before else None
+                if (
+                    len(mine) > 1
+                    and all(reported.values())
+                    and not any(isinstance(e, HandsLayout) for e in events)
+                ):
+                    events.append(HandsLayout(tuple(tuple(c.id for c in g) for g in reported.values())))
+                reported[n].append(card)
+            events.append(
+                CardSeen(
+                    card.id,
+                    card.label,
+                    card.zone,
+                    card.counted_at,
+                    confidence=card.confidence,
+                    joins=joins,
+                    needs_confirmation=card.unsure,
+                    candidates=card.latest.candidates,
+                    patch=card.latest.patch,
+                    picture=card.latest.picture,
+                )
+            )
+        if len(mine) > 1:
+            events.append(self._layout())
+        return events
+
+    def _phantoms(self, t: float, still_there: StillThere | None) -> list[TableEvent]:
+        """Takes back a lone "card" that was there for a moment and then vanished without a trace."""
+        if still_there is None:
+            return []
+        visible = sum(1 for c in self._cards() if not c.hidden)
+        events: list[TableEvent] = []
+        for hand in [h for h in self._hands if len(h.cards) == 1]:
+            card = hand.cards[0]
+            brief = card.seen_at - card.counted_at < _PHANTOM_SEEN
+            if brief and t - card.seen_at > _PHANTOM_GONE and visible >= 2 and not still_there(card.latest):
+                self._hands.remove(hand)
+                events.append(CardRetracted(card.id))
+        return events
+
+
+# --------------------------------------------------------------------------------------------------
+# Places
+# --------------------------------------------------------------------------------------------------
+
+
+def _shift(a: Rect, b: Rect) -> tuple[float, float]:
+    return b.center[0] - a.center[0], b.center[1] - a.center[1]
+
+
+def _distance(a: Rect, b: Rect) -> float:
+    return math.hypot(*_shift(a, b))
+
+
+def _nearest(card: _Card, cards: Sequence[_Card]) -> _Card:
+    """The card next to it, or itself if it is alone."""
+    others = [c for c in cards if c is not card]
+    return min(others, key=lambda c: _distance(c.box, card.box), default=card)
+
+
+def _step(a: Rect, b: Rect) -> float:
+    """Distance from a card to one laid next to it. Cards are laid to the right, hardly ever to the left."""
+    dx, dy = _shift(a, b)
+    return math.hypot(dx if dx > 0 else 1.7 * dx, dy)
+
+
+def _tolerance(box: Rect) -> float:
+    return max(3.0, 0.25 * box.h)
+
+
+def _room(box: Rect) -> float:
+    """Within this distance there is no room for another card's rank."""
+    return max(3.0, 0.5 * box.h)
+
+
+def _same_place(a: Rect, b: Rect) -> bool:
+    return _distance(a, b) <= _tolerance(a)
+
+
+def _is_still(a: Rect, b: Rect) -> bool:
+    return _distance(a, b) <= max(3.0, 0.1 * a.h)
+
+
+def _moved(box: Rect, shift: tuple[float, float]) -> Rect:
+    return Rect(round(box.x + shift[0]), round(box.y + shift[1]), box.w, box.h)
+
+
+def _came_closer(fixed: Rect, before: Rect, after: Rect) -> bool:
+    """Did a card move towards another one, without passing it?"""
+    (x0, y0), (x1, y1) = _shift(fixed, before), _shift(fixed, after)
+    same_side = x0 * x1 + y0 * y1 > 0
+    return same_side and math.hypot(x1, y1) <= math.hypot(x0, y0) + _tolerance(fixed)
+
+
+def _moved_along(
+    missing: list[_Card], card: _Card, place: DetectedCard, rest: list[DetectedCard]
+) -> dict[_Card, DetectedCard]:
+    """The cards that are found if the whole hand moved like ``card`` to ``place``."""
+    shift = _shift(card.box, place.box)
+    found = {card: place}
+    for other in missing:
+        if other is card:
+            continue
+        box = _moved(other.box, shift)
+        # Cards may also move closer together, the more the farther they are apart.
+        slack = _tolerance(other.box) + 0.35 * _distance(other.box, card.box)
+        near = [d for d in rest if d.label == other.label and not _is_in(d, found.values())]
+        best = min(near, key=lambda d: _distance(box, d.box), default=None)
+        if best is not None and _distance(box, best.box) <= slack:
+            found[other] = best
+    return found
+
+
+def _is_in(card: DetectedCard, cards: Iterable[DetectedCard]) -> bool:
+    """Is it this very object? Equal ones elsewhere do not count."""
+    return any(card is c for c in cards)
+
+
+def _take(cards: list[DetectedCard], taken: Iterable[DetectedCard]) -> None:
+    gone = {id(c) for c in taken}
+    cards[:] = [c for c in cards if id(c) not in gone]

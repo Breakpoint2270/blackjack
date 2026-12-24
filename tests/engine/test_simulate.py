@@ -98,7 +98,8 @@ class Shoes:
     ids=["default", "four hands", "H17 DAS surrender", "6 to 5", "no peek", "six decks, liberal"],
 )
 def test_the_measured_edge_agrees_with_the_exact_one(rules):
-    """4 million rounds leave an error of about 0.06%. A correct simulator fails this once in 16,000 seeds."""
+    """4 million rounds leave an error of about 0.06 points, and the cut card effect is only 0.02. A correct
+    simulator fails this for less than one seed in a thousand."""
     measured = simulate_flat(rules, 4_000_000, seed=12, workers=2)
     exact = next_round_edge(full_shoe(rules.decks), rules)
     assert abs(measured.ev.value - exact.edge) < 4 * measured.standard_error
@@ -133,7 +134,7 @@ def test_flat_depends_on_the_seed_and_not_on_the_workers():
 
 
 def test_the_interval_covers_the_exact_edge_as_often_as_it_says():
-    """200 short runs: 95% of the intervals should hold the exact edge. 5 standard errors either way are 8%."""
+    """On average 95% of the intervals hold the exact edge. With 200 runs the standard error of that is 1.5%."""
     exact = next_round_edge(full_shoe(8), DEFAULT).edge
     runs = [simulate_flat(DEFAULT, 20_000, seed=seed) for seed in range(200)]
     held = np.mean([run.ev.low < exact < run.ev.high for run in runs])

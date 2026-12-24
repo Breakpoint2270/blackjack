@@ -124,7 +124,14 @@ class FlatResult:
 
 
 def simulate_flat(rules: Rules, rounds: int, seed: int, workers: int = 1) -> FlatResult:
-    """Basic strategy, one unit on every round."""
+    """Basic strategy, one unit on every round.
+
+    Expect a result slightly below the engine's edge for a fresh shoe. When the high cards come early, rounds
+    take fewer cards, so more rounds fit in before the cut card, and those are dealt from a shoe that has lost
+    its high cards. With the default rules this "cut card effect" is 0.02 points: a billion rounds came to
+    -0.631% (+- 0.007), and 760 million with a fixed 38 rounds from every shoe to -0.613% (+- 0.008). The
+    exact value for a fresh shoe is -0.609% for this chart and -0.607% for perfect play.
+    """
     if rounds < 2 or workers < 1:
         raise ValueError("a simulation needs at least 2 rounds and 1 worker")
     table, player = table_for(rules), player_for(basic_strategy(rules))
@@ -435,6 +442,8 @@ def flat_report(r: FlatResult) -> str:
             f"Standard deviation       {r.sd:.4f} bets per round",
             "",
             f"For comparison, the engine's exact edge for a fresh shoe and perfect play: {exact:+.4%}",
+            "Real shoes come out slightly lower: when high cards come early, rounds take fewer cards, and more",
+            "of them are dealt before the cut card, from a shoe that has lost its high cards.",
             f"Time     {r.seconds:.1f} s, {r.rounds / max(r.seconds, 1e-9) / 1e6:.1f} million rounds per second",
         ]
     )

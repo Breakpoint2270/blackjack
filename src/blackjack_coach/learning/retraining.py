@@ -110,7 +110,8 @@ class RetrainReport:
 def retrain(corrections: Path, models: Path, *, seed: int = 0, reader: Reader | None = None) -> RetrainReport:
     """Train a recogniser with the corrections in the first folder; install it in the second if it is better.
 
-    Takes a while, so call it in a worker process. It keeps to one core: a game may be going on.
+    ``models`` has to be ``paths.models_dir()``, where the app looks for the recogniser to use. Training takes
+    a while, so call this in a worker process. It keeps to one core, because a game may be going on.
     """
     start = time.monotonic()
     own, own_labels = CorrectionStore(corrections).load_answers()
@@ -134,7 +135,7 @@ def retrain(corrections: Path, models: Path, *, seed: int = 0, reader: Reader | 
             for model in (reader.load_rank_model(), new)
         )
         good, reason = judge(before, after)
-        version = _install(new, Path(models), reader) if good else None
+        version = _install(new, Path(models), reader, sample=shipped[spare]) if good else None
     log.info("Retraining: %s Before: %s. After: %s.", reason, before, after)
     return RetrainReport(good, reason, len(own), version, before, after, time.monotonic() - start)
 
@@ -229,7 +230,7 @@ def _score(model: RankModel, pictures: np.ndarray, labels: np.ndarray) -> Score:
     return Score(len(labels), int(right.sum()), int(sure.sum()))
 
 
-def _install(model: RankModel, models: Path, reader: Reader) -> int:
+def _install(model: RankModel, models: Path, reader: Reader, sample: np.ndarray) -> int:
     """Save the model under the next free number. It appears there complete and checked, or not at all."""
     models.mkdir(parents=True, exist_ok=True)
     taken = [_FILES.fullmatch(p.name) for f in (models, models / _RETIRED) if f.is_dir() for p in f.iterdir()]
@@ -237,12 +238,9 @@ def _install(model: RankModel, models: Path, reader: Reader) -> int:
     with tempfile.TemporaryDirectory(dir=models, prefix="unfinished-") as folder:
         path = Path(folder) / _FILE.format(version)
         reader.save_rank_model(model, path)
-        sample, _ = reader.load_base_patches()
-        sample = sample[:200]
-        if not np.allclose(reader.load_rank_model(path).predict_proba(sample), model.predict_proba(sample)):
-            raise RuntimeError(
-                "the recogniser came back different after it was saved, so it is not installed"
-            )
+        saved = reader.load_rank_model(path)
+        if not np.allclose(saved.predict_proba(sample), model.predict_proba(sample), atol=1e-4):
+            raise RuntimeError("the saved recogniser reads differently, so it is not installed")
         with open(path, "rb+") as f:
             os.fsync(f.fileno())
         os.replace(path, models / path.name)

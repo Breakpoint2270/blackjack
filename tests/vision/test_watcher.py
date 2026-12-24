@@ -114,6 +114,29 @@ def test_a_window_that_covers_the_table_for_a_while_does_not_change_the_count():
     assert told(show.show(first_deal().card("2c", 368, 380))) == ["2 player"]
 
 
+def ranks_in_a_row(**style) -> Felt:
+    """All thirteen ranks side by side, black and red in turns."""
+    row = Felt(1100, 600, **style)
+    for n, rank in enumerate(FACE_LABELS):
+        row.card(rank + "sh"[n % 2], 12 + 83 * n, 330, 115)
+    return row
+
+
+@pytest.mark.parametrize("style", [{}, {"italic": True}, {"font": "DejaVu Sans"}, {"suit_place": "none"}])
+def test_a_banner_over_a_part_of_the_ranks_makes_no_new_cards(style):
+    show = Show()
+    show.show(Felt(1100, 600))
+    assert count(show.show(ranks_in_a_row(**style))) == sorted(FACE_LABELS)
+    ranks = [c.box for c in show.watcher.last_observation.cards]
+    top, bottom = min(r.y for r in ranks), max(r.bottom for r in ranks)
+    for part in (0.25, 0.4, 0.55, 0.7):  # the lower half of an 8 could be a Q, and that of a 9 a 3
+        edge = top + round(part * (bottom - top))
+        for y, height in ((edge - 80, 80), (edge, 80)):  # it comes from above, then from below
+            banner = ranks_in_a_row(**style).panel("", -10, y, 1120, height, fill=(30, 30, 50))
+            assert show.show(banner, 0.8) == [], (part, y < top)
+            assert show.show(ranks_in_a_row(**style), 0.3) == []
+
+
 # -- Pictures of any kind. --
 
 

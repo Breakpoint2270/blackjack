@@ -92,7 +92,7 @@ def _look(seed: int) -> tuple[list[np.ndarray], list[str], list[int], bool]:
     found += [
         (patch, JUNK) for k in range(_NUMBERS_PER_LOOK) for patch in _numbers(-_NUMBERS_PER_LOOK * seed - k)
     ]
-    font = scene.look.card.font in _TRIAL_FONTS
+    font = scene.look.card.drawn is None and scene.look.card.font in _TRIAL_FONTS
     return [p for p, _ in found], [label for _, label in found], [seed] * len(found), font
 
 

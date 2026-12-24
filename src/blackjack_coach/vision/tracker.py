@@ -40,6 +40,8 @@ from ..interfaces import (
 
 #: Asked about a card that was not found: is something of it still visible where it lay?
 type StillThere = Callable[[DetectedCard], bool]
+#: Asked about a card that was not found, and a part of its rank: does it look just as when the card was read?
+type Unchanged = Callable[[DetectedCard, Rect], bool]
 
 #: A round has at least two cards of mine and one of the dealer.
 _LEAST_ROUND = 3
@@ -223,11 +225,18 @@ class Tracker:
 
     # .. one picture ..
 
-    def update(self, seen: FrameObservation, still_there: StillThere | None = None) -> list[TableEvent]:
+    def update(
+        self,
+        seen: FrameObservation,
+        still_there: StillThere | None = None,
+        unchanged: Unchanged | None = None,
+    ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
         self._measure_cards(seen.cards)
         explained = self._explain([*self._hands, *self._leftovers], seen.cards)
+        if unchanged is not None:
+            self._leave_out_parts(explained, unchanged)
         events = self._follow(explained, t)
         self._read([*explained.rest, *explained.doubted.values()], t)
         self._note_vanished(seen)
@@ -354,10 +363,21 @@ class Tracker:
             if card in out.seen:
                 continue
             box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
-            near = [d for d in out.rest if d.zone is hand.zone and _same_place(box, d.box)]
+            near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
             if near:
                 out.doubted[card] = min(near, key=lambda d: _distance(box, d.box))
                 _take(out.rest, [out.doubted[card]])
+
+    def _leave_out_parts(self, explained: _Explained, unchanged: Unchanged) -> None:
+        """Forgets readings that are a part of a covered rank. What is left of an 8 may look like a Q."""
+        for card in [c for h in (*self._hands, *self._leftovers) for c in h.cards if c not in explained.seen]:
+
+            def is_part(found: DetectedCard, card: _Card = card) -> bool:
+                return _is_part(found.box, card.box) and unchanged(card.latest, found.box)
+
+            _take(explained.rest, [d for d in explained.rest if is_part(d)])
+            if card in explained.doubted and is_part(explained.doubted[card]):
+                del explained.doubted[card]
 
     def _follow(self, explained: _Explained, t: float) -> list[TableEvent]:
         """Notes where the known cards are now."""
@@ -852,8 +872,15 @@ def _room(box: Rect) -> float:
     return max(3.0, 0.5 * box.h)
 
 
-def _same_place(a: Rect, b: Rect) -> bool:
-    return _distance(a, b) <= _tolerance(a)
+def _is_part(piece: Rect, whole: Rect) -> bool:
+    """Does it lie within the other one, and is clearly smaller?"""
+    inside = (
+        piece.x >= whole.x - 2
+        and piece.y >= whole.y - 2
+        and piece.right <= whole.right + 2
+        and piece.bottom <= whole.bottom + 2
+    )
+    return inside and piece.w * piece.h <= 0.85 * whole.w * whole.h
 
 
 def _is_still(a: Rect, b: Rect) -> bool:

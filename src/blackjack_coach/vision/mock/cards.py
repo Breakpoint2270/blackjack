@@ -25,6 +25,7 @@ from PySide6.QtGui import (
     QTransform,
 )
 
+from .drawn import drawn_ranks
 from .game import SUITS, Card
 from .looks import RGB, CardStyle
 
@@ -114,6 +115,15 @@ def _text_path(
     return _stroked(path, 2 * embolden) if embolden else path
 
 
+def _rank_paths(style: CardStyle) -> dict[str, QPainterPath]:
+    """The ranks as they are written on these cards."""
+    texts = ("A", *"23456789", style.ten, *"JQK")
+    if style.drawn is not None:
+        return {text: drawn_ranks(style.drawn)[text] for text in texts}
+    shape = (style.font, style.weight, style.italic, style.squeeze, style.embolden, style.ten_gap)
+    return {text: _text_path(text, *shape) for text in texts}
+
+
 def _stroked(path: QPainterPath, width: float) -> QPainterPath:
     """The path made bolder by an outline."""
     # The stroker flattens curves in units of the path, so work at a size where that is not visible.
@@ -150,8 +160,7 @@ class CardArt:
         self._seed = seed
         self._faces: dict[Card, Face] = {}
         self._back: QImage | None = None
-        shape = (style.font, style.weight, style.italic, style.squeeze, style.embolden, style.ten_gap)
-        self._ranks = {text: _text_path(text, *shape) for text in ("A", *"23456789", style.ten, *"JQK")}
+        self._ranks = _rank_paths(style)
         em = style.rank_height * height
         self._em = em
         boxes = [p.boundingRect() for p in self._ranks.values()]

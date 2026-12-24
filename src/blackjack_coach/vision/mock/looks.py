@@ -35,6 +35,9 @@ _FAMILIES = (
     "URW Bookman", "Verdana", "WenQuanYi Zen Hei",
 )  # fmt: skip
 
+#: So many of the looks have an alphabet of their own for the ranks instead of a font.
+_DRAWN = 0.2
+
 #: Never used for training or tuning.
 HELD_OUT_FAMILIES = (
     "C059", "Caladea", "Calibri", "Cambria", "Carlito", "Century Gothic", "Century Schoolbook",
@@ -101,6 +104,8 @@ class CardStyle:
     back_margin: float  # white rim / width
     #: Cards are stored as pictures of this scale and stretched to size, like a web page does.
     raster: float = 1.0
+    #: Not a font, but the made-up alphabet with this seed, see ``drawn``.
+    drawn: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,6 +444,8 @@ def random_look(seed: int, *, seats: int = 0, max_hands: int = 2, held_out: Sequ
     index_font = rng.choice(families(held_out=True) if "font" in held_out else seen)
     fonts = families(held_out=True) if "font" in held_out else seen
     card = _random_card(rng, index_font, seats=seats, small_table=max_hands > 2)
+    if "font" not in held_out and random.Random(f"drawn looks {seed}").random() < _DRAWN:
+        card = replace(card, drawn=seed)
     centred = rng.random() < 0.65
     if "layout" in held_out:
         board = _board(HELD_OUT_BOARD, seats, rng)

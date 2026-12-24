@@ -2,7 +2,7 @@
 
 Real simulators differ in felt, fonts, card faces, how a hand is fanned out, how fast things move and what
 else lies around on the table. ``random_look`` draws all of that independently, so that card recognition
-has to cope with combinations nobody designed. ``THEMES`` are a few fixed, hand-picked looks for the window.
+has to cope with combinations nobody designed. ``themed_look`` makes a few hand-picked looks for the window.
 
 Some font families and layouts are *held out*: training and tuning never see them, and the accuracy on them
 is reported separately. That is the honest estimate for a simulator we have never seen.
@@ -471,3 +471,110 @@ def random_look(seed: int, *, seats: int = 0, max_hands: int = 2, held_out: Sequ
         seed=seed,
         held_out=tuple(held_out),
     )
+
+
+# --------------------------------------------------------------------------------------------------
+# Named looks for the window
+# --------------------------------------------------------------------------------------------------
+
+#: Hand-picked looks. ``themed_look`` makes them.
+THEMES = ("classic", "casino", "modern", "mobile", "web")
+
+
+def themed_look(name: str, *, seed: int = 0, seats: int = 0) -> Look:
+    """One of the ``THEMES``. The seed only decides small things, such as the texts of banners."""
+    sans = _first_family("Helvetica Neue", "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans")
+    serif = _first_family("Times New Roman", "Georgia", "Liberation Serif", "DejaVu Serif")
+    small = 105.0 if seats >= 2 else 125.0 if seats else 150.0
+    look = Look(
+        name="classic",
+        card=CardStyle(
+            height=small, aspect=0.70, corner=0.06, paper=(255, 255, 255), paper_end=(250, 250, 250),
+            border=1.0, border_colour=(130, 130, 130), inner_frame=False, shadow=0.35, shadow_size=0.035,
+            font=serif, weight=700, italic=False, squeeze=1.0, embolden=0.0, rank_height=0.15,
+            margin=(0.05, 0.05), centred_index=True, ten="10", ten_gap=0.0, suit_place="below", suit_size=0.85,
+            lower_index="rotated", four_corners=False,
+            colours=((16, 16, 18), (200, 16, 46), (200, 16, 46), (16, 16, 18)),
+            face="pips", court="picture", suit_width=1.0,
+            back="lattice", back_colour=(28, 62, 140), back_margin=0.07,
+        ),
+        table=TableStyle(
+            felt=(22, 105, 62), felt_edge=(9, 56, 32), texture=4.0, rail=(72, 44, 24),
+            print_colour=(240, 214, 120), ui_font=sans, title_font=serif, texts=True, arc_text=True, spots=True,
+            shoe=True, chips=True, buttons="bar", button_colour=(36, 40, 48), button_text=(255, 255, 255),
+            badge="pill", badge_place="above", message="outline", highlight=(255, 215, 0), dim_inactive=0.0,
+            counter=False, status_bar=True,
+        ),
+        board=_board("classic", seats, random.Random(0)),
+        motion=Motion(
+            arrival="slide", slide=0.3, flip=0.3, shift=0.2, interval=0.6, deal_at_once=False, clear="fade",
+            clear_one_by_one=False, result_time=1.6, empty_time=0.6, bets_message=True, shuffle_time=2.4,
+            shuffle_before_clearing=False, pointer=False,
+        ),
+        my_fan=Fan("fan", 0.42, 0.0, centred=True),
+        dealer_fan=Fan("side", 1.08, 0.0, centred=True),
+        dealer_scale=1.0,
+        others_scale=0.85,
+        hole_card_left=False,
+        zoom=1.0,
+        blur=0.0,
+        seed=seed,
+    )  # fmt: skip
+    if name == "classic":
+        return look
+    card, table, motion = look.card, look.table, look.motion
+    if name == "casino":  # dark red, hands fanned out diagonally, hidden card to the left
+        return replace(
+            look, name=name,
+            card=replace(card, paper=(255, 253, 244), corner=0.09, back_colour=(178, 24, 40), back="stripes"),
+            table=replace(
+                table, felt=(128, 24, 40), felt_edge=(62, 8, 18), badge="light disc", badge_place="right",
+                message="ribbon", arc_text=False,
+            ),
+            my_fan=Fan("diagonal", 0.3, 0.1, centred=False), hole_card_left=True,
+        )  # fmt: skip
+    if name == "modern":  # flat colours, simple faces, everything re-centres, pointer and four-colour deck
+        return replace(
+            look, name=name,
+            card=replace(
+                card, font=sans, border=0.0, shadow=0.5, rank_height=0.22, face="big suit", court="letter",
+                colours=((30, 32, 38), (214, 24, 36), (20, 70, 200), (0, 128, 60)), back="plain",
+            ),
+            table=replace(
+                table, felt=(30, 60, 110), felt_edge=(14, 26, 54), texture=0.0, rail=None, title_font=sans,
+                print_colour=(235, 235, 235), badge="light pill", badge_place="overlap", message="box",
+                highlight=(80, 200, 255), spots=False, shoe=False, counter=True,
+            ),
+            motion=replace(motion, arrival="slide and flip", pointer=True), my_fan=Fan("side", 1.08, 0.0, True),
+        )  # fmt: skip
+    if name == "mobile":  # jumbo index, cards simply appear
+        return replace(
+            look, name=name,
+            card=replace(
+                card, font=sans, rank_height=0.32, face="jumbo", court="letter", lower_index="none", corner=0.12,
+                back="logo", back_colour=(92, 34, 110),
+            ),
+            table=replace(
+                table, felt=(88, 32, 104), felt_edge=(38, 10, 50), texture=0.0, rail=None, title_font=sans,
+                texts=False, badge="disc", message="light box", button_colour=(230, 170, 40), chips=False,
+            ),
+            motion=replace(motion, arrival="pop", clear="vanish", shift=0.0), my_fan=Fan("fan", 0.5, 0.0, True),
+        )  # fmt: skip
+    if name == "web":  # a plain web page: small cards on light grey, left-aligned
+        return replace(
+            look, name=name,
+            card=replace(card, height=min(small, 110.0), font=sans, weight=600, rank_height=0.16, shadow=0.3),
+            table=replace(
+                table, felt=(205, 214, 224), felt_edge=(190, 200, 212), texture=0.0, rail=None, ui_font=sans,
+                title_font=sans, print_colour=(40, 44, 52), texts=False, spots=False, shoe=False,
+                badge="text" if seats else "none", message="light box", button_colour=(245, 245, 245), highlight=None,
+            ),
+            board=_board("corner", seats, random.Random(0)),
+            motion=replace(motion, arrival="fade", pointer=True), my_fan=Fan("side", 1.06, 0.0, False),
+        )  # fmt: skip
+    raise ValueError(f"unknown theme {name!r}, there are {', '.join(THEMES)}")
+
+
+def _first_family(*names: str) -> str:
+    """The first of these fonts that the computer has, or some other one."""
+    return next((name for name in names if name in _installed()), families()[0])

@@ -83,6 +83,11 @@ def find_corners(frame: np.ndarray, dark: np.ndarray) -> list[Corner]:
     return corners
 
 
+def paper_around(dark: np.ndarray, boxes: np.ndarray) -> np.ndarray:
+    """Brightness of the paper around each symbol, as ``find_corners`` gives it."""
+    return _Canvas(dark).paper_level(boxes)
+
+
 def _corners_in(
     canvas: _Canvas, symbols: Symbols, possible: np.ndarray, darkness: np.ndarray
 ) -> list[Corner]:
@@ -148,34 +153,50 @@ def _corners_in(
     for n in np.flatnonzero(~suit_below & (boxes[:, 3] >= _JUMBO)):
         suit_below[n] = _broad_suit_below(canvas.picture, boxes[n], paper[n], left_gap[n])
     out = []
-    for n, (x0, y0, wide, high) in enumerate(boxes.tolist()):
+    for n, box in _wholes_and_parts(canvas.picture, boxes, paper, right, suit_below, symbols):
         left, top = int(left_gap[n]), int(top_gap[n])
+        x0, y0, _, high = boxes[n].tolist()
         face = Rect(x0 - left, y0 - top, int(left + right[n]), int(top + high + below[n]))
-        whole = [Rect(x0, y0, wide, high)] if wide <= WIDEST_SYMBOL * high else []
-        for box in whole + _parts(canvas.picture, boxes[n], paper[n]):
-            # In a badge the digit stands in the middle, on a card near the top. A chip is round.
-            under = face.bottom - box.bottom
-            far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
-            fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
-            aside = face.right - box.right >= 2 * left + 0.5 * box.h
-            large = face.h >= (_LOW_CARD if aside else _LEAST_CARD)
-            sure = suit_below[n] or (large and (far or fairly_far))
-            out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
+        # In a badge the digit stands in the middle, on a card near the top. A chip is round.
+        under = face.bottom - box.bottom
+        far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
+        fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
+        aside = face.right - box.right >= 2 * left + 0.5 * box.h
+        large = face.h >= (_LOW_CARD if aside else _LEAST_CARD)
+        sure = suit_below[n] or (large and (far or fairly_far))
+        out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
     return out
 
 
 def _on_white(frame: np.ndarray, boxes: np.ndarray, paper: np.ndarray) -> np.ndarray:
     """Is the paper around each symbol more or less white? The inside of golden letters is not."""
-    white = np.zeros(len(boxes), bool)
+    if len(boxes) == 0:
+        return np.zeros(0, bool)
+    xs, ys = _rim(boxes)
     height, width = frame.shape[:2]
-    for n, (x, y, w, h) in enumerate(boxes.tolist()):
-        left, top, right, bottom = max(0, x - 2), max(0, y - 2), min(width, x + w + 2), min(height, y + h + 2)
-        rim = np.concatenate([frame[top, left:right], frame[bottom - 1, left:right], frame[top:bottom, left]])
-        darkest = rim.min(axis=1).astype(int)
-        on_paper = np.abs(darkest - paper[n]) <= 0.15 * paper[n]
-        brightest = rim.max(axis=1)[on_paper]
-        white[n] = len(brightest) == 0 or np.median(brightest) <= _WHITE * paper[n]
-    return white
+    pixels = frame[np.clip(ys, 0, height - 1), np.clip(xs, 0, width - 1)].astype(np.int16)
+    darkest, brightest = pixels.min(axis=2), pixels.max(axis=2)
+    on_paper = np.abs(darkest - paper[:, None]) <= 0.15 * paper[:, None]
+    return ~on_paper.any(axis=1) | (_medians(brightest, on_paper) <= _WHITE * paper)
+
+
+def _rim(boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Places all around each symbol, one or two pixels away from it."""
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    steps = np.linspace(0, 1, 7)
+    along, across = x + _whole(steps * (w - 1)), y + _whole(steps * (h - 1))
+    ones = np.ones(7, int)
+    xs = np.concatenate([along, along, (x - 2) * ones, (x + w + 1) * ones], axis=1)
+    ys = np.concatenate([(y - 2) * ones, (y + h + 1) * ones, across, across], axis=1)
+    return xs, ys
+
+
+def _medians(values: np.ndarray, chosen: np.ndarray) -> np.ndarray:
+    """The median of the chosen values in each row, and 0 for a row without any."""
+    rows, count = np.arange(len(values)), chosen.sum(axis=1)
+    ordered = np.sort(np.where(chosen, values, np.inf), axis=1)
+    lower, upper = np.maximum(count - 1, 0) // 2, np.minimum(count // 2, values.shape[1] - 1)
+    return np.where(count > 0, (ordered[rows, lower] + ordered[rows, upper]) / 2, 0)
 
 
 def _overlap(a: Rect, b: Rect) -> bool:
@@ -201,13 +222,7 @@ class _Canvas:
 
     def paper_level(self, boxes: np.ndarray) -> np.ndarray:
         """Typical brightness of the paper around each symbol."""
-        x, y, w, h = (v[:, None] for v in boxes.T)
-        steps = np.linspace(0, 1, 7)
-        along, across = x + _whole(steps * (w - 1)), y + _whole(steps * (h - 1))
-        ones = np.ones(7, int)
-        xs = np.concatenate([along, along, (x - 2) * ones, (x + w + 1) * ones], axis=1)
-        ys = np.concatenate([(y - 2) * ones, (y + h + 1) * ones, across, across], axis=1)
-        return np.percentile(self._pixels[self._place(xs, ys)], 70, axis=1)
+        return np.percentile(self._pixels[self._place(*_rim(boxes))], 70, axis=1)
 
     def brightness(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._pixels[self._place(x, y)].astype(np.int16)
@@ -434,7 +449,7 @@ def _paper_above_and_below(
         return np.where(begins_on_paper, np.maximum(length, 0), 0)
 
     above = lengths(columns, y - 1, -1, 1.0)
-    typical = np.array([np.median(row[row > 0]) if row.any() else 0 for row in above])
+    typical = _medians(above, above > 0)
     # A soft shadow, such as the next card throws, is not the end yet. A white line as narrow as the outline of
     # a mouse pointer is no paper.
     below = np.minimum(lengths(columns, y + h, 1, 2.0), lengths(columns + 1, y + h, 1, 2.0))
@@ -565,18 +580,24 @@ def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list
 def _in_a_number(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> np.ndarray:
     """Does another digit or letter follow right behind each symbol?
 
-    ``right`` is how far the paper goes on. In a tight fan the rank of the next card follows, too, but an edge
-    lies between them. And a suit beside the rank may look like anything if that edge cuts it off.
+    It may be a small letter, and the tail of a Q may reach below it. ``right`` is how far the paper goes on. In
+    a tight fan the rank of the next card follows, too, but an edge lies between them. And a suit beside the rank
+    may look like anything if that edge cuts it off.
     """
     x, y, w, h = (v[:, None] for v in boxes.T)
     left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    slack = 0.1 * h + 1
+    lower, deeper = top - y, y + h - top - high
     follows = (
         symbols.hollow
         & (left >= x + w - 0.1 * h)
         & (left <= x + w + 0.3 * h)
         & (left + wide < x + right[:, None] - 3)
-        & (np.abs(top - y) <= 0.1 * h + 1)
-        & (np.abs(top + high - y - h) <= 0.1 * h + 1)
+        & (high >= 0.55 * h)
+        & (lower >= -slack)
+        & (lower <= np.maximum(slack, 0.4 * h))
+        & (deeper >= -slack)
+        & (deeper <= np.maximum(slack, 0.3 * h))
     )
     return follows.any(axis=1)
 
@@ -620,9 +641,29 @@ def _line_length(boxes: np.ndarray, paper_end: np.ndarray, others: np.ndarray) -
 # --------------------------------------------------------------------------------------------------
 
 
+def _wholes_and_parts(
+    picture: np.ndarray,
+    boxes: np.ndarray,
+    paper: np.ndarray,
+    right: np.ndarray,
+    suit_below: np.ndarray,
+    symbols: Symbols,
+) -> list[tuple[int, Rect]]:
+    """Each symbol with its number, and its parts, because one of them may be a rank that touches its suit."""
+    wholes = [(n, Rect(*box)) for n, box in enumerate(boxes.tolist()) if box[2] <= WIDEST_SYMBOL * box[3]]
+    parts = [(n, part) for n, box in enumerate(boxes) for part in _parts(picture, box, paper[n])]
+    if parts:
+        # The rest of the symbol may be the next letter of a word.
+        owner = np.array([n for n, _ in parts])
+        places = np.array([(p.x, p.y, p.w, p.h) for _, p in parts])
+        fits = suit_below[owner] | ~_in_a_number(places, right[owner], symbols)
+        parts = [part for part, good in zip(parts, fits, strict=True) if good]
+    return wholes + parts
+
+
 def _parts(picture: np.ndarray, box: np.ndarray, paper: float) -> list[Rect]:
     """A rank that touches its suit is found as one symbol. Cut it where the ink is thinnest."""
-    x, y, w, h = (int(v) for v in box)
+    x, y, w, h = box.tolist()
     parts = []
     ink = paper - np.minimum(picture[y : y + h, x : x + w], paper)
     if w > 0.9 * h:  # suit beside the rank, which may be a "10"

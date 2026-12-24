@@ -2,7 +2,8 @@
 
 It writes many short texts in many fonts, sizes, colours and styles, lets the word finder look for words in
 them, and trains a network with what was found. So the network meets words as they are found in real use, also
-broken and merged ones. Pieces of mock tables without an announcement show it what else is mistaken for words.
+broken and merged ones. Mock tables show it banners that lie over the print on the cloth, and everything else
+that changes on a table and could be mistaken for words.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import argparse
 import multiprocessing
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -22,13 +23,16 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPaint
 
 from .mock.looks import families
 from .mock.play import ensure_qt, mock_scene, random_moments
-from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
+from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS, Note
 from .network import Network, fit, untrained, with_best_temperature
+from .shuffles import Areas
 from .words import FRESH, LABELS, MODEL, NEW, OTHER, SHUFFLE_WORDS, SIZE, find_words, save
 
 _HIDDEN = 96
 #: Most finds are parts of words. So many of them are taken from each text.
 _OTHERS = 6
+#: Moments on each mock table, and banners shown at each of them.
+_MOMENTS, _BANNERS = 4, 2
 #: Seeds of the texts for tuning start here, those for reported results at 2,000,000.
 _TUNING = 1_000_000
 #: Lettering that banners like, but that is too odd for cards.
@@ -103,7 +107,9 @@ def label_of(word: str) -> str:
     return bare if bare in LABELS and bare != OTHER else OTHER
 
 
-def written(seed: int, fonts: Sequence[str]) -> tuple[np.ndarray, list[tuple[str, QRectF]]]:
+def written(
+    seed: int, fonts: Sequence[str], phrase: Callable[[random.Random], str] = _phrase
+) -> tuple[np.ndarray, list[tuple[str, QRectF]]]:
     """A picture with some lines of text, and what is written where."""
     rng = random.Random(f"words {seed}")
     size = rng.choice([rng.uniform(9, 20), rng.uniform(16, 40), rng.uniform(30, 72)])
@@ -120,7 +126,7 @@ def written(seed: int, fonts: Sequence[str]) -> tuple[np.ndarray, list[tuple[str
     if rng.random() < 0.5:
         font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     metrics = QFontMetricsF(font)
-    lines = [_phrase(rng) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
+    lines = [phrase(rng) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
     pad = rng.uniform(0.5, 1.5) * size + 8
     wide = max(metrics.horizontalAdvance(line) for line in lines) + 2 * pad
     step = metrics.height() * rng.uniform(1.0, 1.3)
@@ -255,22 +261,37 @@ def _texts(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarra
     return out
 
 
-def _tables(seeds: Sequence[int]) -> list[tuple[np.ndarray, str]]:
-    """Pieces of mock tables. Nothing on them is an announcement."""
+def _tables(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarray, str]]:
+    """What the shuffle spotter reads on mock tables: whatever has changed there, and banners of all kinds."""
     ensure_qt()
     cv2.setNumThreads(1)
     out = []
     for seed in seeds:
-        scene, rng = mock_scene(seed, seats=seed % 4), random.Random(f"pieces {seed}")
-        for t in random_moments(scene, 3, seed, (2.0, 14.0)):
-            if any(n.kind == "shuffle" and n.start <= t < n.end for n in scene.timeline.notes):
-                continue
-            frame = scene.frame(t)
-            high, wide = frame.shape[:2]
-            for _ in range(6):
-                w, h = rng.randint(60, 420), rng.randint(40, 260)
-                x, y = rng.randrange(max(1, wide - w)), rng.randrange(max(1, high - h))
-                out += [(word.picture, OTHER) for word in find_words(frame[y : y + h, x : x + w])]
+        scene = mock_scene(seed, seats=seed % 4, held_out=("font",) if held_out else ())
+        line, rng, before = scene.timeline, random.Random(f"banners {seed}"), None
+        for t in random_moments(scene, _MOMENTS, seed, (2.0, 14.0)):
+            line.notes = [n for n in line.notes if n.kind != "shuffle"]
+            notes, plain = line.notes, scene.frame(t)
+            if before is not None:
+                out += _news(before, plain, [])
+            for _ in range(_BANNERS):
+                note = Note(_phrase(rng), rng.choice(("bets", "result", "shuffle")), t - 1, t + 1)
+                line.notes = [*notes, note]
+                out += _news(plain, scene.frame(t), scene.words_of(note))
+            before, line.notes = plain, notes
+    return out
+
+
+def _news(
+    before: np.ndarray, after: np.ndarray, places: list[tuple[str, QRectF]]
+) -> list[tuple[np.ndarray, str]]:
+    """The words in all the parts of a picture that have changed."""
+    areas = Areas(before)
+    areas.see(after, 0.0)
+    out = []
+    for part, _ in areas.ready(1.0):
+        there = [(word, box.translated(-part.x, -part.y)) for word, box in places]
+        out += labelled_words(after[part.y : part.bottom, part.x : part.right], there)
     return out
 
 
@@ -303,8 +324,8 @@ def _shares(model: Network, pictures: np.ndarray, labels: np.ndarray) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m blackjack_coach.vision.train_words", description=__doc__)
-    parser.add_argument("--texts", type=int, default=24_000)
-    parser.add_argument("--tables", type=int, default=600, help="how many mock tables to cut pieces from")
+    parser.add_argument("--texts", type=int, default=18_000)
+    parser.add_argument("--tables", type=int, default=700, help="how many mock tables to look at")
     parser.add_argument("--processes", type=int, default=2)
     parser.add_argument("--out", type=Path, default=MODEL)
     options = parser.parse_args(argv)
@@ -321,11 +342,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     unseen = _collect(
         partial(_texts, held_out=True), range(_TUNING, _TUNING + options.texts // 10), options.processes
     )
-    others = _collect(_tables, range(_TUNING, _TUNING + options.tables // 4), options.processes)
+    seeds = range(_TUNING, _TUNING + options.tables // 5)
+    played = _collect(_tables, seeds, options.processes)
+    strange = _collect(partial(_tables, held_out=True), seeds, options.processes)
     model = fit(untrained(LABELS, SIZE, _HIDDEN), pictures, labels, epochs=12, rate=2e-3)
-    model = with_best_temperature(model, *tuning)
+    # Tables are where it counts how sure the network is.
+    model = with_best_temperature(model, *played)
     say(f"trained, temperature {model.temperature:.2f}")
-    for name, some in (("known fonts", tuning), ("unknown fonts", unseen), ("tables", others)):
+    for name, some in (
+        ("known fonts", tuning),
+        ("unknown fonts", unseen),
+        ("tables", played),
+        ("tables with unknown fonts", strange),
+    ):
         say(f"  {name}: {_shares(model, *some)}")
     save(model, options.out)
     say(f"saved, {options.out.stat().st_size / 1e6:.1f} MB")

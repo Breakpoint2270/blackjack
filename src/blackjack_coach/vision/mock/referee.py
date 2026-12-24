@@ -41,6 +41,7 @@ class Score:
     rounds_found: int = 0
     shuffles: int = 0
     shuffles_found: int = 0
+    shuffles_asked: int = 0  # the user was asked whether there was one, and there was
     splits: int = 0
     asked: int = 0
     missed: int = 0
@@ -53,6 +54,7 @@ class Score:
     rounds_joined: int = 0  # the next round began without a word
     rounds_torn: int = 0  # a new round was reported in the middle of one
     false_shuffles: int = 0
+    needless_questions: int = 0  # whether the shoe was shuffled, when it was not
     #: Seconds from coming to rest to being reported, for each card that could be read at once.
     delays: list[float] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -77,6 +79,7 @@ class Referee:
         self._asked: set[int] = set()
         self._shuffles: list[float] = []
         self._shuffles_heard: list[float] = []
+        self._shuffles_doubted: list[float] = []
         self._latest_round = 0
         self._fresh = True  # a new round was announced and no card has come since
         self._split_rounds: set[tuple[int, int]] = set()
@@ -114,8 +117,8 @@ class Referee:
                     self._close_hands()
                     self._score.rounds_found += 1
                     self._fresh = True
-                case ShuffleSeen(needs_confirmation=False):
-                    self._shuffles_heard.append(t)
+                case ShuffleSeen(needs_confirmation=doubted):
+                    (self._shuffles_doubted if doubted else self._shuffles_heard).append(t)
 
     def _note_truth(self, line: Truth) -> None:
         data = line.data
@@ -239,13 +242,18 @@ class Referee:
                 score.misread_and_asked += asked
                 score.notes.append(f"{truth.label}{truth.suit} (card {number}) read as {self._labels[last]}")
         score.shuffles = len(self._shuffles)
-        heard = list(self._shuffles_heard)
+        heard, doubted = list(self._shuffles_heard), list(self._shuffles_doubted)
         for start in self._shuffles:
-            match = next((t for t in heard if 0 <= t - start <= _SHUFFLE_PATIENCE), None)
-            if match is not None:
-                score.shuffles_found += 1
-                heard.remove(match)
-        score.false_shuffles = len(heard)
+            for times in (heard, doubted):
+                match = next((t for t in times if 0 <= t - start <= _SHUFFLE_PATIENCE), None)
+                if match is not None:
+                    times.remove(match)
+                    score.shuffles_found += times is heard
+                    score.shuffles_asked += times is doubted
+                    break
+        score.false_shuffles, score.needless_questions = len(heard), len(doubted)
+        score.notes += [f"{t:.1f} s: a shuffle reported that was none" for t in heard]
+        score.notes += [f"{t:.1f} s: needless question about a shuffle" for t in doubted]
         return score
 
 

@@ -24,6 +24,8 @@ Box = tuple[float, float, float, float]
 
 #: A rank counts as readable when at least this share of it is uncovered.
 READABLE = 0.9
+#: With less than this share uncovered not even a guess is worth learning.
+_LEAST_CLEAR = 0.5
 
 
 def ensure_qt() -> QGuiApplication:
@@ -61,8 +63,10 @@ def mock_scene(
     penetration_jitter: float = 0.05,
     decision_delay: float = 0.6,
     policy: Policy = basic_strategy,
+    interactive: bool = False,
 ) -> Scene:
-    """The table that belongs to a seed: its look, its habits and its cards."""
+    """The table that belongs to a seed: its look, its habits and its cards. If it is ``interactive``, it waits
+    for somebody to press its buttons."""
     ensure_qt()
     rules = rules or Rules()
     look = look or random_look(seed, seats=seats, max_hands=rules.max_split_hands, held_out=held_out)
@@ -77,7 +81,8 @@ def mock_scene(
         rounds=rounds,
         policy=policy,
     )
-    return Scene(Timeline(look, game, size, speed=speed, decision_delay=decision_delay))
+    line = Timeline(look, game, size, speed=speed, decision_delay=decision_delay, interactive=interactive)
+    return Scene(line)
 
 
 def random_moments(
@@ -98,6 +103,12 @@ def same_symbol(box: Box, rank: Box) -> bool:
     """Does the box frame exactly this rank? Blur may make it a little larger, but hardly any ink may be cut off."""
     larger, smaller = 1.3 + 0.05 * rank[3], 0.8 + 0.05 * rank[3]
     return all(-smaller <= extra <= larger for extra in _overhang(box, rank))
+
+
+def _visible_part(box: Box, card: VisibleCard) -> bool:
+    """Is this what the next card has left of the rank?"""
+    inside = all(extra <= 1.3 + 0.05 * card.rank[3] for extra in _overhang(box, card.rank))
+    return inside and box[2] * box[3] >= 0.75 * card.clear * card.rank[2] * card.rank[3]
 
 
 def _hard_to_say(box: Box, card: VisibleCard) -> bool:
@@ -126,20 +137,21 @@ def _touches(a: Box, b: Box) -> bool:
 def labelled_patches(frame: np.ndarray, cards: Sequence[VisibleCard]) -> list[tuple[np.ndarray, str]]:
     """What the detector cuts out of a picture, labelled with the truth.
 
-    Everything that is not exactly one rank is "junk": pips, half a "10", a rank together with its suit. Left
-    out are doubtful cases: covered or turning cards, and digits that are printed on something else than a
-    card. Those look like ranks, and it is the detector's job to see that they are not on a card.
+    A rank that is partly covered by the next card has its true label, too. An 8 without its lower part looks
+    like other ranks, and from such examples the network learns not to be sure. Everything that is no rank, or
+    not exactly one, is "junk": pips, half a "10", a rank together with its suit. Left out are doubtful pieces
+    and digits that are printed on something else than a card. Those look like ranks, and it is the detector's
+    job to see that they are not on a card.
     """
     dark = darkness_image(frame)
     examples = []
     for symbol in find_corners(frame, dark):
         box = (symbol.box.x, symbol.box.y, symbol.box.w, symbol.box.h)
         near = [c for c in cards if _touches(box, c.rank)]
-        match = next((c for c in near if same_symbol(box, c.rank)), None)
-        if match is not None:
-            if match.clear < 0.8 or not match.flat:
-                continue
-            label = match.label
+        whole = next((c for c in near if c.clear >= READABLE and same_symbol(box, c.rank)), None)
+        part = next((c for c in near if _LEAST_CLEAR <= c.clear < READABLE and _visible_part(box, c)), None)
+        if whole is not None or part is not None:
+            label = (whole or part).label
         elif near:
             if any(_hard_to_say(box, c) or c.clear < READABLE or not c.flat for c in near):
                 continue

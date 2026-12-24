@@ -44,6 +44,10 @@ RESULT_TEXTS = {
 }  # fmt: skip
 
 
+#: What a human player can press, next to "Deal".
+_BUTTONS = (Action.HIT, Action.STAND, Action.DOUBLE, Action.SPLIT)
+
+
 @dataclass(frozen=True, slots=True)
 class Truth:
     """Something that became true at scene time ``t``. ``data`` is a line of the truth file."""
@@ -579,6 +583,28 @@ class Timeline:
         if self.look.table.buttons == "column":
             return w * 0.885, h * (0.68 + 0.058 * n), w * 0.1, h * 0.048
         return w * (0.27 + 0.12 * n), h * 0.925, w * 0.105, h * 0.058
+
+    def choices(self) -> list[tuple[str, tuple[float, float, float, float], bool]]:
+        """The buttons for a human player: text, place, and whether it can be pressed now."""
+        w, h = self.size
+        options = self.waiting.options if self.waiting is not None else ()
+        texts = [("Deal", self.waiting_for_deal)]
+        texts += [(str(action).capitalize(), action in options) for action in _BUTTONS]
+        return [
+            (text, (w * (0.23 + 0.11 * n), h * 0.925, w * 0.1, h * 0.058), ready)
+            for n, (text, ready) in enumerate(texts)
+        ]
+
+    def press(self, x: float, y: float, t: float) -> None:
+        """Somebody clicked at this place, in scene units."""
+        for text, (left, top, wide, high), ready in self.choices():
+            if ready and left <= x < left + wide and top <= y < top + high:
+                self._changes.add(t)
+                if text == "Deal":
+                    self.deal(t)
+                else:
+                    self.answer(Action(text.lower()), t)
+                return
 
     # .. layout ..
 

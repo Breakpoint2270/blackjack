@@ -1,0 +1,183 @@
+"""One hand-laid table for each trap: things that look like cards and are none, and cards that hardly look it."""
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+
+from blackjack_coach.interfaces import FACE_LABELS, Zone
+
+from .felt import WHITE, Felt
+
+RANKS = list(FACE_LABELS)
+
+
+# -- Every card, in many shapes. --
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        {},
+        {"rank_height": 0.11, "weight": 400},
+        {"rank_height": 0.32, "face": "jumbo", "lower_index": "none"},
+        {"suit_place": "beside"},
+        {"suit_place": "none"},
+        {"four_corners": True},
+        {"border": 0.0, "corner": 0.12, "paper": (250, 246, 232)},
+        {"ten": "T"},
+        {"font": "DejaVu Sans Mono"},
+    ],
+    ids=str,
+)
+def test_all_52_cards(style):
+    table = Felt(1100, 520, **style)
+    for row, suit in enumerate("shdc"):
+        for column, rank in enumerate(RANKS):
+            table.card(rank + suit, 10 + 83 * column, 8 + 128 * row, 112)
+    cards = sorted(table.seen().cards, key=lambda c: (c.box.y // 64, c.box.x))
+    assert [c.label for c in cards] == RANKS * 4
+    assert min(c.confidence for c in cards) > 0.9
+
+
+@pytest.mark.parametrize("height", [72, 90, 140, 200])
+def test_cards_of_any_size(height):
+    table = Felt(1100, 300)
+    for n, rank in enumerate(("10h", "6s", "9d", "Qc")):
+        table.card(rank, 20 + 200 * n, 40, height)
+    assert table.labels() == ["10", "6", "9", "Q"]
+
+
+def test_a_six_is_not_read_again_as_a_nine_at_its_lower_right_corner():
+    cards = Felt().card("6h", 300, 200, 160).seen().cards
+    assert [c.label for c in cards] == ["6"]
+    assert cards[0].box.x < 330 and cards[0].box.y < 230
+
+
+# -- Cards that cover each other. --
+
+
+def test_of_a_fan_only_the_left_strips_can_be_seen():
+    table = Felt()
+    for n, rank in enumerate(("7h", "10s", "3d", "Kc", "10h")):
+        table.card(rank, 200 + 30 * n, 300)
+    assert table.labels() == ["7", "10", "3", "K", "10"]
+
+
+def test_of_a_cascade_only_the_upper_strips_can_be_seen():
+    table = Felt()
+    for n, rank in enumerate(("8h", "8s", "A d".replace(" ", ""), "Jc")):
+        table.card(rank, 300, 150 + 42 * n)
+    cards = sorted(table.seen().cards, key=lambda c: c.box.y)
+    assert [c.label for c in cards] == ["8", "8", "A", "J"]
+
+
+def test_a_diagonal_fan_over_pips():
+    table = Felt()
+    for n, rank in enumerate(("10h", "9s", "5h")):
+        table.card(rank, 300 + 34 * n, 200 + 14 * n)
+    assert table.labels() == ["10", "9", "5"]
+
+
+# -- Pale, dim, face down. --
+
+
+def test_white_cards_on_a_white_page():
+    table = Felt(colour=(244, 245, 247)).card("4h", 200, 200).card("Js", 300, 200)
+    assert table.labels() == ["4", "J"]
+
+
+def test_cards_that_are_dimmed_because_another_hand_plays():
+    table = Felt().card("9h", 200, 200, dim=0.35).card("2s", 300, 200, dim=0.35)
+    assert table.labels() == ["9", "2"]
+
+
+@pytest.mark.parametrize("back", ["lattice", "stripes", "plain", "logo"])
+def test_face_down_cards_are_not_read(back):
+    assert Felt(back=back).back(300, 60).back(420, 60).labels() == []
+
+
+def test_the_hidden_card_partly_covers_the_open_one():
+    assert Felt().card("Qh", 300, 60).back(334, 60).labels() == ["Q"]
+
+
+# -- Digits and letters that are no cards. --
+
+
+@pytest.mark.parametrize("text", ["2", "9", "10", "17", "5/15", "BJ", "A"])
+@pytest.mark.parametrize("corner", [0, 6, 14])
+def test_totals_in_badges(text, corner):
+    table = Felt()
+    for n, size in enumerate((13, 16, 20)):
+        wide = max(28, 12 * len(text) + 14)
+        table.panel(text, 100 + 150 * n, 100, wide, 28, size=size, corner=corner)
+        table.panel(
+            text, 100 + 150 * n, 200, wide, 28, size=size, corner=corner, fill=(20, 20, 26), ink=WHITE
+        )
+    assert table.labels() == []
+
+
+def test_a_badge_that_lies_on_a_card():
+    table = Felt().card("Kh", 200, 200, 150).panel("20", 226, 330, 40, 26, corner=13)
+    assert table.labels() == ["K"]
+
+
+def test_chips():
+    table = Felt()
+    for n, value in enumerate(("1", "5", "10", "25", "50", "100", "500")):
+        table.chip(value, 60 + 60 * n, 100).chip(value, 60 + 60 * n, 200, 24, (32, 84, 180))
+    assert table.labels() == []
+
+
+def test_texts_on_the_felt_and_on_buttons():
+    table = Felt().panel("BLACKJACK PAYS 3 TO 2", 200, 60, 500, 50, size=30, fill=None, ink=(240, 214, 120))
+    for n, text in enumerate(("HIT", "STAND", "DOUBLE", "SPLIT", "Quit", "Ask", "Join", "10x", "Q&A", "2x")):
+        table.panel(text, 20 + 86 * n, 300, 80, 34, corner=5)
+        table.panel(text, 20 + 86 * n, 360, 80, 34, corner=5, align=Qt.AlignmentFlag.AlignLeft)
+    table.panel("8 decks. Dealer stands on 17.\nBlackjack pays 3 to 2.", 200, 450, 300, 60)
+    assert table.labels() == []
+
+
+def test_a_page_of_text_and_a_table_of_numbers():
+    page = Felt(1100, 720, WHITE)
+    lines = [
+        "7 days a week we are open from 10 to 6", "9 out of 10 people like it", "Jack and Queen", "A list:",
+        "2 eggs", "5 apples", "Q: how many?", "A: 4", "King of the hill", "10. Then stop.",
+    ] * 2  # fmt: skip
+    for n, line in enumerate(lines):
+        left = Qt.AlignmentFlag.AlignLeft
+        page.panel(line, 40, 20 + 34 * n, 480, 30, size=13 + n, fill=None, align=left, bold=n % 3 == 0)
+    for row in range(20):
+        for column in range(6):
+            value = RANKS[(row * 5 + column) % 13]
+            left = Qt.AlignmentFlag.AlignLeft if column % 2 else Qt.AlignmentFlag.AlignCenter
+            page.panel(value, 560 + 80 * column, 20 + 24 * row, 80, 24, size=15, align=left, bold=False)
+    assert page.labels() == []
+
+
+def test_nothing_on_an_empty_table_or_in_noise():
+    assert Felt().labels() == []
+    noise = np.random.default_rng(1).integers(0, 256, (400, 600, 3), np.uint8)
+    table = Felt(600, 400)
+    table.picture = lambda: noise
+    assert table.labels() == []
+
+
+# -- What is told about a card. --
+
+
+def test_zones():
+    cards = Felt().card("Ah", 300, 50).card("Ks", 200, 350).card("5d", 700, 350).seen().cards
+    assert {c.label: c.zone for c in cards} == {"A": Zone.DEALER, "K": Zone.PLAYER, "5": Zone.OTHER}
+
+
+def test_a_mouse_pointer_beside_the_rank_does_no_harm():
+    assert Felt().card("8h", 300, 200, 150).pointer(350, 260).labels() == ["8"]
+
+
+def test_the_picture_for_the_question_shows_rank_and_suit():
+    card = Felt().card("Jh", 300, 200, 150).seen().cards[0]
+    height, width = card.picture.shape[:2]
+    assert card.box.h < height < 80 and card.box.w < width < 80
+    assert (card.picture.max(axis=2).astype(int) - card.picture.min(axis=2)).max() > 100  # the red suit
+    assert card.candidates[0] == (card.label, card.confidence) and len(card.candidates) == 3
+    assert card.patch.shape == (32, 24)

@@ -139,6 +139,8 @@ class ShuffleSpotter:
         self._round_began = 0.0
         #: Since the last event. The third counts events that came too soon, one after the other.
         self._cards_since = self._rounds_since = self._hasty = 0
+        #: Since the last shuffle that was no mere question.
+        self._rounds_since_shuffle = _LEAST_ROUNDS
         self._taught.forget_table()
 
     def look(
@@ -174,8 +176,11 @@ class ShuffleSpotter:
             self._last = before[-1]
             self._held = None
             self._cards_since = self._rounds_since = 0
+            if not cue.doubt:
+                self._rounds_since_shuffle = 0
         self._rounds += cleared is not None
         self._rounds_since += cleared is not None and cue is None
+        self._rounds_since_shuffle += cleared is not None and (cue is None or bool(cue.doubt))
         self._cards_since += sum(isinstance(e, CardSeen) for e in (events if cue is None else after))
         return [*before, *after]
 
@@ -189,7 +194,7 @@ class ShuffleSpotter:
             self._taught.learn()
         self._last = ShuffleSeen(t, Source.MANUAL)
         self._held = None
-        self._cards_since = self._rounds_since = self._hasty = 0
+        self._cards_since = self._rounds_since = self._rounds_since_shuffle = self._hasty = 0
 
     # .. what the table says ..
 
@@ -267,7 +272,9 @@ class ShuffleSpotter:
             return cue
         if self._cards_since == 0 and (cue.doubt or not self._last.needs_confirmation):
             return None  # the same announcement, moved or blinking or in other words
-        if self._rounds_since >= _LEAST_ROUNDS or self._quick:
+        # Something that was hard to read may have been nothing at all. It casts no doubt on what is clear.
+        rounds = self._rounds_since if cue.doubt else self._rounds_since_shuffle
+        if rounds >= _LEAST_ROUNDS or self._quick:
             self._hasty = 0
             return cue
         self._hasty += 1

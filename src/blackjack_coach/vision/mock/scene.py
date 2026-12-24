@@ -90,6 +90,11 @@ class Scene:
         p.scale(self.look.zoom, self.look.zoom)
         self._draw_counter(p, t)
         self._draw_bets(p, t)
+        if line.interactive:
+            for text, box, ready in line.choices():
+                p.setOpacity(1.0 if ready else 0.35)
+                self._draw_button(p, QRectF(*box), text)
+            p.setOpacity(1.0)
         self._draw_highlight(p, t)
         for sprite in line.cards:
             self._draw_card(p, sprite, t)
@@ -317,6 +322,25 @@ class Scene:
         shape.addRoundedRect(self._note_rect(note), 8, 8)
         return shape
 
+    def _note_start(self, note: Note) -> QPointF:
+        """Where the first letter of a banner stands, on the baseline."""
+        rect, metrics = self._note_rect(note), QFontMetricsF(self._note_font(note))
+        x = rect.center().x() - metrics.horizontalAdvance(note.text) / 2
+        return QPointF(x, rect.center().y() + (metrics.ascent() - metrics.descent()) / 2)
+
+    def words_of(self, note: Note) -> list[tuple[str, QRectF]]:
+        """The words of a banner without punctuation marks, and where each is in the picture."""
+        font, start, z = self._note_font(note), self._note_start(note), self.look.zoom
+        metrics, words, place = QFontMetricsF(font), [], 0
+        for word in note.text.split(" "):
+            if letters := word.rstrip(".…:!"):
+                path = QPainterPath()
+                ahead = metrics.horizontalAdvance(note.text[:place])
+                path.addText(start + QPointF(ahead, 0), font, letters)
+                words.append((letters, QTransform.fromScale(z, z).mapRect(path.boundingRect())))
+            place += len(word) + 1
+        return words
+
     def _draw_note(self, p: QPainter, note: Note) -> None:
         style, rect, font = self.look.table.message, self._note_rect(note), self._note_font(note)
         ink = QColor(255, 255, 255)
@@ -333,8 +357,7 @@ class Scene:
         if style == "outline":
             path = QPainterPath()
             metrics = QFontMetricsF(font)
-            base = rect.center().y() + (metrics.ascent() - metrics.descent()) / 2
-            path.addText(rect.center().x() - metrics.horizontalAdvance(note.text) / 2, base, font, note.text)
+            path.addText(self._note_start(note), font, note.text)
             p.strokePath(path, QPen(QColor(0, 0, 0, 220), 0.12 * metrics.height()))
             p.fillPath(path, QColor(255, 236, 160))
             return
@@ -410,10 +433,10 @@ class Scene:
             money = self._rng.choice(["$", "€", "", "£"])
             text = f"Balance {money}{self._rng.randrange(200, 9000)}     Bet {money}{self._rng.choice([5, 10, 25, 50])}"
             p.drawText(QRectF(0.015 * w, 0, 0.5 * w, 0.046 * h), Qt.AlignmentFlag.AlignVCenter, text)
-        if table.chips and table.buttons != "none":
+        if table.chips and table.buttons != "none" and not self.timeline.interactive:
             for n, (text, paint) in enumerate(_CHIPS[: self._rng.randrange(4, 8)]):
                 self._draw_chip(p, w * (0.03 + 0.036 * n), 0.955 * h, 0.024 * h, text, paint)
-        if table.buttons != "none":
+        if table.buttons != "none" and not self.timeline.interactive:
             labels = self._rng.choice(
                 [("HIT", "STAND", "DOUBLE", "SPLIT"), ("Hit", "Stand", "Double", "Split")]
             )

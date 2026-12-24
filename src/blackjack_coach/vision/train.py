@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import multiprocessing
+import random
 import time
 from collections.abc import Sequence
 from dataclasses import replace
@@ -21,9 +22,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ..interfaces import Rect
+from .corners import paper_around
 from .network import Network, fit, untrained, with_best_temperature
+from .patches import cut_patch
 from .ranks import BUILT_IN, JUNK, LABELS, SIZE, built_in
 from .ranks import save as save_rank_model
+from .symbols import darkness_image, symbols_on_paper
 
 __all__ = ["load_base_patches", "save_rank_model", "train_rank_model"]
 
@@ -67,6 +72,8 @@ _TRIAL_FONTS = (
     "FreeSerif",
     "Inter",
 )
+#: Pictures with numbers per look. They have seeds of their own: those of the looks, turned negative.
+_NUMBERS_PER_LOOK = 12
 #: Patches of each rank, and of junk, that come with the app.
 _BASE_OF_RANK, _BASE_OF_JUNK = 700, 2900
 
@@ -82,8 +89,37 @@ def _look(seed: int) -> tuple[list[np.ndarray], list[str], list[int], bool]:
         for t in random_moments(scene, _MOMENTS, seed, _SPACING)
         for pair in labelled_patches(scene.frame(t), scene.cards_at(t))
     ]
+    found += [
+        (patch, JUNK) for k in range(_NUMBERS_PER_LOOK) for patch in _numbers(-_NUMBERS_PER_LOOK * seed - k)
+    ]
     font = scene.look.card.font in _TRIAL_FONTS
     return [p for p, _ in found], [label for _, label in found], [seed] * len(found), font
+
+
+def _number(rng: random.Random) -> str:
+    """What stands on badges, chips and signs and could be taken for a "10" or a single digit."""
+    total = rng.randint(11, 31)
+    value = rng.choice([15, 20, 25, 50, 75, 100, 200, 250, 500, 1000])
+    return str(rng.choice([total, total, total, value, value, f"{total - 10}/{total}", 0, 1, "11", "/"]))
+
+
+def _numbers(seed: int) -> list[np.ndarray]:
+    """Numbers on paper, in the fonts of the cards. The detector has to see that they are not on a card, but if it
+    does not, a 15 should not be taken for a 10."""
+    from .mock.looks import families
+    from .mock.play import ensure_qt, same_symbol
+    from .train_words import written
+
+    ensure_qt()
+    picture, places = written(seed, families(), _number)
+    dark = darkness_image(picture)
+    symbols = symbols_on_paper(dark)
+    papers = paper_around(dark, symbols.boxes)
+    return [
+        cut_patch(dark, Rect(*box), paper)
+        for box, paper in zip(symbols.boxes.tolist(), papers.tolist(), strict=True)
+        if any(same_symbol(box, place.getRect()) for _, place in places)
+    ]
 
 
 def _collect(seeds: Sequence[int], processes: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

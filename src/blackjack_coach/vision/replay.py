@@ -97,13 +97,20 @@ def report(result: Result) -> str:
         f"phantoms {s.phantoms}, misread {s.misread} (asked about {s.misread_and_asked}), "
         f"wrong zone {s.wrong_zone}, wrong hand {s.wrong_hand}; asked {s.asked} times in all",
         f"  rounds {s.rounds}, found {s.rounds_found}, joined {s.rounds_joined}, torn {s.rounds_torn}; "
-        f"splits {s.splits}; shuffles {s.shuffles}, found {s.shuffles_found}, false {s.false_shuffles}",
+        f"splits {s.splits}; {_shuffles(s)}",
         f"  reported after coming to rest: median {delays[len(delays) // 2]:.2f} s, "
         f"95% within {delays[int(0.95 * len(delays))]:.2f} s; pictures {result.pictures:,}, "
         f"changed {result.changed:,}, {1000 * sum(busy) / len(busy):.1f} ms each on average, "
         f"99% within {1000 * busy[int(0.99 * len(busy))]:.0f} ms",
     ]
     return "\n".join(lines + ["    " + note for note in s.notes[:20]])
+
+
+def _shuffles(score: Score) -> str:
+    return (
+        f"shuffles {score.shuffles}, found {score.shuffles_found}, asked about {score.shuffles_asked}, "
+        f"false {score.false_shuffles}, needless questions {score.needless_questions}"
+    )
 
 
 def is_clean(score: Score) -> bool:
@@ -132,8 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         f"\n{options.shoes} shoes, {total.dealt:,} cards: missed {total.missed}, counted twice {total.doubled}, "
         f"phantoms {total.phantoms}, misread {total.misread}, wrong zone {total.wrong_zone}, "
-        f"wrong hand {total.wrong_hand}; rounds {total.rounds_found} of {total.rounds}; "
-        f"shuffles {total.shuffles_found} of {total.shuffles}, false {total.false_shuffles}"
+        f"wrong hand {total.wrong_hand}; rounds {total.rounds_found} of {total.rounds}; {_shuffles(total)}"
     )
     print("PASS" if clean else "FAIL: cards were missed or counted twice")
     return 0 if clean else 1

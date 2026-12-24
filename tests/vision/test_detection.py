@@ -88,12 +88,12 @@ def test_a_diagonal_fan_over_pips():
     assert table.labels() == ["10", "9", "5"]
 
 
-def test_a_rank_as_broad_as_the_strip_in_a_fan_that_rises():
+def test_ranks_as_broad_as_the_strip_in_a_fan_that_rises():
     """The next card begins right behind the rank, and its upper edge is higher up."""
-    table = Felt(face="jumbo", rank_height=0.33, suit_size=1.05, font="DejaVu Sans Condensed", weight=400)
-    for n, rank in enumerate(("10h", "5c", "Ah", "7d", "Qh")):
-        table.card(rank, 200 + 32 * n, 300 - 7 * n, 84)
-    assert table.labels() == ["10", "5", "A", "7", "Q"]
+    table = Felt(face="jumbo", rank_height=0.33, suit_size=1.05, font="DejaVu Sans", weight=700)
+    for n, rank in enumerate(("9h", "5c", "Ah", "7d", "Qh")):
+        table.card(rank, 200 + 31 * n, 300 - 7 * n, 84)
+    assert table.labels() == ["9", "5", "A", "7", "Q"]
 
 
 # -- Pale, dim, face down. --

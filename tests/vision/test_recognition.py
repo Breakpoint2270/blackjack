@@ -40,6 +40,8 @@ def test_cards_on_tables_never_seen_before():
         (1000404, 51.60),  # and with a badge right below it
         (1001775, 8.92),  # cards partly under badges
         (1001875, 45.97),
+        (1001154, 33.47),  # hardly any paper above the ranks
+        (1001154, 47.76),
     ],
 )
 def test_moments_that_once_went_wrong(seed, moment):

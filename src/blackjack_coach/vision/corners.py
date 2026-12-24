@@ -395,8 +395,9 @@ def _without_holes(
     heights = y - top + 1 + steps * (1.1 * h + top - 1)
     rows = canvas.left(boxes[:, 0], heights, paper)
     # Not checked is the outer half of the margin, where a rounded corner may show the card below. On the right
-    # the next card may begin, and it may reach higher up.
-    wide = np.clip(_strip_above(canvas, boxes, paper, top_gap)[:, None], 0.75 * w, 1.1 * w)
+    # the next card may begin, and it may reach higher up. (A strip of only a few pixels says nothing.)
+    strip = np.where(top_gap <= 3, FAR, _strip_above(canvas, boxes, paper, top_gap))[:, None]
+    wide = np.clip(strip, 0.75 * w, 1.1 * w)
     columns = canvas.up(x - left / 2 + steps * (wide + left / 2), boxes[:, 1], paper)
     open_rows, open_columns = rows > left + 3, columns > top + 3
     # A soft shadow may be too faint to be seen right at the corner.

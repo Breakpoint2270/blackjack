@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect
+from .corners import Corner, find_corners
 from .patches import cut_patch
-from .symbols import Symbol, darkness_image, find_symbols
+from .symbols import darkness_image
 
 #: Finds that are less likely a rank than this are left out.
 LEAST_CHANCE = 0.45
@@ -50,13 +51,13 @@ class Recogniser:
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
         dark = darkness_image(frame)
-        symbols = find_symbols(dark)
+        symbols = find_corners(frame, dark)
         if not symbols:
             return FrameObservation(t, ())
         patches = np.stack([cut_patch(dark, s.box, s.paper) for s in symbols])
         chances = self._chances(patches)
         chosen = _clearest(symbols, chances.max(axis=1))
-        chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, [symbols[n] for n in chosen]))
+        chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
         cards = [self._card(frame, symbols[n], patches[n], chances[n]) for n in chosen]
         return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
 
@@ -65,19 +66,26 @@ class Recogniser:
         labels = tuple(self.model.labels)
         return self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
 
-    def _with_suit(self, dark: np.ndarray, symbols: list[Symbol]) -> set[Rect]:
-        """Places of the doubtful ranks beside which there is a suit: something solid that is no rank."""
-        doubtful = [
-            s
-            for s in symbols
-            if not s.sure and s.beside is not None and _is_suit_shaped(dark, s.beside, s.paper)
-        ]
-        if not doubtful:
-            return set()
-        chances = self._chances(np.stack([cut_patch(dark, s.beside, s.paper) for s in doubtful]))
-        return {s.box for s, chance in zip(doubtful, chances.sum(axis=1), strict=True) if chance < 0.1}
+    def _with_suit(self, dark: np.ndarray, symbols: list[Corner], chosen: list[int]) -> set[int]:
+        """Those of the chosen finds beside which there is a suit: something solid that is no rank.
 
-    def _card(self, frame: np.ndarray, symbol: Symbol, patch: np.ndarray, chances: np.ndarray) -> ReadCard:
+        If the paper ends right behind it, it can as well be half a digit, cut off by the edge of a chip.
+        """
+        beside = [
+            (n, s)
+            for n in chosen
+            for s in symbols
+            if s.beside is not None
+            and s.beside.h >= _LEAST_SUIT
+            and s.face.right >= s.beside.right + 0.5 * s.beside.w
+            and _same_symbol(s.box, symbols[n].box)
+        ]
+        if not beside:
+            return set()
+        chances = self._chances(np.stack([cut_patch(dark, s.beside, s.paper) for _, s in beside]))
+        return {n for (n, _), chance in zip(beside, chances.sum(axis=1), strict=True) if chance < 0.1}
+
+    def _card(self, frame: np.ndarray, symbol: Corner, patch: np.ndarray, chances: np.ndarray) -> ReadCard:
         height, width = frame.shape[:2]
         x, y = symbol.box.center
         best = np.argsort(-chances, kind="stable")[:_GUESSES]
@@ -98,20 +106,7 @@ class Recogniser:
         )
 
 
-def _is_suit_shaped(dark: np.ndarray, box: Rect, paper: float) -> bool:
-    """Suits are solid and somewhere in the middle as broad as they are at all. A 1 is not, nor is a 0."""
-    ink = dark[box.y : box.bottom, box.x : box.right] < 0.7 * paper
-    middle = ink[int(0.3 * box.h) : int(0.7 * box.h) + 1]
-    core = middle[:, int(0.35 * box.w) : int(0.65 * box.w) + 1]
-    return bool(
-        box.h >= _LEAST_SUIT
-        and ink.mean() >= 0.42
-        and core.mean() >= 0.85
-        and middle.mean(axis=1).max() >= 0.8
-    )
-
-
-def _clearest(symbols: list[Symbol], clearness: np.ndarray) -> list[int]:
+def _clearest(symbols: list[Corner], clearness: np.ndarray) -> list[int]:
     """The finds that look most like a rank, one for each place and card corner."""
     kept: list[int] = []
     for n in np.argsort(-clearness, kind="stable"):
@@ -125,7 +120,7 @@ def _clearest(symbols: list[Symbol], clearness: np.ndarray) -> list[int]:
     return kept
 
 
-def _bonus(symbol: Symbol, rival: Symbol) -> float:
+def _bonus(symbol: Corner, rival: Corner) -> float:
     """How much less clear ``symbol`` may be than ``rival``, which belongs to the same card, and still win."""
     a, b = symbol.box, rival.box
     if a.right <= b.x + 1 or b.right <= a.x + 1 or a.bottom <= b.y + 1 or b.bottom <= a.y + 1:
@@ -135,7 +130,7 @@ def _bonus(symbol: Symbol, rival: Symbol) -> float:
     return _WHOLE_BONUS if a.h > 1.2 * b.h else 0.0
 
 
-def _same_card(a: Symbol, b: Symbol) -> bool:
+def _same_card(a: Corner, b: Corner) -> bool:
     """Two finds that cannot be the ranks of two different cards."""
     wide = min(a.box.right, b.box.right) - max(a.box.x, b.box.x)
     high = min(a.box.bottom, b.box.bottom) - max(a.box.y, b.box.y)
@@ -144,13 +139,13 @@ def _same_card(a: Symbol, b: Symbol) -> bool:
     return abs(a.face.x - b.face.x) <= 4 and abs(a.face.y - b.face.y) <= 4
 
 
-def _with_neighbours(symbols: list[Symbol], chosen: list[int], with_suit: set[Rect]) -> list[int]:
+def _with_neighbours(symbols: list[Corner], chosen: list[int], with_suit: set[int]) -> list[int]:
     """Drops narrow strips unless they have a suit or end where another card begins."""
     # The same symbol is often found several times. It is enough if one of these finds could see the card.
     sure = [
         n
         for n in chosen
-        if symbols[n].box in with_suit or any(s.sure and _same_symbol(s.box, symbols[n].box) for s in symbols)
+        if n in with_suit or any(s.sure and _same_symbol(s.box, symbols[n].box) for s in symbols)
     ]
     doubtful = [n for n in chosen if n not in sure]
     while found := [n for n in doubtful if any(_covers(symbols[k], symbols[n]) for k in sure)]:
@@ -165,7 +160,7 @@ def _same_symbol(a: Rect, b: Rect) -> bool:
     return all(abs(side) <= slack for side in sides)
 
 
-def _covers(card: Symbol, strip: Symbol) -> bool:
+def _covers(card: Corner, strip: Corner) -> bool:
     """Is this a card of the same kind whose upper or left edge lies where the strip ends?"""
     slack = 2 + 0.12 * strip.box.h
     left, middle, top = (

@@ -1,0 +1,596 @@
+"""Decides which symbols are the ranks of playing cards.
+
+A card has its rank in the upper left corner. But pips, court pictures, upside-down indices, digits on chips
+and text on white panels are symbols on paper, too. So this module looks at the paper itself. From each symbol
+it walks to the left, up, down and right until the paper ends:
+
+* the edge on the left and the edge above must be near and straight: this is a card's own top left corner;
+* the paper must go on for a good while below, or there is a suit under the symbol: a badge or a chip ends right
+  under its digit;
+* the symbol must not be the first letter of a line of text.
+
+An upside-down index at the bottom right fails the first test, a pip fails it too. In a cascade, where each
+card hides all but a strip of the card before it, the paper below is short; such a strip is marked as not sure,
+and ``recogniser`` accepts it when the card that covers it has been accepted itself.
+
+All walks are done for all symbols at once with numpy, which takes a few milliseconds per picture.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from ..interfaces import Rect
+from .symbols import MIN_PAPER, WIDEST_SYMBOL, Symbols, symbols_on_paper, thin_places
+
+#: Lower than this, the visible part of a card needs its suit or a neighbour to be taken for one. The second
+#: limit is for a rank that clearly stands at the left end of a broad piece.
+_LEAST_CARD, _LOW_CARD = 36, 26
+#: The paper of a card is nearly white. The darkest colour channel may be this much darker than the brightest.
+_WHITE = 1.5
+
+#: The paper ends where the brightness changes by this share within ``_JUMP`` pixels. Between two cards of the
+#: same colour without a border there is only a trace of a shadow. It is looked for if nothing else helps.
+_EDGE, _FAINT_EDGE = 0.045, 0.02
+_JUMP = 3
+#: How far walks go: up and left to a near edge, down and right along the card. ``FAR`` stands for no end.
+_SHORT_REACH, _NEAR_REACH, _FAR_REACH, FAR = 40, 160, 260, 10_000
+
+#: Widest blurred rim of a symbol, in pixels.
+_HALO = 3
+#: Number of rows or columns in which an edge is checked for holes.
+_EDGE_SAMPLES = 20
+_TENTHS = np.linspace(0, 1, 10)
+
+
+@dataclass(frozen=True, slots=True)
+class Corner:
+    """A symbol in the top left corner of a card."""
+
+    box: Rect
+    #: The visible part of the card it is printed on, as far as the edges can be followed.
+    face: Rect
+    #: Brightness of the paper around it.
+    paper: float
+    #: False when so little of the card is visible below it that something else must vouch for it.
+    sure: bool
+    #: What could be the suit to the right of it.
+    beside: Rect | None = None
+
+
+def find_corners(frame: np.ndarray, dark: np.ndarray) -> list[Corner]:
+    """Everything that could be the rank of a card in a BGR picture; ``dark`` is its ``darkness_image``."""
+    symbols = symbols_on_paper(dark)
+    paper = _Canvas(dark).paper_level(symbols.boxes)
+    possible = ~symbols.centred & (paper >= MIN_PAPER) & _on_white(frame, symbols.boxes, paper)
+    corners = _corners_in(_Canvas(dark), symbols, possible, paper)
+    # The edge of a cream card on a pale grey table shows in a single colour channel only, that of a white card on
+    # another one hardly at all. To look for them takes time and could find edges where there are none, so it is
+    # done only for symbols that have what looks like their suit.
+    left_over = possible & ~symbols.solid & _has_suit_near(symbols)
+    for picture, edge in [*((channel, _EDGE) for channel in cv2.split(frame)), (dark, _FAINT_EDGE)]:
+        for n in np.flatnonzero(left_over):
+            box = Rect(*symbols.boxes[n].tolist())
+            left_over[n] = not any(_overlap(box, corner.box) for corner in corners)
+        if not left_over.any():
+            break
+        corners += _corners_in(_Canvas(picture, edge), symbols, left_over, paper)
+    return corners
+
+
+def _corners_in(
+    canvas: _Canvas, symbols: Symbols, possible: np.ndarray, darkness: np.ndarray
+) -> list[Corner]:
+    """The possible ranks that stand in the corner of a card, judged by the edges in one picture."""
+    chosen = np.flatnonzero(possible)
+    boxes = symbols.boxes[chosen]
+    paper = canvas.paper_level(boxes)
+    left_gap, top_gap, corner, faint = _corner(canvas, boxes, paper, symbols)
+    chosen, boxes, paper, left_gap, top_gap, faint = (
+        v[corner] for v in (chosen, boxes, paper, left_gap, top_gap, faint)
+    )
+    if len(boxes) == 0:
+        return []
+    x, y, w, h = boxes.T
+
+    # The strip above the symbol runs along the top of the card and tells how wide its visible part is. If it
+    # ends above the symbol, that was no edge but other ink, such as the big corner index of a small card.
+    # It starts some way in, because of rounded corners. A strip of only a few pixels says nothing.
+    lines = _whole(y[:, None] - np.maximum(1.0, top_gap)[:, None] * np.array([0.3, 0.5, 0.75, 1.0]))
+    start = x + w // 4
+    right = canvas.walk(start[:, None], lines, (1, 0), paper, reach=_FAR_REACH).max(axis=1) + w // 4
+    has_strip = (right >= 0.75 * w) | (top_gap <= 3)
+    beside = canvas.walk(
+        (x + w)[:, None],
+        _whole(y[:, None] + h[:, None] * np.array([0.1, 0.5, 0.8])),
+        (1, 0),
+        paper,
+        reach=_FAR_REACH,
+        halo=_HALO,
+    ).max(axis=1)
+    right = np.maximum(right, w + beside)
+
+    # The strip of paper between the left edge and the symbol runs along the whole side of the card. Upwards
+    # it must end where the paper above the symbol ends; otherwise that was a printed suit, not the edge.
+    middle = np.maximum(1.0, left_gap / 2)
+    columns = _whole(x[:, None] - middle[:, None] * np.array([0.8, 1.0, 1.25]))
+    centre = (y + h // 2)[:, None]
+    up = np.median(canvas.walk(columns, centre, (0, -1), paper), axis=1) - h // 2
+
+    above, below = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
+
+    edge_above = (up <= top_gap + 3) | faint
+    good = np.flatnonzero(edge_above & has_strip & ~_starts_a_line(boxes, x + right, symbols.boxes))
+    chosen, boxes, paper, left_gap, top_gap, right, above, below = (
+        v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below)
+    )
+    suit_below = _has_suit_below(canvas, boxes, paper, symbols)
+    good = np.flatnonzero(suit_below | ~_in_a_number(boxes, right, symbols))
+    chosen, boxes, paper, left_gap, top_gap, right, above, below, suit_below = (
+        v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below, suit_below)
+    )
+    beside = _suit_beside(boxes, right, symbols)
+    # On cards with a jumbo index the suits below the rank can fill nearly the whole width. Then it helps to
+    # look for a bit of paper in each row.
+    for n in np.flatnonzero(boxes[:, 3] >= 0.5 * (left_gap + right)):
+        above[n], below[n] = np.maximum(
+            (above[n], below[n]), _rows_of_paper(canvas, boxes[n], paper[n], left_gap[n], right[n])
+        )
+    edge_goes_on = _left_edge_goes_on(canvas, boxes, paper, left_gap, below)
+    out = []
+    for n, (x0, y0, wide, high) in enumerate(boxes.tolist()):
+        left, top = int(left_gap[n]), int(top_gap[n])
+        face = Rect(x0 - left, y0 - top, int(left + right[n]), int(top + high + below[n]))
+        whole = [Rect(x0, y0, wide, high)] if wide <= WIDEST_SYMBOL * high else []
+        for box in whole + _parts(canvas.picture, boxes[n], paper[n]):
+            # In a badge the digit stands in the middle, on a card near the top. A chip is round.
+            under = face.bottom - box.bottom
+            far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
+            fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
+            aside = face.right - box.right >= 2 * left + 0.5 * box.h
+            large = face.h >= (_LOW_CARD if aside else _LEAST_CARD)
+            sure = suit_below[n] or (large and (far or fairly_far))
+            out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
+    return out
+
+
+def _on_white(frame: np.ndarray, boxes: np.ndarray, paper: np.ndarray) -> np.ndarray:
+    """Is the paper around each symbol more or less white? The inside of golden letters is not."""
+    white = np.zeros(len(boxes), bool)
+    height, width = frame.shape[:2]
+    for n, (x, y, w, h) in enumerate(boxes.tolist()):
+        left, top, right, bottom = max(0, x - 2), max(0, y - 2), min(width, x + w + 2), min(height, y + h + 2)
+        rim = np.concatenate([frame[top, left:right], frame[bottom - 1, left:right], frame[top:bottom, left]])
+        darkest = rim.min(axis=1).astype(int)
+        on_paper = np.abs(darkest - paper[n]) <= 0.15 * paper[n]
+        brightest = rim.max(axis=1)[on_paper]
+        white[n] = len(brightest) == 0 or np.median(brightest) <= _WHITE * paper[n]
+    return white
+
+
+def _overlap(a: Rect, b: Rect) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
+
+
+# --------------------------------------------------------------------------------------------------
+# Walks over the paper
+# --------------------------------------------------------------------------------------------------
+
+
+class _Canvas:
+    """The picture with a wide black rim, so that walks may run over its border without any special care."""
+
+    def __init__(self, picture: np.ndarray, edge: float = _EDGE) -> None:
+        self.picture = picture
+        self._edge = edge
+        rim = _FAR_REACH + 4
+        padded = cv2.copyMakeBorder(picture, rim, rim, rim, rim, cv2.BORDER_CONSTANT, value=0)
+        self._pixels = padded.ravel()
+        self._stride = padded.shape[1]
+        self._origin = rim * self._stride + rim
+
+    def paper_level(self, boxes: np.ndarray) -> np.ndarray:
+        """Typical brightness of the paper around each symbol."""
+        x, y, w, h = (v[:, None] for v in boxes.T)
+        steps = np.linspace(0, 1, 7)
+        along, across = x + _whole(steps * (w - 1)), y + _whole(steps * (h - 1))
+        ones = np.ones(7, int)
+        xs = np.concatenate([along, along, (x - 2) * ones, (x + w + 1) * ones], axis=1)
+        ys = np.concatenate([(y - 2) * ones, (y + h + 1) * ones, across, across], axis=1)
+        return np.percentile(self._pixels[self._place(xs, ys)], 70, axis=1)
+
+    def brightness(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return self._pixels[self._place(x, y)].astype(np.int16)
+
+    def is_paper(self, x: np.ndarray, y: np.ndarray, paper: np.ndarray, slack: float = 0.1) -> np.ndarray:
+        """Does each pixel have the brightness of the paper that belongs to its row?"""
+        return np.abs(self.brightness(x, y) - paper[:, None]) <= slack * paper[:, None]
+
+    def left(self, x: np.ndarray, rows: np.ndarray, paper: np.ndarray) -> np.ndarray:
+        """From just left of each symbol to the paper's end, in several rows per symbol."""
+        return self.walk(x[:, None] - 1, _whole(rows), (-1, 0), paper, halo=_HALO)
+
+    def up(self, columns: np.ndarray, y: np.ndarray, paper: np.ndarray) -> np.ndarray:
+        """From just above each symbol to the paper's end, in several columns per symbol."""
+        return self.walk(_whole(columns), y[:, None] - 1, (0, -1), paper, halo=_HALO)
+
+    def walk(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        direction: tuple[int, int],
+        paper: np.ndarray,
+        *,
+        reach: int | None = None,
+        calm: float = 1.0,
+        halo: int = 0,
+    ) -> np.ndarray:
+        """Steps from each start in one direction until the paper ends, which is where the brightness jumps.
+
+        Usually it gets darker there. A dimmed card on a white page ends where it gets brighter. Compared is
+        with the brightness a few pixels before, so that a soft shadow on the card is not taken for its edge.
+        With a larger value for ``calm`` it takes a sharper edge.
+        A walk that starts at a symbol first has to leave its blurred rim, which may be up to ``halo`` pixels
+        wide.
+        """
+        start = self._place(x, y)
+        found = self._steps_to_jump(start, direction, paper, _SHORT_REACH, calm * self._edge, halo)
+        # Most walks are over by now. Only the others are worth a longer look.
+        n = np.flatnonzero((found == FAR).any(axis=1))
+        if len(n):
+            found[n] = self._steps_to_jump(
+                start[n], direction, paper[n], reach or _NEAR_REACH, calm * self._edge, halo
+            )
+        return found
+
+    def _steps_to_jump(
+        self,
+        start: np.ndarray,
+        direction: tuple[int, int],
+        paper: np.ndarray,
+        reach: int,
+        drop: float,
+        halo: int,
+    ) -> np.ndarray:
+        steps = np.arange(reach)
+        start = start[..., None]
+        seen = self._pixels[start + steps * (direction[0] + direction[1] * self._stride)].astype(np.int16)
+        before = np.empty_like(seen)
+        before[..., _JUMP:] = seen[..., :-_JUMP]
+        before[..., :_JUMP] = seen[..., :1]
+        if halo:
+            # The rim ends where it stops getting brighter.
+            out = (seen[..., 1 : halo + 2] <= seen[..., : halo + 1] + 1).argmax(axis=-1)[..., None]
+            first = np.take_along_axis(seen, out, axis=-1)
+            near = halo + _JUMP + 1
+            before[..., :near] = np.where(steps[:near] - _JUMP < out, first, before[..., :near])
+            seen[..., :halo] = np.where(steps[:halo] < out, first, seen[..., :halo])
+        level = paper[:, None, None]
+        ended = np.abs(seen - before) > (drop * level).astype(np.int16)
+        # Not paper any more: more than 30% darker or lighter.
+        ended |= (seen < np.ceil(0.7 * level).astype(np.int16)) | (seen > (1.3 * level).astype(np.int16))
+        first = ended.argmax(axis=-1)
+        return np.where(np.take_along_axis(ended, first[..., None], axis=-1)[..., 0], first, FAR)
+
+    def _place(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return self._origin + y * self._stride + x
+
+
+def _whole(values: np.ndarray) -> np.ndarray:
+    return np.rint(values).astype(int)
+
+
+# --------------------------------------------------------------------------------------------------
+# Is it the top left corner of a card?
+# --------------------------------------------------------------------------------------------------
+
+
+def _corner(
+    canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, symbols: Symbols
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Distance to the paper's end on the left and above, whether that looks like a card's corner, and whether
+    the upper edge is too faint to be seen left of the symbol."""
+    x, y, w, h = boxes.T
+    near = 1.5 * h + 2
+    good = paper >= MIN_PAPER
+
+    # Left edge: the same distance in most rows. The rows reach below the symbol, not above it, because a
+    # rounded corner bends the edge there.
+    shares = np.array([0.15, 0.35, 0.5, 0.65, 0.8, 0.95, 1.1])
+    left = canvas.left(x, y[:, None] + shares * (h[:, None] - 1), paper)
+    left_gap = np.median(left, axis=1)
+    slack = np.maximum(1, 0.07 * h)[:, None]
+    good &= (np.abs(left - left_gap[:, None]) <= slack).sum(axis=1) >= 5
+    good &= (left_gap <= near) & (left_gap >= 1)
+
+    # Top edge: the same distance along most of the symbol's width, again leaning away from the corner.
+    n = np.flatnonzero(good)  # each step only for those that are left
+    shares = np.array([0.1, 0.35, 0.6, 0.85, 1.1])
+    above = canvas.up(x[n, None] + shares * (w[n, None] - 1), y[n], paper[n])
+    # In a tight fan the next card or its shadow may hang over the right part.
+    free = above[:, :2].max(axis=1)
+    covered = (np.abs(above[:, 0] - above[:, 1]) <= 1) & (above[:, 2:].max(axis=1) <= free + 2)
+    top_gap = np.zeros(len(boxes))
+    top_gap[n] = np.where(covered, free, np.median(above, axis=1))
+    good[n] = covered | ((np.abs(above - top_gap[n, None]) <= 2).sum(axis=1) >= 3)
+    good &= (top_gap <= near) & (top_gap >= 1)
+
+    n = np.flatnonzero(good)
+    faint = np.zeros(len(boxes), bool)
+    top_gap[n], good[n], faint[n] = _without_holes(
+        canvas, boxes[n], paper[n], left_gap[n], top_gap[n], symbols.boxes
+    )
+    return left_gap, top_gap, good, faint
+
+
+def _without_holes(
+    canvas: _Canvas,
+    boxes: np.ndarray,
+    paper: np.ndarray,
+    left_gap: np.ndarray,
+    top_gap: np.ndarray,
+    others: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The distance to the upper edge, corrected where that cannot be seen, whether both edges are whole, and
+    whether the upper one is faint at the corner.
+
+    Other ink beside the symbol, such as the previous letter of a word, a pip or the frame of a court picture,
+    can look like an edge in a few rows. But then the paper goes on above or below it.
+    """
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top = left_gap[:, None], top_gap[:, None]
+    steps = np.linspace(0, 1, _EDGE_SAMPLES)
+    heights = y - top + 1 + steps * (1.1 * h + top - 1)
+    rows = canvas.left(boxes[:, 0], heights, paper)
+    # Not checked is the outer half of the margin, where a rounded corner may show the card below.
+    columns = canvas.up(x - left / 2 + steps * (1.1 * w + left / 2), boxes[:, 1], paper)
+    open_rows, open_columns = rows > left + 3, columns > top + 3
+    # A soft shadow may be too faint to be seen right at the corner.
+    faint = open_columns[:, :2].all(axis=1) & (open_columns.sum(axis=1) == 2)
+    top_whole = (open_columns.sum(axis=1) <= 1) | faint
+    good = top_whole & (open_rows.sum(axis=1) <= 1)
+
+    # The first rows may lie above a round corner. After them the edge comes from the right, in a bow. If the
+    # symbol stands close to the corner, the first columns lie outside of the card, too.
+    start = open_rows.argmin(axis=1)
+    every = np.arange(len(boxes))
+    after_start = np.minimum(start[:, None] + np.arange(3), _EDGE_SAMPLES - 1)
+    bow = (
+        (start >= 1)
+        & (start <= 0.4 * _EDGE_SAMPLES)
+        & (open_rows.sum(axis=1) == start)
+        & (rows[every[:, None], after_start].min(axis=1) <= 0.7 * left_gap)
+    )
+    outside = open_columns.argmin(axis=1)
+    top_after_bow = (outside <= 0.3 * _EDGE_SAMPLES) & (open_columns.sum(axis=1) == outside)
+    good |= bow & (top_whole | top_after_bow)
+    # Without a border the edge vanishes where it crosses white parts of the card below.
+    ends = np.abs(columns[:, [0, 1, 2, -3, -2, -1]] - top) <= 1
+    good |= ends.all(axis=1) & (open_columns.sum(axis=1) <= 0.3 * _EDGE_SAMPLES) & ~open_rows.any(axis=1)
+    # Where a white card lies on a white card, its upper edge can be invisible except for that bow.
+    height = boxes[:, 1] - heights[every, start]
+    hidden = bow & ~top_whole & (columns[:, :2] <= height[:, None] + 2).all(axis=1)
+    good = (good | hidden) & ~_edge_is_ink(others, boxes, left_gap, heights, rows)
+    return np.where(hidden, height, top_gap), good, faint
+
+
+def _edge_is_ink(
+    others: np.ndarray, boxes: np.ndarray, left_gap: np.ndarray, heights: np.ndarray, rows: np.ndarray
+) -> np.ndarray:
+    """Is what looks like a left edge nothing but other symbols? Some cards have an index in both upper corners.
+
+    In a tight fan the symbols of the card below end there, too, cut off by the edge. But an edge is straight.
+    """
+    ends_there = np.abs(others[:, 0] + others[:, 2] - (boxes[:, 0] - left_gap)[:, None]) <= 2
+    ends_there &= others[:, 3] <= 2 * boxes[:, 3, None]
+    is_ink = np.zeros(len(boxes), bool)
+    for n in np.flatnonzero(ends_there.any(axis=1)):
+        top, height = others[ends_there[n], 1], others[ends_there[n], 3]
+        behind = (heights[n][:, None] >= top - 3) & (heights[n][:, None] <= top + height + 2)
+        clear_of_corner = rows[n, _EDGE_SAMPLES // 3 :]
+        near = clear_of_corner[clear_of_corner <= left_gap[n] + 3]
+        is_ink[n] = np.count_nonzero(~behind.any(axis=1)) < 3 and np.ptp(near) > 1
+    return is_ink
+
+
+def _paper_above_and_below(
+    canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, left_gap: np.ndarray, right: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """How far the visible part of the card reaches above and below each symbol.
+
+    Ten columns are looked at. Above, the typical one counts. Below, it is the longest: the others may run into
+    a broad suit under the rank, a pip or a badge that lies on the card. Columns beside the symbol start at half
+    its height, for next to the lower end of a digit in a round badge one may already be outside of the badge.
+    """
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    first, last = x - 0.7 * left_gap[:, None], x + w + 0.7 * (right[:, None] - w)
+    columns = _whole(first + np.maximum(last - first, 0) * _TENTHS)
+    beside = (columns < x - 1) | (columns > x + w)
+
+    def lengths(start: np.ndarray, step: int, calm: float) -> np.ndarray:
+        rows = np.where(beside, y + h // 2, start)
+        length = canvas.walk(columns, rows, (0, step), paper, reach=_FAR_REACH, calm=calm, halo=_HALO)
+        # Without an end it is a white page, unless the cards are very large.
+        length = np.where(length == FAR, np.where(h >= 30, _FAR_REACH, 0), length - np.abs(rows - start))
+        begins_on_paper = canvas.is_paper(columns, rows + 2 * step, paper)
+        return np.where(begins_on_paper, np.maximum(length, 0), 0)
+
+    above = lengths(y - 1, -1, 1.0)
+    typical = np.array([np.median(row[row > 0]) if row.any() else 0 for row in above])
+    # A soft shadow, such as the next card throws, is not the end yet.
+    return typical, lengths(y + h, 1, 2.0).max(axis=1)
+
+
+def _rows_of_paper(
+    canvas: _Canvas, box: np.ndarray, paper: float, left_gap: float, right: float
+) -> tuple[int, int]:
+    """How many rows directly above and below a symbol show some paper within the card's visible width."""
+    x, y, _, h = box.tolist()
+    first, last = x - int(left_gap) + 1, x + int(min(right, 4 * h)) - 1
+    reach = int(2.2 * h)
+    rows = np.concatenate([y - 1 - np.arange(reach), y + h + np.arange(reach)])
+    seen = canvas.brightness(np.arange(first, max(last, first + 1))[None, :], rows[:, None])
+    blank = (np.abs(seen - paper) <= 0.1 * paper).mean(axis=1) < 0.12
+    counts = [int(part.argmax()) if part.any() else reach for part in (blank[:reach], blank[reach:])]
+    return counts[0], counts[1]
+
+
+def _left_edge_goes_on(
+    canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, left_gap: np.ndarray, below: np.ndarray
+) -> np.ndarray:
+    """Is the paper's left edge straight below the symbol, too?"""
+    if len(boxes) == 0:
+        return np.empty(0, bool)
+    x, y, _, h = boxes.T
+    inside = np.maximum(2, left_gap // 2)
+    rows = _whole((y + h)[:, None] + np.minimum(below, 2 * h)[:, None] * np.array([0.2, 0.4, 0.6, 0.8]))
+    start = x - left_gap + inside
+    gap = canvas.walk(_whole(start)[:, None], rows, (-1, 0), paper)
+    return (np.abs(gap - inside[:, None]) <= 2).sum(axis=1) >= 3
+
+
+# --------------------------------------------------------------------------------------------------
+# The symbols nearby
+# --------------------------------------------------------------------------------------------------
+
+
+def _suits_below(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Matrix: which symbols could, by size and place, be the suit under which rank?"""
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    gap = top - (y + h)
+    return (
+        symbols.solid
+        & (gap >= -1)
+        & (gap <= 0.9 * h)
+        & (np.minimum(left + wide, x + w) - np.maximum(left, x) >= 0.6 * np.minimum(w, wide))
+        & (high >= 0.35 * h)
+        & (high <= 1.8 * h)
+        & (wide >= 0.35 * h)
+        & (wide <= 2.0 * h)
+    )
+
+
+def _suits_beside(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Matrix: which symbols could, by size and place, be the suit to the right of which rank?"""
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, _, high = (v[None, :] for v in symbols.boxes.T)
+    return (
+        symbols.solid
+        & (left >= x + w - 1)
+        & (left <= x + w + 0.6 * h)
+        & (np.minimum(top + high, y + h) - np.maximum(top, y) >= 0.7 * high)
+        & (high >= 0.45 * h)
+        & (high <= 1.1 * h)
+    )
+
+
+def _has_suit_near(symbols: Symbols) -> np.ndarray:
+    boxes = symbols.boxes
+    return (_suits_below(boxes, symbols) | _suits_beside(boxes, symbols)).any(axis=1)
+
+
+def _has_suit_below(canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Is there a suit under each symbol on the same paper? A badge has none."""
+    if len(boxes) == 0:
+        return np.empty(0, bool)
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    columns = _whole(x + w * np.array([0.25, 0.5, 0.75]))
+    free = canvas.walk(columns, y + h, (0, 1), paper, calm=2.0, halo=_HALO).max(axis=1)[:, None]
+    return (_suits_below(boxes, symbols) & (symbols.boxes[None, :, 1] - (y + h) <= free + 2)).any(axis=1)
+
+
+def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list[Rect | None]:
+    """The suit to the right of each symbol, if there is one on the same paper."""
+    if len(boxes) == 0:
+        return []
+    before_edge = symbols.boxes[None, :, 0] <= (boxes[:, 0] + right)[:, None] + 2
+    found: list[Rect | None] = []
+    for row in _suits_beside(boxes, symbols) & before_edge:
+        near = symbols.boxes[row]
+        found.append(Rect(*near[np.argmax(near[:, 3] - near[:, 0])].tolist()) if len(near) else None)
+    return found
+
+
+def _in_a_number(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Does another digit or letter follow right behind each symbol?
+
+    ``right`` is how far the paper goes on. In a tight fan the rank of the next card follows, too, but an edge
+    lies between them. And a suit beside the rank may look like anything if that edge cuts it off.
+    """
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    follows = (
+        symbols.hollow
+        & (left >= x + w - 0.1 * h)
+        & (left <= x + w + 0.3 * h)
+        & (left + wide < x + right[:, None] - 3)
+        & (np.abs(top - y) <= 0.15 * h + 1)
+        & (np.abs(top + high - y - h) <= 0.15 * h + 1)
+    )
+    return follows.any(axis=1)
+
+
+def _starts_a_line(boxes: np.ndarray, paper_end: np.ndarray, everything: np.ndarray) -> np.ndarray:
+    """True for the first letter of a word, which is followed by others of about its height.
+
+    Two such letters are enough if they have a near edge on their left as well, like the letter before them.
+    Otherwise they may be pips: a suit beside the rank and two pips can stand in line with it.
+    ``paper_end`` is where the card's visible paper ends on the right. In a tight fan the ranks of the next
+    cards stand in line, too, but an edge lies between them.
+    """
+    return (_line_length(boxes, paper_end, boxes) >= 2) | (_line_length(boxes, paper_end, everything) >= 4)
+
+
+def _line_length(boxes: np.ndarray, paper_end: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """How many of the other symbols continue the line that begins with each box, without a wide gap."""
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, _, high = (v[None, :] for v in others.T)
+    in_line = (
+        (left > x + w - 0.1 * h)
+        & (left < paper_end[:, None])
+        & (np.abs(top + high - y - h) <= 0.2 * h)
+        & (high >= 0.55 * h)
+        & (high <= 1.45 * h)
+    )
+    lengths = np.zeros(len(boxes), int)
+    for n in np.flatnonzero(in_line.sum(axis=1) >= 2):
+        end, tall = x[n, 0] + w[n, 0], h[n, 0]
+        for start, width in sorted(others[in_line[n]][:, [0, 2]].tolist()):
+            if start > end + 0.5 * tall:
+                break
+            if start >= end - 0.1 * tall:
+                end = start + width
+                lengths[n] += 1
+    return lengths
+
+
+# --------------------------------------------------------------------------------------------------
+# Rank and suit that touch
+# --------------------------------------------------------------------------------------------------
+
+
+def _parts(picture: np.ndarray, box: np.ndarray, paper: float) -> list[Rect]:
+    """A rank that touches its suit is found as one symbol. Cut it where the ink is thinnest."""
+    x, y, w, h = (int(v) for v in box)
+    parts = []
+    ink = paper - np.minimum(picture[y : y + h, x : x + w], paper)
+    if w > 0.9 * h:  # suit beside the rank, which may be a "10"
+        parts += [Rect(x, y, cut, h) for cut in thin_places(ink, h // 4, 2 if w < 1.3 * h else 4)]
+    if h > 1.5 * w:  # suit below the rank
+        parts += [Rect(x, y, w, cut) for cut in thin_places(ink.T, w // 2, 2)]
+    return [_shrink(ink, x, y, part) for part in parts]
+
+
+def _shrink(ink: np.ndarray, x: int, y: int, part: Rect) -> Rect:
+    """The part without empty rows and columns at its rim."""
+    ink = ink[: part.h, : part.w]
+    piece = ink > 0.35 * ink.max()
+    rows, columns = np.flatnonzero(piece.any(axis=1)), np.flatnonzero(piece.any(axis=0))
+    if len(rows) == 0:
+        return part
+    left, top = int(columns[0]), int(rows[0])
+    return Rect(x + left, y + top, int(columns[-1]) - left + 1, int(rows[-1]) - top + 1)

@@ -11,8 +11,9 @@ import numpy as np
 from PySide6.QtGui import QGuiApplication
 
 from ...interfaces import Rules
+from ..corners import find_corners
 from ..patches import cut_patch
-from ..symbols import darkness_image, find_symbols
+from ..symbols import darkness_image
 from .game import Game, HouseStyle, Policy, basic_strategy
 from .looks import Look, random_look
 from .scene import Scene, VisibleCard
@@ -131,7 +132,7 @@ def labelled_patches(frame: np.ndarray, cards: Sequence[VisibleCard]) -> list[tu
     """
     dark = darkness_image(frame)
     examples = []
-    for symbol in find_symbols(dark):
+    for symbol in find_corners(frame, dark):
         box = (symbol.box.x, symbol.box.y, symbol.box.w, symbol.box.h)
         near = [c for c in cards if _touches(box, c.rank)]
         match = next((c for c in near if same_symbol(box, c.rank)), None)

@@ -154,6 +154,13 @@ def place(
     """
     left, top, right, bottom = area
     w, h = card
+    if fan.kind == "rows":
+        in_row = max(3, math.ceil(count / 2))
+        dx = max(min(fan.dx * w, (right - left - w) / (in_row - 1)), strip[0])
+        dy = max(min(fan.dy * h, bottom - top - h), strip[1])
+        wide, tall = w + dx * (min(count, in_row) - 1), h + dy * ((count - 1) // in_row)
+        x, y = ((left + right - wide) / 2, (top + bottom - tall) / 2) if fan.centred else (left, top)
+        return [(x + dx * (n % in_row), y + dy * (n // in_row)) for n in range(count)]
     gaps = max(1, count - 1)
     dx = max(min(fan.dx * w, (right - left - w) / gaps), strip[0]) if fan.kind != "cascade" else fan.dx * w
     dy = min(abs(fan.dy) * h, max(0.0, bottom - top - h) / gaps)
@@ -204,12 +211,12 @@ class Timeline:
         self._speed = speed
         self._delay = decision_delay
         self._rng = random.Random(f"mock timeline {look.seed}")
-        max_hands = game.rules.max_split_hands
-        self.look = look = replace(look, card=self._fitting_style(look, max_hands))
+        self.look = look
+        self.look = look = replace(look, card=self._fitting_style(look, game.rules.max_split_hands))
         self.arts = {
-            g.DEALER: self._art(look.dealer_scale, 1.0),
-            g.ME: self._art(1.0, 1.0),
-            **{n: self._art(look.others_scale, 1.0) for n in range(1, len(look.board.seats) + 1)},
+            g.DEALER: self._art(look.dealer_scale),
+            g.ME: self._art(1.0),
+            **{n: self._art(look.others_scale) for n in range(1, len(look.board.seats) + 1)},
         }
         self.cards: list[CardSprite] = []
         self.notes: list[Note] = []
@@ -602,9 +609,10 @@ class Timeline:
         z = self.look.zoom
         return [(round(x * z) / z, round(y * z) / z) for x, y in spots][reserved:]
 
-    @staticmethod
-    def _strip(art: CardArt) -> tuple[float, float]:
-        return art.index_width + 0.035 * art.width, art.index_height + 0.02 * art.height
+    def _strip(self, art: CardArt) -> tuple[float, float]:
+        """How much of a covered card must stay visible: its index and a little paper after it."""
+        paper = max(0.045 * art.width, 4.0 / self.look.zoom)
+        return art.index_width + paper, art.index_height + paper
 
     def _settle(self, key: tuple[int, int], start: float, skip: CardSprite | None = None) -> None:
         """Moves the cards of a hand to where they belong now."""
@@ -617,36 +625,19 @@ class Timeline:
 
     # .. sizes ..
 
-    def _art(self, scale: float, minimum: float) -> CardArt:
+    def _art(self, scale: float) -> CardArt:
         look = self.look
-        height = max(look.card.height * scale, 66.0) / look.zoom * minimum
-        return CardArt(look.card, height, look.seed, look.zoom)
+        return CardArt(look.card, max(look.card.height * scale, 66.0) / look.zoom, look.seed, look.zoom)
 
     def _fitting_style(self, look: Look, max_hands: int) -> CardStyle:
         """Smaller cards, and if need be a smaller index, until every hand has room."""
-        style = look.card
-        w, h = self.size
-        board = look.board
+        board, style = look.board, look.card
         demands = [
             (board.dealer, fan_of(look, g.DEALER), 6, 1, look.dealer_scale),
             (board.player, fan_of(look, g.ME), 5, max_hands, 1.0),
             *((seat, fan_of(look, 1), 5, 1, look.others_scale) for seat in board.seats),
         ]
-        while True:
-            probe = CardArt(style, 100.0, 0)
-            strip_x, strip_y = (v / 100.0 for v in self._strip(probe))
-            fits = True
-            for area, fan, cards, hands, scale in demands:
-                tall = max(style.height * scale, 66.0) / look.zoom
-                room_x = (area.right - area.left) * w * (1 - 0.03 * (hands - 1)) / hands
-                room_y = (area.bottom - area.top) * h
-                wide = style.aspect * tall
-                if fan.kind == "cascade":
-                    fits &= tall * (1 + strip_y * (cards - 1)) <= room_y and wide <= room_x
-                else:
-                    fits &= wide + strip_x * tall * (cards - 1) <= room_x and tall <= room_y
-            if fits:
-                return style
+        while not all(self._fits(style, *demand) for demand in demands):
             if style.height > 78:
                 style = replace(style, height=style.height * 0.95)
             elif style.rank_height * style.height > 9.5:
@@ -654,7 +645,21 @@ class Timeline:
                 if style.face == "jumbo" and style.rank_height < 0.24:
                     style = replace(style, face="big suit")
             else:
-                return style
+                break
+        return style
+
+    def _fits(self, style: CardStyle, area: Area, fan: Fan, cards: int, hands: int, scale: float) -> bool:
+        """Has a hand of that many cards room in the area, when it is shared by that many hands?"""
+        w, h = self.size
+        art = CardArt(style, max(style.height * scale, 66.0) / self.look.zoom, 0, self.look.zoom)
+        strip_x, strip_y = self._strip(art)
+        room_x = (area.right - area.left) * w * (1 - 0.03 * (hands - 1)) / hands
+        room_y = (area.bottom - area.top) * h
+        if fan.kind == "cascade":
+            return art.height + strip_y * (cards - 1) <= room_y and art.width <= room_x
+        if fan.kind == "rows":
+            return art.height + strip_y <= room_y and art.width + strip_x * 2 <= room_x
+        return art.width + strip_x * (cards - 1) <= room_x and art.height <= room_y
 
 
 def fan_of(look: Look, owner: int) -> Fan:

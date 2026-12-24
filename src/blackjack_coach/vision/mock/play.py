@@ -1,0 +1,146 @@
+"""Convenience: a whole mock table from one seed, and labelled examples cut out of its pictures."""
+
+from __future__ import annotations
+
+import os
+import random
+import sys
+from collections.abc import Iterator, Sequence
+
+import numpy as np
+from PySide6.QtGui import QGuiApplication
+
+from ...interfaces import Rules
+from ..patches import cut_patch
+from ..symbols import darkness_image, find_symbols
+from .game import Game, HouseStyle, Policy, basic_strategy
+from .looks import Look, random_look
+from .scene import Scene, VisibleCard
+from .timeline import Timeline
+
+#: x, y, width, height in pixels.
+Box = tuple[float, float, float, float]
+
+#: A rank counts as readable when at least this share of it is uncovered.
+READABLE = 0.9
+
+
+def ensure_qt() -> QGuiApplication:
+    """Fonts and painting need a running Qt, but no window and, on Linux, no screen."""
+    running = QGuiApplication.instance()
+    if running is not None:
+        return running  # type: ignore[return-value]
+    if sys.platform.startswith("linux"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    return QGuiApplication([sys.argv[0]])
+
+
+def house_style(seed: int) -> HouseStyle:
+    """Habits of the table that belong to a seed."""
+    rng = random.Random(f"mock house {seed}")
+    return HouseStyle(
+        hole_card_first=rng.random() < 0.2,
+        show_hole_when_all_bust=rng.random() < 0.8,
+        clear_busted_hands=rng.random() < 0.25,
+        split_hands_filled_together=rng.random() < 0.6,
+    )
+
+
+def mock_scene(
+    seed: int,
+    *,
+    seats: int = 0,
+    size: tuple[int, int] = (1100, 720),
+    rules: Rules | None = None,
+    look: Look | None = None,
+    held_out: Sequence[str] = (),
+    speed: float = 1.0,
+    shoes: int = 0,
+    rounds: int = 0,
+    penetration_jitter: float = 0.05,
+    decision_delay: float = 0.6,
+    policy: Policy = basic_strategy,
+) -> Scene:
+    """The table that belongs to a seed: its look, its habits and its cards."""
+    ensure_qt()
+    rules = rules or Rules()
+    look = look or random_look(seed, seats=seats, max_hands=rules.max_split_hands, held_out=held_out)
+    game = Game(
+        rules,
+        house_style(seed),
+        seats=seats,
+        my_place=look.board.my_place,
+        seed=seed,
+        penetration_jitter=penetration_jitter,
+        shoes=shoes,
+        rounds=rounds,
+        policy=policy,
+    )
+    return Scene(Timeline(look, game, size, speed=speed, decision_delay=decision_delay))
+
+
+def random_moments(
+    scene: Scene, count: int, seed: int, spacing: tuple[float, float] = (2.0, 9.0)
+) -> Iterator[float]:
+    """Moves the scene on to ``count`` random moments, at least a few cards apart, and yields each time."""
+    rng = random.Random(f"mock moments {seed}")
+    t = 0.0
+    for _ in range(count):
+        goal = t + rng.uniform(*spacing)
+        while t < goal:
+            t = min(goal, t + 0.25)
+            scene.timeline.advance(t)
+        yield t
+
+
+def same_symbol(box: Box, rank: Box) -> bool:
+    """Does the box frame exactly this rank? Blur may make it a little larger, but hardly any ink may be cut off."""
+    larger, smaller = 1.7 + 0.08 * rank[3], 0.8 + 0.05 * rank[3]
+    return all(-smaller <= extra <= larger for extra in _overhang(box, rank))
+
+
+def _nearly_the_same(box: Box, rank: Box) -> bool:
+    return all(abs(extra) <= 2 * (1.7 + 0.08 * rank[3]) for extra in _overhang(box, rank))
+
+
+def _overhang(box: Box, rank: Box) -> tuple[float, float, float, float]:
+    """How far the box reaches beyond the rank on each side."""
+    return (
+        rank[0] - box[0],
+        rank[1] - box[1],
+        box[0] + box[2] - rank[0] - rank[2],
+        box[1] + box[3] - rank[1] - rank[3],
+    )
+
+
+def _touches(a: Box, b: Box) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def labelled_patches(frame: np.ndarray, cards: Sequence[VisibleCard]) -> list[tuple[np.ndarray, str]]:
+    """What the detector cuts out of a picture, labelled with the truth.
+
+    Everything that is not exactly one rank is "junk": pips, half a "10", a rank together with its suit. Left
+    out are doubtful cases: covered or turning cards, and digits that are printed on something else than a
+    card. Those look like ranks, and it is the detector's job to see that they are not on a card.
+    """
+    dark = darkness_image(frame)
+    examples = []
+    for symbol in find_symbols(dark):
+        box = (symbol.box.x, symbol.box.y, symbol.box.w, symbol.box.h)
+        near = [c for c in cards if _touches(box, c.rank)]
+        match = next((c for c in near if same_symbol(box, c.rank)), None)
+        if match is not None:
+            if match.clear < 0.8 or not match.flat:
+                continue
+            label = match.label
+        elif near:
+            if any(_nearly_the_same(box, c.rank) or c.clear < READABLE or not c.flat for c in near):
+                continue
+            label = "junk"
+        elif symbol.sure:
+            label = "junk"
+        else:
+            continue
+        examples.append((cut_patch(dark, symbol.box, symbol.paper), label))
+    return examples

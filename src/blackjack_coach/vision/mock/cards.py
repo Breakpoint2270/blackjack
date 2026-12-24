@@ -88,12 +88,15 @@ def _stem() -> QPainterPath:
     return stem
 
 
-def _text_path(style: CardStyle, text: str) -> QPainterPath:
+@lru_cache(maxsize=512)
+def _text_path(
+    text: str, family: str, weight: int, italic: bool, squeeze: float, embolden: float, ten_gap: float
+) -> QPainterPath:
     """``text`` in the index font: capitals one unit high, starting at x = 0, baseline at y = 0."""
-    font = QFont(style.font)
+    font = QFont(family)
     font.setPixelSize(200)
-    font.setWeight(QFont.Weight(style.weight))
-    font.setItalic(style.italic)
+    font.setWeight(QFont.Weight(weight))
+    font.setItalic(italic)
     capital = QPainterPath()
     capital.addText(0, 0, font, "E")
     unit = capital.boundingRect().height()
@@ -102,24 +105,22 @@ def _text_path(style: CardStyle, text: str) -> QPainterPath:
         glyph = QPainterPath()
         glyph.addText(0, 0, font, letter)
         box = glyph.boundingRect()
-        gap = 0.0 if not x else unit * (0.09 + style.ten_gap)
+        gap = 0.0 if not x else unit * (0.09 + ten_gap)
         path.addPath(glyph.translated(x + gap - box.left(), 0))
         x += gap + box.width()
-    squeeze = style.squeeze * (min(1.0, 1.25 * unit / (x * style.squeeze)) if len(text) > 1 else 1.0)
+    if len(text) > 1:  # a wide "10" is squeezed into the index column
+        squeeze *= min(1.0, 1.25 * unit / (x * squeeze))
     path = QTransform.fromScale(squeeze / unit, 1 / unit).map(path)
-    if style.embolden:
-        thick = QPen(Qt.GlobalColor.black, 2 * style.embolden)
-        thick.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        path = _stroked(path, thick)
-    return path
+    return _stroked(path, 2 * embolden) if embolden else path
 
 
-def _stroked(path: QPainterPath, pen: QPen) -> QPainterPath:
+def _stroked(path: QPainterPath, width: float) -> QPainterPath:
+    """The path made bolder by an outline."""
     # The stroker flattens curves in units of the path, so work at a size where that is not visible.
     big = QTransform.fromScale(100, 100).map(path)
     stroker = QPainterPathStroker()
-    stroker.setWidth(pen.widthF() * 100)
-    stroker.setJoinStyle(pen.joinStyle())
+    stroker.setWidth(width * 100)
+    stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     return QTransform.fromScale(0.01, 0.01).map(big.united(stroker.createStroke(big)).simplified())
 
 
@@ -149,13 +150,17 @@ class CardArt:
         self._seed = seed
         self._faces: dict[Card, Face] = {}
         self._back: QImage | None = None
-        self._ranks = {t: _text_path(style, t) for t in ("A", *"23456789", style.ten, *"JQK")}
+        shape = (style.font, style.weight, style.italic, style.squeeze, style.embolden, style.ten_gap)
+        self._ranks = {text: _text_path(text, *shape) for text in ("A", *"23456789", style.ten, *"JQK")}
         em = style.rank_height * height
         self._em = em
         boxes = [p.boundingRect() for p in self._ranks.values()]
         self._column = max(box.width() for box in boxes) * em
         self._descent = max(0.0, *(box.bottom() for box in boxes)) * em  # the tail of a Q
-        self._left, self._top = style.margin[0] * height, style.margin[1] * height
+        # The margin starts inside the border line, and nobody prints right up to the edge.
+        rim = style.border + (0.03 * height if style.inner_frame else 0.0)
+        least = max(3.0 / zoom, 0.13 * em)
+        self._left, self._top = (rim + max(least, m * height) for m in style.margin)
 
     @property
     def index_width(self) -> float:
@@ -166,8 +171,19 @@ class CardArt:
     @property
     def index_height(self) -> float:
         """From the card's top edge to the lower end of the index."""
-        extra = self._em * (0.2 + self.style.suit_size) if self.style.suit_place == "below" else 0.0
+        extra = self._suit_gap + self._em * self.style.suit_size if self.style.suit_place == "below" else 0.0
         return self._top + self._em + max(extra, self._descent)
+
+    @property
+    def _lower_index(self) -> str:
+        """The second index, unless the first one already reaches across half the card."""
+        crowded = self.index_height > 0.47 * self.height and self.index_width > 0.47 * self.width
+        return "none" if crowded else self.style.lower_index
+
+    @property
+    def _suit_gap(self) -> float:
+        """Between the baseline of the rank and the small suit below. The tail of a Q needs room, too."""
+        return max(0.18 * self._em, self._descent + 0.08 * self._em)
 
     def face(self, card: Card) -> Face:
         if card not in self._faces:
@@ -231,9 +247,9 @@ class CardArt:
         ink = colour(self.style.colours[SUITS.index(card.suit)])
         self._draw_middle(p, card, ink)
         rank = self._draw_index(p, card, ink)
-        if self.style.lower_index == "rotated":
+        if self._lower_index == "rotated":
             self._half_turn(p, lambda: self._draw_index(p, card, ink))
-        elif self.style.lower_index == "upright":
+        elif self._lower_index == "upright":
             self._draw_lower_right(p, card, ink)
         if self.style.four_corners and self.index_width < 0.36 * self.width:
             self._draw_index(p, card, ink, right=True)
@@ -265,7 +281,8 @@ class CardArt:
         p.fillPath(placed, ink)
         size = s.suit_size * em
         if s.suit_place == "below":
-            self._suit(p, card.suit, ink, x + w / 2, self._top + em * 1.2 + size / 2, size)
+            y = self._top + em + self._suit_gap
+            self._suit(p, card.suit, ink, x + w / 2, y + size / 2, size)
         elif s.suit_place == "beside" and not right:
             self._suit(p, card.suit, ink, x + w + em * 0.14 + size * 0.45, self._top + em / 2, size)
         return placed.boundingRect()
@@ -289,13 +306,13 @@ class CardArt:
         """The larger of the two areas that the index leaves free: beside it, or below it."""
         w, h = self.width, self.height
         x, y = self.index_width + 0.03 * w, self.index_height + 0.02 * h
-        lower = self.style.lower_index != "none"
+        lower = self._lower_index != "none"
         beside = QRectF(x, 0.12 * h, (w - x if lower else 0.93 * w) - x, 0.76 * h)
         below = QRectF(0.08 * w, y, 0.84 * w, (h - y if lower else 0.94 * h) - y)
         return max(beside, below, key=lambda box: min(box.width(), box.height()))
 
     def _draw_middle(self, p: QPainter, card: Card, ink: QColor) -> None:
-        s, w, h = self.style, self.width, self.height
+        s, h = self.style, self.height
         if s.face == "jumbo":
             free = self._free_box()
             size = min(0.42 * h, 0.95 * free.width(), 0.95 * free.height())
@@ -330,7 +347,7 @@ class CardArt:
 
     def _draw_court(self, p: QPainter, card: Card, ink: QColor) -> None:
         w, h = self.width, self.height
-        inset = max(0.2 * w, self.index_width + 0.02 * w)
+        inset = max(0.2 * w, self.index_width + max(0.03 * w, 2.5 / self._zoom))
         if self.style.court == "picture" and inset < 0.34 * w:
             self._picture(p, QRectF(inset, 0.075 * h, w - 2 * inset, 0.85 * h), card, ink)
             return

@@ -27,7 +27,7 @@ from PySide6.QtGui import (
 
 from ...interfaces import Zone
 from . import game as g
-from .cards import colour, suit_path
+from .cards import colour
 from .looks import RGB
 from .timeline import CardSprite, Note, Timeline
 
@@ -486,10 +486,6 @@ class Scene:
         font.setPixelSize(max(7, round(size)))
         font.setBold(bold)
         return font
-
-
-def draw_suit(p: QPainter, suit: str, x: float, y: float, size: float, ink: QColor) -> None:
-    p.fillPath(QTransform().translate(x, y).scale(size, size).map(suit_path(suit)), ink)
 
 
 def _uncovered(rank: QRectF, covers: list[QPainterPath], screen: QRectF) -> float:

@@ -107,7 +107,7 @@ class CardStyle:
 class Fan:
     """How the cards of one hand are laid out, as offsets from one card to the next."""
 
-    kind: str  # "side", "fan", "diagonal" or "cascade"
+    kind: str  # "side", "fan", "diagonal", "cascade" (downwards) or "rows" (a second row for long hands)
     dx: float  # / card width
     dy: float  # / card height
     centred: bool  # the hand is re-centred when a card is added
@@ -242,9 +242,9 @@ _BACKS: tuple[RGB, ...] = (
     (178, 24, 40), (28, 62, 140), (24, 92, 66), (92, 34, 110), (40, 44, 54), (196, 110, 20),
 )  # fmt: skip
 
-#: Fans that training and tuning may use, and the one they never see.
-_FAN_KINDS = ("side", "fan", "diagonal")
-HELD_OUT_FAN = "cascade"
+#: Fans that training and tuning may use, and the layout they never see.
+_FAN_KINDS = ("side", "side", "fan", "fan", "diagonal", "diagonal", "cascade")
+HELD_OUT_FAN = "rows"
 HELD_OUT_BOARD = "sideways"
 
 
@@ -324,16 +324,19 @@ def _random_card(rng: random.Random, font: str, *, seats: int, small_table: bool
     if size == "jumbo":
         lower = "none"
     margin = rng.uniform(0.028, 0.085)
+    border = rng.choice([0, 0, 1, 1, 1, 1.5, 2])
+    # White on white: overlapping cards need a line or a shadow between them.
+    shadow = rng.choice([0, 0, 0.25, 0.35, 0.5, 0.6] if border else [0.3, 0.4, 0.5, 0.6])
     return CardStyle(
         height=height,
         aspect=rng.uniform(0.64, 0.74),
         corner=rng.choice([0.02, 0.05, 0.07, 0.09, 0.12, 0.15]),
         paper=paper,
         paper_end=tuple(max(0, c - fade) for c in paper),  # type: ignore[arg-type]
-        border=rng.choice([0, 0, 1, 1, 1, 1.5, 2]),
+        border=border,
         border_colour=rng.choice([(0, 0, 0), (60, 60, 60), (130, 130, 130), (190, 190, 190), (40, 50, 70)]),
         inner_frame=rng.random() < 0.05,
-        shadow=rng.choice([0, 0, 0.25, 0.35, 0.5, 0.6]),
+        shadow=shadow,
         shadow_size=rng.uniform(0.02, 0.08),
         font=font,
         weight=rng.choices([400, 500, 600, 700, 800], [3, 1.5, 1.5, 6, 1])[0],
@@ -420,6 +423,8 @@ def _fan(kind: str, rng: random.Random, *, centred: bool) -> Fan:
         return Fan(kind, rng.uniform(0.24, 0.55), 0.0, centred)
     if kind == "diagonal":
         return Fan(kind, rng.uniform(0.2, 0.42), rng.choice([-1, 1, 1]) * rng.uniform(0.05, 0.16), centred)
+    if kind == "rows":
+        return Fan(kind, 1 + rng.uniform(0.02, 0.1), rng.uniform(0.5, 1.05), centred)
     return Fan("cascade", rng.uniform(0.0, 0.08), rng.uniform(0.3, 0.36), False)
 
 
@@ -437,15 +442,18 @@ def random_look(seed: int, *, seats: int = 0, max_hands: int = 2, held_out: Sequ
     centred = rng.random() < 0.65
     if "layout" in held_out:
         board = _board(HELD_OUT_BOARD, seats, rng)
-        mine = _fan(HELD_OUT_FAN, rng, centred=False)
-        card = replace(card, height=min(card.height, 105.0), rank_height=max(card.rank_height, 0.12))
-        if card.rank_height > 0.24:
-            card = replace(card, rank_height=0.2, face="pips", lower_index="rotated")
+        mine = _fan(HELD_OUT_FAN, rng, centred=centred)
     else:
         board = _board(rng.choice(["classic", "classic", "row", "corner"]), seats, rng)
         mine = _fan(rng.choice(_FAN_KINDS), rng, centred=centred)
+    if mine.kind in ("cascade", "rows"):  # these need height
+        card = replace(card, height=min(card.height, 105.0), rank_height=max(card.rank_height, 0.12))
+        if card.rank_height > 0.24:
+            card = replace(card, rank_height=0.2, face="pips", lower_index="rotated")
     dealers = _fan(
-        rng.choice(["side", "side", mine.kind if mine.kind != "cascade" else "fan"]), rng, centred=centred
+        rng.choice(["side", "side", mine.kind if mine.kind in ("side", "fan", "diagonal") else "fan"]),
+        rng,
+        centred=centred,
     )
     return Look(
         name=f"random {seed}",

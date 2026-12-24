@@ -249,7 +249,7 @@ class DecisionLog:
                     file.save(unsaved)
                     unsaved = []
                     in_trouble = False
-                except (sqlite3.Error, OSError) as problem:
+                except Exception as problem:  # whatever it is: others wait for this thread's answers
                     if not in_trouble:
                         log.warning(
                             "Cannot write to %s (%s); trying again until it works", self.path, problem
@@ -281,7 +281,7 @@ class DecisionLog:
         try:
             elsewhere.save(unsaved)
             log.warning("Could not write %s to %s; saved them in %s instead", n, self.path, elsewhere.path)
-        except (sqlite3.Error, OSError) as problem:
+        except Exception as problem:
             log.warning("Could not write %s to %s (%s); they are lost", n, self.path, problem)
         finally:
             elsewhere.close()

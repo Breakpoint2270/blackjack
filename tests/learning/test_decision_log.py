@@ -337,6 +337,26 @@ class TestTrouble:
         assert "1 decision" in caplog.text
         assert "lost" in caplog.text
 
+    def test_a_problem_nobody_thought_of_leaves_nobody_waiting(self, path, impatient, monkeypatch, caplog):
+        """If the log's own thread ended because of it, the next question would never be answered."""
+        save, tries = decision_log._LogFile.save, []
+
+        def fails_twice(file, rows):
+            tries.append(len(rows))
+            if len(tries) <= 2:
+                raise RuntimeError("nobody thought of this")
+            save(file, rows)
+
+        monkeypatch.setattr(decision_log._LogFile, "save", fails_twice)
+        log = DecisionLog(path)
+        log.record(decision())
+        answered = threading.Event()
+        threading.Thread(target=lambda: (log.summary(), log.close(), answered.set()), daemon=True).start()
+        assert answered.wait(timeout=5)
+        assert tries == [1, 1, 1]
+        assert rows(path) == 1
+        assert "nobody thought of this" in caplog.text
+
 
 class TestDamage:
     @staticmethod

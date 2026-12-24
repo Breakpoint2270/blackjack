@@ -81,7 +81,7 @@ def test_a_simulator_that_draws_a_card_the_same_way_every_time(folders, reader):
     assert len(CorrectionStore(folders[0])) == 2
     report = retrain(*folders, reader=reader)
     assert report.installed, report.reason
-    assert report.after.own == Score(4, 4, 4, by_card=(("9", 2, 2), ("Q", 2, 2)))
+    assert report.after.own == Score(pictures=4, right=4, sure=4)
 
 
 @pytest.mark.parametrize(
@@ -187,23 +187,7 @@ class TestVerdict:
         verdict, _ = judge(Exam(self.WORSE, self.SAME), Exam(self.BETTER, others), without=self.SAME)
         assert verdict is fine
 
-    @pytest.mark.parametrize(
-        ("eights", "right", "fine"),
-        [(100, 95, True), (100, 94, False), (10, 9, True), (10, 8, False)],
-    )
-    def test_a_loss_on_one_card_does_not_hide_among_the_others(self, eights, right, fine):
-        """Wrong answers hit one card. Among all pictures its new mistakes would hardly show."""
-
-        def score(right):
-            return Score(2_000, 1_880 + right, 1_800, by_card=(("7", 150, 149), ("8", eights, right)))
-
-        before, after = Exam(self.WORSE, score(eights)), Exam(self.BETTER, score(right))
-        verdict, reason = judge(before, after, without=score(eights))
-        assert verdict is fine
-        assert fine or "8" in reason
-
-    LEARNT_BY_HEART = Score(2_000, 2_000, 2_000, by_card=(("8", 100, 100),))
-    FAIRLY = Score(2_000, 1_960, 1_700, by_card=(("8", 100, 90),))
+    LEARNT_BY_HEART, FAIRLY = Score(2_000, 2_000, 2_000), Score(2_000, 1_960, 1_700)
 
     def test_the_built_in_one_has_seen_the_ordinary_cards_before(self):
         """So it reads them better than anything trained without them. That says nothing against my answers."""

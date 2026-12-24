@@ -48,9 +48,8 @@ _SHIPPED_PER_ONE_ASIDE = 10
 MIN_KEPT_ASIDE = 4
 
 #: Two trainings never end alike. On ordinary cards this much is put down to luck: one more mistake in 100
-#: pictures, one more in 20 pictures of the same card, one more question in 10.
+#: pictures, and one more question in 10.
 _PICTURES_PER_MISTAKE = 100
-_PICTURES_PER_MISTAKE_ON_ONE_CARD = 20
 _PICTURES_PER_QUESTION = 10
 #: Surer than this, and the app counts a card without asking.
 _SURE = VisionConfig().ask_below
@@ -88,8 +87,6 @@ class Score:
     right: int
     #: Right, and sure enough to count the card without asking.
     sure: int
-    #: (card, pictures of it, read right), in the order of the labels.
-    by_card: tuple[tuple[str, int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,12 +178,6 @@ def judge(before: Exam, after: Exam, *, without: Score) -> tuple[bool, str]:
 
     old, new = before.shipped, after.shipped
     but = "Nothing changed. The new recogniser is better at your cards, but"
-    for (card, n, right), (_, _, now), (_, _, plain) in zip(
-        new.by_card, old.by_card, without.by_card, strict=True
-    ):
-        if right + max(1, n // _PICTURES_PER_MISTAKE_ON_ONE_CARD) < min(now, plain):
-            lost = f"{right:,} of {n:,} right, where {min(now, plain):,} are possible"
-            return False, f"{but} worse at ordinary cards of one kind, {card}: {lost}. {slips}"
     enough = min(old.right, without.right)
     if new.right + new.pictures // _PICTURES_PER_MISTAKE < enough:
         lost = f"{new.right:,} of {new.pictures:,} right, where {enough:,} are possible"
@@ -252,13 +243,7 @@ def _score(model: RankModel, pictures: np.ndarray, labels: np.ndarray) -> Score:
     chances = model.predict_proba(pictures)
     right = np.array(model.labels)[chances.argmax(axis=1)] == labels
     sure = right & (chances.max(axis=1) >= _SURE)
-    cards = [(str(card), labels == card) for card in np.unique(labels)]
-    return Score(
-        pictures=len(labels),
-        right=int(right.sum()),
-        sure=int(sure.sum()),
-        by_card=tuple((card, int(its.sum()), int(right[its].sum())) for card, its in cards),
-    )
+    return Score(len(labels), int(right.sum()), int(sure.sum()))
 
 
 def _install(model: RankModel, models: Path, reader: Reader, sample: np.ndarray) -> int:

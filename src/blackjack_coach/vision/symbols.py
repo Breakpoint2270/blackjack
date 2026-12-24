@@ -369,9 +369,10 @@ def _in_the_middle(boxes: np.ndarray, letters: np.ndarray, pieces: np.ndarray) -
 
     So do the numbers on badges and chips and the words on buttons. A rank never does: it is near the upper left
     corner, also when only a strip of its card can be seen. Suits do not count as letters, because a jumbo index
-    with its suit can fill such a strip from left to right.
+    with its suit can fill such a strip from left to right. A jumbo index can fill it from top to bottom, too,
+    and between several cards that lie together any symbol can happen to be in the middle.
     """
-    if len(boxes) == 0 or len(pieces) == 0:
+    if len(boxes) == 0 or len(letters) == 0 or len(pieces) == 0:
         return np.zeros(len(boxes), bool)
     x, y, w, h = (v[:, None] for v in boxes.T)
     next_x, next_y, next_w, next_h = (v[None, :] for v in letters.T)
@@ -385,10 +386,13 @@ def _in_the_middle(boxes: np.ndarray, letters: np.ndarray, pieces: np.ndarray) -
     around = (paper_x < x) & (paper_y < y) & (paper_x + paper_w > x + w) & (paper_y + paper_h > y + h)
     nearest = np.where(around, paper_w * paper_h, np.inf).argmin(axis=1)
     across, down, wide, high = pieces[nearest].T
-    slack = 1.5 + 0.1 * h[:, 0]
+    slack = 1.5 + 0.06 * h[:, 0]
     return (
         around.any(axis=1)
+        & near.any(axis=1)
         & (w <= WIDEST_SYMBOL * h)[:, 0]
+        & (high >= 1.35 * h[:, 0])
+        & (high <= 4.5 * h[:, 0])
         & (np.abs((left + right)[:, 0] / 2 - across - wide / 2) <= slack)
         & (np.abs((y + h / 2)[:, 0] - down - high / 2) <= slack)
     )

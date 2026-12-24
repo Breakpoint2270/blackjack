@@ -120,9 +120,10 @@ def _corners_in(
     centre = (y + h // 2)[:, None]
     up = np.median(canvas.walk(columns, centre, (0, -1), paper), axis=1) - h // 2
 
-    above, below = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
+    above, below, farthest_above = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
 
     edge_above = (up <= top_gap + 3) | faint
+    edge_above &= (farthest_above <= top_gap + 3) | ~_suit_ends_at(boxes, boxes[:, 1] - top_gap, symbols)
     good = np.flatnonzero(edge_above & has_strip & ~_starts_a_line(boxes, x + right, symbols.boxes))
     chosen, boxes, paper, left_gap, top_gap, right, above, below = (
         v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below)
@@ -135,7 +136,7 @@ def _corners_in(
     beside = _suit_beside(boxes, right, symbols)
     # On cards with a jumbo index the suits below the rank can fill nearly the whole width. Then it helps to
     # look for a bit of paper in each row.
-    for n in np.flatnonzero(boxes[:, 3] >= 0.5 * (left_gap + right)):
+    for n in np.flatnonzero(boxes[:, 3] >= 0.3 * (left_gap + right)):
         above[n], below[n] = np.maximum(
             (above[n], below[n]), _rows_of_paper(canvas, boxes[n], paper[n], left_gap[n], right[n])
         )
@@ -358,14 +359,19 @@ def _without_holes(
     start = open_rows.argmin(axis=1)
     every = np.arange(len(boxes))
     after_start = np.minimum(start[:, None] + np.arange(3), _EDGE_SAMPLES - 1)
+    # How far from the side is a corner of the largest usual radius still round at that height?
+    radius = 0.9 * boxes[:, 3]
+    straight = np.maximum(0, radius - (heights[every, start] - (boxes[:, 1] - top_gap)))
+    outside = radius - np.sqrt(radius**2 - straight**2)
     bow = (
         (start >= 1)
         & (start <= 0.4 * _EDGE_SAMPLES)
         & (open_rows.sum(axis=1) == start)
         & (rows[every[:, None], after_start].min(axis=1) <= 0.7 * left_gap)
+        & (outside >= 0.4 * left_gap)
     )
-    outside = open_columns.argmin(axis=1)
-    top_after_bow = (outside <= 0.3 * _EDGE_SAMPLES) & (open_columns.sum(axis=1) == outside)
+    first = open_columns.argmin(axis=1)
+    top_after_bow = (first <= 0.3 * _EDGE_SAMPLES) & (open_columns.sum(axis=1) == first)
     good |= bow & (top_whole | top_after_bow)
     # Without a border the edge vanishes where it crosses white parts of the card below.
     ends = np.abs(columns[:, [0, 1, 2, -3, -2, -1]] - top) <= 1
@@ -398,8 +404,9 @@ def _edge_is_ink(
 
 def _paper_above_and_below(
     canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, left_gap: np.ndarray, right: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """How far the visible part of the card reaches above and below each symbol.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """How far the visible part of the card reaches above and below each symbol, and how far above in the few
+    columns where it reaches farthest.
 
     Ten columns are looked at. Above, the typical one counts. Below, it is the longest: the others may run into
     a broad suit under the rank, a pip or a badge that lies on the card. Columns beside the symbol start at half
@@ -410,7 +417,7 @@ def _paper_above_and_below(
     columns = _whole(first + np.maximum(last - first, 0) * _TENTHS)
     beside = (columns < x - 1) | (columns > x + w)
 
-    def lengths(start: np.ndarray, step: int, calm: float) -> np.ndarray:
+    def lengths(columns: np.ndarray, start: np.ndarray, step: int, calm: float) -> np.ndarray:
         rows = np.where(beside, y + h // 2, start)
         length = canvas.walk(columns, rows, (0, step), paper, reach=_FAR_REACH, calm=calm, halo=_HALO)
         # Without an end it is a white page, unless the cards are very large.
@@ -418,10 +425,12 @@ def _paper_above_and_below(
         begins_on_paper = canvas.is_paper(columns, rows + 2 * step, paper)
         return np.where(begins_on_paper, np.maximum(length, 0), 0)
 
-    above = lengths(y - 1, -1, 1.0)
+    above = lengths(columns, y - 1, -1, 1.0)
     typical = np.array([np.median(row[row > 0]) if row.any() else 0 for row in above])
-    # A soft shadow, such as the next card throws, is not the end yet.
-    return typical, lengths(y + h, 1, 2.0).max(axis=1)
+    # A soft shadow, such as the next card throws, is not the end yet. A white line as narrow as the outline of
+    # a mouse pointer is no paper.
+    below = np.minimum(lengths(columns, y + h, 1, 2.0), lengths(columns + 1, y + h, 1, 2.0))
+    return typical, below.max(axis=1), np.sort(above, axis=1)[:, -2]
 
 
 def _rows_of_paper(
@@ -486,6 +495,15 @@ def _suits_beside(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
         & (high >= 0.45 * h)
         & (high <= 1.1 * h)
     )
+
+
+def _suit_ends_at(boxes: np.ndarray, line: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Does a suit above each symbol end at this height? Then it is no edge, but part of an upside-down index."""
+    x, _, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    ends_there = np.abs(top + high - line[:, None]) <= 2
+    in_line = np.abs(left + wide / 2 - x - w / 2) <= 0.3 * h
+    return (symbols.solid & ends_there & in_line & (high >= 0.35 * h) & (high <= 1.8 * h)).any(axis=1)
 
 
 def _has_suit_near(symbols: Symbols) -> np.ndarray:

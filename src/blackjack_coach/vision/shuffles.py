@@ -53,8 +53,23 @@ class New:
     place: Rect
     #: Which squares of the whole picture are new.
     squares: np.ndarray
-    #: Which pixels of the part look different now, compared with each look that is already known.
-    pixels: list[np.ndarray]
+    #: The same part in every look of the table that is already known.
+    before: list[np.ndarray]
+
+    def shows(self, frame: np.ndarray, box: Rect) -> bool:
+        """Is the lettering in this box new? If a banner covers half a line of print on the cloth, the other half
+        is not. Nor is the whole line when the banner has gone.
+        """
+        rows, columns = np.arange(box.y, box.bottom), np.arange(box.x, box.right)
+        fresh = self.squares[np.ix_(rows // _SQUARE, columns // _SQUARE)]
+        now = frame[box.y : box.bottom, box.x : box.right]
+        x, y = box.x - self.place.x, box.y - self.place.y
+        for look in self.before:
+            changed = fresh & (cv2.absdiff(now, look[y : y + box.h, x : x + box.w]).max(axis=2) > _NOISE)
+            sides = changed.mean(axis=1), changed.mean(axis=0)
+            if min(third.mean() for side in sides for third in np.array_split(side, 3)) < _LEAST_NEW:
+                return False
+        return True
 
 
 class Areas:
@@ -115,13 +130,10 @@ class Areas:
                 min(high, (int(y.max()) + 2) * _SQUARE),
             )
             part = np.s_[top:bottom, left:right]
+            before = [self._known[part].copy(), *(look[part] for look in self._harmless)]
             inside = np.kron(new, np.ones((_SQUARE, _SQUARE), bool))[part]
-            pixels = [
-                inside & (cv2.absdiff(self._last[part], look[part]).max(axis=2) > _NOISE)
-                for look in (self._known, *self._harmless)
-            ]
             self._known[part][inside] = self._last[part][inside]
-            areas.append(New(Rect(left, top, right - left, bottom - top), new, pixels))
+            areas.append(New(Rect(left, top, right - left, bottom - top), new, before))
         return areas
 
 
@@ -278,10 +290,14 @@ class ShuffleSpotter:
         phrases = [
             replace(p, box=Rect(p.box.x + place.x, p.box.y + place.y, p.box.w, p.box.h))
             for p in shuffle_phrases(frame[place.y : place.bottom, place.x : place.right], self._reader)
-            if p.confidence >= _DOUBTFUL and _is_new(p.box, new.pixels)
+            if p.confidence >= _DOUBTFUL
         ]
         # Cards in a row can look like the letters of a word.
-        phrases = [p for p in phrases if not any(_is_inside(card, p.box) for card in cards)]
+        phrases = [
+            p
+            for p in phrases
+            if new.shows(frame, p.box) and not any(_is_inside(card, p.box) for card in cards)
+        ]
         phrases.sort(key=lambda p: -p.confidence)
         touched = [s for s in self._signs if _share(s.box, new.squares) >= 0.4]
         gone = [s for s in touched if not any(_same_place(s.box, p.box) for p in phrases)]
@@ -370,19 +386,6 @@ def _small(frame: np.ndarray) -> np.ndarray:
     height, width = frame.shape[:2]
     grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return cv2.resize(grey, (width // SCALE, height // SCALE), interpolation=cv2.INTER_AREA)
-
-
-def _is_new(box: Rect, pixels: list[np.ndarray]) -> bool:
-    """Is this lettering new? If a banner covers half a line of print on the cloth, the other half is not.
-
-    Nor is the whole line when the banner has gone. ``pixels`` tells what differs from each known look.
-    """
-    for look in pixels:
-        part = look[box.y : box.bottom, box.x : box.right]
-        sides = part.mean(axis=1), part.mean(axis=0)
-        if min(third.mean() for side in sides for third in np.array_split(side, 3)) < _LEAST_NEW:
-            return False
-    return True
 
 
 def _share(box: Rect, squares: np.ndarray) -> float:

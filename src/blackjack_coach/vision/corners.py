@@ -120,10 +120,8 @@ def _corners_in(
 
     # The strip above the symbol runs along the top of the card and tells how wide its visible part is. If it
     # ends above the symbol, that was no edge but other ink, such as the big corner index of a small card.
-    # It starts some way in, because of rounded corners. A strip of only a few pixels says nothing.
-    lines = _whole(y[:, None] - np.maximum(1.0, top_gap)[:, None] * np.array([0.3, 0.5, 0.75, 1.0]))
-    start = x + w // 4
-    right = canvas.walk(start[:, None], lines, (1, 0), paper, reach=_FAR_REACH).max(axis=1) + w // 4
+    # A strip of only a few pixels says nothing.
+    right = _strip_above(canvas, boxes, paper, top_gap)
     has_strip = (right >= 0.75 * w) | (top_gap <= 3)
     beside = canvas.walk(
         (x + w)[:, None],
@@ -369,6 +367,14 @@ def _corner(
     return left_gap, top_gap, good, faint
 
 
+def _strip_above(canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, top_gap: np.ndarray) -> np.ndarray:
+    """How far the paper between each symbol and the edge above it goes on to the right, from the symbol's left
+    side on. The walk starts some way in, because of rounded corners."""
+    x, y, w, _ = (v[:, None] for v in boxes.T)
+    lines = _whole(y - np.maximum(1.0, top_gap)[:, None] * np.array([0.3, 0.5, 0.75, 1.0]))
+    return canvas.walk(x + w // 4, lines, (1, 0), paper, reach=_FAR_REACH).max(axis=1) + boxes[:, 2] // 4
+
+
 def _without_holes(
     canvas: _Canvas,
     boxes: np.ndarray,
@@ -388,8 +394,10 @@ def _without_holes(
     steps = np.linspace(0, 1, _EDGE_SAMPLES)
     heights = y - top + 1 + steps * (1.1 * h + top - 1)
     rows = canvas.left(boxes[:, 0], heights, paper)
-    # Not checked is the outer half of the margin, where a rounded corner may show the card below.
-    columns = canvas.up(x - left / 2 + steps * (1.1 * w + left / 2), boxes[:, 1], paper)
+    # Not checked is the outer half of the margin, where a rounded corner may show the card below. On the right
+    # the next card may begin, and it may reach higher up.
+    wide = np.clip(_strip_above(canvas, boxes, paper, top_gap)[:, None], 0.75 * w, 1.1 * w)
+    columns = canvas.up(x - left / 2 + steps * (wide + left / 2), boxes[:, 1], paper)
     open_rows, open_columns = rows > left + 3, columns > top + 3
     # A soft shadow may be too faint to be seen right at the corner.
     faint = open_columns[:, :2].all(axis=1) & (open_columns.sum(axis=1) == 2)
@@ -451,19 +459,19 @@ def _paper_above_and_below(
     columns where it reaches farthest.
 
     Ten columns are looked at. Above, the typical one counts. Below, it is the longest: the others may run into
-    a broad suit under the rank, a pip or a badge that lies on the card. Columns beside the symbol start at half
-    its height, for next to the lower end of a digit in a round badge one may already be outside of the badge.
-    Whenever there are such columns, only they count below: where a badge covers the lower end of a chip, its dark
-    rim follows right under the digit on the chip and cannot be told from the digit's own rim.
+    a broad suit under the rank, a pip or a badge that lies on the card. There, another column right at the far
+    end is the last one to be covered. Columns beside the symbol start at half its height, for next to the lower
+    end of a digit in a round badge one may already be outside of the badge. Columns that begin with something
+    dark right under the symbol count only if there are no others: it may be the symbol's own blurred rim, but
+    also the outline of a badge that covers the lower end of a chip.
     """
     x, y, w, h = (v[:, None] for v in boxes.T)
     first, last = x - 0.7 * left_gap[:, None], x + w + 0.7 * (right[:, None] - w)
     columns = _whole(first + np.maximum(last - first, 0) * _TENTHS)
-    beside = (columns < x - 1) | (columns > x + w)
 
     def lengths(columns: np.ndarray, start: np.ndarray, step: int, calm: float) -> np.ndarray:
         """-1 for columns that do not begin on paper."""
-        rows = np.where(beside, y + h // 2, start)
+        rows = np.where(_beside(columns, x, w), y + h // 2, start)
         length = canvas.walk(columns, rows, (0, step), paper, reach=_FAR_REACH, calm=calm, halo=_HALO)
         # Without an end it is a white page, unless the cards are very large.
         length = np.where(length == FAR, np.where(h >= 30, _FAR_REACH, 0), length - np.abs(rows - start))
@@ -472,12 +480,19 @@ def _paper_above_and_below(
 
     above = lengths(columns, y - 1, -1, 1.0).clip(0)
     typical = _medians(above, above > 0)
+    columns = np.concatenate([columns, np.maximum(x + _whole(right)[:, None] - 4, columns[:, -1:])], axis=1)
     # A soft shadow, such as the next card throws, is not the end yet. A white line as narrow as the outline of
     # a mouse pointer is no paper.
     below = np.minimum(lengths(columns, y + h, 1, 2.0), lengths(columns + 1, y + h, 1, 2.0))
-    known = (beside & (below >= 0)).sum(axis=1, keepdims=True) >= 2
-    below = np.where(beside | ~known, below, 0).clip(0)
+    clean = _beside(columns, x, w) | (canvas.brightness(columns, y + h) >= 0.8 * paper[:, None])
+    enough = (clean & (below >= 0)).sum(axis=1, keepdims=True) >= 2
+    below = np.where(clean | ~enough, below, 0).clip(0)
     return typical, below.max(axis=1), np.sort(above, axis=1)[:, -2]
+
+
+def _beside(columns: np.ndarray, x: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """Which columns run past the symbols that begin at ``x`` and are ``w`` wide?"""
+    return (columns < x - 1) | (columns > x + w)
 
 
 def _margin_goes_on(
@@ -581,7 +596,8 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     is_ink = seen <= ink + 0.25 * (paper - ink)
     starts = np.where(is_ink.any(axis=0), is_ink.argmax(axis=0), h)
     nearest = starts.min()
-    if nearest > 0.6 * h or starts[:2].max() < nearest + max(2, 0.12 * h):
+    later_aside = starts[0] >= nearest + 2 or starts[1] >= nearest + max(2, 0.12 * h)
+    if nearest > 0.6 * h or not later_aside:
         return False
     solid = is_ink[nearest : nearest + h // 2, 2:-2].mean() >= 0.5
     if not solid or abs(np.median(seen[is_ink]) - ink) > 0.1 * paper:

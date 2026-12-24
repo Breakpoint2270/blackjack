@@ -33,6 +33,13 @@ def test_cards_on_tables_never_seen_before():
         (1001913, 7.94),  # ranks in both upper corners
         (1001913, 15.37),
         (1001913, 44.82),
+        (1000487, 16.78),  # narrow strips with a big suit beside the rank,
+        (1000343, 20.32),
+        (1000380, 33.73),
+        (1000524, 11.10),
+        (1000404, 51.60),  # and with a badge right below it
+        (1001775, 8.92),  # cards partly under badges
+        (1001875, 45.97),
     ],
 )
 def test_moments_that_once_went_wrong(seed, moment):

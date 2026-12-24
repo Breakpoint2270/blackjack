@@ -358,6 +358,19 @@ def test_a_new_deal_that_looks_as_if_the_old_cards_were_still_there(first):
     assert rounds(table.events) == 1
 
 
+def test_a_new_deal_with_one_card_just_where_an_equal_one_lay():
+    """All hands are dealt at once and are still being centred, but for the 6 and the queen."""
+    table = Table()
+    table.show("Jp@510,428 6p@558,428 4d@426,111 7d@640,111 Ao@159,347 9o@118,347", pictures=8)
+    table.show("", pictures=2)
+    for shift in (18, 8, 0, 0, 0, 0):
+        table.show(f"2p@{509 + shift},428 6p@558,428 Kd@{496 + shift},111 Qo@138,347 2o@{97 + shift},347")
+    assert rounds(table.events) == 1
+    after = table.events[table.events.index(next(e for e in table.events if isinstance(e, NewRound))) :]
+    assert sorted(labels(after)) == ["2", "2", "6", "K", "Q"]
+    assert len(labels(table.events)) == 6 + 5
+
+
 def test_hands_that_were_covered_one_after_the_other():
     """As by a banner that passes over the table."""
     table = gone_one_by_one()

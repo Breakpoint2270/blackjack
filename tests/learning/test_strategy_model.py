@@ -51,24 +51,30 @@ def untrained(rules=None, *, fewest_unseen=0, seed=0):
 
 
 class TestEncoding:
+    HALF = tuple(n // 2 for n in full_shoe(8))  # the same mix as a full shoe, half as many cards
+    BASE = HandQuery((9, 7), 10, HALF, from_split=True, hands_in_play=2)
+
     def test_the_order_of_the_cards_does_not_matter(self):
-        assert np.array_equal(encode(query((2, 10, 4), 6), 8), encode(query((10, 4, 2), 6), 8))
+        one, two = (replace(self.BASE, cards=cards) for cards in ((2, 10, 4), (10, 4, 2)))
+        assert np.array_equal(encode(one, 8), encode(two, 8))
 
     @pytest.mark.parametrize(
-        ("a", "b"),
+        "change",
         [
-            (query((10, 6), 10), query((10, 6), 9)),
-            (query((10, 6), 10), query((10, 5), 10)),
-            (query((1, 5), 10), query((10, 6), 10)),  # soft and hard 16
-            (query((8, 8), 10), query((9, 7), 10)),
-            (query((10, 6), 10), query((10, 6), 10, 5)),  # one more five gone
-            (query((10, 6), 10), query((10, 6), 10, *[7] * 4, *[8] * 4)),
-            (query((9, 7), 10), query((9, 7), 10, from_split=True, hands_in_play=2)),
-            (query((8, 8), 10, from_split=True, hands_in_play=2), query((8, 8), 10, from_split=True, hands_in_play=3)),
+            {"dealer_up": 9},
+            {"cards": (9, 6)},
+            {"cards": (1, 5)},  # soft 16 instead of hard 16
+            {"cards": (8, 8)},  # a pair with the same total
+            {"unseen": (16, 16, 16, 15, 16, 16, 16, 17, 16, 64)},  # an 8 in place of a 4
+            {"unseen": full_shoe(8)},  # the same mix, earlier in the shoe
+            {"from_split": False},
+            {"hands_in_play": 3},
         ],
-    )  # fmt: skip
-    def test_everything_that_matters_can_be_told_apart(self, a, b):
-        assert not np.array_equal(encode(a, 8), encode(b, 8))
+        ids=lambda change: next(iter(change)),
+    )
+    def test_everything_that_matters_can_be_told_apart(self, change):
+        """Only one thing is different each time, so nothing else can give it away."""
+        assert not np.array_equal(encode(self.BASE, 8), encode(replace(self.BASE, **change), 8))
 
     def test_numbers_stay_in_a_range_a_network_can_handle(self):
         for decks in (1, 2, 8):
@@ -148,6 +154,13 @@ class TestAdvice:
         assert sum(deep.unseen) == 399
         assert challenger.advise(deep, Rules()) == ENGINE.advise(deep, Rules())
 
+    def test_the_maths_engine_answers_where_a_move_has_no_network(self):
+        model = untrained()
+        no_splits = replace(model, networks={a: net for a, net in model.networks.items() if a is not P})
+        challenger = Challenger(no_splits, ENGINE)
+        assert challenger.advise(query((10, 6), 10), Rules()).source == "challenger"
+        assert challenger.advise(query((8, 8), 10), Rules()) == ENGINE.advise(query((8, 8), 10), Rules())
+
     def test_the_edge_on_the_next_round_comes_from_the_engine(self):
         shoe = full_shoe(8)
         edge = Challenger(untrained(), ENGINE).next_round_edge(shoe, Rules())
@@ -170,6 +183,20 @@ class TestFile:
         for q in (query((8, 8), 6, decks=6), query((10, 3, 2), 9, decks=6)):
             assert back.evs(q) == model.evs(q)
         assert [p.name for p in tmp_path.iterdir()] == ["challenger.npz"]
+
+    def test_a_full_disk_leaves_the_old_model(self, tmp_path, monkeypatch):
+        path = tmp_path / "challenger.npz"
+        untrained(seed=1).save(path)
+        before = path.read_bytes()
+
+        def savez(file, **arrays):
+            file.write(b"the first few bytes")
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(np, "savez", savez)
+        with pytest.raises(OSError, match="No space"):
+            untrained(seed=2).save(path)
+        assert path.read_bytes() == before
 
     def test_there_is_no_code_in_the_file(self, tmp_path):
         """A pickle could run anything when it is opened. Plain numbers and text cannot."""

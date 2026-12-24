@@ -7,6 +7,8 @@ click, type or send anything to another program.
 from .hotkeys import GlobalHotkeys
 from .pad import ManualPad
 from .panel import SidePanel
+from .region import calibrate
+from .settings import SettingsDialog
 from .theme import apply_theme
 
-__all__ = ["GlobalHotkeys", "ManualPad", "SidePanel", "apply_theme"]
+__all__ = ["GlobalHotkeys", "ManualPad", "SettingsDialog", "SidePanel", "apply_theme", "calibrate"]

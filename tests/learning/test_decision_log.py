@@ -10,6 +10,7 @@ import textwrap
 import threading
 import time
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 
@@ -121,6 +122,13 @@ class TestWhatItKnows:
             ("hard 16", 9, H, S, 1, 0.06),
         ]
         assert len(log.leaks(2)) == 2
+
+    def test_leaks_put_cost_before_frequency(self, log):
+        """And one blunder can cost more than a habit."""
+        for _ in range(5):
+            log.record(costing(0.01, cards=(10, 6)))
+        log.record(costing(0.40, cards=(10, 2)))
+        assert [(k.hand, k.times) for k in log.leaks(10)] == [("hard 12", 1), ("hard 16", 5)]
 
     def test_leaks_tell_apart_what_was_done_and_what_was_right(self, log):
         evs = {S: 0.0, H: 0.1, D: 0.2}
@@ -241,6 +249,27 @@ class TestThreads:
         first.close()
         second.close()
         assert rows(path) == 100
+
+    def test_two_copies_of_the_app_may_create_the_log_at_the_same_moment(self, path, monkeypatch, caplog):
+        """Both find no log. The slower one has to go on with what the faster one has just made."""
+        real_connect, overtaken = sqlite3.connect, []
+
+        class Slow(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if sql == "BEGIN IMMEDIATE" and not overtaken:
+                    overtaken.append(True)
+                    make_empty_log(path)
+                return super().execute(sql, *args)
+
+        monkeypatch.setattr(
+            decision_log.sqlite3, "connect", lambda *args, **kw: real_connect(*args, factory=Slow, **kw)
+        )
+        with closing(DecisionLog(path)) as log:
+            assert log.summary().decisions == 0
+            log.record(decision())
+            assert log.summary().decisions == 1
+        assert overtaken
+        assert caplog.text == ""
 
     def test_the_log_continues_where_it_stopped(self, path):
         for _ in range(3):
@@ -410,6 +439,19 @@ class TestDamage:
                 assert log.summary().decisions == 1
         [aside] = path.parent.glob("*damaged*.sqlite-wal")
         assert aside.read_bytes() == journal
+
+    def test_damaged_files_do_not_replace_each_other(self, path, monkeypatch):
+        """Even if they get the same time stamp."""
+
+        class Noon(datetime):
+            now = classmethod(lambda cls: cls(2026, 12, 24, 12))
+
+        monkeypatch.setattr(decision_log, "datetime", Noon)
+        for n in range(3):
+            path.write_text(f"garbage number {n}")
+            make_empty_log(path)
+        kept = {p.read_text() for p in path.parent.glob("*damaged*.sqlite")}
+        assert kept == {"garbage number 0", "garbage number 1", "garbage number 2"}
 
     def test_a_log_from_another_version_is_set_aside_not_misread(self, path, caplog):
         self.filled(path, 3)

@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "blackjack-coach"
+version = "1.0.0"
+description = "Live advice for your own play-money blackjack simulator. Watches, counts and advises. Never clicks, never bets."
+readme = "README.md"
+requires-python = ">=3.12,<3.16"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=2.0",
+    "numba>=0.61",
+    "opencv-python-headless>=4.10",
+    "PySide6-Essentials>=6.7",
+    "mss>=10.2,<12",
+    "scikit-learn>=1.5",
+    "platformdirs>=4.0",
+]
+
+[project.optional-dependencies]
+hotkeys = ["pynput>=1.7.7"]
+dev = [
+    "pytest>=8",
+    "pytest-qt>=4.4",
+    "pytest-timeout>=2.3",
+    "pytest-xdist>=3.6",
+    "hypothesis>=6.100",
+    "scipy>=1.12",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+blackjack-coach = "blackjack_coach.__main__:main"
+blackjack-coach-mock-table = "blackjack_coach.vision.mock_table:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/blackjack_coach"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "SPEC.md", "DECISIONS.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+timeout = 600
+markers = [
+    "display: needs a real (or virtual) X display; run under xvfb-run on a headless machine",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003", "RUF012", "SIM108"]

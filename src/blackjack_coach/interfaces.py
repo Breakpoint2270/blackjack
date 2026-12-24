@@ -1,0 +1,671 @@
+"""Shared vocabulary of Blackjack Coach.
+
+Every part of the app (engine, vision, UI, learning, integration) talks in the types defined here, so
+this module depends on nothing but the standard library and numpy. It is owned by the integrator:
+other modules import from it and never edit it.
+
+Conventions
+-----------
+* A card's *value* is an int 1..10: 1 is an ace, 10 is any ten, jack, queen or king.
+* A card's *label* is what is printed on it: one of ``FACE_LABELS`` ("A", "2" .. "10", "J", "Q", "K").
+* ``Counts`` is a tuple of ten ints; ``counts[value - 1]`` is how many cards of that value it holds.
+* "Unseen" cards are all cards of the shoe that have not been seen face up. That includes the dealer's
+  face-down hole card and any burnt cards, because we do not know what they are.
+* Expected values (EVs) are in units of the original bet: -1.0 means losing the whole bet on average.
+* Times are ``time.monotonic()`` seconds.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Protocol, runtime_checkable
+
+import numpy as np
+
+# --------------------------------------------------------------------------------------------------
+# Cards and shoes
+# --------------------------------------------------------------------------------------------------
+
+type Counts = tuple[int, int, int, int, int, int, int, int, int, int]
+
+FACE_LABELS: tuple[str, ...] = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
+VALUE_LABELS: tuple[str, ...] = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10")
+LABEL_TO_VALUE: dict[str, int] = {
+    "A": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
+    "10": 10, "J": 10, "Q": 10, "K": 10,
+}  # fmt: skip
+
+#: Hi-Lo tag of each value, indexed by ``value - 1``.
+HILO_TAGS: tuple[int, ...] = (-1, 1, 1, 1, 1, 1, 0, 0, 0, -1)
+
+
+def value_label(value: int) -> str:
+    """'A' for 1, '10' for 10, otherwise the digit."""
+    return VALUE_LABELS[value - 1]
+
+
+def full_shoe(decks: int) -> Counts:
+    """Counts of a complete, unplayed shoe."""
+    return (4 * decks,) * 9 + (16 * decks,)
+
+
+def remove_cards(counts: Counts, values: Iterable[int]) -> Counts:
+    """Counts after taking ``values`` out. Raises ValueError if a card is not there to take."""
+    left = list(counts)
+    for v in values:
+        if left[v - 1] <= 0:
+            raise ValueError(f"no {value_label(v)} left in the shoe")
+        left[v - 1] -= 1
+    return tuple(left)  # type: ignore[return-value]
+
+
+def running_count(unseen: Counts, decks: int) -> int:
+    """Hi-Lo running count implied by the cards no longer unseen."""
+    full = full_shoe(decks)
+    return sum(tag * (f - u) for tag, f, u in zip(HILO_TAGS, full, unseen, strict=True))
+
+
+def true_count(unseen: Counts, decks: int) -> float:
+    """Running count per 52 unseen cards (exact, not rounded). 0.0 for an empty shoe."""
+    left = sum(unseen)
+    return running_count(unseen, decks) * 52.0 / left if left else 0.0
+
+
+def hand_total(cards: Iterable[int]) -> tuple[int, bool]:
+    """(best total, is_soft). Totals over 21 are returned as they are."""
+    cards = tuple(cards)
+    hard = sum(cards)
+    if 1 in cards and hard + 10 <= 21:
+        return hard + 10, True
+    return hard, False
+
+
+# --------------------------------------------------------------------------------------------------
+# Rules and money
+# --------------------------------------------------------------------------------------------------
+
+
+class SurrenderRule(StrEnum):
+    NONE = "none"
+    LATE = "late"  # give up half the bet, after the dealer has checked for blackjack
+
+
+class DoubleRule(StrEnum):
+    ANY = "any"  # any first two cards
+    NINE_TO_ELEVEN = "9-11"  # hard 9, 10, 11 only
+    TEN_ELEVEN = "10-11"  # hard 10, 11 only
+
+
+@dataclass(frozen=True, slots=True)
+class Rules:
+    """Table rules. The defaults are the ones the user plays."""
+
+    decks: int = 8
+    hit_soft_17: bool = False
+    blackjack_payout: float = 1.5
+    double_after_split: bool = False
+    surrender: SurrenderRule = SurrenderRule.NONE
+    #: Fraction of the shoe dealt before a reshuffle. Only an expectation: real shuffles are detected.
+    penetration: float = 0.5
+    #: How many hands one hand can become. 2 = split once. 4 = split again up to four hands.
+    max_split_hands: int = 2
+    resplit_aces: bool = False
+    hit_split_aces: bool = False
+    #: True: the dealer looks under an ace/ten and ends the round at once on blackjack.
+    #: False: no hole card; a dealer blackjack also takes doubled and split bets.
+    dealer_peeks: bool = True
+    double_rule: DoubleRule = DoubleRule.ANY
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.decks <= 8:
+            raise ValueError("decks must be 1 to 8")
+        if not 0.1 <= self.penetration <= 1.0:
+            raise ValueError("penetration must be between 0.1 and 1.0")
+        if not 1.0 <= self.blackjack_payout <= 2.0:
+            raise ValueError("blackjack payout must be between 1.0 (even money) and 2.0 (2:1)")
+        if not 1 <= self.max_split_hands <= 4:
+            raise ValueError("max hands after splitting must be 1 (no splitting) to 4")
+        # Accept plain strings (from JSON) but always store the enum.
+        object.__setattr__(self, "surrender", SurrenderRule(self.surrender))
+        object.__setattr__(self, "double_rule", DoubleRule(self.double_rule))
+
+
+@dataclass(frozen=True, slots=True)
+class BettingConfig:
+    """Bankroll, table limits and how cautiously to bet."""
+
+    bankroll: float = 10_000.0
+    min_bet: float = 10.0
+    max_bet: float = 500.0
+    #: Bets are rounded down to a multiple of this.
+    bet_step: float = 5.0
+    #: Fraction of the full Kelly stake to use.
+    kelly_fraction: float = 0.5
+    #: Never suggest more than this share of the bankroll on one round.
+    max_bankroll_fraction: float = 0.02
+    #: False: at a negative edge suggest the table minimum instead of sitting out.
+    can_sit_out: bool = True
+
+    def __post_init__(self) -> None:
+        if self.bankroll < 0:
+            raise ValueError("bankroll cannot be negative")
+        if self.min_bet <= 0 or self.max_bet < self.min_bet:
+            raise ValueError("bet limits must satisfy 0 < min bet <= max bet")
+        if self.bet_step <= 0:
+            raise ValueError("bet step must be positive")
+        if not 0 < self.kelly_fraction <= 1:
+            raise ValueError("Kelly fraction must be above 0 and at most 1")
+        if not 0 < self.max_bankroll_fraction <= 1:
+            raise ValueError("bankroll cap must be above 0 and at most 1")
+
+
+# --------------------------------------------------------------------------------------------------
+# Questions to and answers from the engine
+# --------------------------------------------------------------------------------------------------
+
+
+class Action(StrEnum):
+    HIT = "hit"
+    STAND = "stand"
+    DOUBLE = "double"
+    SPLIT = "split"
+    SURRENDER = "surrender"
+    INSURANCE = "insurance"  # never in Advice.evs or Advice.best; it is a separate side bet
+
+
+@dataclass(frozen=True, slots=True)
+class HandQuery:
+    """One player decision and everything the maths needs to answer it."""
+
+    #: The player's cards in this hand (values).
+    cards: tuple[int, ...]
+    #: The dealer's face-up card (value).
+    dealer_up: int
+    #: All unseen cards. ``cards``, ``dealer_up`` and every other seen card are already taken out.
+    unseen: Counts
+    #: This hand came from a split (blackjack is then a plain 21).
+    from_split: bool = False
+    #: How many hands the player holds right now, this one included.
+    hands_in_play: int = 1
+
+    @property
+    def split_aces(self) -> bool:
+        return self.from_split and self.cards[0] == 1
+
+
+def is_natural(q: HandQuery) -> bool:
+    """A two-card 21 that pays the blackjack bonus."""
+    return len(q.cards) == 2 and not q.from_split and sorted(q.cards) == [1, 10]
+
+
+def legal_actions(q: HandQuery, rules: Rules) -> tuple[Action, ...]:
+    """Every move the rules allow on this hand, STAND first. The one definition everybody uses."""
+    total, soft = hand_total(q.cards)
+    if total >= 21:
+        return (Action.STAND,)
+    if q.split_aces and not rules.hit_split_aces:
+        # Split aces get one card. The only thing that can still be allowed is splitting again.
+        can_resplit = q.cards == (1, 1) and rules.resplit_aces and q.hands_in_play < rules.max_split_hands
+        return (Action.STAND, Action.SPLIT) if can_resplit else (Action.STAND,)
+    actions = [Action.STAND, Action.HIT]
+    if len(q.cards) == 2:
+        if not q.from_split or rules.double_after_split:
+            allowed = {
+                DoubleRule.ANY: True,
+                DoubleRule.NINE_TO_ELEVEN: not soft and 9 <= total <= 11,
+                DoubleRule.TEN_ELEVEN: not soft and 10 <= total <= 11,
+            }[rules.double_rule]
+            if allowed:
+                actions.append(Action.DOUBLE)
+        if (
+            q.cards[0] == q.cards[1]
+            and q.hands_in_play < rules.max_split_hands
+            and (not q.split_aces or rules.resplit_aces)
+        ):
+            actions.append(Action.SPLIT)
+        if rules.surrender is SurrenderRule.LATE and not q.from_split:
+            actions.append(Action.SURRENDER)
+    return tuple(actions)
+
+
+@dataclass(frozen=True, slots=True)
+class DealerOdds:
+    """Chance of each way the dealer's hand can end, given what is unseen now."""
+
+    p17: float
+    p18: float
+    p19: float
+    p20: float
+    p21: float  # 21 that is not blackjack
+    bust: float
+    blackjack: float  # 0.0 when the dealer has already checked and does not have it
+
+
+@dataclass(frozen=True, slots=True)
+class Advice:
+    """The answer to one HandQuery.
+
+    With ``rules.dealer_peeks`` and a dealer ace or ten showing, ``evs``, ``next_card``, ``bust_if_hit``
+    and ``dealer`` are conditional on the dealer not having blackjack: the player only gets to act then.
+    """
+
+    query: HandQuery
+    best: Action
+    #: EV of every legal action, in units of the original bet.
+    evs: Mapping[Action, float]
+    #: Exact chance that the next card dealt has each value (index value - 1). Sums to 1.
+    next_card: tuple[float, ...]
+    #: Exact chance that one more card busts this hand.
+    bust_if_hit: float
+    dealer: DealerOdds
+    #: EV of insurance per unit *staked on insurance*; None unless the dealer shows an ace and this is
+    #: the player's first decision of the round. Worth taking exactly when positive.
+    insurance_ev: float | None = None
+    source: str = "engine"
+    compute_ms: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeEstimate:
+    """Player's advantage on the *next* round, dealt from the given unseen cards with best play."""
+
+    edge: float  # EV per unit bet; negative means the house is ahead
+    variance: float  # variance of one round's result per unit bet
+    method: str  # "exact" or "hi-lo"
+    compute_ms: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class BetAdvice:
+    stake: float  # 0.0 when sitting out
+    sit_out: bool
+    edge: float
+    full_kelly: float  # unrestricted Kelly stake in money, for reference
+    reason: str  # one plain sentence for the panel
+
+
+@runtime_checkable
+class StrategyEngine(Protocol):
+    """What the app needs from a source of advice. Implemented by the maths engine and the challenger.
+
+    The maths engine exposes the same three callables as module-level functions of
+    ``blackjack_coach.engine`` so that worker processes can import them by name.
+    """
+
+    def advise(self, q: HandQuery, rules: Rules) -> Advice: ...
+    def next_round_edge(self, unseen: Counts, rules: Rules) -> EdgeEstimate: ...
+    def warm_up(self, rules: Rules) -> None: ...
+
+
+# --------------------------------------------------------------------------------------------------
+# Vision
+# --------------------------------------------------------------------------------------------------
+
+
+class Zone(StrEnum):
+    PLAYER = "player"  # my cards
+    DEALER = "dealer"
+    OTHER = "other"  # everybody else's
+
+
+@dataclass(frozen=True, slots=True)
+class Rect:
+    x: int
+    y: int
+    w: int
+    h: int
+
+    @property
+    def right(self) -> int:
+        return self.x + self.w
+
+    @property
+    def bottom(self) -> int:
+        return self.y + self.h
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.x + self.w / 2, self.y + self.h / 2
+
+    def contains(self, px: float, py: float) -> bool:
+        return self.x <= px < self.right and self.y <= py < self.bottom
+
+
+@dataclass(frozen=True, slots=True)
+class Calibration:
+    """Where to look. Chosen once by the user and saved.
+
+    ``region`` is in the coordinates ``mss`` uses for ``grab``. The two zones are relative to the
+    region's top-left corner, as fractions 0..1 of its width and height, so they survive display scaling.
+    A card whose index lies in neither zone belongs to another player.
+    """
+
+    region: Rect
+    dealer_zone: tuple[float, float, float, float]  # left, top, right, bottom as fractions
+    player_zone: tuple[float, float, float, float]
+
+    def zone_at(self, fx: float, fy: float) -> Zone:
+        """Zone of a point given as fractions of the region. The player's zone wins an overlap."""
+        for zone, (left, top, right, bottom) in (
+            (Zone.PLAYER, self.player_zone),
+            (Zone.DEALER, self.dealer_zone),
+        ):
+            if left <= fx < right and top <= fy < bottom:
+                return zone
+        return Zone.OTHER
+
+
+@dataclass(frozen=True, slots=True)
+class DetectedCard:
+    """One face-up card in one frame."""
+
+    box: Rect  # the rank symbol, in frame pixels
+    label: str  # one of FACE_LABELS
+    confidence: float  # calibrated probability that the label is right
+    zone: Zone
+    candidates: tuple[tuple[str, float], ...] = ()  # best guesses, most likely first
+    patch: np.ndarray | None = field(default=None, compare=False, repr=False)
+    picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class FrameObservation:
+    """Everything recognised in one captured frame."""
+
+    t: float
+    cards: tuple[DetectedCard, ...]
+    face_down: int = 0
+    #: Text such as "SHUFFLING" found on the table: (what was matched, confidence), or None.
+    shuffle_cue: tuple[str, float] | None = None
+
+
+class Source(StrEnum):
+    SCREEN = "screen"
+    MANUAL = "manual"
+
+
+# -- Table events: what happened. Emitted by the tracker (screen) or built by the session (manual). --
+
+
+@dataclass(frozen=True, slots=True)
+class CardSeen:
+    """A new card is on the table. Emitted exactly once per physical card."""
+
+    card_id: int  # unique for the life of the tracker
+    label: str
+    zone: Zone
+    t: float  # when it was first visible
+    source: Source = Source.SCREEN
+    confidence: float = 1.0
+    #: For a player's card: the id of a card already in the same hand. None for the first card of a hand.
+    joins: int | None = None
+    #: Counted with the best guess, but the user should be asked.
+    needs_confirmation: bool = False
+    candidates: tuple[tuple[str, float], ...] = ()
+    #: Normalised image of the rank symbol, exactly what the recogniser was given. Kept for retraining.
+    patch: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: Small BGR picture of the card's corner, to show the user when asking.
+    picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CardRelabelled:
+    """The tracker read an already counted card again and is now sure it is something else."""
+
+    card_id: int
+    label: str
+    confidence: float = 1.0
+
+
+@dataclass(frozen=True, slots=True)
+class CardRetracted:
+    """An already counted card turned out not to be a card."""
+
+    card_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class HandsLayout:
+    """The player's cards form these hands now: card ids per hand, left to right, in deal order.
+
+    Emitted whenever the grouping changes. The first two cards are always one hand, however far apart they
+    lie; a second hand appears only when a pair visibly separates. That separation is reported before the
+    ``CardSeen`` of any card dealt to the split hands.
+    """
+
+    hands: tuple[tuple[int, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NewRound:
+    """The table was cleared. The next card starts a new round."""
+
+    t: float
+    source: Source = Source.SCREEN
+
+
+@dataclass(frozen=True, slots=True)
+class ShuffleSeen:
+    """The shoe was shuffled: every card is unseen again."""
+
+    t: float
+    source: Source = Source.SCREEN
+    confidence: float = 1.0
+    #: Do not reset yet; ask the user first.
+    needs_confirmation: bool = False
+    reason: str = ""
+
+
+type TableEvent = CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | ShuffleSeen
+
+
+# -- Commands: what the user asked for, emitted by the panel and the pad. --
+
+
+@dataclass(frozen=True, slots=True)
+class AddCard:
+    value: int  # 1..10
+
+
+@dataclass(frozen=True, slots=True)
+class SetTarget:
+    zone: Zone
+
+
+@dataclass(frozen=True, slots=True)
+class NextHand:
+    """Move on to the next split hand (wraps round)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Undo:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class StartNewRound:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Shuffle:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ReportAction:
+    """The user says what they did on the active hand. SPLIT also separates the pair in manual mode."""
+
+    action: Action
+
+
+@dataclass(frozen=True, slots=True)
+class CorrectCard:
+    """The user names a card already on the table; label None means "that is not a card"."""
+
+    card_id: int
+    label: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerShuffle:
+    shuffled: bool
+
+
+class AppCommand(StrEnum):
+    TOGGLE_PAUSE = "toggle_pause"
+    CALIBRATE = "calibrate"
+    SETTINGS = "settings"
+    SHOW_PAD = "show_pad"
+    MODE_SCREEN = "mode_screen"
+    MODE_MANUAL = "mode_manual"
+    RETRAIN = "retrain"
+    QUIT = "quit"
+
+
+type UserCommand = (
+    AddCard
+    | SetTarget
+    | NextHand
+    | Undo
+    | StartNewRound
+    | Shuffle
+    | ReportAction
+    | CorrectCard
+    | AnswerShuffle
+    | AppCommand
+)
+
+
+# --------------------------------------------------------------------------------------------------
+# What the panel shows
+# --------------------------------------------------------------------------------------------------
+
+
+class Mode(StrEnum):
+    SCREEN = "screen"
+    MANUAL = "manual"
+
+
+class Level(StrEnum):
+    OK = "ok"
+    BUSY = "busy"
+    WARN = "warn"
+    ERROR = "error"
+
+
+@dataclass(frozen=True, slots=True)
+class CardView:
+    card_id: int
+    label: str
+    unsure: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class HandView:
+    cards: tuple[CardView, ...]
+    total: int
+    soft: bool
+    from_split: bool = False
+    #: "playing", "waiting" (cards still coming), "blackjack", "bust", "21", "done"
+    status: str = "playing"
+    advice: Advice | None = None
+    #: True while the engine is still working on the current cards.
+    pending: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CardQuestion:
+    """Ask the user what a card is."""
+
+    card_id: int
+    guess: str
+    candidates: tuple[tuple[str, float], ...]
+    picture: np.ndarray | None = field(default=None, compare=False, repr=False)  # BGR
+
+
+@dataclass(frozen=True, slots=True)
+class ShuffleQuestion:
+    """Ask the user whether the shoe was just shuffled."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class PanelState:
+    """A complete snapshot of what the panel and the pad display. The UI holds no game state."""
+
+    #: Increases with every snapshot. The panel reports back which version it has painted.
+    version: int = 0
+    mode: Mode = Mode.MANUAL
+    level: Level = Level.OK
+    status: str = ""
+    paused: bool = False
+    #: Where the next manually entered card goes.
+    target: Zone = Zone.PLAYER
+    hands: tuple[HandView, ...] = ()
+    active_hand: int = 0
+    dealer: tuple[CardView, ...] = ()
+    others: tuple[CardView, ...] = ()
+    #: Exact chance of each value for the next card. During a decision this equals Advice.next_card.
+    next_card: tuple[float, ...] = ()
+    cards_seen: int = 0
+    cards_left: int = 0
+    running_count: int = 0
+    true_count: float = 0.0
+    edge: EdgeEstimate | None = None
+    edge_pending: bool = False
+    bet: BetAdvice | None = None
+    question: CardQuestion | ShuffleQuestion | None = None
+    questions_waiting: int = 0
+    advice_source: str = "engine"
+    decisions_logged: int = 0
+    ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets
+    can_undo: bool = False
+
+
+# --------------------------------------------------------------------------------------------------
+# Learning
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionRecord:
+    """One decision the player made and what it cost in expected value.
+
+    There is deliberately no field for whether the hand won or lost. One result is noise; the EV loss
+    is the signal.
+    """
+
+    t: float  # wall clock, time.time()
+    shoe: int
+    round: int
+    hand: int
+    cards: tuple[int, ...]
+    dealer_up: int
+    unseen: Counts
+    evs: Mapping[Action, float]
+    best: Action
+    chosen: Action
+    ev_loss: float  # EV(best) - EV(chosen), never negative
+    #: "reported": the user pressed the button. "inferred": worked out from the cards that followed.
+    chosen_from: str
+    true_count: float
+    from_split: bool = False
+    hands_in_play: int = 1
+    advice_source: str = "engine"
+    rules: Mapping[str, Any] = field(default_factory=dict)
+
+
+@runtime_checkable
+class RankModel(Protocol):
+    """Recognises the rank printed on a normalised patch."""
+
+    #: Class names in the order of the probability columns: FACE_LABELS plus "junk" for non-ranks.
+    labels: tuple[str, ...]
+
+    def predict_proba(self, patches: np.ndarray) -> np.ndarray:
+        """(n, height, width) uint8 patches in, (n, len(labels)) probabilities out."""
+        ...

@@ -1,0 +1,54 @@
+"""Where the app keeps its files. Set BLACKJACK_COACH_HOME to keep everything in one folder of your own."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import platformdirs
+
+
+def home() -> Path:
+    """The app's data folder. Created on first use."""
+    override = os.environ.get("BLACKJACK_COACH_HOME")
+    root = Path(override) if override else Path(platformdirs.user_data_dir("BlackjackCoach", appauthor=False))
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def config_file() -> Path:
+    return home() / "settings.json"
+
+
+def _folder(name: str) -> Path:
+    folder = home() / name
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def models_dir() -> Path:
+    """Retrained card recognisers and the strategy challenger."""
+    return _folder("models")
+
+
+def corrections_dir() -> Path:
+    """Card pictures the user has labelled."""
+    return _folder("corrections")
+
+
+def shuffle_cues_dir() -> Path:
+    """What "the shoe is being shuffled" looks like in the user's simulator, once taught."""
+    return _folder("shuffle_cues")
+
+
+def decision_log() -> Path:
+    return home() / "decisions.sqlite"
+
+
+def log_file() -> Path:
+    return _folder("logs") / "app.log"
+
+
+def numba_cache_dir() -> Path:
+    """Compiled maths, so that only the very first start is slow."""
+    return _folder("compiled")

@@ -1,0 +1,315 @@
+# Blackjack Coach: specification
+
+A desktop app that watches **the user's own play-money blackjack simulator**, tracks every card and shows
+live advice in a small always-on-top panel. It advises. It never clicks, types or places bets.
+
+`src/blackjack_coach/interfaces.py` is the binding contract between the parts. This file explains it.
+
+## 1. Ground rules
+
+1. **No clairvoyance.** A shuffled shoe is random. The app never claims to know the next card; it shows the
+   exact probability of each rank from the unseen cards. No wording such as "next card will be" or
+   "predicted card" anywhere in the UI, code or docs.
+2. **No fake results.** Nothing is tuned, filtered or cherry-picked to show a profit. Every simulation
+   prints its seed, sample size and confidence interval, and negative results are printed like positive ones.
+3. **Advice only.** No module may import or call anything that moves the mouse, presses keys or sends input
+   to other windows. A test enforces this.
+4. **Never learn from one hand's win or loss.** Training targets are expected values or labelled card
+   pictures. The decision log has no win/loss field.
+5. **Fix causes.** Never weaken, skip or delete a test to make it pass.
+
+## 2. Parts and who owns which files
+
+| Owner | Files | Responsibility |
+|---|---|---|
+| Integrator | `interfaces.py`, `config.py`, `paths.py`, `verify/`, `app/`, `__main__.py`, `tests/core/`, `tests/app/`, all top-level files | contract, session state, threads, worker processes, end-to-end checks, docs |
+| A | `engine/`, `tests/engine/` | shoe maths, EVs, count, Kelly, basic strategy, simulations |
+| B | `vision/`, `tests/vision/` | screen grabbing, mock table, card recognition, tracking, shuffle detection |
+| C | `ui/`, `tests/ui/` | side panel, manual pad, question card, region selector, settings, hotkeys |
+| D | `learning/`, `tests/learning/` | corrections, retraining, decision log, strategy challenger and its gate |
+
+Everyone edits only their own files. If the contract is wrong or incomplete, work around it locally and say
+so in the final report; the integrator changes it.
+
+## 3. How the app runs
+
+```
+ capture thread ──frame──▶ recognition thread ──TableEvent──▶ GUI thread: GameSession ──PanelState──▶ panel, pad
+ (mss, latest frame only)  (TableWatcher.process)              ▲   │                                   │
+                                                               │   └──HandQuery / Counts──▶ worker processes (engine)
+                         user commands (pad, panel, hotkeys) ──┘   ◀──Advice / EdgeEstimate──
+                                                                   └──DecisionRecord──▶ log writer thread
+```
+
+* Capture keeps only the newest frame, so a slow frame is dropped, never queued.
+* Heavy maths and all training run in worker **processes** (start method `spawn` everywhere, so everything
+  handed to them must be importable by name and picklable).
+* Every engine request carries the state version it was made for. Answers for an older state are dropped.
+* The GUI thread never waits: no engine, vision, file-tree or training work on it.
+
+### GameSession rules (integrator)
+
+* A card counts when `CardSeen` arrives. A card below the confidence limit counts with the best guess, is
+  marked unsure, and the user is asked. The answer relabels it, confirms it or removes it.
+* `CardSeen.joins` says which hand a new player card lies on, and `HandsLayout` which cards form which hand. Two
+  groups count as a split only if the first two cards of the round had equal value.
+* `NewRound` clears the table but keeps the count. `ShuffleSeen` puts every card back.
+* Seeing a card the shoe cannot contain any more, or far more cards than the penetration allows, means a
+  shuffle was missed: ask the user.
+* Undo removes the last thing that happened, whatever its source.
+
+## 4. Engine (A)
+
+Public API, module-level functions of `blackjack_coach.engine`:
+
+```python
+advise(q: HandQuery, rules: Rules) -> Advice
+next_round_edge(unseen: Counts, rules: Rules) -> EdgeEstimate      # method="exact"
+next_card_odds(unseen: Counts, dealer_up: int | None, rules: Rules) -> tuple[float, ...]
+suggest_bet(edge: EdgeEstimate, betting: BettingConfig) -> BetAdvice
+warm_up(rules: Rules) -> None                                       # compile/load everything once
+```
+
+* **Exact, composition dependent.** Stand, hit, double and surrender EVs come from full recursion over the
+  actual unseen cards, without replacement. No infinite-deck shortcuts, no sampling.
+* **Peek.** With `dealer_peeks` and an ace/ten up, everything is conditional on no dealer blackjack. That
+  also shifts the next-card odds: P(next = r | no blackjack) = P(r) · P(no blackjack | r drawn) / P(no
+  blackjack). Without a peek, a dealer blackjack takes doubled and split bets too.
+* **Split.** Each split hand is played by the best policy that sees only its own cards. With one split
+  allowed the EV is exactly twice the EV of one such hand (the shoe is exchangeable). With resplits, handle
+  the changing number of pair cards exactly or state and test the error bound. `verify/montecarlo.py`
+  measures precisely this policy.
+* **Insurance.** EV per unit staked = 3 · P(hole card is a ten) − 1. Only for a dealer ace on the first
+  decision (two cards, not from a split).
+* **Natural.** Two-card 21: only STAND, EV = the payout given no dealer blackjack.
+* **Edge.** EV of the next round before any card is dealt: the average over all deals from `unseen` of the
+  best play, including taking insurance when it is worth it.
+* **Kelly.** stake = `kelly_fraction` × edge / variance × bankroll, capped by `max_bankroll_fraction` and
+  `max_bet`, rounded *down* to `bet_step`. Edge ≤ 0: sit out (or `min_bet` if `can_sit_out` is false). If the
+  result is below `min_bet`: suggest `min_bet` only if that is no more than the *full* Kelly stake, else sit
+  out and say that the edge is too small for this bankroll and table minimum. Never above the bankroll.
+* **Speed** (one core, after warm-up): `advise` under 150 ms for the slowest hand, `next_round_edge` under 1 s.
+
+`engine/strategy.py`: total-dependent basic strategy derived from the engine for any `Rules`, plus Hi-Lo
+index plays. For the default rules it must equal the published 4-8 deck S17 no-DAS chart.
+
+`engine/simulate.py`, compiled, reproducible, CLI `python -m blackjack_coach.engine.simulate`:
+
+* `flat`: basic strategy, one unit per round, real shoe with a cut card at the penetration ± 5 percentage
+  points (uniform). Reports EV per round, 95% CI, rounds, seed.
+* `counting`: Hi-Lo counter, index plays, stake from `suggest_bet`'s formula with the edge at the current
+  true count. The edge-by-count table must come from the engine or from **separate** seeds, never from the
+  reported run. Many independent bankroll paths. Three ways to handle bad counts: play every round; sit out
+  below a true count of 0; sit out when the edge is not positive (what the app advises). While sitting out,
+  the shoe is still dealt to the others. Reports for each: EV per round (money and units), 95% CI from
+  independent paths, max drawdown (median, 95th percentile, worst), risk of ruin with its CI, average stake,
+  share of rounds played.
+
+Published reference values, 8 decks, S17, no DAS, resplit to four hands except aces
+(<https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/>, `Rules(max_split_hands=4)`), overall
+return **-0.005721**:
+
+| Hand v dealer | Stand | Hit | Double | Split |
+|---|---|---|---|---|
+| 10,6 v A | -0.665364 | -0.516139 | -1.032278 | |
+| 10,6 v 2 | -0.293417 | -0.470328 | -0.940656 | |
+| 10,6 v 7 | -0.476193 | -0.410173 | -0.820345 | |
+| 10,6 v 9 | -0.542666 | -0.505749 | -1.011497 | |
+| 10,6 v 10 | -0.540827 | -0.535975 | -1.071950 | |
+| 7,A v 2 | 0.123432 | 0.063193 | 0.120669 | |
+| 7,A v 3 | 0.150405 | 0.090608 | 0.178901 | |
+| 7,A v 9 | -0.182777 | -0.099039 | -0.286193 | |
+| 7,A v 10 | -0.179245 | -0.143148 | -0.343788 | |
+| 7,A v A | -0.100256 | -0.094736 | -0.362443 | |
+| 6,5 v 6 | -0.151531 | 0.339415 | 0.678829 | |
+| 6,5 v 10 | -0.541554 | 0.118798 | 0.178769 | |
+| 6,5 v A | -0.663164 | 0.146433 | 0.124504 | |
+| 6,4 v 9 | -0.543319 | 0.116689 | 0.146896 | |
+| 5,4 v 3 | -0.247244 | 0.106154 | 0.130210 | |
+| 10,2 v 4 | -0.211100 | -0.211161 | -0.422322 | |
+| 6,A v 2 | -0.150456 | 0.000394 | -0.004736 | |
+| 8,8 v A | -0.664189 | -0.514455 | -1.028909 | -0.366507 |
+| 8,8 v 2 | -0.290732 | -0.469110 | -0.938221 | 0.005356 |
+| 8,8 v 7 | -0.478988 | -0.410029 | -0.820058 | 0.264576 |
+| 8,8 v 10 | -0.537752 | -0.536485 | -1.072970 | -0.487742 |
+| A,A v 6 | -0.147712 | 0.187459 | 0.187954 | 0.678612 |
+| A,A v 10 | -0.539205 | -0.067249 | -0.508503 | 0.181408 |
+| 9,9 v 7 | 0.399563 | -0.588176 | -1.176352 | 0.334482 |
+| 9,9 v 9 | -0.184712 | -0.613927 | -1.227853 | -0.092854 |
+| 2,2 v 4 | -0.208518 | -0.047417 | -0.417037 | -0.038071 |
+| 7,7 v 2 | -0.290011 | -0.367475 | -0.734950 | -0.198732 |
+| 6,6 v 3 | -0.247638 | -0.232403 | -0.464807 | -0.200527 |
+| 3,3 v 7 | -0.474314 | -0.153324 | -0.891195 | -0.108462 |
+
+A second source gives -0.57% for the same rules and -0.04% for "no resplits":
+<https://www.lasvegasadvisor.com/gambling-with-an-edge/the-house-edge-at-blackjack/>.
+
+## 5. Vision (B)
+
+Public API of `blackjack_coach.vision`:
+
+```python
+ScreenGrabber().grab(region: Rect) -> np.ndarray            # BGR uint8, use from one thread
+TableWatcher(calibration, vision: VisionConfig, model: RankModel | None = None)
+    .process(frame: np.ndarray, t: float) -> list[TableEvent]   # causal order; [] when nothing happened
+    .last_observation: FrameObservation | None
+    .set_model(model)            # swap after retraining
+    .teach_shuffle(t)            # the user says "a shuffle is happening / just happened": learn its look
+    .reset()                     # forget the table (new calibration, resume after pause)
+load_rank_model(path: Path | None = None) -> RankModel      # None: newest retrained model, else built-in
+train.train_rank_model(patches, labels, *, sample_weight=None, seed=0) -> RankModel
+train.load_base_patches() -> tuple[np.ndarray, np.ndarray]  # shipped training set: patches, label strings
+train.save_rank_model(model, path)                          # plain .npz weights, no pickle
+```
+
+**Recognition.** Classic image processing finds light card faces and the rank symbol in each card's top-left
+corner; a small classifier reads it (13 ranks plus "junk"). Inference is plain numpy from an `.npz`.
+Confidence must be calibrated, because it decides when the user is asked. It has to cope with overlapping
+fans, several hands, two- and four-colour decks, different card sizes, face-down cards, a mouse pointer or
+chip over a card, and digits that are not cards (chips, totals, bets, banners).
+
+**Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
+animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
+dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself.
+`NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels.
+
+**Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
+the shoe...", "New shoe" in any common font), (2) a look the user has taught with `teach_shuffle`, saved in
+`paths.shuffle_cues_dir()`, (3) the session's sanity check. One banner gives one event. Unsure: set
+`needs_confirmation`.
+
+**Seeds.** Training uses seeds below 1,000,000, tuning 1,000,000-1,999,999, reported tests 2,000,000 and up.
+Some fonts and layouts are held out of training completely, and the accuracy on them is reported separately.
+
+**Mock table**, `python -m blackjack_coach.vision.mock_table`: a real window with a real 8-deck game, drawn with
+QPainter (suits as vector paths). Options:
+
+| Option | Meaning |
+|---|---|
+| `--seed N` | decides cards, look and timing |
+| `--theme NAME` | a named look, or `random` |
+| `--seats N` | other players, 0-3 |
+| `--decks`, `--penetration`, `--penetration-jitter` | defaults 8, 0.5, 0.05 |
+| `--shoes N`, `--rounds N` | stop and exit after that many (0: no limit) |
+| `--speed X` | 1.0 deals a card about every 0.6 s; larger is faster |
+| `--autoplay` / `--no-autoplay` | plays basic strategy by itself, or shows Deal/Hit/Stand/Double/Split buttons |
+| `--decision-delay S` | thinking time of the automatic player before each move |
+| `--pos X,Y`, `--size W,H` | window placement |
+| `--truth FILE` | ground truth as JSON lines, flushed at once |
+
+Truth lines all have `"mono"` (`time.monotonic()` of the first paint that shows it, at its final place) and
+`"type"`:
+
+```
+{"type":"window","x":0,"y":0,"w":1100,"h":720,"dealer_zone":[l,t,r,b],"player_zone":[l,t,r,b], ...}
+{"type":"card","seq":1,"label":"Q","suit":"h","zone":"player","hand":0,"shoe":1,"round":3}
+{"type":"hole","shoe":1,"round":3}                  a face-down card was placed; its "card" line follows when revealed
+{"type":"split","shoe":1,"round":3}
+{"type":"decision","hand":0,"cards":["Q","6"],"dealer":"10","action":"hit","shoe":1,"round":3}   before the move is made
+{"type":"round_end","shoe":1,"round":3}             table cleared
+{"type":"shuffle","shoe":1}                         banner shown; shoe 1 is finished
+{"type":"exit"}
+```
+
+`x, y, w, h` are screen pixels of the drawn table (what `mss` grabs); the zones are fractions of it.
+
+The same scene can be rendered to an image at a virtual time, without a window, so that whole shoes can be
+replayed quickly and repeatably. CLIs that print their numbers and exit non-zero on failure:
+`python -m blackjack_coach.vision.evaluate` (accuracy on unseen frames) and
+`python -m blackjack_coach.vision.replay` (whole shoes, zero missed or doubled cards).
+
+**Speed:** under 40 ms per 1100×720 frame on one core; unchanged frames cost almost nothing.
+
+## 6. Panel and pad (C)
+
+Public API of `blackjack_coach.ui`:
+
+```python
+SidePanel(QWidget):   render(state: PanelState); command = Signal(object); painted = Signal(int, float); moved = Signal(int, int)
+ManualPad(QWidget):   render(state: PanelState); command = Signal(object); moved = Signal(int, int)
+calibrate(parent=None) -> Calibration | None      # full-screen region selector, returns when done or cancelled
+SettingsDialog(config: AppConfig, parent=None).result_config() -> AppConfig | None
+GlobalHotkeys(command_sink).start() / .stop()     # optional, needs pynput, listens only
+apply_theme(app: QApplication)
+```
+
+* **Panel:** about 300 px wide, always on top, never takes the keyboard from the simulator when it updates.
+  Most important first: best action in large type with its EV; EV of every legal option; insurance when it
+  applies; next-card odds for A to 10; bust chance; dealer bust chance; running and true count, cards left;
+  edge on the next round and the suggested bet, or "Sit out". Cards of this round are shown and can be
+  clicked to correct them. For split hands every hand's advice is visible and the active one stands out.
+* **Question:** shown inside the panel, never as a pop-up that steals focus: the picture, the best guesses
+  as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?".
+* **Pad:** compact, sits in a corner. Rank buttons A to 10, target Player/Dealer/Other, Undo, New round,
+  Shuffle. A thin row reports what I did (Hit, Stand, Double, Split, plus Surrender when the rules have it);
+  Split also separates the pair and "Next hand" moves between split hands.
+* **Hotkeys while pad or panel has the keyboard:** `A`/`1` ace, `2`-`9`, `0`/`T`/`J`/`Q`/`K` ten; `P`/`D`/`O` target;
+  `U` or `Backspace` undo; `N` or `Enter` new round; `S` shuffle; `F1` hit, `F2` stand, `F3` double, `F4` split, `F5`
+  surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.
+* **Region selector:** each monitor is shown as a frozen screenshot taken with `mss`, the user drags the table,
+  then the dealer area, then their own area (sensible boxes are pre-drawn, Enter accepts). Coordinates come
+  from image pixels scaled to the monitor's `mss` size, so display scaling cannot shift them.
+* The UI holds no game state: everything it shows is in `PanelState`, everything it does is a command.
+* `painted(version, monotonic_time)` fires after the first paint that shows that version; the one-second
+  latency check relies on it.
+* Colour is never the only signal; text contrast is at least 4.5:1; everything works by keyboard.
+
+## 7. Learning (D)
+
+Public API of `blackjack_coach.learning`:
+
+```python
+CorrectionStore(folder): .add(patch, label, predicted, confidence, kind) ; .load() -> (patches, labels) ; len()
+retrain(corrections: Path, models: Path, *, seed=0) -> RetrainReport       # runs in a worker process
+DecisionLog(path): .record(DecisionRecord) ; .summary() -> DecisionSummary ; .worst(n) ; .export_csv(path) ; .close()
+train_challenger(rules, folder, *, shoes, seed, workers) -> Path
+evaluate_challenger(folder, rules, *, shoes, seed, workers) -> GateReport   # writes the verdict next to the model
+load_advisor(folder, rules) -> StrategyEngine | None     # the challenger, only if its gate passed for these rules
+```
+
+* **Corrections** are pictures of the rank symbol with the label the user gave ("junk" for "not a card").
+  Retraining combines them with the shipped set and installs the new recogniser only if it is no worse on a
+  held-out part of the shipped set and better on held-out corrections. The old model is kept.
+* **Decision log:** SQLite, written on its own thread. Every decision with all EVs, the chosen move, whether
+  that was reported or inferred, and the EV loss.
+* **Challenger:** a scikit-learn model that maps a hand and the shoe composition to the EV of each action. It
+  learns from engine EVs or from averages of very many independent rollouts, never from single results.
+* **Gate:** on shoes never used in training. Where challenger and engine choose differently, both choices are
+  valued with `verify/montecarlo.py`, not with the engine's own opinion. The challenger is used only if the
+  95% lower bound of its average gain per decision is above zero. Otherwise the maths engine stays. Either
+  verdict is a valid result and is reported as it is.
+
+## 8. Quality bar
+
+Everything below is demonstrated with real command output (see README, "Check it yourself"):
+
+| # | Claim | Check |
+|---|---|---|
+| 1 | Full test suite exits 0 | `pytest` |
+| 2 | Engine EVs match an independent Monte Carlo on 20+ varied hands | `verify.ev_check` |
+| 3 | Flat basic strategy, 10M+ rounds, within 0.1 points of a cited edge | `verify.house_edge` |
+| 4 | Counting, 10M+ rounds: EV, CI, drawdown, ruin, both ways of handling bad counts | `engine.simulate counting` |
+| 5 | ≥ 99% on unseen frames; full-shoe replay with zero missed or doubled cards | `vision.evaluate`, `vision.replay` |
+| 6 | Advice within 1 s of a card on the mock table | `verify.end_to_end --mode screen` |
+| 7 | End-to-end run in screen and manual mode | `verify.end_to_end` |
+| 8 | Fresh reviewer has no open critical bugs | review report |
+| 9 | README works for a beginner | README.md, clean-install test |
+
+On check 2: each comparison has a 5% chance of missing its own 95% interval even if the engine is perfect. All
+hands are fixed in advance and all are printed; the check needs at least 20 hands inside their individual
+intervals **and** a miss rate consistent with 5% **and** every hand inside the simultaneous 95% interval.
+
+## 9. Library notes (checked 24 December 2026)
+
+Installed: Python 3.13, numpy 2.5.5, numba 0.68.1, OpenCV 5.1.0 (headless), PySide6 6.12.1, mss 10.2.0,
+scikit-learn 1.10.0, pytest 9.2, pytest-qt 4.5.
+
+* **mss 10.2:** use `with mss.MSS() as sct`; `mss.mss()` is deprecated. `grab({"left","top","width","height"})`,
+  `.bgra`. `monitors[0]` is all screens together.
+* **OpenCV 5:** the wheel has no `cv2.ml` and no `cv2.HOGDescriptor`. `findContours` returns two values. Stay
+  within calls that also exist in 4.10, because older macOS versions get a 4.x wheel.
+* **PySide6:** `QShortcut` and `QAction` live in `QtGui`. Only `PySide6-Essentials` is installed.
+* **numba 0.68:** needs numpy < 2.6. No wheels for Intel Macs. Set nothing yourself: `NUMBA_CACHE_DIR` is set in
+  `blackjack_coach/__init__.py`. Compile with `cache=True`.
+* **scikit-learn 1.10** and **numpy 2.5** need Python 3.12 or newer, hence `requires-python >= 3.12`.
+* Context7 is out of quota here. For anything not listed, read the installed package or its official docs.

@@ -32,7 +32,7 @@ def test_a_whole_shoe_is_counted_without_a_mistake():
 
 
 def test_the_command_says_pass_or_fail(monkeypatch, capsys):
-    monkeypatch.setattr(replay, "shoes_to_play", lambda count, first: [Shoe(first, 1, 0.02)])
+    monkeypatch.setattr(replay, "shoes_to_play", lambda count, first: [Shoe(first, 1, 0.5, rounds=1)])
     options = ["--shoes", "1", "--seed", "2900501", "--processes", "1"]
     assert replay.main(options) == 0
     text = capsys.readouterr().out

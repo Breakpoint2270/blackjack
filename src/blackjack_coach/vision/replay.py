@@ -11,7 +11,6 @@ Ends with exit code 1 if a single card was missed or counted twice.
 from __future__ import annotations
 
 import argparse
-import multiprocessing
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -21,7 +20,7 @@ import cv2
 from ..config import VisionConfig
 from ..interfaces import Rules
 from .evaluate import calibration_of
-from .mock.play import mock_scene
+from .mock.play import mock_scene, workers
 from .mock.referee import Referee, Score
 from .ranks import load_rank_model
 from .watcher import TableWatcher
@@ -37,6 +36,8 @@ class Shoe:
     seats: int
     penetration: float
     held_out: tuple[str, ...] = ()
+    #: Stop after so many rounds. 0: play the whole shoe.
+    rounds: int = 0
 
     def __str__(self) -> str:
         known = f", new {' and '.join(self.held_out)}" if self.held_out else ""
@@ -54,7 +55,7 @@ class Result:
     took: float
 
 
-def play(shoe: Shoe, *, shoes: int = 1, rounds: int = 0, fps: float = 15.0, speed: float = 1.0) -> Result:
+def play(shoe: Shoe, *, fps: float = 15.0, speed: float = 1.0) -> Result:
     """Plays until the shoe is shuffled, and a little further, to see that the next one starts afresh."""
     cv2.setNumThreads(1)
     begin = time.perf_counter()
@@ -64,8 +65,8 @@ def play(shoe: Shoe, *, shoes: int = 1, rounds: int = 0, fps: float = 15.0, spee
         seats=shoe.seats,
         rules=rules,
         held_out=shoe.held_out,
-        shoes=shoes,
-        rounds=rounds,
+        shoes=1,
+        rounds=shoe.rounds,
         speed=speed,
     )
     line = scene.timeline
@@ -131,7 +132,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--processes", type=int, default=2)
     options = parser.parse_args(argv)
     total, clean = Score(), True
-    with multiprocessing.get_context("spawn").Pool(options.processes) as pool:
+    with workers(options.processes) as pool:
         for result in pool.imap(play, shoes_to_play(options.shoes, options.seed)):
             print(report(result), flush=True)
             total += result.score

@@ -9,7 +9,6 @@ that changes on a table and could be mistaken for words.
 from __future__ import annotations
 
 import argparse
-import multiprocessing
 import random
 import time
 from collections.abc import Callable, Sequence
@@ -22,7 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTransform
 
 from .mock.looks import families
-from .mock.play import ensure_qt, mock_scene, random_moments
+from .mock.play import ensure_qt, mock_scene, random_moments, workers
 from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS, Note
 from .network import Network, fit, untrained, with_best_temperature
 from .shuffles import Areas
@@ -289,7 +288,7 @@ def _news(
     areas = Areas(before)
     areas.see(after, 0.0)
     out = []
-    for part, _ in areas.ready(1.0):
+    for part in (new.place for new in areas.ready(1.0)):
         there = [(word, box.translated(-part.x, -part.y)) for word, box in places]
         out += labelled_words(after[part.y : part.bottom, part.x : part.right], there)
     return out
@@ -297,7 +296,7 @@ def _news(
 
 def _collect(work, seeds: range, processes: int) -> tuple[np.ndarray, np.ndarray]:
     parts = [seeds[i : i + 100] for i in range(0, len(seeds), 100)]
-    with multiprocessing.get_context("spawn").Pool(processes) as pool:
+    with workers(processes) as pool:
         pairs = [pair for part in pool.imap(work, parts) for pair in part]
     return np.array([p for p, _ in pairs]), np.array([label for _, label in pairs])
 

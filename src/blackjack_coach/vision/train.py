@@ -11,7 +11,6 @@ there, and trains a network with it. So training and use see the same things, in
 from __future__ import annotations
 
 import argparse
-import multiprocessing
 import random
 import time
 from collections.abc import Sequence
@@ -124,7 +123,9 @@ def _numbers(seed: int) -> list[np.ndarray]:
 
 def _collect(seeds: Sequence[int], processes: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Patches, labels, the look each comes from, and whether that has a trial font."""
-    with multiprocessing.get_context("spawn").Pool(processes) as pool:
+    from .mock.play import workers
+
+    with workers(processes) as pool:
         looks = pool.map(_look, seeds, chunksize=10)
     return (
         np.array([p for patches, *_ in looks for p in patches]),

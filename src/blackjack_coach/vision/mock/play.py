@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import random
 import sys
 from collections.abc import Iterator, Sequence
+from multiprocessing.pool import Pool
 
 import numpy as np
 from PySide6.QtGui import QGuiApplication
@@ -36,6 +38,12 @@ def ensure_qt() -> QGuiApplication:
     if sys.platform.startswith("linux"):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     return QGuiApplication([sys.argv[0]])
+
+
+def workers(count: int) -> Pool:
+    """Processes for long jobs. Each keeps to one processor core, or else they get in each other's way."""
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # numpy reads this when it is loaded there
+    return multiprocessing.get_context("spawn").Pool(count)
 
 
 def house_style(seed: int) -> HouseStyle:

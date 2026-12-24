@@ -7,8 +7,18 @@ import pytest
 
 from blackjack_coach import paths
 from blackjack_coach.config import VisionConfig
-from blackjack_coach.interfaces import FACE_LABELS, Calibration, CardSeen, NewRound, Rect, ShuffleSeen
+from blackjack_coach.interfaces import (
+    FACE_LABELS,
+    Calibration,
+    CardSeen,
+    NewRound,
+    Rect,
+    Rules,
+    ShuffleSeen,
+)
 from blackjack_coach.vision import TableWatcher, words
+from blackjack_coach.vision.evaluate import calibration_of
+from blackjack_coach.vision.mock.play import mock_scene
 from blackjack_coach.vision.mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
 from blackjack_coach.vision.taught import TaughtShuffles
 from blackjack_coach.vision.words import LABELS, SIZE, find_words, shuffle_phrases
@@ -64,6 +74,47 @@ def test_the_words_of_a_line_are_found():
     looks = [look for w in find_words(sign("Shoe")) for look in w.pictures]
     assert looks and all(look.shape == SIZE and look.dtype == np.uint8 for look in looks)
     assert find_words(np.zeros((4, 4, 3), np.uint8)) == []
+
+
+class Outlier:
+    """Reads "shuffling" in all pictures of a word with the same chance, except in the first."""
+
+    labels = LABELS
+
+    def __init__(self, counts: list[int], first: float, others: float) -> None:
+        self.chances = np.concatenate([[first, *[others] * (n - 1)] for n in counts])
+
+    def predict_proba(self, pictures: np.ndarray) -> np.ndarray:
+        chances = np.zeros((len(pictures), len(LABELS)))
+        chances[:, LABELS.index("shuffling")] = self.chances
+        chances[:, LABELS.index("other")] = 1 - self.chances
+        return chances
+
+
+def test_a_word_is_judged_by_all_its_pictures():
+    picture = sign("Dealer wins")
+    counts = [len(w.pictures) for w in find_words(picture)]
+    assert min(counts) >= 1 and max(counts) >= 4
+    several = max(counts)
+
+    def chance(first: float, others: float) -> float:
+        found = shuffle_phrases(picture, Outlier(counts, first, others))
+        return next(p.confidence for p, n in zip(found, counts, strict=True) if n == several)
+
+    assert chance(0.999, 0.02) < 0.5 < chance(0.001, 0.98)
+    assert chance(0.6, 0.6) == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("seed, t", [(1003030, 85.8), (1003023, 191.9)])
+def test_a_banner_over_the_print_on_the_cloth(seed, t):
+    scene = mock_scene(seed, seats=seed % 4, rules=Rules(penetration=0.1), penetration_jitter=0, rounds=14)
+    line = scene.timeline
+    watcher, events = TableWatcher(calibration_of(scene), VisionConfig()), []
+    for n in range(round(15 * (t - 2)), round(15 * (t + 0.5))):
+        line.advance(n / 15)
+        events += shuffles(watcher.process(scene.frame(n / 15), n / 15))
+    assert [note.kind for note in line.notes if note.start <= t < note.end] == ["shuffle"]
+    assert [e.needs_confirmation for e in events] == [False]
 
 
 # -- When an announcement counts. --
@@ -186,7 +237,7 @@ def test_a_second_shuffle_after_one_round_is_asked_about():
 
 
 class Reader:
-    """Takes every word for "shuffling", but is not always sure."""
+    """Takes every word for "shuffling", but is not always sure. A plain box is no word."""
 
     labels = LABELS
 
@@ -195,8 +246,8 @@ class Reader:
 
     def predict_proba(self, pictures: np.ndarray) -> np.ndarray:
         chances = np.zeros((len(pictures), len(LABELS)))
-        chances[:, LABELS.index("shuffling")] = self.chance
-        chances[:, LABELS.index("other")] = 1 - self.chance
+        chances[:, LABELS.index("shuffling")] = self.chance * (pictures.mean(axis=(1, 2)) < 200)
+        chances[:, LABELS.index("other")] = 1 - chances.sum(axis=1)
         return chances
 
 
@@ -248,6 +299,30 @@ def test_what_is_hard_to_read_is_learned_when_the_user_confirms_it(monkeypatch):
         show.show(Felt(), 1)
         assert shuffles(show.rounds(3)) == []
     assert asked == [True, True, False]
+
+
+def test_what_is_left_of_the_print_on_the_cloth_is_nothing_new(monkeypatch):
+    def cloth() -> Felt:
+        return Felt().panel(
+            "DEALER MUST STAND ON ALL 17s", 150, 280, 600, 40, size=26, fill=None, ink=(230, 200, 120)
+        )
+
+    reader = Reader()
+    monkeypatch.setattr(words, "built_in", lambda: reader)
+    show = Show()
+    show.watcher.reset()
+    for y in range(226, 246, 2):  # something without any words covers the upper part of the line
+        reader.chance = 0.0
+        show.show(cloth(), 0.4)
+        reader.chance = 0.97  # it takes everything for a shuffle
+        assert show.show(cloth().panel("", 100, y, 700, 62, fill=DARK), 0.4) == [], y
+    for panel in ({"fill": DARK, "ink": WHITE}, {"fill": None, "ink": WHITE}):
+        reader.chance = 0.0
+        show.show(cloth(), 0.4)
+        show.rounds(2, lambda table: table)
+        show.show(cloth(), 0.4)
+        reader.chance = 0.97
+        assert len(shuffles(show.show(cloth().panel("Text", 300, 180, 300, 62, **panel), 0.6))) == 1
 
 
 def test_a_shuffle_that_was_going_on_when_the_watching_began_is_asked_about():

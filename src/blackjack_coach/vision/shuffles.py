@@ -29,10 +29,12 @@ from .words import shuffle_phrases
 #: Changes are noted in squares of this many pixels. A smaller change of colour than this is just noise.
 _SQUARE = 8
 _NOISE = 16
+#: Lettering is new if its place looks different, at least so much of every third of it, across and down.
+_LEAST_NEW = 0.08
 #: Something new is read once it has been still for so many seconds, or has kept changing for so long.
 _STILL, _RESTLESS = 0.12, 0.7
 #: From this chance on a word counts at all, and from this one on it is certain.
-_DOUBTFUL, _CERTAIN = 0.5, 0.9
+_DOUBTFUL, _CERTAIN = 0.5, 0.95
 #: An announcement in the first seconds of a round is probably about the shuffle before it.
 _BEGINNING = 3.0
 #: Two shuffles are at least this many rounds apart, or else the user is asked.
@@ -42,12 +44,25 @@ _LEAST_ROUNDS = 2
 _USUAL_AFTER = 3
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class New:
+    """A part of the picture in which something new has come to rest."""
+
+    place: Rect
+    #: Which squares of the whole picture are new.
+    squares: np.ndarray
+    #: Which pixels of the part look different now. The others show what has been there all the time.
+    pixels: np.ndarray
+
+
 class Areas:
     """Finds the parts of the picture where something new has come to rest."""
 
     def __init__(self, frame: np.ndarray) -> None:
         self._size = frame.shape
         self._last = _whole_squares(frame).copy()
+        #: Every square as it was when it was given out the last time.
+        self._known = self._last.copy()
         rows, columns = (side // _SQUARE for side in frame.shape[:2])
         self._new = np.zeros((rows, columns), bool)
         self._since, self._moved = np.zeros((rows, columns)), np.zeros((rows, columns))
@@ -70,8 +85,8 @@ class Areas:
         self._new |= moved
         self._last = now.copy()
 
-    def ready(self, t: float) -> list[tuple[Rect, np.ndarray]]:
-        """What can be read now: places in the picture, and which of its squares are new. Each comes once."""
+    def ready(self, t: float) -> list[New]:
+        """What can be read now. Everything comes once."""
         if self.quiet:
             return []
         # Letters and words that stand near each other belong together.
@@ -84,9 +99,17 @@ class Areas:
                 continue
             self._new &= ~new
             y, x = np.nonzero(new)
+            high, wide = self._last.shape[:2]
             left, top = max(0, int(x.min()) - 1) * _SQUARE, max(0, int(y.min()) - 1) * _SQUARE
-            right, bottom = (int(x.max()) + 2) * _SQUARE, (int(y.max()) + 2) * _SQUARE
-            areas.append((Rect(left, top, right - left, bottom - top), new))
+            right, bottom = (
+                min(wide, (int(x.max()) + 2) * _SQUARE),
+                min(high, (int(y.max()) + 2) * _SQUARE),
+            )
+            part = np.s_[top:bottom, left:right]
+            inside = np.kron(new, np.ones((_SQUARE, _SQUARE), bool))[part]
+            pixels = inside & (cv2.absdiff(self._last[part], self._known[part]).max(axis=2) > _NOISE)
+            self._known[part][inside] = self._last[part][inside]
+            areas.append(New(Rect(left, top, right - left, bottom - top), new, pixels))
         return areas
 
 
@@ -226,26 +249,26 @@ class ShuffleSpotter:
             return None
         if changed:
             self._areas.see(frame, t)
-        cues = [cue for place, new in self._areas.ready(t) for cue in self._read(frame, place, new)]
+        cues = [cue for new in self._areas.ready(t) for cue in self._read(frame, new)]
         cues += self._compare(frame, t, changed, cards)
         for sign in self._signs:
             sign.usual |= self._rounds - sign.since >= _USUAL_AFTER
         return self._weighed(max(cues, key=lambda cue: cue.confidence, default=None))
 
-    def _read(self, frame: np.ndarray, place: Rect, new: np.ndarray) -> list[_Cue]:
+    def _read(self, frame: np.ndarray, new: New) -> list[_Cue]:
         """Reads one part of the picture and compares it with the lettering that is known to be there."""
-        part = frame[place.y : place.bottom, place.x : place.right]
+        place = new.place
         phrases = [
             replace(p, box=Rect(p.box.x + place.x, p.box.y + place.y, p.box.w, p.box.h))
-            for p in shuffle_phrases(part, self._reader)
-            if p.confidence >= _DOUBTFUL
+            for p in shuffle_phrases(frame[place.y : place.bottom, place.x : place.right], self._reader)
+            if p.confidence >= _DOUBTFUL and _is_new(p.box, new.pixels)
         ]
         phrases.sort(key=lambda p: -p.confidence)
-        touched = [s for s in self._signs if _share(s.box, new) >= 0.4]
+        touched = [s for s in self._signs if _share(s.box, new.squares) >= 0.4]
         gone = [s for s in touched if not any(_same_place(s.box, p.box) for p in phrases)]
         cues = []
         for phrase in phrases:
-            if any(_same_place(s.box, phrase.box) for s in self._signs) or _share(phrase.box, new) < 0.4:
+            if any(_same_place(s.box, phrase.box) for s in self._signs):
                 continue
             moved = next((s for s in gone if s.text == phrase.text and _same_size(s.box, phrase.box)), None)
             if moved is not None:  # like the lines of a list to which something is added
@@ -328,6 +351,13 @@ def _small(frame: np.ndarray) -> np.ndarray:
     height, width = frame.shape[:2]
     grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return cv2.resize(grey, (width // SCALE, height // SCALE), interpolation=cv2.INTER_AREA)
+
+
+def _is_new(box: Rect, pixels: np.ndarray) -> bool:
+    """Is this lettering new? If a banner covers half a line of print on the cloth, the other half is not."""
+    look = pixels[box.y : box.bottom, box.x : box.right]
+    rows, columns = look.mean(axis=1), look.mean(axis=0)
+    return min(part.mean() for side in (rows, columns) for part in np.array_split(side, 3)) >= _LEAST_NEW
 
 
 def _share(box: Rect, squares: np.ndarray) -> float:

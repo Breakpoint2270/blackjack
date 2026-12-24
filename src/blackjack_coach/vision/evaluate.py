@@ -16,7 +16,6 @@ Ends with exit code 1 if the main accuracy is below 99%.
 from __future__ import annotations
 
 import argparse
-import multiprocessing
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -27,7 +26,7 @@ import cv2
 
 from ..config import VisionConfig
 from ..interfaces import Calibration, FrameObservation, Rect
-from .mock.play import READABLE, mock_scene, random_moments
+from .mock.play import READABLE, mock_scene, random_moments, workers
 from .mock.scene import Scene, VisibleCard
 from .ranks import load_rank_model
 from .recogniser import Recogniser
@@ -172,7 +171,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--notes", type=int, default=0, metavar="N", help="list the first N mistakes")
     options = parser.parse_args(argv)
     results = []
-    with multiprocessing.get_context("spawn").Pool(options.processes) as pool:
+    with workers(options.processes) as pool:
         seed = options.seed
         for name, held_out, share in _SETS:
             looks = max(1, round(share * options.pictures / options.per_look))

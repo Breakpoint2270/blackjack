@@ -30,6 +30,8 @@ _FIELD = 4
 _ACROSS = np.convolve([0.2, 0.6, 0.2], [-1, 0, 1])
 _ALONG = np.convolve([0.2, 0.6, 0.2], [1, 2, 1])
 _RIM = 2
+#: So many pictures at a time fit into the processor's cache.
+_FEW = 64
 
 _BATCH = 256
 #: Pictures are prepared in portions of this size, so that a large training set does not fill the memory.
@@ -39,6 +41,10 @@ _DECAY = 1e-4
 
 def strokes(pictures: np.ndarray) -> np.ndarray:
     """What a network is given: a row of numbers for each picture (uint8, sides are multiples of four)."""
+    return np.concatenate([_strokes(pictures[i : i + _FEW]) for i in range(0, len(pictures), _FEW)])
+
+
+def _strokes(pictures: np.ndarray) -> np.ndarray:
     n, high, wide = pictures.shape
     # All pictures in one tall one with a rim around each, so that they need only one call.
     tall = np.zeros((n, high + 2 * _RIM, wide + 2 * _RIM), np.float32)
@@ -49,17 +55,19 @@ def strokes(pictures: np.ndarray) -> np.ndarray:
         out = cv2.sepFilter2D(tall.reshape(-1, wide + 2 * _RIM), cv2.CV_32F, kernel_x, kernel_y)
         return out.reshape(tall.shape)[:, _RIM:-_RIM, _RIM:-_RIM].reshape(n * high, wide)
 
+    def in_fields(share: np.ndarray) -> np.ndarray:
+        _, share = cv2.threshold(share, 0, 0, cv2.THRESH_TOZERO)
+        size = (wide // _FIELD, n * high // _FIELD)
+        return 3.4 * cv2.resize(share, size, interpolation=cv2.INTER_AREA).reshape(n, -1)
+
     right, down = filtered(_ACROSS, _ALONG), filtered(_ALONG, _ACROSS)
+    diagonal = np.float32(np.cos(np.pi / 4))
     # (cv2.magnitude would give slightly different numbers each time.)
-    steep = np.float32(np.cos(np.pi / 4)) * np.sqrt(right * right + down * down)
-    fields = (wide // _FIELD, n * high // _FIELD)
-    parts = []
-    for k in range(_DIRECTIONS):
-        angle = 2 * np.pi * k / _DIRECTIONS
-        # 1 for an edge in exactly this direction, falling to 0 at the neighbouring directions.
-        along = np.float32(np.cos(angle)) * right + np.float32(np.sin(angle)) * down
-        share = np.maximum(along - steep, 0)
-        parts.append(3.4 * cv2.resize(share, fields, interpolation=cv2.INTER_AREA).reshape(n, -1))
+    steep = diagonal * np.sqrt(right * right + down * down)
+    ways = right, diagonal * (right + down), down, diagonal * (down - right)
+    # For an edge in exactly one of the directions its share is 1, falling to 0 at the neighbouring directions.
+    # The other four directions are the opposites of these.
+    parts = [in_fields(way - steep) for way in ways] + [in_fields(-way - steep) for way in ways]
     plain = tall[:, _RIM:-_RIM, _RIM:-_RIM].reshape(n * high, wide)
     parts.append(cv2.resize(plain, (wide // 2, n * high // 2), interpolation=cv2.INTER_AREA).reshape(n, -1))
     return np.concatenate(parts, axis=1, dtype=np.float32)

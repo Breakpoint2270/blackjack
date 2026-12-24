@@ -1,6 +1,7 @@
 """Cuts a symbol out of the picture and brings it to a standard form for the classifier.
 
-A patch is ``PATCH_HEIGHT`` x ``PATCH_WIDTH`` bytes: 0 is paper, 255 the darkest ink of the symbol. Size, ink colour, paper colour and dimming are gone, only the shape is left. Anything outside the symbol's own box is
+A patch is ``PATCH_HEIGHT`` x ``PATCH_WIDTH`` bytes: 0 is paper, 255 the darkest ink of the symbol. Size, ink
+colour, paper colour and dimming are gone, only the shape is left. Anything outside the symbol's own box is
 wiped, so that a neighbouring suit or the card's edge cannot confuse the classifier.
 """
 

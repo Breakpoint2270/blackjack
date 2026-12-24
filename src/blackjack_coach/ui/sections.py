@@ -1,0 +1,664 @@
+"""The horizontal strips the side panel is made of, top to bottom.
+
+Each strip is built once and then only updated. Everything is placed on a fixed grid (14 px margins, 272 px of
+content), because the panel has a fixed width and a bundled typeface: nothing has to be negotiated at run
+time, nothing jumps, and an update costs next to nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QPainter, QPaintEvent, QPen, QPolygonF
+from PySide6.QtWidgets import QMenu, QWidget
+
+from ..interfaces import (
+    LABEL_TO_VALUE,
+    VALUE_LABELS,
+    Action,
+    Advice,
+    AppCommand,
+    CardView,
+    HandView,
+    Level,
+    Mode,
+    PanelState,
+    hand_total,
+)
+from . import theme
+from .parts import CENTER, RIGHT, CardChip, Icon, IconButton, Key, Text
+from .wording import (
+    MOVE_NAMES,
+    UNKNOWN,
+    AdviceMemory,
+    Call,
+    InsuranceLine,
+    Tone,
+    active_number,
+    bet_text,
+    decisions_text,
+    edge_text,
+    options,
+    percent,
+    signed,
+)
+
+LEFT_EDGE = 14
+WIDTH = 272
+RIGHT_EDGE = LEFT_EDGE + WIDTH
+
+PLAY_MONEY_NOTE = "For your own play-money simulator only"
+#: Who worked out the advice, in words for the user.
+SOURCES = {"engine": "maths engine", "challenger": "trained model"}
+
+
+class Header(QWidget):
+    """Which mode the app is in, and the way to everything that is not about the current hand."""
+
+    HEIGHT = 34
+    command = Signal(object)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.screen_mode = Key(self, "Screen", name="Watch the screen")
+        self.manual_mode = Key(self, "Manual", name="Enter cards by hand")
+        for key, mode, x in (
+            (self.screen_mode, AppCommand.MODE_SCREEN, LEFT_EDGE - 6),
+            (self.manual_mode, AppCommand.MODE_MANUAL, LEFT_EDGE + 50),
+        ):
+            key.setGeometry(x, 6, 54, 22)
+            key.setCheckable(True)
+            key.setToolTip(key.accessibleName())
+            key.clicked.connect(lambda _=False, mode=mode: self.command.emit(mode))
+        self.pause = IconButton(self, Icon.PAUSE, "Pause")
+        self.pad = IconButton(self, Icon.PAD, "Show or hide the card pad")
+        self.menu_button = IconButton(self, Icon.MENU, "More")
+        self.close_button = IconButton(self, Icon.CLOSE, "Quit (Ctrl+W)")
+        for n, button in enumerate((self.pause, self.pad, self.menu_button, self.close_button)):
+            button.setGeometry(RIGHT_EDGE + 6 - (4 - n) * 28, 4, 26, 26)
+        self.pause.clicked.connect(lambda: self.command.emit(AppCommand.TOGGLE_PAUSE))
+        self.pad.clicked.connect(lambda: self.command.emit(AppCommand.SHOW_PAD))
+        self.menu_button.clicked.connect(self._open_menu)
+        self.close_button.clicked.connect(lambda: self.window().close())
+        self.menu = self._build_menu()
+
+    def _build_menu(self) -> QMenu:
+        menu = QMenu(self)
+        modes = QActionGroup(menu)
+        self._mode_actions = {}
+        for mode, text, command in (
+            (Mode.SCREEN, "Watch the screen", AppCommand.MODE_SCREEN),
+            (Mode.MANUAL, "Enter cards by hand", AppCommand.MODE_MANUAL),
+        ):
+            action = self._add(menu, text, command)
+            action.setCheckable(True)
+            modes.addAction(action)
+            self._mode_actions[mode] = action
+        menu.addSeparator()
+        self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
+        self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)
+        self._add(menu, "Settings", AppCommand.SETTINGS)
+        menu.addSeparator()
+        self._add(menu, "Quit", AppCommand.QUIT)
+        return menu
+
+    def _add(self, menu: QMenu, text: str, command: AppCommand) -> QAction:
+        action = menu.addAction(text)
+        action.triggered.connect(lambda: self.command.emit(command))
+        return action
+
+    def _open_menu(self) -> None:
+        self.menu.popup(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft()))
+
+    def show_state(self, state: PanelState) -> None:
+        self.screen_mode.setChecked(state.mode is Mode.SCREEN)
+        self.manual_mode.setChecked(state.mode is Mode.MANUAL)
+        self._mode_actions[state.mode].setChecked(True)
+        # There is nothing to pause while cards are entered by hand.
+        self.pause.setVisible(state.paused or state.mode is Mode.SCREEN)
+        if state.paused:
+            self.pause.set_icon(Icon.RESUME, "Resume")
+        else:
+            self.pause.set_icon(Icon.PAUSE, "Pause")
+
+
+class Band(QWidget):
+    """What to do now: one word, as large as the panel allows, in the colour of the move."""
+
+    HEIGHT = 80
+    #: Sizes of the word: calls to act are large, everything else is quieter.
+    LOUD, QUIET, SMALL = 44, 34, 28
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._fill = theme.CUSHION
+        self._size = self.QUIET
+        self.word = Text(self, 44, weight=theme.STRONG)
+        self.ev = Text(self, 22, weight=theme.STRONG, align=RIGHT)
+        self.detail = Text(self, 14, weight=theme.MEDIUM)
+
+    def show_call(self, call: Call) -> None:
+        if call.tone is Tone.MOVE and call.action is not None:
+            fill, ink, soft = theme.MOVE_COLORS[call.action], theme.INK, theme.INK
+        elif call.tone is Tone.ACT:
+            fill, ink, soft = theme.PAPER, theme.INK, theme.INK
+        else:
+            fill, ink, soft = theme.CUSHION, theme.CHALK, theme.DUST
+        self._size = self.QUIET if call.tone is Tone.QUIET else self.LOUD
+        if fill != self._fill:
+            self._fill = fill
+            self.update()
+        for text, shown, colour in (
+            (self.word, call.word, ink),
+            (self.ev, f"EV {call.ev_text}" if call.ev_text else "", ink),
+            (self.detail, call.detail, soft),
+        ):
+            text.setText(shown)
+            text.set_ink(colour)
+        self._arrange()
+
+    def _arrange(self) -> None:
+        """One word and one line. If the line is really two, the word makes room for them."""
+        self.detail.put(LEFT_EDGE, 69, WIDTH, lines=1)
+        two_lines = self.detail.is_cut()
+        if two_lines:
+            self.detail.put(LEFT_EDGE, 54, WIDTH, lines=2)
+        baseline = 33 if two_lines else 46
+        room = WIDTH - (92 if self.ev.text() else 0)
+        for size in (self.LOUD, self.QUIET, self.SMALL):
+            if size > self._size or (two_lines and size > self.SMALL):
+                continue
+            self.word.set_size(size)
+            self.word.put(LEFT_EDGE, baseline, room)
+            if not self.word.is_cut():
+                break
+        self.ev.put(RIGHT_EDGE - 92, baseline, 92)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        QPainter(self).fillRect(self.rect(), theme.color(self._fill))
+
+
+class OptionRow(QWidget):
+    """One legal move: its name, what it costs against the best one, its EV."""
+
+    HEIGHT = 19
+    #: A loss of this many bets fills the bar. Fixed, so that a short bar means a close decision on every hand.
+    FULL_BAR = 0.5
+    _BAR_X, _BAR_WIDTH = 96, 74
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._action = Action.HIT
+        self._bar = 0
+        self._cut = False
+        self.name = Text(self, 14, weight=theme.MEDIUM)
+        self.loss = Text(self, 12, ink=theme.DUST)
+        self.ev = Text(self, 14, weight=theme.STRONG, align=RIGHT)
+        self.name.put(LEFT_EDGE + 14, 14, 66)
+        self.ev.put(RIGHT_EDGE - 56, 14, 56)
+
+    def show_option(self, action: Action, loss: float, loss_text: str, ev_text: str, *, stale: bool) -> None:
+        self._action = action
+        self._bar = 0 if loss == 0 else max(2, round(self._BAR_WIDTH * min(1.0, loss / self.FULL_BAR)))
+        self._cut = loss > self.FULL_BAR
+        self.name.setText(MOVE_NAMES[action])
+        self.loss.setText(loss_text)
+        x = self._BAR_X + (self._bar + 5 if self._bar else 0)
+        self.loss.put(x, 14, self.ev.x() - x)
+        self.ev.setText(ev_text)
+        self.ev.set_ink(theme.DUST if stale else theme.CHALK)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(LEFT_EDGE, 5, 8, 9, theme.color(theme.MOVE_COLORS[self._action]))
+        if self._bar:
+            painter.fillRect(self._BAR_X, 6, self._bar, 7, theme.color(theme.DUST))
+        if self._cut:  # a break in the bar: the loss is larger than the bar can show
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(theme.color(theme.RAIL), 2))
+            for x in (self._BAR_X + self._bar - 16, self._BAR_X + self._bar - 11):
+                painter.drawLine(QPointF(x, 14), QPointF(x + 5, 5))
+
+
+class OptionList(QWidget):
+    """Why: every option with its EV, best first."""
+
+    _TOP = 28
+    #: Room for this many is always kept, so that nothing below moves from hand to hand.
+    USUAL = 4
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.caption = Text(self, 12, ink=theme.DUST)
+        self.caption.setText("Average result of each option, in bets")
+        self.caption.put(LEFT_EDGE, 20, 200)
+        self.note = Text(self, 12, ink=theme.DUST, align=RIGHT)
+        self.note.put(RIGHT_EDGE - 72, 20, 72)
+        self.guidance = Text(self, 13, ink=theme.DUST, lines=4)
+        self.guidance.put(LEFT_EDGE, 24, WIDTH)
+        self.rows = [OptionRow(self) for _ in range(5)]
+        for n, row in enumerate(self.rows):
+            row.setGeometry(0, self._TOP + n * OptionRow.HEIGHT, RIGHT_EDGE + LEFT_EDGE, OptionRow.HEIGHT)
+        self.count = 0
+
+    def height_needed(self) -> int:
+        return self._TOP + max(self.USUAL, self.count) * OptionRow.HEIGHT + 5
+
+    def show_advice(
+        self, advice: Advice | None, *, pending: bool, stale: bool, source: str, guidance: str
+    ) -> None:
+        """While the engine is ``pending`` the caption stays, so that only the numbers come and go."""
+        found = options(advice) if advice is not None else ()
+        self.count = len(found)
+        for row, option in zip(self.rows, found, strict=False):
+            row.show_option(option.action, option.loss, option.loss_text, option.ev_text, stale=stale)
+        for n, row in enumerate(self.rows):
+            row.setVisible(n < len(found))
+        self.guidance.setText(guidance)
+        self.guidance.setVisible(bool(guidance))
+        self.caption.setVisible(bool(found) or pending)
+        self.note.setVisible(bool(found))
+        self.note.setText("updating" if stale else SOURCES.get(source, source))
+
+
+class InsuranceStrip(QWidget):
+    """The side bet, only while it is on offer. Worth taking is rare, so then it is printed on paper."""
+
+    HEIGHT = 27
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._take = False
+        self.text = Text(self, 15, weight=theme.STRONG)
+        self.ev = Text(self, 14, weight=theme.MEDIUM, align=RIGHT)
+        self.text.put(LEFT_EDGE, 18, 120)
+        self.ev.put(RIGHT_EDGE - 146, 18, 146)
+
+    def show_line(self, line: InsuranceLine) -> None:
+        self._take = line.take
+        self.text.setText(line.text)
+        self.ev.setText(f"{line.ev_text} per unit insured")
+        self.text.set_ink(theme.INK if line.take else theme.CHALK)
+        self.ev.set_ink(theme.INK if line.take else theme.DUST)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self._take:
+            QPainter(self).fillRect(self.rect(), theme.color(theme.PAPER))
+
+
+class MoveTag(Text):
+    """The advice for one of several split hands, small. Filled for the hand being played."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent, 13, weight=theme.STRONG, align=CENTER)
+        self._fill: str | None = None
+        self._outline: str | None = None
+
+    def show_move(self, text: str, action: Action | None, *, active: bool) -> None:
+        self.setText(text)
+        colour = theme.MOVE_COLORS[action] if action else None
+        self._fill, self._outline = (colour, None) if active else (None, colour)
+        self.set_ink(theme.INK if active and action else (colour or theme.DUST))
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(theme.color(self._outline), 1) if self._outline else Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(self._fill) if self._fill else Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(box, 3, 3)
+        painter.setPen(theme.color(self.ink))
+        painter.setFont(self.font())
+        painter.drawText(box, CENTER | Qt.AlignmentFlag.AlignVCenter, self.text())
+
+
+class CardRow(QWidget):
+    """Somebody's cards: whose, the cards themselves, the total, and for split hands the advice."""
+
+    picked = Signal(int)
+    _CARDS_X = 62
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._active = False
+        self._chips: list[CardChip] = []
+        self.owner = Text(self, 13, weight=theme.MEDIUM, ink=theme.DUST)
+        self.total = Text(self, 16, weight=theme.STRONG, align=RIGHT)
+        self.tag = MoveTag(self)
+        self.earlier = Text(self, 11, ink=theme.DUST)
+
+    def show_cards(
+        self,
+        owner: str,
+        cards: Sequence[CardView],
+        *,
+        total: str = "",
+        tag: tuple[str, Action | None] | None = None,
+        active: bool = False,
+        chip: tuple[int, int],
+        lines: int = 1,
+        chosen: int | None = None,
+    ) -> None:
+        """``chip`` is the size of one card. Long hands overlap like a fan rather than run out of room."""
+        self._active = active
+        self.owner.setText(owner)
+        self.owner.set_ink(theme.CHALK if active else theme.DUST)
+        self.total.setText(total)
+        middle = (self.height() - 2) // 2 + 6 if lines == 1 else 17
+        self.owner.put(LEFT_EDGE, middle - 1, 46)
+        end = RIGHT_EDGE
+        self.tag.setVisible(tag is not None)
+        if tag is not None:
+            self.tag.show_move(*tag, active=active)
+            self.tag.setGeometry(end - 52, (self.height() - 18) // 2, 52, 18)
+            end -= 60
+        if total:
+            wide = self.total.fontMetrics().horizontalAdvance(total) + 2
+            self.total.put(end - wide, middle, wide)
+            end -= wide + 8
+        self._lay_chips(cards, owner, chip, end, lines, chosen)
+        self.update()
+
+    def _lay_chips(self, cards, owner, chip, end, lines, chosen) -> None:
+        wide, high = chip
+        x0, room = self._CARDS_X, end - self._CARDS_X
+        in_view = 15  # what must be seen of an overlapped card to read a "10"
+        fits = lines * (1 + (room - wide) // in_view)
+        folded = max(0, len(cards) - fits)
+        if folded:  # keep the newest cards, count the rest
+            x0, room = x0 + 26, room - 26
+            fits = lines * (1 + (room - wide) // in_view)
+            folded = len(cards) - fits
+            cards = cards[folded:]
+            self.earlier.setText(f"+{folded}")
+            self.earlier.put(self._CARDS_X, 17, 24)
+        self.earlier.setVisible(folded > 0)
+        while len(self._chips) < len(cards):
+            made = CardChip(self)
+            made.picked.connect(self.picked)
+            self._chips.append(made)
+        per_line = max(1, -(-len(cards) // lines))
+        top = (self.height() - lines * high - (lines - 1) * 2) // 2
+        for start in range(0, len(cards), per_line):
+            line = cards[start : start + per_line]
+            widths = [wide + 8 if card.unsure else wide for card in line]
+            spare = room - sum(widths) - 2 * (len(line) - 1)
+            squeeze = min(0.0, spare / max(1, len(line) - 1))
+            x = float(x0)
+            for n, (card, width) in enumerate(zip(line, widths, strict=True), start=start):
+                view = self._chips[n]
+                view.setGeometry(round(x), top + (start // per_line) * (high + 2), width, high)
+                view.show_card(
+                    card.card_id, card.label, unsure=card.unsure, chosen=card.card_id == chosen, owner=owner
+                )
+                x += width + 2 + squeeze
+        for n, view in enumerate(self._chips):
+            view.setVisible(n < len(cards))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self._active:
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), theme.color(theme.CUSHION))
+            painter.fillRect(0, 0, 4, self.height(), theme.color(theme.CHALK))
+
+
+class TableView(QWidget):
+    """The cards of this round. Every card can be clicked to correct it."""
+
+    picked = Signal(int)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.dealer = CardRow(self)
+        self.mine = [CardRow(self) for _ in range(4)]
+        self.others = CardRow(self)
+        for row in (self.dealer, *self.mine, self.others):
+            row.picked.connect(self.picked)
+
+    def show_state(
+        self, state: PanelState, memory: AdviceMemory, *, room: Callable[[int], bool], chosen: int | None
+    ) -> int:
+        """Lay the rows out and return the height they take. ``room`` tells if a height is acceptable."""
+        split = len(state.hands) > 1
+        high, chip = (25, (18, 21)) if split else (31, (22, 27))
+        y = 4
+        up = state.dealer
+        self._row(self.dealer, y, high)
+        self.dealer.show_cards(
+            "Dealer", up, total=_total_text(up) if len(up) > 1 else "", chip=chip, chosen=chosen
+        )
+        y += high
+        number = active_number(state)
+        for n, row in enumerate(self.mine):
+            row.setVisible(n < max(1, len(state.hands)))
+            if n >= len(state.hands):
+                if n == 0:
+                    self._row(row, y, high)
+                    row.show_cards("You", (), chip=chip)
+                    y += high
+                continue
+            hand = state.hands[n]
+            self._row(row, y, high)
+            row.show_cards(
+                f"Hand {n + 1}" if split else "You",
+                hand.cards,
+                total=f"Soft {hand.total}"
+                if hand.soft and hand.total < 21 and not split
+                else str(hand.total),
+                tag=_tag(hand, state, memory) if split else None,
+                active=split and n == number,
+                chip=chip,
+                chosen=chosen,
+            )
+            y += high
+        small = (17, 20)
+        lines = 2 if len(state.others) > 12 and room(y + 46 + 4) else 1
+        self._row(self.others, y, 46 if lines == 2 else 24)
+        self.others.show_cards("Others", state.others, chip=small, lines=lines, chosen=chosen)
+        return y + self.others.height() + 4
+
+    @staticmethod
+    def _row(row: CardRow, y: int, height: int) -> None:
+        row.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, height)
+
+
+def _total_text(cards: Sequence[CardView]) -> str:
+    return str(hand_total(LABEL_TO_VALUE[c.label] for c in cards)[0])
+
+
+def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None]:
+    if hand.status == "playing":
+        advice, _ = memory.advice(hand, state)
+        return (MOVE_NAMES[advice.best], advice.best) if advice else ("...", None)
+    return {"waiting": "Dealing", "bust": "Bust"}.get(hand.status, "Done"), None
+
+
+class OddsView(QWidget):
+    """Chance of each card next, and what that means for a hit."""
+
+    BUST_ROW = 28
+    #: The tens make up about 31% of a shoe; this leaves room for a rich one.
+    FULL_SCALE = 0.36
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._odds: tuple[float, ...] = ()
+        self._busts_from = 11
+        self.title = Text(self, 12, ink=theme.DUST)
+        self.title.setText("Chance of each card next, in %")
+        self.my_bust = Text(self, 13, ink=theme.DUST)
+        self.my_bust_value = Text(self, 15, weight=theme.STRONG)
+        self.dealer_bust = Text(self, 13, ink=theme.DUST, align=RIGHT)
+        self.dealer_bust_value = Text(self, 15, weight=theme.STRONG, align=RIGHT)
+        self.my_bust.setText("Bust if you hit")
+        self.dealer_bust.setText("Dealer busts")
+
+    def show_odds(self, odds: tuple[float, ...], hand: HandView | None, advice: Advice | None) -> None:
+        busts_from = 11
+        if hand is not None and hand.status == "playing":
+            hard = sum(LABEL_TO_VALUE[c.label] for c in hand.cards)
+            busts_from = max(1, 22 - hard)
+        if (odds, busts_from) != (self._odds, self._busts_from):
+            self._odds, self._busts_from = odds, busts_from
+            chances = ", ".join(f"{rank} {percent(p)}" for rank, p in zip(VALUE_LABELS, odds, strict=False))
+            self.setAccessibleName(f"Chance of each card next: {chances or 'not known yet'}")
+            self.update()
+        self.my_bust_value.setText(percent(advice.bust_if_hit) if advice else UNKNOWN)
+        self.dealer_bust_value.setText(percent(advice.dealer.bust) if advice else UNKNOWN)
+
+    def resizeEvent(self, event) -> None:
+        self.title.put(LEFT_EDGE, 16, WIDTH)
+        line = self.height() - 9
+        self.my_bust.put(LEFT_EDGE + 14, line, 80)
+        self.my_bust_value.put(LEFT_EDGE + 96, line, 50)
+        self.dealer_bust.put(RIGHT_EDGE - 124, line, 72)
+        self.dealer_bust_value.put(RIGHT_EDGE - 50, line, 50)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        bottom = self.height() - self.BUST_ROW - 20
+        top = 42
+        pitch, wide = WIDTH / 10, 20
+        scale = (bottom - top) / max(self.FULL_SCALE, *self._odds) if self._odds else 0
+        for n, label in enumerate(VALUE_LABELS):
+            x = round(LEFT_EDGE + n * pitch + (pitch - wide) / 2)
+            painter.setPen(theme.color(theme.CHALK))
+            painter.setFont(theme.font(14, theme.STRONG))
+            painter.drawText(QRectF(x - 4, bottom + 2, wide + 8, 17), CENTER, label)
+            if not self._odds:
+                painter.fillRect(x, bottom - 1, wide, 1, theme.color(theme.SEAM))
+                continue
+            high = max(1, round(self._odds[n] * scale))
+            bar = QRectF(x, bottom - high, wide, high)
+            if n + 1 >= self._busts_from:
+                _hatch(painter, bar)
+            else:
+                painter.fillRect(bar, theme.color(theme.DUST))
+            painter.setPen(theme.color(theme.CHALK))
+            painter.setFont(theme.font(12))
+            painter.drawText(
+                QRectF(x - 4, bar.top() - 16, wide + 8, 15), CENTER, f"{100 * self._odds[n]:.1f}"
+            )
+        _hatch(painter, QRectF(LEFT_EDGE, self.height() - 18, 9, 9))
+
+
+def _hatch(painter: QPainter, box: QRectF) -> None:
+    """The mark of a card that would bust you: an outline with slanted lines."""
+    ink = theme.color(theme.DUST)
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(ink, 1.2))
+    painter.setClipRect(box.adjusted(1, 1, -1, -1))
+    x = box.left() - box.height()
+    while x < box.right():
+        painter.drawLine(QPointF(x, box.bottom()), QPointF(x + box.height(), box.top()))
+        x += 4
+    painter.setClipping(False)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(ink, 1))
+    painter.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
+    painter.restore()
+
+
+class Figures(QWidget):
+    """The count, the edge and the next bet: what matters between two rounds."""
+
+    HEIGHT = 88
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        third = LEFT_EDGE + 100
+        self.running = self._figure("Running count", LEFT_EDGE, 18, 90)
+        self.true = self._figure("True count", third, 18, 88)
+        self.left = self._figure("Cards left", LEFT_EDGE + 192, 18, 80)
+        self.edge = self._figure("Edge next round", LEFT_EDGE, 58, 90)
+        self.bet = self._figure("Next bet", third, 58, 172)
+
+    def _figure(self, name: str, x: int, baseline: int, room: int) -> Text:
+        label = Text(self, 12, ink=theme.DUST)
+        label.setText(name)
+        label.put(x, baseline, 90)
+        value = Text(self, 19, weight=theme.STRONG)
+        value.put(x, baseline + 20, room)
+        return value
+
+    def show_state(self, state: PanelState) -> None:
+        self.running.setText(signed(state.running_count, 0))
+        self.true.setText(signed(state.true_count, 1))
+        self.left.setText(f"{state.cards_left:,}")
+        self.left.setToolTip(f"{state.cards_seen:,} cards seen since the last shuffle")
+        self.edge.setText(edge_text(state))
+        self.bet.setText(bet_text(state))
+        self.bet.setToolTip(state.bet.reason if state.bet else "")
+        for text in (self.edge, self.bet):
+            text.set_ink(theme.DUST if state.edge_pending else theme.CHALK)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        QPainter(self).fillRect(self.rect(), theme.color(theme.CUSHION))
+
+
+class Footer(QWidget):
+    """What the app itself has to say, and two quiet lines."""
+
+    HEIGHT = 58
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._level = Level.OK
+        self._paper: QRectF | None = None  # the part of a warning that is printed on card stock
+        self.status = Text(self, 13)
+        self.decisions = Text(self, 12, ink=theme.DUST)
+        self.note = Text(self, 12, ink=theme.DUST)
+        self.note.setText(PLAY_MONEY_NOTE)
+        self.note.put(LEFT_EDGE, self.HEIGHT - 8, WIDTH)
+        self.decisions.put(LEFT_EDGE, self.HEIGHT - 23, WIDTH)
+
+    def show_state(self, state: PanelState, status: str) -> None:
+        """A long message takes the line of the decision log. The height never changes."""
+        self._level = state.level if status else Level.OK
+        loud = self._level in (Level.WARN, Level.ERROR)
+        self.status.setText(status)
+        self.status.setAccessibleName(f"{state.level.value}: {status}" if status else "")
+        self.status.set_ink(theme.INK if loud else theme.CHALK)
+        self.status.put(LEFT_EDGE + 16, 17, WIDTH - 16, lines=1)
+        long = self.status.is_cut()
+        if long:
+            self.status.put(LEFT_EDGE + 16, 16, WIDTH - 16, lines=2)
+        self.decisions.setText(decisions_text(state))
+        self.decisions.setVisible(not long)
+        self._paper = QRectF(0, 0, self.width(), 38 if long else 22) if loud else None
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), theme.color(theme.CUSHION))
+        if self._paper is not None:
+            painter.fillRect(self._paper, theme.color(theme.PAPER))
+        if self.status.text():
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            _paint_level(painter, QPointF(LEFT_EDGE + 5, 12), self._level)
+
+
+def _paint_level(painter: QPainter, center: QPointF, level: Level) -> None:
+    """Each level has its own shape: dot, dots, triangle, square."""
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(theme.color(theme.INK if level in (Level.WARN, Level.ERROR) else theme.DUST))
+    match level:
+        case Level.OK:
+            painter.drawEllipse(center, 3, 3)
+        case Level.BUSY:
+            for dx in (-4, 0, 4):
+                painter.drawEllipse(center + QPointF(dx, 0), 1.5, 1.5)
+        case Level.WARN | Level.ERROR:
+            if level is Level.WARN:
+                corners = [QPointF(0, -6), QPointF(6.5, 5), QPointF(-6.5, 5)]
+                painter.drawPolygon(QPolygonF([center + c for c in corners]))
+            else:
+                painter.drawRect(QRectF(center.x() - 5.5, center.y() - 5.5, 11, 11))
+            painter.setBrush(theme.color(theme.PAPER))
+            painter.drawRect(QRectF(center.x() - 0.8, center.y() - 2.5, 1.6, 4))
+            painter.drawRect(QRectF(center.x() - 0.8, center.y() + 2.4, 1.6, 1.5))

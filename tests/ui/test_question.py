@@ -1,0 +1,200 @@
+"""The question inside the panel: quick to answer, hard to answer by accident."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QAbstractButton
+
+from blackjack_coach.interfaces import (
+    FACE_LABELS,
+    AnswerShuffle,
+    CardQuestion,
+    CorrectCard,
+    PanelState,
+    ShuffleQuestion,
+)
+from blackjack_coach.ui import question
+from blackjack_coach.ui.panel import SidePanel
+from blackjack_coach.ui.samples import card_corner
+
+from .builders import cards, sixteen_against_ten
+from .inspection import hard_to_read, key, overflow, texts, visible
+
+LEFT_BUTTON = Qt.MouseButton.LeftButton
+UNSURE = CardQuestion(7, "9", (("9", 0.71), ("8", 0.16), ("6", 0.07), ("3", 0.02)))
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time as the question card sees it, moved by hand."""
+
+    class Clock:
+        now = 100.0
+
+        def monotonic(self):
+            return self.now
+
+    clock = Clock()
+    monkeypatch.setattr(question, "time", clock)
+    return clock
+
+
+@pytest.fixture
+def panel(shown, clock):
+    panel = shown(SidePanel())
+    panel.got = []
+    panel.command.connect(panel.got.append)
+
+    def ask(asked, waiting=0):
+        panel.render(sixteen_against_ten(question=asked, questions_waiting=waiting))
+        clock.now += 1  # the user has seen it
+
+    panel.ask = ask
+    return panel
+
+
+def names(panel):
+    return [b.accessibleName() for b in visible(panel.question, QAbstractButton)]
+
+
+def test_the_best_guesses_come_first_with_their_chance(panel):
+    panel.ask(replace(UNSURE, picture=card_corner("9")), waiting=2)
+    assert names(panel)[:3] == ["9, 71%", "8, 16%", "6, 7%"]
+    assert "2 more to ask" in texts(panel)
+    assert not panel.odds.isVisible()
+    assert overflow(panel) == [] and hard_to_read(panel) == []
+
+
+def test_every_rank_is_offered_once(panel):
+    panel.ask(UNSURE)
+    offered = [name.split(",")[0] for name in names(panel)]
+    assert sorted(offered) == sorted([*FACE_LABELS, "Not a card"])
+
+
+@pytest.mark.parametrize(
+    "name", ["9, 71%", "8, 16%", "6, 7%", *(["A", "2", "3", "4", "5", "7", "10", "J", "Q", "K"])]
+)
+def test_each_rank_answers_with_that_rank(panel, name):
+    panel.ask(UNSURE)
+    QTest.mouseClick(key(panel.question, name), LEFT_BUTTON)
+    assert panel.got == [CorrectCard(7, name.split(",")[0])]
+
+
+def test_not_a_card(panel):
+    panel.ask(UNSURE)
+    QTest.mouseClick(key(panel.question, "Not a card"), LEFT_BUTTON)
+    assert panel.got == [CorrectCard(7, None)]
+
+
+@pytest.mark.parametrize(("name", "shuffled"), [("Yes, shuffled", True), ("No", False)])
+def test_shuffle(panel, name, shuffled):
+    panel.ask(ShuffleQuestion("300 cards are out, more than usual."))
+    assert {"Was the shoe shuffled?", "300 cards are out, more than usual."} <= set(texts(panel))
+    assert names(panel) == ["Yes, shuffled", "No"]
+    QTest.mouseClick(key(panel, name), LEFT_BUTTON)
+    assert panel.got == [AnswerShuffle(shuffled)]
+
+
+def test_by_keyboard(panel):
+    panel.ask(UNSURE)
+    guess = key(panel.question, "8, 16%")
+    guess.setFocus()
+    QTest.keyClick(guess, Qt.Key.Key_Space)
+    assert panel.got == [CorrectCard(7, "8")]
+
+
+@pytest.mark.parametrize(
+    ("candidates", "first_keys"),
+    [
+        ((), ["9, best guess"]),
+        ((("9", 0.97),), ["9, 97%"]),
+        ((("junk", 0.5), ("9", 0.3), ("6", 0.2)), ["9, 30%", "6, 20%"]),
+    ],
+)
+def test_few_or_odd_guesses(panel, candidates, first_keys):
+    """The recogniser may offer nothing, or "this is no rank at all" as a guess."""
+    panel.ask(CardQuestion(7, "9", candidates))
+    got = names(panel)
+    assert got[: len(first_keys)] == first_keys
+    assert sorted(n.split(",")[0] for n in got) == sorted([*FACE_LABELS, "Not a card"])
+    assert overflow(panel) == []
+
+
+class TestPicture:
+    def test_is_shown_in_its_true_colours(self, panel, qapp):
+        red = np.zeros((40, 30, 3), np.uint8)
+        red[:, :, 2] = 255  # BGR
+        panel.ask(replace(UNSURE, picture=red))
+        shot = panel.question.grab().toImage()
+        centre = panel.question._picture_box.center() * shot.devicePixelRatio()
+        assert shot.pixelColor(centre.toPoint()).getRgb()[:3] == (255, 0, 0)
+
+    @pytest.mark.parametrize("picture", [None, np.zeros((0, 0, 3), np.uint8)])
+    def test_a_missing_picture_is_no_problem(self, panel, picture, qtlog):
+        panel.ask(replace(UNSURE, picture=picture))
+        panel.grab()
+        assert [r.message for r in qtlog.records] == []
+
+    def test_a_view_into_a_larger_frame_works(self, panel):
+        """A cut-out of a captured frame is not contiguous in memory."""
+        frame = np.zeros((200, 300, 3), np.uint8)
+        frame[50:90, 100:130] = (10, 200, 30)
+        panel.ask(replace(UNSURE, picture=frame[50:90, 100:130]))
+        shot = panel.question.grab().toImage()
+        centre = panel.question._picture_box.center() * shot.devicePixelRatio()
+        assert shot.pixelColor(centre.toPoint()).getRgb()[:3] == (30, 200, 10)
+
+
+class TestNoAccidents:
+    """The next question appears in the same place as the last one, under a finger that may still click."""
+
+    def test_a_double_click_answers_only_one_question(self, panel, clock):
+        panel.ask(UNSURE, waiting=1)
+        spot = key(panel.question, "9, 71%")
+        QTest.mouseClick(spot, LEFT_BUTTON)
+        panel.render(sixteen_against_ten(question=replace(UNSURE, card_id=8)))
+        clock.now += 0.15
+        QTest.mouseClick(spot, LEFT_BUTTON)
+        assert panel.got == [CorrectCard(7, "9")]
+        clock.now += 0.3
+        QTest.mouseClick(spot, LEFT_BUTTON)
+        assert panel.got == [CorrectCard(7, "9"), CorrectCard(8, "9")]
+
+    def test_the_same_answer_is_not_sent_twice(self, panel, clock):
+        panel.ask(UNSURE)
+        spot = key(panel.question, "9, 71%")
+        QTest.mouseClick(spot, LEFT_BUTTON)
+        clock.now += 0.1
+        QTest.mouseClick(spot, LEFT_BUTTON)
+        assert panel.got == [CorrectCard(7, "9")]
+
+    def test_an_update_does_not_make_the_buttons_deaf(self, panel):
+        panel.ask(UNSURE)
+        panel.render(sixteen_against_ten(question=UNSURE, others=cards("5", first_id=50)))
+        QTest.mouseClick(key(panel.question, "9, 71%"), LEFT_BUTTON)
+        assert panel.got == [CorrectCard(7, "9")]
+
+    def test_a_question_never_takes_the_keyboard(self, panel):
+        before = panel.focusWidget()
+        panel.ask(UNSURE)
+        assert panel.focusWidget() is before
+
+
+def test_no_question_no_paper(panel):
+    panel.ask(UNSURE)
+    panel.render(PanelState())
+    assert not panel.question.isVisible() and panel.odds.isVisible()
+
+
+def test_correcting_another_card_comes_first(panel):
+    """The user clicked a card on purpose: show that, the question waits behind it."""
+    panel.ask(UNSURE)
+    chip = next(c for c in panel.table.mine[0]._chips if c.accessibleName() == "You: 6")
+    QTest.mouseClick(chip, LEFT_BUTTON)
+    assert panel.picker.isVisible() and not panel.question.isVisible()
+    QTest.mouseClick(panel.picker.ranks[3], LEFT_BUTTON)
+    assert panel.got == [CorrectCard(2, "4")]
+    assert panel.question.isVisible()

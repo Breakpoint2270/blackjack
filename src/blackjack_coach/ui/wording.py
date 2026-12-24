@@ -1,0 +1,311 @@
+"""Every word and number the panel shows, worked out from a ``PanelState``.
+
+Pure functions without Qt, so that what the user reads can be tested without a window. The widgets only
+decide where it goes and how it looks.
+
+The panel always answers one question first: *what do I do now?* During a hand that is the best move,
+between rounds it is the bet. That answer is the ``Call``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import Enum, auto
+
+from ..interfaces import LABEL_TO_VALUE, Action, Advice, BetAdvice, HandView, Level, Mode, PanelState
+
+#: A real minus sign: as wide as a plus, so columns of signed numbers line up.
+MINUS = "\u2212"
+#: Stands where a number is not known yet.
+UNKNOWN = "\u2013"
+
+MOVE_NAMES: dict[Action, str] = {
+    Action.HIT: "Hit",
+    Action.STAND: "Stand",
+    Action.DOUBLE: "Double",
+    Action.SPLIT: "Split",
+    Action.SURRENDER: "Surrender",
+    Action.INSURANCE: "Insurance",
+}
+
+
+# -- Numbers --
+
+
+def signed(value: float, decimals: int) -> str:
+    """+0.679, −0.516, and 0.000 without a sign."""
+    text = f"{abs(value):.{decimals}f}"
+    if float(text) == 0:
+        return text
+    return ("+" if value > 0 else MINUS) + text
+
+
+def percent(chance: float) -> str:
+    return f"{100 * chance:.1f}%"
+
+
+def signed_percent(share: float) -> str:
+    return signed(100 * share, 2) + "%"
+
+
+def money(amount: float) -> str:
+    return f"{amount:,.0f}" if float(amount).is_integer() else f"{amount:,.2f}"
+
+
+def _margin(gap: float) -> str:
+    return "under 0.001" if 0 < gap < 0.0005 else f"{gap:.3f}"
+
+
+# -- The options and what each one costs --
+
+
+@dataclass(frozen=True, slots=True)
+class Option:
+    action: Action
+    ev_text: str
+    #: EV given up against the best option, in bets. 0 for the best one.
+    loss: float
+    loss_text: str
+
+
+def options(advice: Advice) -> tuple[Option, ...]:
+    """All legal moves, best first."""
+    top = advice.evs[advice.best]
+    ranked = sorted(advice.evs.items(), key=lambda item: (item[0] is not advice.best, -item[1]))
+    rows = []
+    for action, ev in ranked:
+        loss = max(0.0, top - ev)
+        if action is advice.best:
+            loss_text = "best"
+        else:
+            margin = _margin(loss)
+            loss_text = margin if margin.startswith("under") or loss == 0 else MINUS + margin
+        rows.append(Option(action, signed(ev, 3), loss, loss_text))
+    return tuple(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class InsuranceLine:
+    text: str
+    ev_text: str
+    take: bool
+
+
+def insurance_line(advice: Advice | None) -> InsuranceLine | None:
+    """The side bet, only when it is on offer."""
+    if advice is None or advice.insurance_ev is None:
+        return None
+    take = advice.insurance_ev > 0
+    return InsuranceLine("Take insurance" if take else "Skip insurance", signed(advice.insurance_ev, 3), take)
+
+
+# -- Holding steady while the engine works --
+
+
+class AdviceMemory:
+    """Remembers the advice shown for each hand until its cards change.
+
+    Every card dealt to somebody else changes the shoe a little and sends the engine back to work, although
+    the decision is still the same. Blanking the panel each time would make it blink all through a round, so
+    the last answer for the *same cards against the same dealer card* stays, marked as being refreshed. As
+    soon as the hand or the dealer's card changes, the old answer is gone.
+    """
+
+    def __init__(self) -> None:
+        self._shown: dict[tuple, Advice] = {}
+
+    def update(self, state: PanelState) -> None:
+        kept = {}
+        for hand in state.hands:
+            key = _situation(hand, state)
+            answer = hand.advice or (self._shown.get(key) if hand.pending else None)
+            if answer is not None:
+                kept[key] = answer
+        self._shown = kept
+
+    def advice(self, hand: HandView, state: PanelState) -> tuple[Advice | None, bool]:
+        """(what to show for this hand, whether it is being refreshed)."""
+        if hand.advice is not None:
+            return hand.advice, False
+        return self._shown.get(_situation(hand, state)), True
+
+
+def _situation(hand: HandView, state: PanelState) -> tuple:
+    mine = tuple(LABEL_TO_VALUE[c.label] for c in hand.cards)
+    up = LABEL_TO_VALUE[state.dealer[0].label] if state.dealer else None
+    return mine, up, hand.from_split, len(state.hands)
+
+
+# -- The call: what to do now --
+
+
+class Tone(Enum):
+    """How the call is painted. A colour always means a move; paper means "this needs you"."""
+
+    MOVE = auto()
+    ACT = auto()
+    QUIET = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    word: str
+    detail: str
+    tone: Tone = Tone.QUIET
+    action: Action | None = None
+    ev_text: str = ""
+    #: The numbers belong to a moment ago and are being refreshed.
+    stale: bool = False
+    #: ``detail`` is the status message, so there is no need to repeat it at the bottom of the panel.
+    says_status: bool = False
+
+
+def active_number(state: PanelState) -> int:
+    """Position of the hand being played; only meaningful when there is one."""
+    return min(state.active_hand, len(state.hands) - 1)
+
+
+def call_for(state: PanelState, memory: AdviceMemory) -> Call:
+    """The one thing to do now. ``memory`` must have been updated with this state."""
+    if state.paused:
+        watching = state.mode is Mode.SCREEN
+        return Call(
+            "Paused", "Cards on the table are not being followed" if watching else "Press play to go on"
+        )
+    if state.hands:
+        return _call_for_hand(active_number(state), state, memory)
+    if state.dealer or state.others:
+        return Call("Dealing", _missing_card(None, state))
+    return _call_between_rounds(state)
+
+
+def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call:
+    hand = state.hands[number]
+    match hand.status:
+        case "blackjack":
+            return Call("Blackjack", "Nothing to decide")
+        case "21":
+            return Call("21", "Nothing to decide")
+        case "bust":
+            return Call("Bust", f"{hand.total} is over 21")
+        case "done":
+            return Call("Done", "No more moves on this hand")
+        case "waiting":
+            return Call("Dealing", _missing_card(number, state))
+    situation = _situation_text(hand, state)
+    if len(state.hands) > 1:
+        situation = f"Hand {number + 1}: {situation}"
+    advice, stale = memory.advice(hand, state)
+    if advice is None:
+        if hand.pending:
+            return Call("Thinking", situation)
+        return Call("No advice", "The maths engine did not answer")
+    if any(card.unsure for card in (*hand.cards, *state.dealer[:1])):
+        situation += ", check the marked card"
+    ev_text = signed(advice.evs[advice.best], 3)
+    return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale)
+
+
+def _call_between_rounds(state: PanelState) -> Call:
+    if state.level is Level.ERROR:
+        return Call("Needs attention", status_text(state), says_status=True)
+    if state.level is Level.BUSY:
+        return Call("Getting ready", status_text(state), says_status=True)
+    if state.bet is not None:
+        if state.bet.sit_out:
+            return Call("Sit out", _reason(state.bet))
+        return Call(f"Bet {money(state.bet.stake)}", _reason(state.bet), Tone.ACT)
+    if state.edge_pending:
+        return Call("Thinking", "Working out the next bet")
+    if state.mode is Mode.MANUAL:
+        return Call("Ready", "Enter the first card on the pad")
+    return Call("Ready", "Waiting for the first card")
+
+
+def _reason(bet: BetAdvice) -> str:
+    """Why this bet, without repeating the call above it, and with the minus sign used everywhere else."""
+    text = bet.reason.removesuffix("Sit this one out.").strip()
+    return re.sub(r"(?<!\w)-(?=\d)", MINUS, text or bet.reason)
+
+
+def _missing_card(number: int | None, state: PanelState) -> str:
+    """Which card comes next, in the order of the deal: mine, the dealer's, mine."""
+    if number is None:
+        missing = "your first card"
+    elif state.hands[number].from_split:
+        missing = f"a card for hand {number + 1}"
+    elif not state.dealer:
+        missing = "the dealer's card"
+    else:
+        missing = "your second card"
+    return f"Enter {missing}" if state.mode is Mode.MANUAL else f"Waiting for {missing}"
+
+
+def _situation_text(hand: HandView, state: PanelState) -> str:
+    total = f"Soft {hand.total}" if hand.soft else str(hand.total)
+    if not state.dealer:
+        return total
+    up = LABEL_TO_VALUE[state.dealer[0].label]
+    return f"{total} against {'an ace' if up == 1 else up}"
+
+
+# -- Everything else --
+
+
+def guidance(state: PanelState) -> str:
+    """What to know before the first card, shown where the options will be."""
+    if state.hands or state.dealer or state.others:
+        return ""
+    if state.mode is Mode.MANUAL:
+        return (
+            "Enter every card you see: yours, the dealer's and everybody else's. "
+            "Each one makes the odds below more exact."
+        )
+    return "Cards are picked up as soon as they lie on the table. Click a card here to correct it."
+
+
+def pad_echo(state: PanelState) -> str:
+    """What has been entered so far, in a few words: the answer to "did it take my card?"."""
+    if len(state.hands) > 1:
+        number = active_number(state)
+        return f"Hand {number + 1} of {len(state.hands)}: {state.hands[number].total}"
+    said = []
+    if state.hands:
+        said.append(_situation_text(state.hands[0], state) if state.dealer else f"You {state.hands[0].total}")
+    elif state.dealer:
+        said.append(f"Dealer {state.dealer[0].label}")
+    if state.others:
+        said.append(f"{len(state.others)} other{'' if len(state.others) == 1 else 's'}")
+    return ", ".join(said) or "Nothing dealt yet"
+
+
+def edge_text(state: PanelState) -> str:
+    return UNKNOWN if state.edge is None else signed_percent(state.edge.edge)
+
+
+def bet_text(state: PanelState) -> str:
+    if state.bet is None:
+        return UNKNOWN
+    return "Sit out" if state.bet.sit_out else money(state.bet.stake)
+
+
+def decisions_text(state: PanelState) -> str:
+    n = state.decisions_logged
+    if n == 0:
+        return "No decisions logged yet"
+    return f"{n:,} decision{'' if n == 1 else 's'} logged, {state.ev_lost:.2f} bets given up"
+
+
+def footer_status(state: PanelState, call: Call) -> str:
+    """The status line, unless the call already says the same."""
+    text = status_text(state)
+    return "" if call.says_status or text == call.word else text
+
+
+def status_text(state: PanelState) -> str:
+    if state.status:
+        return state.status
+    if state.paused:
+        return "Paused"
+    return "Cards are entered by hand" if state.mode is Mode.MANUAL else "Watching the table"

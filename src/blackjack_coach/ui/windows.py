@@ -1,0 +1,130 @@
+"""The kind of window the panel and the pad are: small, frameless, always on top, and polite.
+
+Polite means: showing or updating it never takes the keyboard away from the simulator. It can still be
+moved and closed with the mouse and with the keyboard, although it has no title bar:
+
+* drag any spot that is not a control;
+* Ctrl + arrow keys move it, with Shift pixel by pixel; Ctrl + W closes it.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QGuiApplication,
+    QKeyEvent,
+    QKeySequence,
+    QMouseEvent,
+    QMoveEvent,
+    QPainter,
+    QPaintEvent,
+    QShortcut,
+)
+from PySide6.QtWidgets import QApplication, QWidget
+
+from . import theme
+
+#: Distance to the edge of the screen in the default place.
+MARGIN = 12
+#: The part of the window that must be on a screen for a saved place to be usable.
+GRIP = QRect(0, 0, 120, 30)
+STEP = 16
+
+_ARROWS = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1)}
+
+
+class ToolWindow(QWidget):
+    #: The window came to rest at (x, y). One report per move, so it can be saved right away.
+    moved = Signal(int, int)
+
+    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+        flags = Qt.WindowType
+        super().__init__(parent, flags.Window | flags.FramelessWindowHint | flags.WindowStaysOnTopHint)
+        self.setWindowTitle(title)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        # The window itself holds the keyboard focus until somebody walks to a button with the arrow
+        # keys. Otherwise the first button would be armed whenever the window is clicked.
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocus()
+        self._grabbed_at: QPoint | None = None  # where in the window the pointer took hold
+        self._dragging = False
+        self._resting = QTimer(self, singleShot=True, interval=250)
+        self._resting.timeout.connect(lambda: self.moved.emit(self.x(), self.y()))
+        for arrow, (dx, dy) in _ARROWS.items():
+            for keys, step in ((f"Ctrl+{arrow}", STEP), (f"Ctrl+Shift+{arrow}", 1)):
+                shortcut = QShortcut(QKeySequence(keys), self)
+                shortcut.activated.connect(
+                    lambda x=dx * step, y=dy * step: self.move(self.pos() + QPoint(x, y))
+                )
+        QShortcut(QKeySequence("Ctrl+W"), self).activated.connect(self.close)
+
+    # .. where it is ..
+
+    def place(self, saved: tuple[int, int] | None) -> None:
+        """Go back to a saved place, or to the default corner if there is none or it is off screen."""
+        if saved is not None:
+            grip = GRIP.translated(*saved)
+            if any(s.availableGeometry().contains(grip) for s in QGuiApplication.screens()):
+                self.move(*saved)
+                return
+        self.move(self._free_corner(QGuiApplication.primaryScreen().availableGeometry()))
+
+    def _free_corner(self, area: QRect) -> QPoint:
+        """The right-hand corners first, then further left, avoiding our own other windows."""
+        taken = [
+            w.geometry()
+            for w in QApplication.topLevelWidgets()
+            if isinstance(w, ToolWindow) and w is not self
+        ]
+        right, bottom = area.right() + 1 - self.width() - MARGIN, area.bottom() + 1 - self.height() - MARGIN
+        corners = [QPoint(right, area.top() + MARGIN), QPoint(right, bottom)]
+        corners += [QPoint(t.left() - self.width() - MARGIN, bottom) for t in taken]
+        for corner in corners:
+            spot = QRect(corner, self.size())
+            if area.contains(spot) and not any(spot.intersects(t) for t in taken):
+                return corner
+        return corners[0]
+
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        self._resting.start()
+
+    # .. dragging ..
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() is Qt.MouseButton.LeftButton:
+            self._grabbed_at = event.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._grabbed_at is None:
+            return
+        target = event.globalPosition().toPoint() - self._grabbed_at
+        if not self._dragging:
+            if (target - self.pos()).manhattanLength() < QApplication.startDragDistance():
+                return
+            # The window system moves windows better than we can (snapping, several screens) and on some
+            # systems it is the only one allowed to. Where it does not offer that, follow the pointer.
+            if self.windowHandle().startSystemMove():
+                self._grabbed_at = None
+                return
+            self._dragging = True
+        self.move(target)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._grabbed_at = None
+        self._dragging = False
+
+    # .. keyboard and looks ..
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """The arrow keys enter the controls; from there on the buttons pass the focus along."""
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Down):
+            self.focusNextChild()
+        elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+            self.focusPreviousChild()
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), theme.color(theme.RAIL))

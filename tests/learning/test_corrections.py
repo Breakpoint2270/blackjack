@@ -43,6 +43,7 @@ def test_what_was_saved_comes_back_pixel_for_pixel(store):
 def test_an_empty_store_gives_empty_arrays_of_the_right_shape(store):
     patches, labels = store.load()
     assert (len(store), patches.shape, patches.dtype, labels.shape) == (0, (0, *SHAPE), np.uint8, (0,))
+    assert store.load_answers()[0].shape == (0, *SHAPE)
 
 
 def test_the_pictures_are_ordinary_png_files(store):
@@ -54,10 +55,29 @@ def test_the_pictures_are_ordinary_png_files(store):
 
 def test_the_same_correction_twice_is_stored_once(store):
     add(store, 1, "Q")
-    size = (store.folder / "index.jsonl").stat().st_size
     add(store, 1, "Q")
-    assert len(store) == len(reopened(store)) == 1
-    assert (store.folder / "index.jsonl").stat().st_size == size
+    for s in (store, reopened(store)):
+        assert len(s) == 1
+        assert s.load()[1].tolist() == ["Q"]
+    assert len(list(store.folder.glob("*.png"))) == 1
+
+
+def test_every_answer_counts_although_the_picture_is_stored_once(store):
+    """A simulator that draws every queen the same way yields one picture, but many answers."""
+    for seed, label in [(1, "Q"), (1, "Q"), (2, "7"), (1, "Q")]:
+        add(store, seed, label)
+    for s in (store, reopened(store)):
+        patches, labels = s.load_answers()
+        assert labels.tolist() == ["Q", "Q", "7", "Q"]
+        assert np.array_equal(patches, np.stack([picture(1), picture(1), picture(2), picture(1)]))
+        assert s.load()[1].tolist() == ["Q", "7"]
+
+
+def test_a_change_of_mind_withdraws_the_earlier_answers(store):
+    for seed, label in [(1, "Q"), (1, "Q"), (2, "7"), (1, "K")]:
+        add(store, seed, label)
+    for s in (store, reopened(store)):
+        assert s.load_answers()[1].tolist() == ["7", "K"]
 
 
 def test_a_new_label_for_the_same_picture_replaces_the_old_one(store):
@@ -179,7 +199,7 @@ def test_a_damaged_picture_is_skipped_with_a_warning(store, damage, caplog):
     with caplog.at_level(logging.WARNING):
         damaged = reopened(store)
         patches, labels = damaged.load()
-    assert labels.tolist() == ["7"]
+    assert labels.tolist() == damaged.load_answers()[1].tolist() == ["7"]
     assert np.array_equal(patches[0], picture(2))
     assert len(damaged) == 1
     assert first.name in caplog.text

@@ -6,6 +6,10 @@ can therefore cost the correction being saved at that moment, but never an older
 
 Naming files after their content does two more jobs: the same picture is stored once however often it is
 corrected, and a damaged file gives itself away because its pixels no longer match its name.
+
+Many simulators draw a card the same way every time, so ten answers may be about two pictures. The store
+therefore remembers every answer, not only every picture: that one picture came back eight times says a lot
+about what the recogniser will be shown next.
 """
 
 from __future__ import annotations
@@ -44,9 +48,12 @@ class CorrectionStore:
         self.folder.mkdir(parents=True, exist_ok=True)
         self._shape = shape or _recogniser_shape()
         self._lock = threading.Lock()
-        self._labels: dict[str, str] = self._read_index()  # picture name -> label, oldest first
+        self._labels: dict[str, str] = {}  # picture name -> label, oldest first
+        self._answers: list[str] = []  # picture names, one for each time the user named one
+        self._read_index()
 
     def __len__(self) -> int:
+        """The number of different pictures."""
         return len(self._labels)
 
     def add(self, patch: np.ndarray, label: str, predicted: str, confidence: float, kind: str) -> None:
@@ -73,35 +80,55 @@ class CorrectionStore:
             "t": time.time(),
         }
         with self._lock:
-            picture_is_fine = name in self._labels and self._read_picture(name) is not None
-            if not picture_is_fine:
+            if self._read_picture(name) is None:
                 self._write_picture(name, patch)
-            elif self._labels[name] == label:
-                return
             self._append(json.dumps(entry))
-            self._labels[name] = label
+            self._note(name, label)
 
     def load(self) -> tuple[np.ndarray, np.ndarray]:
-        """All usable corrections, oldest first: (n, height, width) uint8 pictures and n label strings."""
-        patches, labels = [], []
+        """Every usable picture once, oldest first: (n, height, width) uint8 pictures and n label strings."""
         with self._lock:
-            for name, label in list(self._labels.items()):
-                patch = self._read_picture(name)
-                if patch is None:
-                    log.warning("Correction %s.png is missing or damaged; ignoring it", name)
-                    del self._labels[name]
-                elif patch.shape != self._shape:
-                    log.warning(
-                        "Correction %s.png is %s pixels, but the recogniser now uses %s; ignoring it",
-                        name, patch.shape, self._shape,
-                    )  # fmt: skip
-                    del self._labels[name]
-                else:
-                    patches.append(patch)
-                    labels.append(label)
-        if not patches:
+            pictures = self._usable_pictures()
+            return self._arrays(list(pictures), pictures)
+
+    def load_answers(self) -> tuple[np.ndarray, np.ndarray]:
+        """Like ``load``, but every answer in the order it was given: a picture named twice is there twice."""
+        with self._lock:
+            pictures = self._usable_pictures()
+            return self._arrays(self._answers, pictures)
+
+    def _arrays(self, names: list[str], pictures: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        if not names:
             return np.empty((0, *self._shape), np.uint8), np.empty(0, "<U4")
-        return np.stack(patches), np.array(labels, "<U4")
+        return np.stack([pictures[n] for n in names]), np.array([self._labels[n] for n in names], "<U4")
+
+    def _usable_pictures(self) -> dict[str, np.ndarray]:
+        """The pictures by name. Those that cannot be used are dropped, with a warning."""
+        pictures = {}
+        for name in list(self._labels):
+            patch = self._read_picture(name)
+            if patch is None:
+                log.warning("Correction %s.png is missing or damaged; ignoring it", name)
+            elif patch.shape != self._shape:
+                log.warning(
+                    "Correction %s.png is %s pixels, but the recogniser now uses %s; ignoring it",
+                    name, patch.shape, self._shape,
+                )  # fmt: skip
+            else:
+                pictures[name] = patch
+                continue
+            del self._labels[name]
+            self._withdraw(name)
+        return pictures
+
+    def _note(self, name: str, label: str) -> None:
+        if self._labels.get(name, label) != label:
+            self._withdraw(name)  # the user has thought again
+        self._labels[name] = label
+        self._answers.append(name)
+
+    def _withdraw(self, name: str) -> None:
+        self._answers = [n for n in self._answers if n != name]
 
     # .. checks ..
 
@@ -114,12 +141,11 @@ class CorrectionStore:
 
     # .. files ..
 
-    def _read_index(self) -> dict[str, str]:
+    def _read_index(self) -> None:
         try:
             lines = (self.folder / _INDEX).read_bytes().splitlines()
         except FileNotFoundError:
-            return {}
-        labels: dict[str, str] = {}
+            return
         for number, line in enumerate(lines, start=1):
             try:
                 entry = json.loads(line)
@@ -130,8 +156,7 @@ class CorrectionStore:
             except (ValueError, TypeError, KeyError) as problem:
                 log.warning("Ignoring line %d of %s: %r", number, self.folder / _INDEX, problem)
                 continue
-            labels[name] = label  # a later line for the same picture replaces the earlier one
-        return labels
+            self._note(name, label)
 
     def _append(self, line: str) -> None:
         with open(self.folder / _INDEX, "a+b") as index:

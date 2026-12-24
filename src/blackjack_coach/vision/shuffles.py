@@ -249,13 +249,13 @@ class ShuffleSpotter:
             return None
         if changed:
             self._areas.see(frame, t)
-        cues = [cue for new in self._areas.ready(t) for cue in self._read(frame, new)]
+        cues = [cue for new in self._areas.ready(t) for cue in self._read(frame, new, cards)]
         cues += self._compare(frame, t, changed, cards)
         for sign in self._signs:
             sign.usual |= self._rounds - sign.since >= _USUAL_AFTER
         return self._weighed(max(cues, key=lambda cue: cue.confidence, default=None))
 
-    def _read(self, frame: np.ndarray, new: New) -> list[_Cue]:
+    def _read(self, frame: np.ndarray, new: New, cards: Sequence[Rect]) -> list[_Cue]:
         """Reads one part of the picture and compares it with the lettering that is known to be there."""
         place = new.place
         phrases = [
@@ -263,6 +263,8 @@ class ShuffleSpotter:
             for p in shuffle_phrases(frame[place.y : place.bottom, place.x : place.right], self._reader)
             if p.confidence >= _DOUBTFUL and _is_new(p.box, new.pixels)
         ]
+        # Cards in a row can look like the letters of a word.
+        phrases = [p for p in phrases if not any(_is_inside(card, p.box) for card in cards)]
         phrases.sort(key=lambda p: -p.confidence)
         touched = [s for s in self._signs if _share(s.box, new.squares) >= 0.4]
         gone = [s for s in touched if not any(_same_place(s.box, p.box) for p in phrases)]
@@ -367,11 +369,19 @@ def _share(box: Rect, squares: np.ndarray) -> float:
     return float(part.mean()) if part.size else 0.0
 
 
-def _same_place(a: Rect, b: Rect) -> bool:
+def _common(a: Rect, b: Rect) -> int:
+    """The area that both cover."""
     wide = min(a.right, b.right) - max(a.x, b.x)
     high = min(a.bottom, b.bottom) - max(a.y, b.y)
-    common = max(0, wide) * max(0, high)
-    return common > 0.5 * min(a.w * a.h, b.w * b.h)
+    return max(0, wide) * max(0, high)
+
+
+def _same_place(a: Rect, b: Rect) -> bool:
+    return _common(a, b) > 0.5 * min(a.w * a.h, b.w * b.h)
+
+
+def _is_inside(small: Rect, large: Rect) -> bool:
+    return _common(small, large) >= 0.8 * small.w * small.h
 
 
 def _same_size(a: Rect, b: Rect) -> bool:

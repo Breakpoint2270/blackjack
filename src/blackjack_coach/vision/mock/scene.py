@@ -47,6 +47,7 @@ class VisibleCard:
     suit: str
     zone: Zone
     hand: int
+    round: int  # in which it was dealt
     rank: tuple[float, float, float, float]  # x, y, w, h of the rank symbol, in pixels
     face: tuple[float, float, float, float]  # x, y, w, h of the whole card, in pixels
     clear: float  # share of the rank symbol that nothing covers
@@ -141,6 +142,7 @@ class Scene:
                     suit=sprite.card.suit,
                     zone=sprite.zone,
                     hand=sprite.hand,
+                    round=sprite.round,
                     rank=(rank.x() * z, rank.y() * z, rank.width() * z, rank.height() * z),
                     face=(x * z, y * z, sprite.art.width * z, sprite.art.height * z),
                     clear=_uncovered(rank, covers, QRectF(0, 0, *line.size)),

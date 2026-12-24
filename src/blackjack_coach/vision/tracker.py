@@ -52,6 +52,8 @@ _CLEARED, _CLEARED_DOUBTFUL = 0.6, 1.5
 _HAND_CLEARED = 1.0
 #: When a table is cleared hand by hand, it takes no longer than this, in seconds.
 _ONE_BY_ONE = 1.2
+#: When a card is added to a hand, the others have made room for it after so many seconds.
+_MAKING_ROOM = 0.6
 #: How long another reading of a counted card must last before it is believed.
 _SECOND_THOUGHTS = 1.0
 #: A lone card that was only seen this long and then is gone for that long was none.
@@ -550,8 +552,9 @@ class Tracker:
             # Other players do not change seats. Their hands may be mixed up here, so the rest of the hand says
             # nothing.
             return far <= (_ONE_SEAT if len(hand.cards) <= 2 else _SMALL_SHIFT) * width
-        # The cards that were laid next to it since it was last seen say nothing about its place.
-        mates = [c for c in hand.cards if c is not card and c.counted_at < card.seen_at]
+        # The cards that came later, and only just now, say nothing about its place. It may make room for them.
+        settled = max(card.counted_at, card.seen_at - _MAKING_ROOM)
+        mates = [c for c in hand.cards if c is not card and c.counted_at <= settled]
         visible = [c for c in mates if not c.gone]
         if mates and not visible:
             # Perhaps the hand was cleared. But then the other side would be gone as well, or get no card.

@@ -114,17 +114,19 @@ class TableWatcher:
 
     def _still_there(self, card: DetectedCard) -> bool:
         """Can a part of this card still be seen at its place, although its rank is not found?"""
-        if not isinstance(card, ReadCard) or card.picture is None or self._frame is None:
+        if not isinstance(card, ReadCard) or card.whole is None or self._frame is None:
             return False
-        before = card.picture
+        height, width = np.minimum(card.picture.shape[:2], card.whole.shape[:2])  # its corner
+        before = card.whole[:height, :width]
         left, top = card.box.x - card.inset[0], card.box.y - card.inset[1]
-        height, width = before.shape[:2]
         if left < 0 or top < 0:
             return False
         now = self._frame[top : top + height, left : left + width]
         if now.shape != before.shape:
             return False
         details = _details(before)
+        for x, y in card.laid_on:  # the other card may still be there when this one has gone
+            details[max(0, y) // _SQUARE :, max(0, x) // _SQUARE :] = False
         same = _in_squares(cv2.absdiff(now, before).max(axis=2)) <= _SAME_COLOUR
         left_over = np.count_nonzero(details & same)
         return left_over > 0 and left_over >= _LEAST_LEFT * np.count_nonzero(details)
@@ -160,8 +162,16 @@ def _in_squares(picture: np.ndarray) -> np.ndarray:
 
 
 def _details(picture: np.ndarray) -> np.ndarray:
-    """The small squares that show both paper and ink. A dark thing on top cannot look the same there."""
+    """The small squares with a detail in print, by which a place can be recognised.
+
+    They show both paper and ink, because a dark thing on top cannot look the same there. And they show more
+    than a straight line. The edge of a card looks the same when the card has been moved along it.
+    """
     dark = picture.min(axis=2)
     paper = np.percentile(dark, 80)
+    across, down = np.zeros_like(dark), np.zeros_like(dark)
+    across[:, 1:] = cv2.absdiff(dark[:, 1:], dark[:, :-1])
+    down[1:] = cv2.absdiff(dark[1:], dark[:-1])
     brightest, darkest = _in_squares(dark), 255 - _in_squares(255 - dark)
-    return (brightest > 0.85 * paper) & (darkest < 0.6 * paper)
+    steps = np.minimum(_in_squares(across), _in_squares(down))
+    return (brightest > 0.85 * paper) & (darkest < 0.6 * paper) & (steps > 0.15 * paper)

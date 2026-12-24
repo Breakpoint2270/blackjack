@@ -48,8 +48,8 @@ def test_moments_that_once_went_wrong(seed, moment):
 
 def lying(label: str, x: float, **changes) -> VisibleCard:
     card = VisibleCard(
-        number=1, label=label, suit="h", zone=Zone.PLAYER, hand=0, rank=(x, 400, 14, 20), face=(x - 5, 395, 80, 112),
-        clear=1.0, flat=True, resting=True,
+        number=1, label=label, suit="h", zone=Zone.PLAYER, hand=0, round=1, rank=(x, 400, 14, 20),
+        face=(x - 5, 395, 80, 112), clear=1.0, flat=True, resting=True,
     )  # fmt: skip
     return replace(card, **changes)
 

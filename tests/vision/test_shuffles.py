@@ -76,33 +76,47 @@ def test_the_words_of_a_line_are_found():
     assert find_words(np.zeros((4, 4, 3), np.uint8)) == []
 
 
-class Outlier:
-    """Reads "shuffling" in all pictures of a word with the same chance, except in the first."""
+class Reader:
+    """Takes every word for "shuffling", with the same chance or with one that depends on its picture."""
 
     labels = LABELS
 
-    def __init__(self, counts: list[int], first: float, others: float) -> None:
-        self.chances = np.concatenate([[first, *[others] * (n - 1)] for n in counts])
+    def __init__(self, chance=0.0) -> None:
+        self.chance = chance
 
     def predict_proba(self, pictures: np.ndarray) -> np.ndarray:
         chances = np.zeros((len(pictures), len(LABELS)))
-        chances[:, LABELS.index("shuffling")] = self.chances
-        chances[:, LABELS.index("other")] = 1 - self.chances
+        for look, row in zip(pictures, chances, strict=True):
+            if look.mean() < 200:  # a plain box is no word
+                row[LABELS.index("shuffling")] = self.chance(look) if callable(self.chance) else self.chance
+        chances[:, LABELS.index("other")] = 1 - chances.sum(axis=1)
         return chances
 
 
-def test_a_word_is_judged_by_all_its_pictures():
+def certainty_with(chance) -> float:
+    """How surely a word that can be seen in several ways is "shuffling", if its pictures have these chances."""
     picture = sign("Dealer wins")
-    counts = [len(w.pictures) for w in find_words(picture)]
-    assert min(counts) >= 1 and max(counts) >= 4
-    several = max(counts)
+    word = max(find_words(picture), key=lambda w: len(w.pictures))
+    assert len(word.pictures) >= 4
+    return next(p.confidence for p in shuffle_phrases(picture, Reader(chance)) if p.box == word.box)
 
-    def chance(first: float, others: float) -> float:
-        found = shuffle_phrases(picture, Outlier(counts, first, others))
-        return next(p.confidence for p, n in zip(found, counts, strict=True) if n == several)
 
-    assert chance(0.999, 0.02) < 0.5 < chance(0.001, 0.98)
-    assert chance(0.6, 0.6) == pytest.approx(0.6)
+def test_a_word_is_judged_by_all_its_pictures():
+    word = max(find_words(sign("Dealer wins")), key=lambda w: len(w.pictures))
+
+    def except_the_first(first: float, others: float):
+        return lambda look: first if (look == word.pictures[0]).all() else others
+
+    assert certainty_with(except_the_first(0.999, 0.02)) < 0.5
+    assert certainty_with(except_the_first(0.001, 0.98)) > 0.5
+    assert certainty_with(except_the_first(0.6, 0.6)) == pytest.approx(0.6)
+
+
+def test_a_word_must_also_be_read_in_other_frames():
+    word = max(find_words(sign("Dealer wins")), key=lambda w: len(w.pictures))
+    known = {look.tobytes() for look in word.pictures}
+    assert certainty_with(lambda look: 0.99 if look.tobytes() in known else 0.1) == pytest.approx(0.1)
+    assert certainty_with(lambda look: 0.99) == pytest.approx(0.99)
 
 
 @pytest.mark.parametrize("seed, t", [(1003030, 85.8), (1003023, 191.9)])
@@ -234,21 +248,6 @@ def test_a_second_shuffle_after_one_round_is_asked_about():
     show.rounds(1)
     (event,) = shuffles(show.show(banner(), 2))
     assert event.needs_confirmation and "hardly a round ago" in event.reason
-
-
-class Reader:
-    """Takes every word for "shuffling", but is not always sure. A plain box is no word."""
-
-    labels = LABELS
-
-    def __init__(self) -> None:
-        self.chance = 0.0
-
-    def predict_proba(self, pictures: np.ndarray) -> np.ndarray:
-        chances = np.zeros((len(pictures), len(LABELS)))
-        chances[:, LABELS.index("shuffling")] = self.chance * (pictures.mean(axis=(1, 2)) < 200)
-        chances[:, LABELS.index("other")] = 1 - chances.sum(axis=1)
-        return chances
 
 
 def test_what_is_hard_to_read_is_asked_about_and_casts_no_doubt_on_what_is_clear(monkeypatch):

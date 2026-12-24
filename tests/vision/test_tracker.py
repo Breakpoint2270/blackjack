@@ -277,6 +277,15 @@ def test_a_lone_card_that_makes_room_is_the_same_card():
     assert labels(table.show("8p@450,400 3p@540,400", pictures=6)) == ["3"]
 
 
+@pytest.mark.parametrize("pictures", [1, 2, 3, 5])
+def test_a_lone_card_that_makes_room_when_the_new_one_already_lies_there(pictures):
+    table = Table()
+    table.show("8p@500,400", pictures=3)
+    table.show("8p@498,400 3p@540,400", pictures=pictures)
+    table.show("8p@465,400 3p@540,400", pictures=30)
+    assert labels(table.events) == ["8", "3"]
+
+
 def test_the_upcard_makes_room_for_the_hole_card():
     table = Table()
     table.show("10p@500,400 9d@500,100 6p@520,400", pictures=3)

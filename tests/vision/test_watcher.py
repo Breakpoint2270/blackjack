@@ -124,6 +124,32 @@ def test_an_equal_card_on_one_whose_rank_is_covered_is_new(style):
         assert told(show.show(both.panel("", 280, 370, 36, 32, fill=(30, 30, 50)))) == ["K player"], second
 
 
+@pytest.mark.parametrize("style", [{}, {"rank_height": 0.3}])
+def test_a_card_that_slides_away_from_under_a_new_one_is_the_old_one(style):
+    """The new card is at its place at once. It stays there, but that is no trace of the old one."""
+    for new in range(330, 390, 8):
+        show = Show()
+        show.show(Felt(**style))
+        events = show.show(Felt(**style).card("5h", 300, 380))
+        for old, seconds in ((298, 0.14), (290, 0.07), (300 - (new - 300) // 2, 0.8)):
+            events += show.show(Felt(**style).card("5h", old, 380).card("2c", new, 380), seconds)
+        assert told(events) == ["5 player", "2 player"], new
+
+
+SMALL_INDEX = {"suit_place": "none", "shadow": 0.0, "rank_height": 0.12, "margin": (0.09, 0.07)}
+
+
+@pytest.mark.parametrize("style", [{}, SMALL_INDEX, {**SMALL_INDEX, "inner_frame": True}])
+def test_an_upcard_that_makes_room_for_the_hole_card_is_the_old_one(style):
+    """Its upper edge looks the same at both places, but that is no trace of it at the first one."""
+    for aside in range(8, 68, 6):
+        show = Show()
+        show.show(Felt(**style))
+        assert told(show.show(Felt(**style).card("7s", 400, 60, 100))) == ["7 dealer"]
+        assert show.show(Felt(**style).card("7s", 400 - aside, 60, 100)) == [], aside
+        assert show.show(Felt(**style).card("7s", 400 - aside, 60, 100).back(412, 60, 100)) == [], aside
+
+
 def ranks_in_a_row(**style) -> Felt:
     """All thirteen ranks side by side, black and red in turns."""
     row = Felt(1100, 600, **style)

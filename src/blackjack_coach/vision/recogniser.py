@@ -29,6 +29,8 @@ _WHOLE_BONUS = 0.05
 _LEAST_SUIT = 8
 #: How many guesses a card keeps for the question to the user.
 _GUESSES = 3
+#: The edges of two cards that lie flush are found so many pixels apart at most.
+_FLUSH = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +43,8 @@ class ReadCard(DetectedCard):
     inset: tuple[int, int] = field(default=(0, 0), compare=False)
     #: All of the card that can be seen, from the same corner on as ``picture``.
     whole: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: The upper left corners of the cards that lie on it, in ``whole``. All to the right and below is theirs.
+    laid_on: tuple[tuple[int, int], ...] = field(default=(), compare=False)
 
 
 class Recogniser:
@@ -61,7 +65,8 @@ class Recogniser:
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
-        cards = [self._card(frame, symbols[n], patches[n], chances[n]) for n in chosen]
+        faces = [symbols[n].face for n in chosen]
+        cards = [self._card(frame, symbols[n], patches[n], chances[n], faces) for n in chosen]
         return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
 
     def _chances(self, patches: np.ndarray) -> np.ndarray:
@@ -88,7 +93,9 @@ class Recogniser:
         chances = self._chances(np.stack([cut_patch(dark, s.beside, s.paper) for _, s in beside]))
         return {n for (n, _), chance in zip(beside, chances.sum(axis=1), strict=True) if chance < 0.1}
 
-    def _card(self, frame: np.ndarray, symbol: Corner, patch: np.ndarray, chances: np.ndarray) -> ReadCard:
+    def _card(
+        self, frame: np.ndarray, symbol: Corner, patch: np.ndarray, chances: np.ndarray, faces: list[Rect]
+    ) -> ReadCard:
         height, width = frame.shape[:2]
         x, y = symbol.box.center
         best = np.argsort(-chances, kind="stable")[:_GUESSES]
@@ -109,7 +116,15 @@ class Recogniser:
             face=symbol.face,
             inset=(symbol.box.x - left, symbol.box.y - top),
             whole=whole,
+            laid_on=tuple((f.x - left, f.y - top) for f in faces if _lies_on(f, symbol.face)),
         )
+
+
+def _lies_on(card: Rect, other: Rect) -> bool:
+    """Does the card cover a part of the other one? Cards are laid to the right of each other, or downwards."""
+    across, down = card.x - other.x, card.y - other.y
+    after = across > _FLUSH or (abs(across) <= _FLUSH and down > _FLUSH)
+    return after and card.x < other.right and card.y < other.bottom and other.y < card.bottom
 
 
 def _clearest(symbols: list[Corner], clearness: np.ndarray) -> list[int]:

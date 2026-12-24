@@ -67,10 +67,12 @@ class Match:
         self.watch(1.0, truth=dealt)
 
     @staticmethod
-    def lying(number: int, label: str, x: float, zone: Zone = Zone.PLAYER, hand: int = 0) -> VisibleCard:
+    def lying(
+        number: int, label: str, x: float, zone: Zone = Zone.PLAYER, hand: int = 0, round: int = 1
+    ) -> VisibleCard:
         y = 400 if zone is Zone.PLAYER else 100
         return VisibleCard(
-            number=number, label=label, suit="h", zone=zone, hand=hand, rank=(x, y, 14, 20),
+            number=number, label=label, suit="h", zone=zone, hand=hand, round=round, rank=(x, y, 14, 20),
             face=(x - 5, y - 5, 80, 112), clear=1.0, flat=True, resting=True,
         )  # fmt: skip
 
@@ -171,11 +173,18 @@ def test_rounds_that_are_torn_or_joined_are_noticed():
 
     match = Match()
     match.report_all()
-    ace = match.lying(4, "A", 500)
+    ace = match.lying(4, "A", 500, round=2)
     match.cards = [ace]
-    match.watch(5.0, truth=[Truth(5.0, {"type": "card", "seq": 4, "round": 2})])
     match.report(4, ace, t=5.2)
     assert match.score("rounds_torn", "rounds_joined") == (0, 1)
+
+    match = Match()
+    match.report_all()
+    match.watch(4.5, NewRound(4.5))
+    match.cards = [ace]
+    match.report(4, ace, t=5.2)  # before the truth says that it has come to rest
+    match.watch(5.3, truth=[Truth(5.3, {"type": "card", "seq": 4, "round": 2})])
+    assert match.score("rounds_torn", "rounds_joined", "missed") == (0, 0, 0)
 
 
 def test_shuffles_found_asked_about_missed_and_invented():

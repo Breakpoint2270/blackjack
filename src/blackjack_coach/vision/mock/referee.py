@@ -69,7 +69,6 @@ class Referee:
     def __init__(self) -> None:
         self._score = Score()
         self._truth: dict[int, VisibleCard] = {}  # each physical card as last seen
-        self._round_of: dict[int, int] = {}
         self._dealt: dict[int, float] = {}  # physical card -> when it lay open
         self._readable_since: dict[int, float] = {}
         self._reports: defaultdict[int, list[int]] = defaultdict(list)  # physical card -> event ids
@@ -125,7 +124,6 @@ class Referee:
         match data["type"]:
             case "card":
                 self._dealt[data["seq"]] = line.t
-                self._round_of[data["seq"]] = data["round"]
             case "split":
                 self._split_rounds.add((data["shoe"], data["round"]))
             case "round_end":
@@ -173,14 +171,13 @@ class Referee:
         if event.zone is not truth.zone:
             score.wrong_zone += 1
             score.notes.append(f"{t:.1f} s: card {number} in zone {event.zone}, not {truth.zone}")
-        round_ = self._round_of.get(number, self._latest_round)
-        if round_ != self._latest_round and not self._fresh and self._latest_round:
+        if truth.round != self._latest_round and not self._fresh and self._latest_round:
             score.rounds_joined += 1
-            score.notes.append(f"{t:.1f} s: round {round_} began without notice")
-        if round_ == self._latest_round and self._fresh:
+            score.notes.append(f"{t:.1f} s: round {truth.round} began without notice")
+        if truth.round == self._latest_round and self._fresh:
             score.rounds_torn += 1
-            score.notes.append(f"{t:.1f} s: new round reported in the middle of round {round_}")
-        self._latest_round, self._fresh = round_, False
+            score.notes.append(f"{t:.1f} s: new round reported in the middle of round {truth.round}")
+        self._latest_round, self._fresh = truth.round, False
         if event.zone is Zone.PLAYER:
             group = next((g for g in self._groups if event.joins in g), None)
             if group is None:

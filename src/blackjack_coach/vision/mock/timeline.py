@@ -91,6 +91,7 @@ class CardSprite:
     card: g.Card
     owner: int
     hand: int
+    round: int
     art: CardArt
     path: Path
     born: float
@@ -363,7 +364,8 @@ class Timeline:
         style = motion.arrival
         slide = self._time(motion.slide)
         turn = self._time(motion.flip) if style == "slide and flip" and step.face_up else 0.0
-        sprite = CardSprite(next(self._numbers), step.card, *key, art, Path(*self._shoe_spot), start, start)
+        path = Path(*self._shoe_spot)
+        sprite = CardSprite(next(self._numbers), step.card, *key, self.round, art, path, start, start)
         if step.owner == g.DEALER and look.hole_card_left and len(hand) == 1:
             # The hidden card goes to the left of the open one, whichever was dealt first.
             hand.insert(0 if not step.face_up else 1, sprite)

@@ -280,6 +280,7 @@ def evaluate_challenger(
 
     Raises FileNotFoundError if there is no challenger, ValueError if it was trained for other rules.
     """
+    check_seeds(seed, shoes, GATE_SEEDS, "The gate")
     path = Path(folder) / MODEL_FILE
     data = path.read_bytes()
     model = StrategyModel.parse(data, path)

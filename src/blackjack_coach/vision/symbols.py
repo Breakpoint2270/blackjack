@@ -26,6 +26,8 @@ MIN_HEIGHT, MAX_HEIGHT = 7, 96
 WIDEST_SYMBOL, _WIDEST_BLOB = 1.9, 3.0
 #: Paper is at least this bright, even on a dimmed card. A light felt is darker.
 MIN_PAPER = 105
+#: The brightness of the paper is found in blocks with sides of so many pixels.
+_BLOCK = 4
 #: Smaller pieces of paper are not looked at more closely.
 _LEAST_PIECE = 12
 #: The outline of a symbol that touches the edge has at most about this many corners.
@@ -62,9 +64,12 @@ def darkness_image(frame: np.ndarray) -> np.ndarray:
 def symbols_on_paper(dark: np.ndarray) -> Symbols:
     """All symbols surrounded by paper, from a picture made by ``darkness_image``."""
     paper = _paper_brightness(dark)
-    no_paper = cv2.compare(paper, MIN_PAPER, cv2.CMP_LT)
+    # On most tables many rows show nothing but cloth. The picture is searched without them.
+    rows = _rows_with_paper(paper)
+    dark, paper = dark[rows], paper[rows]
+    no_paper = cv2.compare(paper, MIN_PAPER, cv2.CMP_LT) if len(rows) else None
     found_boxes, solid, centred = [np.empty((0, 4), int)], [np.empty(0, bool)], [np.empty(0, bool)]
-    for level in LEVELS:
+    for level in LEVELS if len(rows) else ():
         limit = cv2.max(cv2.convertScaleAbs(paper, alpha=level), no_paper)
         ink = cv2.bitwise_and(cv2.compare(dark, limit, cv2.CMP_LT), 1)
         spots, pieces, ink = _spots_and_paper(ink)
@@ -78,6 +83,7 @@ def symbols_on_paper(dark: np.ndarray) -> Symbols:
         solid.append(_is_solid(total, found))
         centred.append(_in_the_middle(found, spots[~_is_solid(total, spots)], pieces))
     everything = np.concatenate(found_boxes)
+    everything[:, 1] = rows[everything[:, 1]]
     # The same symbol at different limits differs by a pixel or so. Keep the first, from the highest limit.
     ends = everything[:, :2] + everything[:, 2:]
     keys = np.round(np.column_stack([everything[:, :2] * 0.5 + 0.25, ends * 0.5])).astype(int)
@@ -108,13 +114,24 @@ def _alike(boxes: np.ndarray) -> np.ndarray:
     return shared & (np.abs(height[:, None] - height[None]) <= 0.25 * height)
 
 
+def _rows_with_paper(paper: np.ndarray) -> np.ndarray:
+    """Numbers of the rows with paper in them. A few more on both sides keep apart what is not together."""
+    blocks = (paper[::_BLOCK, ::_BLOCK] >= MIN_PAPER).any(axis=1)
+    blocks[1:] |= blocks[:-1].copy()
+    blocks[:-1] |= blocks[1:].copy()
+    return np.flatnonzero(np.repeat(blocks, _BLOCK)[: len(paper)])
+
+
 def _paper_brightness(dark: np.ndarray) -> np.ndarray:
-    """How bright the picture is at each place without the small dark things there, such as print on paper."""
+    """How bright the picture is at each place without the small dark things there, such as print on paper.
+
+    All the pixels of a block of 4 x 4 get the same value."""
     # Strokes and gaps are closed if they are narrower than about 28 pixels. That is done in a small copy.
     height, width = dark.shape
-    small = cv2.dilate(dark, np.ones((4, 4), np.uint8), anchor=(0, 0))[::4, ::4]
+    small = cv2.dilate(dark, np.ones((_BLOCK, _BLOCK), np.uint8), anchor=(0, 0))[::_BLOCK, ::_BLOCK]
     closed = cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-    return cv2.resize(closed, (width, height), interpolation=cv2.INTER_NEAREST)
+    large = cv2.resize(closed, None, fx=_BLOCK, fy=_BLOCK, interpolation=cv2.INTER_NEAREST)
+    return large[:height, :width]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -127,32 +144,37 @@ def _spots_and_paper(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarra
     of paper; and the ink with symbols cut off from the paper's edge."""
     # Twice, because it depends on what counts as connected. Seen as holes in the paper, two symbols that touch
     # at a corner are two, but a thin slanted stroke may fall apart. Seen as spots of ink it is the other way.
-    found, pieces, outlines = [], [], []
-    paper, tree = cv2.findContours(1 - ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    for n in _of_level(tree, inner=True):
-        if len(paper[n]) > 3:
-            x, y, w, h = cv2.boundingRect(paper[n])  # of the rim of paper around the hole
-            found.append((x + 1, y + 1, w - 2, h - 2))
-    for n in _of_level(tree, inner=False):
-        box = cv2.boundingRect(paper[n])
-        if min(box[2:]) >= _LEAST_PIECE:
-            pieces.append(box)
-            outlines.append(paper[n])
-    ink = _cut_from_edges(ink, outlines)
-    spots, tree = cv2.findContours(ink, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    found += [cv2.boundingRect(spots[n]) for n in _of_level(tree, inner=False) if len(spots[n]) > 3]
-    boxes = np.array(sorted(set(found)), int).reshape(-1, 4)
-    x, y, w, h = boxes.T
+    pieces, holes = _outlines(1 - ink)
+    boxes = _boxes(pieces)
+    large = boxes[:, 2:].min(axis=1) >= _LEAST_PIECE
+    ink = _cut_from_edges(ink, [outline for outline, fits in zip(pieces, large, strict=True) if fits])
+    spots, _ = _outlines(ink)
+    in_holes = _boxes([hole for hole in holes if len(hole) > 3])
+    in_holes += np.array([1, 1, -2, -2])  # the outline is the rim of the paper around the symbol
+    found = np.concatenate([in_holes, _boxes([spot for spot in spots if len(spot) > 3])])
+    x, y, w, h = found.T
     inside = (x > 0) & (y > 0)  # what touches the border of the picture is cut off
     letters = inside & (h >= MIN_HEIGHT) & (h <= MAX_HEIGHT) & (w >= 2) & (w <= _WIDEST_BLOB * h)
-    return boxes[letters], np.array(pieces, int).reshape(-1, 4), ink
+    return np.unique(found[letters], axis=0), boxes[large], ink
 
 
-def _of_level(tree: np.ndarray | None, *, inner: bool) -> np.ndarray:
-    """Numbers of the outlines that are holes in others, or of those that are not."""
-    if tree is None:
-        return np.empty(0, int)
-    return np.flatnonzero((tree[0, :, 3] >= 0) == inner)
+def _outlines(spots: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """The outlines of all connected spots in a black and white picture, and those of the holes in them."""
+    found, tree = cv2.findContours(spots, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    outer, inner = [], []
+    for outline, within in zip(found, tree[0, :, 3].tolist() if found else (), strict=True):
+        (outer if within < 0 else inner).append(outline)
+    return outer, inner
+
+
+def _boxes(outlines: list[np.ndarray]) -> np.ndarray:
+    """The box around each outline: x, y, width, height."""
+    if not outlines:
+        return np.empty((0, 4), int)
+    points = np.concatenate(outlines).reshape(-1, 2).astype(int)
+    first = np.cumsum([0, *(len(outline) for outline in outlines[:-1])])
+    least, most = np.minimum.reduceat(points, first), np.maximum.reduceat(points, first)
+    return np.column_stack([least, most - least + 1])
 
 
 def _cut_from_edges(ink: np.ndarray, outlines: list[np.ndarray]) -> np.ndarray:
@@ -199,12 +221,15 @@ def _notches_in_straight_edges(outlines: list[np.ndarray]) -> list[tuple[list[in
         )
         which = np.repeat(np.arange(len(lowest)), length[place == 0])
         outermost = (line <= lowest[which] + 1) | (line >= highest[which] - 1)
-        edges = np.flatnonzero((np.abs(run) >= 3) & (outermost | (support >= _LONG_EDGE)))
-        # The paper lies on the left of its outline, seen in the direction of the outline.
-        way = np.sign(run[edges])[:, None]
-        inwards = way * (-1 if along == 0 else 1)
+        all_edges = np.flatnonzero((np.abs(run) >= 3) & (outermost | (support >= _LONG_EDGE)))
         for step in (1, -1):  # what follows on the end of the edge, and what comes before its start
-            origin = first[edges] + (place[edges] + (step > 0)) % length[edges]
+            origin = first[all_edges] + (place[all_edges] + (step > 0)) % length[all_edges]
+            after = first[all_edges] + (place[origin] + step) % length[all_edges]
+            # The paper lies on the left of its outline, seen in the direction of the outline.
+            inwards = np.sign(run[all_edges]) * (-1 if along == 0 else 1)
+            turns_in = (line[after] - line[origin]) * inwards >= -1
+            edges, origin, inwards = all_edges[turns_in], origin[turns_in], inwards[turns_in, None]
+            way = np.sign(run[edges])
             steps = np.arange(1, _NOTCH_POINTS)
             others = first[edges, None] + (place[origin][:, None] + step * steps) % length[edges, None]
             depth = (line[others] - line[origin][:, None]) * inwards
@@ -214,10 +239,9 @@ def _notches_in_straight_edges(outlines: list[np.ndarray]) -> list[tuple[list[in
             end = back.argmax(axis=1)
             each = np.arange(len(edges))
             goal = points[others[each, end], along]
-            gone = (goal - points[origin, along]) * way[:, 0] * step
+            gone = (goal - points[origin, along]) * way * step
             good = (
                 back.any(axis=1)
-                & (depth[:, 0] >= -1)
                 & (steps[end] < length[edges])
                 & (gone >= 2)
                 & (gone <= WIDEST_SYMBOL * MAX_HEIGHT)

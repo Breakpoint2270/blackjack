@@ -338,6 +338,56 @@ def test_a_new_deal_with_everybodys_cards_at_once():
     assert sorted(labels(table.events[6:])) == ["10", "2", "4", "7", "K"]
 
 
+def gone_one_by_one(still_there=None) -> Table:
+    """My cards go first, then the dealer's, and for a moment there is none."""
+    table = Table(still_there=still_there)
+    table.show(ROUND + " 8d@520,100", pictures=8)
+    table.show("9d@500,100 8d@520,100", pictures=6)
+    table.show("", pictures=2)
+    return table
+
+
+@pytest.mark.parametrize("first", ["10p@530,400", "Kp@512,400"])
+def test_a_new_deal_that_looks_as_if_the_old_cards_were_still_there(first):
+    """An equal card that could have moved, and one whose border is just where the old one had it."""
+    table = gone_one_by_one(still_there=lambda c: first.startswith("K"))
+    events = table.show(first, pictures=3)
+    assert [type(e) for e in events] == [NewRound, CardSeen]
+    assert labels(table.show(first + " 9d@530,100", pictures=3)) == ["9"]
+    assert labels(table.show(first + " 2p@550,400 9d@530,100", pictures=5)) == ["2"]
+    assert rounds(table.events) == 1
+
+
+def test_hands_that_were_covered_one_after_the_other():
+    """As by a banner that passes over the table."""
+    table = gone_one_by_one()
+    assert table.show("10p@500,400 6p@520,400", pictures=5) == []
+    assert table.seconds(1, ROUND + " 8d@520,100") == []
+
+
+def test_other_cards_at_the_places_of_the_old_ones_are_new():
+    """Something looks the same there, a border and perhaps a suit, but the rank is another one."""
+    table = Table(still_there=lambda c: True)
+    table.show("10p@500,400 6p@520,400 9d@500,100 8d@520,100", pictures=8)
+    events = table.show("Ap@500,400 5p@520,400 Kd@500,100", pictures=8)
+    assert rounds(table.events) == 1
+    assert sorted(labels(events)) == ["5", "A", "K"]
+
+
+def test_a_split_hand_that_takes_the_place_of_the_one_cleared_beside_it():
+    """The first hand was 7, 8, 9 and is over. The second one, 7 and 8, moves over and gets a 4."""
+    table = Table()
+    table.show("7p@500,400 7p@520,400 9d@500,100", pictures=8)
+    table.show("7p@300,400 7p@620,400 9d@500,100", pictures=8)
+    table.show("7p@300,400 8p@320,400 7p@620,400 9d@500,100", pictures=8)
+    table.show("7p@300,400 8p@320,400 9p@340,400 7p@620,400 8p@640,400 9d@500,100", pictures=8)
+    table.show("7p@620,400 8p@640,400 9d@500,100", pictures=12)
+    first, second, third = [e.card_id for e in table.events if isinstance(e, CardSeen)][-3:]
+    events = table.show("7p@460,400 8p@480,400 4p@500,400 9d@500,100", pictures=8)
+    assert labels(events) == ["4"]
+    assert events[-1].joins == max(first, second, third)
+
+
 def test_my_hand_is_cleared_while_the_round_goes_on():
     table = Table()
     table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)
@@ -470,7 +520,7 @@ def play(seed: int, eyes: Eyes, *, held_out=(), penetration=0.1) -> tuple[Score,
         scene.timeline.advance(t)
         truth, cards = scene.timeline.truth(t), scene.cards_at(t)
         seen = eyes.look(t, cards)
-        events = tracker.update(seen) if seen else []
+        events = tracker.update(seen, eyes.still_there) if seen else []
         referee.watch(t, truth, cards, events, tracker.places)
     return referee.score(), referee
 

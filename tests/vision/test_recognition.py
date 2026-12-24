@@ -6,8 +6,11 @@ import pytest
 
 from blackjack_coach.interfaces import FrameObservation, Rect, Zone
 from blackjack_coach.vision import evaluate
-from blackjack_coach.vision.evaluate import Tally, compare, examine
+from blackjack_coach.vision.evaluate import Tally, calibration_of, compare, examine
+from blackjack_coach.vision.mock.play import mock_scene, random_moments
 from blackjack_coach.vision.mock.scene import VisibleCard
+from blackjack_coach.vision.ranks import built_in
+from blackjack_coach.vision.recogniser import Recogniser
 
 from .eyes import read_card
 
@@ -17,6 +20,27 @@ def test_cards_on_tables_never_seen_before():
     assert total.pictures == 300 and total.visible > 1200
     assert total.accuracy >= 0.99, "\n".join(total.notes)
     assert total.wrong_zone == 0
+
+
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (1000487, 3.76),  # strips under cards whose ranks are of another height: K under 10,
+        (1000546, 50.33),  # A under Q,
+        (1002373, 44.63),  # 7 under J
+        (1000915, 20.32),  # a badge across the edges of two cards
+        (1001633, 78.88),  # the black border around a card resembled a rank
+        (1001913, 7.94),  # ranks in both upper corners
+        (1001913, 15.37),
+        (1001913, 44.82),
+    ],
+)
+def test_moments_that_once_went_wrong(seed, moment):
+    """From the seeds that are for tuning."""
+    scene = mock_scene(seed, seats=seed % 4)
+    t = next(t for t in random_moments(scene, 12, seed) if abs(t - moment) < 0.006)
+    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(t), t)
+    assert compare(seen, scene.cards_at(t), 0.9).notes == []
 
 
 # -- The bookkeeping. --

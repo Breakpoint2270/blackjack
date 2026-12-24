@@ -239,6 +239,8 @@ class Tracker:
                 return events + back
         moves, unclear = self._lone_moves(ready, still_there)
         new = [r for r in ready if r not in moves.values() and r not in unclear]
+        if self._table_vanished:
+            new = ready  # nothing of it is back, so what comes now is not one of the old cards that has moved
         # Where something else is read for a moment, the known card is probably still there.
         replaced = [c for c, d in explained.doubted.items() if any(d is r.latest for r in ready)]
         misread = [c for c in explained.doubted if c not in replaced]
@@ -648,6 +650,10 @@ class Tracker:
         if any(2 * sum(not c.hidden for c in cards) >= len(cards) for cards in self._vanished):
             self._vanished = []
 
+    @property
+    def _table_vanished(self) -> bool:
+        return sum(map(len, self._vanished)) >= _LEAST_ROUND
+
     def _is_new_deal(
         self,
         new: list[_Reading],
@@ -659,8 +665,8 @@ class Tracker:
 
         A few cards may look as if they had stayed: the new deal can have the same ranks at the same places.
         """
-        if sum(map(len, self._vanished)) >= _LEAST_ROUND:
-            return True  # if something had covered them, they would be back by now
+        if self._table_vanished:
+            return True  # if something had covered the cards, they would be back by now
         moving, unclear = self._lone_moves(self._readings, still_there)
         waiting = [r.latest.label for r in unclear]
 

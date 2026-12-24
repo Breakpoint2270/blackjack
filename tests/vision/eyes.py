@@ -1,7 +1,9 @@
 """Stand-ins for the recogniser: they see what lies on the mock table without looking at pixels.
 
 ``Eyes`` sees perfectly. ``TiredEyes`` drops pictures, misses and misreads cards, wobbles by a pixel, and has
-things pass in front of the table, all decided by a seed.
+things pass in front of the table, all decided by a seed. Like the watcher, both can also be asked whether
+something of a card that was not found is still visible at its place, and like the watcher they cannot tell a
+piece of that card from the same piece of another one.
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import random
 from collections import Counter
 from collections.abc import Sequence
 
-from blackjack_coach.interfaces import FACE_LABELS, FrameObservation, Rect
+from blackjack_coach.interfaces import FACE_LABELS, DetectedCard, FrameObservation, Rect
 from blackjack_coach.vision.mock.scene import VisibleCard
 from blackjack_coach.vision.recogniser import ReadCard
 
@@ -31,9 +33,19 @@ def read_card(
 
 
 class Eyes:
+    #: What lies on the table in the latest picture.
+    _table: Sequence[VisibleCard] = ()
+
     def look(self, t: float, cards: Sequence[VisibleCard]) -> FrameObservation | None:
         """What is recognised in the picture at ``t``; None if there was no picture."""
+        self._table = cards
         return FrameObservation(t, tuple(read_card(c) for c in cards if c.flat and c.clear >= 0.85))
+
+    def still_there(self, card: DetectedCard) -> bool:
+        return any(
+            abs(c.rank[0] - card.box.x) <= 2 and abs(c.rank[1] - card.box.y) <= 2 and c.clear >= 0.3
+            for c in self._table
+        )
 
 
 class TiredEyes(Eyes):
@@ -56,6 +68,7 @@ class TiredEyes(Eyes):
         if rng.random() < 0.02 * self._trouble:
             self._no_picture_until = t + rng.uniform(0.05, 0.4)
         self._pass_by(t)
+        self._table = [c for c in cards if not self._hidden(t, c)]
         seen, good = [], Counter()
         for card in cards:
             if (

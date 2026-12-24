@@ -244,7 +244,7 @@ def labelled_words(picture: np.ndarray, places: list[tuple[str, QRectF]]) -> lis
             if wide > 0.25 * b.width():
                 label = ""  # a part of the word, or the word together with its neighbour
         if label:
-            out.append((word.picture, label))
+            out += [(look, label) for look in word.pictures]
     return out
 
 

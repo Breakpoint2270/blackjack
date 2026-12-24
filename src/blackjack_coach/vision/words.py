@@ -5,7 +5,9 @@ No general text recognition is needed for that, only one question: is this word 
 matter how long it is, and a small network looks at it as if it were a single symbol.
 
 Words are found by what all lettering has in common: spots that are lighter or darker than the ground, of
-similar height, side by side at small distances.
+similar height, side by side at small distances. There are several ways to tell such spots from the ground, and
+none is right for every table. All of them are used, and a word that was found in several ways is judged by all
+its pictures together: outlined letters that look like another word in one of them hardly do so in the others.
 """
 
 from __future__ import annotations
@@ -48,6 +50,10 @@ _LEAST_LENGTH, _GREATEST_LENGTH = 1.2, 14.0
 _WIDEST_SPACE = 1.3
 #: A picture with more spots than this holds no banner but a photograph or a pattern.
 _MOST_SPOTS = 600
+#: No picture says more clearly than this what a word is or is not.
+_LEAST_CHANCE = 1e-4
+#: Two finds with so much in common, as a part of what they cover together, are the same word.
+_SAME = 0.7
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +61,8 @@ class Word:
     """Something that looks like a word."""
 
     box: Rect
-    picture: np.ndarray  # SIZE, ink is bright
+    #: One of SIZE for each way in which it was found, ink is bright.
+    pictures: list[np.ndarray]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,28 +78,53 @@ def find_words(picture: np.ndarray) -> list[Word]:
     """Everything in a BGR picture that could be a word, in light and in dark lettering."""
     if min(picture.shape[:2]) < _LEAST_HEIGHT + 2:
         return []
-    found: dict[tuple[int, ...], Word] = {}
+    found: list[Word] = []
     for shade, ink in _inks(picture):
-        for box in _places_of_words(ink):
-            # The same word is often seen in several ways, a pixel larger or smaller. Once is enough.
-            place = (box.x // 3, box.y // 3, box.right // 3, box.bottom // 3)
-            if place not in found:
-                found[place] = Word(box, _standard(shade, ink, box))
-    return list(found.values())
+        boxes = _places_of_words(ink)
+        for box, known in zip(boxes, _known(boxes, found), strict=True):
+            look = _standard(shade, ink, box)
+            if known is None:
+                found.append(Word(box, [look]))
+            else:
+                known.pictures.append(look)
+    return found
+
+
+def _known(boxes: list[Rect], words: list[Word]) -> list[Word | None]:
+    """For each place the word that has been found there before, a few pixels larger or smaller."""
+    if not boxes or not words:
+        return [None] * len(boxes)
+    a, b = (
+        np.array([(r.x, r.y, r.right, r.bottom) for r in some]) for some in (boxes, [w.box for w in words])
+    )
+    sides = np.minimum(a[:, None, 2:], b[None, :, 2:]) - np.maximum(a[:, None, :2], b[None, :, :2])
+    common = np.maximum(sides, 0).prod(axis=2)
+    alike = common / (
+        (a[:, 2:] - a[:, :2]).prod(axis=1)[:, None] + (b[:, 2:] - b[:, :2]).prod(axis=1) - common
+    )
+    # A word and the same word with a full stop can both resemble what is known. Then it is the more similar one.
+    best = alike.argmax(axis=1)
+    return [
+        words[k] if alike[n, k] >= _SAME and alike[:, k].argmax() == n else None for n, k in enumerate(best)
+    ]
 
 
 def _inks(picture: np.ndarray) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Ways to tell lettering from the ground: a grey picture in which ink is bright, and what is ink.
 
     No single way works for plain text, text in a panel, on patterned cloth, with an outline and with a shadow.
-    In trials these three together missed 1 word in 130, the best one alone missed 1 in 18.
+    In trials three kinds together missed 1 word in 130, the best one alone missed 1 in 18.
     """
     square = np.ones((_AROUND, _AROUND), np.uint8)
     # The colour in which light and dark differ most: red letters on green cloth can be equally bright.
     clearest = picture[:, :, int(picture[::2, ::2].reshape(-1, 3).std(axis=0).argmax())]
-    split, _ = cv2.threshold(clearest, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
-    for shade, ink in ((clearest, clearest > split), (255 - clearest, clearest <= split)):
+    for shade in (clearest, 255 - clearest):
+        split, _ = cv2.threshold(shade, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        ink = shade > split
         yield shade, ink  # brighter than one limit for all
+        if ink.any():  # and the brightest of that: a banner that lies over the print on the cloth
+            split, _ = cv2.threshold(shade[ink], 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+            yield shade, shade > split
         mean, most = cv2.blur(shade, (_AROUND, _AROUND)), cv2.dilate(shade, square)
         rise = cv2.subtract(most, mean)  # brighter than the surroundings
         yield shade, (shade > mean + 0.35 * rise) & (rise > _FAINT)
@@ -108,23 +140,36 @@ def shuffle_phrases(picture: np.ndarray, reader: Network) -> list[Phrase]:
     words = find_words(picture)
     if not words:
         return []
-    chances = reader.predict_proba(np.stack([w.picture for w in words]))
+    chances = reader.predict_proba(np.stack([look for w in words for look in w.pictures]))
+    first = np.cumsum([0, *(len(w.pictures) for w in words[:-1])])
     labels = list(reader.labels)
-    shuffles = chances[:, [labels.index(w) for w in SHUFFLE_WORDS]]
+    each = chances[:, [labels.index(w) for w in SHUFFLE_WORDS]]
+    which = np.add.reduceat(each, first).argmax(axis=1)
     phrases = [
-        Phrase(SHUFFLE_WORDS[int(row.argmax())], word.box, float(row.sum()))
-        for word, row in zip(words, shuffles, strict=True)
+        Phrase(SHUFFLE_WORDS[w], word.box, chance)
+        for w, word, chance in zip(which, words, _together(each.sum(axis=1), first), strict=True)
     ]
-    for a, new in zip(words, chances[:, labels.index(NEW)], strict=True):
+    fresh_ones = {fresh: _together(chances[:, labels.index(fresh)], first) for fresh in FRESH}
+    for a, new in zip(words, _together(chances[:, labels.index(NEW)], first), strict=True):
         if new < 0.3:
             continue
-        for fresh in FRESH:
-            for b, chance in zip(words, chances[:, labels.index(fresh)], strict=True):
+        for fresh, likely in fresh_ones.items():
+            for b, chance in zip(words, likely, strict=True):
                 if chance >= 0.3 and _follows(a.box, b.box):
                     x, y = a.box.x, min(a.box.y, b.box.y)
                     box = Rect(x, y, b.box.right - x, max(a.box.bottom, b.box.bottom) - y)
-                    phrases.append(Phrase(f"new {fresh}", box, float(min(new, chance))))
+                    phrases.append(Phrase(f"new {fresh}", box, min(new, chance)))
     return phrases
+
+
+def _together(chances: np.ndarray, first: np.ndarray) -> list[float]:
+    """One chance for each word out of those for its pictures, which begin at ``first``: the mean of the odds.
+
+    That is, their geometric mean, so that a single picture can neither convince nor spoil everything.
+    """
+    odds = np.log((chances + _LEAST_CHANCE) / (1 - chances + _LEAST_CHANCE))
+    mean = np.add.reduceat(odds, first) / np.diff([*first, len(odds)])
+    return (1 / (1 + np.exp(-mean))).tolist()
 
 
 def _places_of_words(ink: np.ndarray) -> list[Rect]:

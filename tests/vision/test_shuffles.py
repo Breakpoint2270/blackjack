@@ -61,7 +61,8 @@ def test_new_and_shoe_count_only_together():
 def test_the_words_of_a_line_are_found():
     found = {(w.box.x // 40, w.box.w // 40) for w in find_words(sign("Cards are being shuffled"))}
     assert len(found) >= 4
-    assert all(w.picture.shape == SIZE and w.picture.dtype == np.uint8 for w in find_words(sign("Shoe")))
+    looks = [look for w in find_words(sign("Shoe")) for look in w.pictures]
+    assert looks and all(look.shape == SIZE and look.dtype == np.uint8 for look in looks)
     assert find_words(np.zeros((4, 4, 3), np.uint8)) == []
 
 

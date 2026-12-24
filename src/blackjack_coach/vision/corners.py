@@ -65,20 +65,21 @@ class Corner:
 
 def find_corners(frame: np.ndarray, dark: np.ndarray) -> list[Corner]:
     """Everything that could be the rank of a card in a BGR picture; ``dark`` is its ``darkness_image``."""
-    symbols = symbols_on_paper(dark)
-    paper = _Canvas(dark).paper_level(symbols.boxes)
+    symbols, canvas = symbols_on_paper(dark), _Canvas(dark)
+    paper = canvas.paper_level(symbols.boxes)
     possible = ~symbols.centred & (paper >= MIN_PAPER) & _on_white(frame, symbols.boxes, paper)
-    corners = _corners_in(_Canvas(dark), symbols, possible, paper)
+    corners = _corners_in(canvas, symbols, possible, paper)
     # The edge of a cream card on a pale grey table shows in a single colour channel only, that of a white card on
     # another one hardly at all. To look for them takes time and could find edges where there are none, so it is
     # done only for symbols that have what looks like their suit.
     left_over = possible & ~symbols.solid & _has_suit_near(symbols)
-    for picture, edge in [*((channel, _EDGE) for channel in cv2.split(frame)), (dark, _FAINT_EDGE)]:
+    for channel, edge in ((0, _EDGE), (1, _EDGE), (2, _EDGE), (None, _FAINT_EDGE)):
         for n in np.flatnonzero(left_over):
             box = Rect(*symbols.boxes[n].tolist())
             left_over[n] = not any(_overlap(box, corner.box) for corner in corners)
         if not left_over.any():
             break
+        picture = dark if channel is None else cv2.extractChannel(frame, channel)
         corners += _corners_in(_Canvas(picture, edge), symbols, left_over, paper)
     return corners
 
@@ -554,7 +555,8 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     x, y, w, h = box.tolist()
     ink = np.percentile(picture[y : y + h, x : x + w], 10)
     columns = _whole(np.linspace(x - 0.6 * left_gap, x + w, 11))
-    seen = picture[y + h : y + 2 * h, columns[columns < picture.shape[1]]].astype(float)
+    under = picture[y + h : y + round(3.2 * h), columns[columns < picture.shape[1]]].astype(float)
+    seen = under[:h]
     if len(seen) < h // 2:
         return False
     is_ink = seen <= ink + 0.25 * (paper - ink)
@@ -565,8 +567,8 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     solid = is_ink[nearest : nearest + h // 2, 2:-2].mean() >= 0.5
     if not solid or abs(np.median(seen[is_ink]) - ink) > 0.1 * paper:
         return False
-    after = picture[y + h + nearest : y + round(3.2 * h), columns[columns < picture.shape[1]]]
-    return bool((after >= 0.75 * paper).any(axis=0).mean() >= 0.5)
+    after = np.arange(len(under))[:, None] > starts
+    return bool((after & (under >= 0.75 * paper)).any(axis=0).mean() >= 0.5)
 
 
 def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list[Rect | None]:

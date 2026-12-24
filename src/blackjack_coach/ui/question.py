@@ -213,7 +213,7 @@ class RankPicker(_Paper):
     def resizeEvent(self, event: QResizeEvent) -> None:
         self.title.put(LEFT_EDGE, 26, 190)
         self.keep.setGeometry(LEFT_EDGE + WIDTH - 66, 9, 66, 24)
-        tall = min(46, (self.height() - 40 - 10 - 4) // 2)
+        tall = min(66, (self.height() - 40 - 10 - 4) // 2)
         for n, key in enumerate((*self.ranks, self.not_a_card)):
             row, column = divmod(n, 7)
             key.setGeometry(LEFT_EDGE + column * 39, 40 + row * (tall + 4), 38, tall)

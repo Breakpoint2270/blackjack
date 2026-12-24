@@ -375,17 +375,24 @@ class TestLooks:
         assert shown.pixelColor(150, 350) == original.pixelColor(150, 350)
         assert shown.pixelColor(600, 550).lightness() < 0.75 * original.pixelColor(600, 550).lightness()
 
-    def test_the_pointer_shows_what_a_drag_will_do(self, select):
+    @pytest.mark.parametrize(
+        ("spot", "shape"),
+        [
+            ((200, 300), "SizeHorCursor"),
+            ((300, 250), "SizeVerCursor"),
+            ((200, 250), "SizeFDiagCursor"),
+            ((400, 250), "SizeBDiagCursor"),
+            ((300, 300), "CrossCursor"),
+            ((600, 500), "CrossCursor"),
+        ],
+    )
+    def test_the_pointer_shows_what_a_drag_will_do(self, select, qtbot, spot, shape):
         selector = select(shot())
         sheet = selector.sheets[0]
         drag(sheet, (200, 250), (400, 350))
-        shapes = []
-        for spot in ((300, 300), (200, 300), (300, 250), (200, 250), (400, 250), (600, 500)):
-            QTest.mouseMove(sheet, QPoint(*spot))
-            shapes.append(sheet.cursor().shape().name)
-        assert shapes == [
-            "CrossCursor", "SizeHorCursor", "SizeVerCursor", "SizeFDiagCursor", "SizeBDiagCursor", "CrossCursor",
-        ]  # fmt: skip
+        sheet.setCursor(Qt.CursorShape.WaitCursor)
+        QTest.mouseMove(sheet, QPoint(*spot))
+        qtbot.waitUntil(lambda: sheet.cursor().shape().name == shape)
 
 
 class TestCalibrate:

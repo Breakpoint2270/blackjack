@@ -1,6 +1,7 @@
 """The side panel: every state readable, steady, reachable by keyboard, cheap to update."""
 
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -322,6 +323,28 @@ class TestHeader:
         else:
             QTest.keyClick(panel, Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)
         assert panel.got == [AppCommand.QUIT]
+
+
+@pytest.mark.parametrize("how", ["panel.close", "app.quit"])
+def test_quitting_happens_once_and_ends_the_app(how):
+    """Qt closes all windows when an app quits, and closing the panel asks to quit. That must not go round."""
+    code = f"""
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from blackjack_coach.interfaces import AppCommand
+from blackjack_coach.ui import SidePanel, apply_theme
+app = QApplication([])
+app.setQuitOnLastWindowClosed(False)
+apply_theme(app)
+panel, got = SidePanel(), []
+panel.command.connect(lambda command: (got.append(command.name), app.quit()))
+panel.show()
+QTimer.singleShot(20, {how})
+print(app.exec(), got)
+"""
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == "0 ['QUIT']", done.stderr
 
 
 class TestCorrectingACard:

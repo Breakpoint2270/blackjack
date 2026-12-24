@@ -29,6 +29,8 @@ MARGIN = 12
 #: The part of the window that must be on a screen for a saved place to be usable.
 GRIP = QRect(0, 0, 120, 30)
 STEP = 16
+#: The pointer may shake by this many pixels before a click becomes a drag.
+SLACK = 3
 
 _ARROWS = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1)}
 
@@ -100,7 +102,8 @@ class ToolWindow(QWidget):
             return
         target = event.globalPosition().toPoint() - self._grabbed_at
         if not self._dragging:
-            if (target - self.pos()).manhattanLength() < QApplication.startDragDistance():
+            # Kept small, because the window trails the pointer by this much for the rest of the drag.
+            if (target - self.pos()).manhattanLength() < SLACK:
                 return
             # The window system moves windows better than we can (snapping, several screens) and on some
             # systems it is the only one allowed to. Where it does not offer that, follow the pointer.

@@ -392,11 +392,14 @@ class CardChip(Button):
             # The edge separates cards that overlap in a long hand.
             painter.setPen(QPen(theme.color(theme.RAIL), 1))
         painter.drawRoundedRect(box, 3, 3)
+        ringed = self._chosen or self.hasFocus()
+        size = max(12, round(self.height() * 0.58)) - (2 if ringed and self._label == "10" else 0)
         painter.setPen(theme.color(ink))
-        painter.setFont(theme.font(max(12, round(self.height() * 0.58)), theme.STRONG))
+        painter.setFont(theme.font(size, theme.STRONG))
         text = f"{self._label}?" if self._unsure else self._label
         painter.drawText(QRectF(self.rect()), CENTER | _MIDDLE, text)
-        if self._chosen or self.hasFocus():
+        if ringed:
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(theme.color(theme.CHALK if self._unsure else theme.INK), 2))
-            painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 2, 2)
+            painter.setPen(QPen(theme.color(theme.CHALK if self._unsure else theme.INK), 1.5))
+            inset = 2.25  # leaves a rim of paper, or the ring would melt into the dark ground
+            painter.drawRoundedRect(box.adjusted(inset, inset, -inset, -inset), 1.5, 1.5)

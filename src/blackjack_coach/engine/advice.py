@@ -16,6 +16,7 @@ from ..interfaces import (
     EdgeEstimate,
     HandQuery,
     Rules,
+    SurrenderRule,
     full_shoe,
     is_natural,
     legal_actions,
@@ -94,7 +95,7 @@ def advise(q: HandQuery, rules: Rules) -> Advice:
         dealer=DealerOdds(
             *map(float, odds), bust=max(0.0, float(1.0 - odds.sum() - blackjack)), blackjack=blackjack
         ),
-        insurance_ev=_insurance_ev(shoe) if up == 1 and first_decision else None,
+        insurance_ev=insurance_ev(shoe) if up == 1 and first_decision else None,
         compute_ms=(perf_counter() - began) * 1000.0,
     )
 
@@ -143,53 +144,79 @@ def round_result(shoe: np.ndarray, rules: Rules) -> tuple[float, float]:
     first = second = 0.0
     for up in range(1, 11):
         if shoe[up - 1] > 0:
-            for chance, ev, square in _deals(without(shoe, up), up, rules):
-                weight = chance * shoe[up - 1] / shoe.sum()
-                first += weight * ev
-                second += weight * square
+            chance = shoe[up - 1] / shoe.sum()
+            rest = without(shoe, up)
+            ev, square = AgainstUpcard(rest, up, rules).average()
+            first += chance * ev
+            second += chance * square
     return float(first), float(second - first * first)
 
 
-def _deals(shoe: np.ndarray, up: int, rules: Rules) -> Iterable[tuple[float, float, float]]:
-    """(chance, EV, expected square of the result) for every two cards the player can get."""
-    hands = player_hands()
-    played = play(shoe, up, rules, Start(0, False, 0), double_table(rules, False))
-    left = shoe.sum()
-    for a in range(1, 11):
-        for b in range(a, 11):
-            after_a = without(shoe, a)
-            if shoe[a - 1] <= 0 or after_a[b - 1] <= 0:
-                continue
-            chance = shoe[a - 1] / left * after_a[b - 1] / (left - 1) * (1 if a == b else 2)
-            hand = int(hands.after[hands.after[0, a - 1], b - 1])
-            rest = without(after_a, b)
-            blackjack = dealer_blackjack(rest, up)
-            act = 1.0 - blackjack if rules.dealer_peeks else 1.0
-            if (a, b) == (1, 10):
-                payout, lost = rules.blackjack_payout, 0.0
-                ev, square = payout * (1.0 - blackjack), payout**2 * (1.0 - blackjack)
-            else:
-                ev, square = float(played.value[hand]), float(played.square[hand])
-                lost = 2.0 if played.move[hand] == DOUBLE else 1.0
-                if a == b and rules.max_split_hands >= 2 and act > 0:
-                    split = Split(rest, a, up, rules)
-                    if split.value(2) > ev:
-                        ev, square, lost = split.value(2), split.square(2), 2.0
-                if rules.surrender != "none" and -0.5 * act > ev:
-                    ev, square, lost = -0.5 * act, 0.25 * act, 0.5
-                if rules.dealer_peeks:
-                    # The dealer's blackjack ends the round before the player can add to the bet.
-                    ev, square, lost = ev - blackjack, square + blackjack, 1.0
-            if up == 1 and _insurance_ev(rest) > 0:
-                # Half a bet more: +1 with a dealer blackjack, -1/2 without.
-                with_blackjack = -lost * blackjack
-                square += 2.0 * (with_blackjack - 0.5 * (ev - with_blackjack))
-                square += blackjack + 0.25 * (1.0 - blackjack)
-                ev += 0.5 * _insurance_ev(rest)
-            yield float(chance), ev, square
+class AgainstUpcard:
+    """Every way to play every hand against one upcard. ``shoe``: what is unseen before the player's cards."""
+
+    def __init__(self, shoe: np.ndarray, up: int, rules: Rules) -> None:
+        self.shoe, self.up, self.rules = shoe, up, rules
+        self.start = Start(0, False, 0)
+        self.played = play(shoe, up, rules, self.start, double_table(rules, False))
+        self.splits: dict[int, Split] = {}
+        if rules.max_split_hands >= 2:
+            for v in range(1, 11):
+                rest = without(shoe, v, 2)
+                if rest[v - 1] >= 0 and self.chance_to_act(rest) > 0:
+                    self.splits[v] = Split(rest, v, up, rules)
+
+    def chance_to_act(self, unseen: np.ndarray) -> float:
+        return 1.0 - dealer_blackjack(unseen, self.up) if self.rules.dealer_peeks else 1.0
+
+    def average(self) -> tuple[float, float]:
+        """(EV, expected square of the result) over all two cards the player can get, with best play."""
+        first = second = 0.0
+        for a in range(1, 11):
+            for b in range(a, 11):
+                after_a = without(self.shoe, a)
+                if self.shoe[a - 1] > 0 and after_a[b - 1] > 0:
+                    left = self.shoe.sum()
+                    chance = self.shoe[a - 1] / left * after_a[b - 1] / (left - 1) * (1 if a == b else 2)
+                    ev, square = self._deal(a, b, without(after_a, b))
+                    first += chance * ev
+                    second += chance * square
+        return first, second
+
+    def _deal(self, a: int, b: int, unseen: np.ndarray) -> tuple[float, float]:
+        rules, played = self.rules, self.played
+        blackjack = dealer_blackjack(unseen, self.up)
+        act = self.chance_to_act(unseen)
+        if (a, b) == (1, 10):
+            ev = rules.blackjack_payout * (1.0 - blackjack)
+            square, lost = rules.blackjack_payout * ev, 0.0
+        else:
+            hand = two_card_hand(a, b)
+            ev, square = float(played.value[hand]), float(played.square[hand])
+            lost = 2.0 if played.move[hand] == DOUBLE else 1.0  # what a dealer blackjack takes
+            if a == b and a in self.splits and self.splits[a].value(2) > ev:
+                ev, square, lost = self.splits[a].value(2), self.splits[a].square(2), 2.0
+            if rules.surrender is SurrenderRule.LATE and -0.5 * act > ev:
+                ev, square, lost = -0.5 * act, 0.25 * act, 0.5
+            if rules.dealer_peeks:
+                # The dealer's blackjack ends the round before the player can add to the bet.
+                ev, square, lost = ev - blackjack, square + blackjack, 1.0
+        if self.up == 1 and insurance_ev(unseen) > 0:
+            # Half a bet more: +1 with a dealer blackjack, -1/2 without.
+            with_blackjack = -lost * blackjack
+            square += 2.0 * (with_blackjack - 0.5 * (ev - with_blackjack))
+            square += blackjack + 0.25 * (1.0 - blackjack)
+            ev += 0.5 * insurance_ev(unseen)
+        return ev, square
 
 
-def _insurance_ev(shoe: np.ndarray) -> float:
+def two_card_hand(a: int, b: int) -> int:
+    """The number of this hand in ``player_hands()``."""
+    after = player_hands().after
+    return int(after[after[0, a - 1], b - 1])
+
+
+def insurance_ev(shoe: np.ndarray) -> float:
     """Per unit staked on insurance. It pays 2 to 1 if the hole card is a ten."""
     return float(3.0 * shoe[9] / shoe.sum() - 1.0)
 

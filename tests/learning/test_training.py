@@ -1,6 +1,7 @@
 """Training learns expected values, from training shoes only, and never from how a hand ended."""
 
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 import pytest
@@ -102,11 +103,23 @@ class TestTrainChallenger:
         assert model.rules == Rules()
         about = model.about
         assert (about["shoes"], about["seed"]) == (160, 0)
-        # Judged on shoes that were kept out of the fitting.
-        assert about["situations"] + about["held_out_situations"] > 1_000
-        assert 0 < about["held_out_situations"] < 0.25 * about["situations"]
         assert 0 < about["same_move"] < 1
         assert about["ev_error"] > 0
+
+    def test_the_numbers_it_reports_are_about_shoes_it_was_not_fitted_to(self, tmp_path, monkeypatch):
+        given = {}
+        for name in ("fit", "_compare"):
+            monkeypatch.setattr(training, name, partial(self.note, given, name, getattr(training, name)))
+        about = StrategyModel.load(self.train(tmp_path)).about
+        fitted, tried = given["fit"], given["_compare"]
+        assert (about["situations"], about["held_out_situations"]) == (len(fitted), len(tried))
+        assert 50 < len(tried) < 0.25 * len(fitted)
+        assert {a.query for a in fitted}.isdisjoint(a.query for a in tried)
+
+    @staticmethod
+    def note(given, name, function, *args, **kw):
+        [given[name]] = [a for a in args if isinstance(a, list)]
+        return function(*args, **kw)
 
     def test_the_number_of_workers_changes_nothing(self, tmp_path):
         one = StrategyModel.load(self.train(tmp_path / "one", workers=1))

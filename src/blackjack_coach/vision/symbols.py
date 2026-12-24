@@ -88,11 +88,12 @@ def symbols_on_paper(dark: np.ndarray) -> Symbols:
         np.bincount(same.ravel(), np.concatenate(hints), len(first)) for hints in (solid, centred)
     )
     boxes = everything[first]
+    alike = _alike(boxes)
     symbols = Symbols(
         boxes,
         solid=solid_times == times,
-        hollow=solid_times == 0,
-        centred=(_alike(boxes) & (centred_times > 0)).any(axis=1),
+        hollow=~(alike & (solid_times > 0)).any(axis=1),
+        centred=(alike & (centred_times > 0)).any(axis=1),
     )
     return symbols[np.argsort(first)]
 

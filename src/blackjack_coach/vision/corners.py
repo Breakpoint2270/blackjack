@@ -29,6 +29,8 @@ from .symbols import MIN_PAPER, WIDEST_SYMBOL, Symbols, symbols_on_paper, thin_p
 #: Lower than this, the visible part of a card needs its suit or a neighbour to be taken for one. The second
 #: limit is for a rank that clearly stands at the left end of a broad piece.
 _LEAST_CARD, _LOW_CARD = 36, 26
+#: From this height on, in pixels, a rank may have a suit that is as broad as the card.
+_JUMBO = 14
 #: The paper of a card is nearly white. The darkest colour channel may be this much darker than the brightest.
 _WHITE = 1.5
 
@@ -140,7 +142,11 @@ def _corners_in(
         above[n], below[n] = np.maximum(
             (above[n], below[n]), _rows_of_paper(canvas, boxes[n], paper[n], left_gap[n], right[n])
         )
+    # Between two white cards the edge can be too faint for that.
+    above = np.minimum(above, 2 * top_gap + 2)
     edge_goes_on = _left_edge_goes_on(canvas, boxes, paper, left_gap, below)
+    for n in np.flatnonzero(~suit_below & (boxes[:, 3] >= _JUMBO)):
+        suit_below[n] = _broad_suit_below(canvas.picture, boxes[n], paper[n], left_gap[n])
     out = []
     for n, (x0, y0, wide, high) in enumerate(boxes.tolist()):
         left, top = int(left_gap[n]), int(top_gap[n])
@@ -317,7 +323,9 @@ def _corner(
     top_gap = np.zeros(len(boxes))
     top_gap[n] = np.where(covered, free, np.median(above, axis=1))
     good[n] = covered | ((np.abs(above - top_gap[n, None]) <= 2).sum(axis=1) >= 3)
-    good &= (top_gap <= near) & (top_gap >= 1)
+    # A jumbo rank may touch the card's upper edge. With its suit below, it cannot be the end of something else.
+    least = np.where(_suits_below(boxes, symbols).any(axis=1), 0, 1)
+    good &= (top_gap <= near) & (top_gap >= least)
 
     n = np.flatnonzero(good)
     faint = np.zeros(len(boxes), bool)
@@ -396,7 +404,7 @@ def _edge_is_ink(
     for n in np.flatnonzero(ends_there.any(axis=1)):
         top, height = others[ends_there[n], 1], others[ends_there[n], 3]
         behind = (heights[n][:, None] >= top - 3) & (heights[n][:, None] <= top + height + 2)
-        clear_of_corner = rows[n, _EDGE_SAMPLES // 3 :]
+        clear_of_corner = rows[n, _EDGE_SAMPLES // 3 : -2]  # the last ones may start in a broad suit below
         near = clear_of_corner[clear_of_corner <= left_gap[n] + 3]
         is_ink[n] = np.count_nonzero(~behind.any(axis=1)) < 3 and np.ptp(near) > 1
     return is_ink
@@ -521,6 +529,27 @@ def _has_suit_below(canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, symbo
     return (_suits_below(boxes, symbols) & (symbols.boxes[None, :, 1] - (y + h) <= free + 2)).any(axis=1)
 
 
+def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_gap: float) -> bool:
+    """Does a suit begin under a jumbo rank that touches the pips next to it or the side of the card?
+
+    Then it is no symbol of its own. But it has the brightness of the rank, and it is nearer to the rank than
+    the ink beside it. Under a digit in a badge comes the end of the badge, and that is farthest in the middle.
+    """
+    x, y, w, h = box.tolist()
+    ink = np.percentile(picture[y : y + h, x : x + w], 10)
+    columns = _whole(np.linspace(x - 0.6 * left_gap, x + w, 11))
+    seen = picture[y + h : y + 2 * h, columns[columns < picture.shape[1]]].astype(float)
+    if len(seen) < h // 2:
+        return False
+    is_ink = seen <= ink + 0.25 * (paper - ink)
+    starts = np.where(is_ink.any(axis=0), is_ink.argmax(axis=0), h)
+    nearest = starts.min()
+    if nearest > 0.6 * h or starts[:2].max() < nearest + max(2, 0.12 * h):
+        return False
+    solid = is_ink[nearest : nearest + h // 2, 2:-2].mean() >= 0.5
+    return bool(solid and abs(np.median(seen[is_ink]) - ink) <= 0.1 * paper)
+
+
 def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list[Rect | None]:
     """The suit to the right of each symbol, if there is one on the same paper."""
     if len(boxes) == 0:
@@ -546,8 +575,8 @@ def _in_a_number(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> np.n
         & (left >= x + w - 0.1 * h)
         & (left <= x + w + 0.3 * h)
         & (left + wide < x + right[:, None] - 3)
-        & (np.abs(top - y) <= 0.15 * h + 1)
-        & (np.abs(top + high - y - h) <= 0.15 * h + 1)
+        & (np.abs(top - y) <= 0.1 * h + 1)
+        & (np.abs(top + high - y - h) <= 0.1 * h + 1)
     )
     return follows.any(axis=1)
 

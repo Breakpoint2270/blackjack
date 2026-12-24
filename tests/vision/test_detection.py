@@ -53,6 +53,16 @@ def test_a_six_is_not_read_again_as_a_nine_at_its_lower_right_corner():
     assert cards[0].box.x < 330 and cards[0].box.y < 230
 
 
+@pytest.mark.parametrize("height", [74, 78, 100, 130])
+def test_an_upside_down_eight_in_the_lower_left_corner(height):
+    """It is an 8 as well. The suit and the pips above it hide nearly everywhere that the card goes on there."""
+    style = {"aspect": 0.72, "margin": (0.06, 0.085), "rank_height": 0.11, "suit_size": 1.0, "weight": 400}
+    table = Felt(700, 200, (196, 202, 214), four_corners=True, **style)
+    for n, suit in enumerate("shdc"):
+        table.card("8" + suit, 10 + 130 * n, 30, height)
+    assert table.labels() == ["8"] * 4
+
+
 # -- Cards that cover each other. --
 
 
@@ -125,6 +135,31 @@ def test_chips():
     table = Felt()
     for n, value in enumerate(("1", "5", "10", "25", "50", "100", "500")):
         table.chip(value, 60 + 60 * n, 100).chip(value, 60 + 60 * n, 200, 24, (32, 84, 180))
+    assert table.labels() == []
+
+
+@pytest.mark.parametrize("value", ["1", "5", "10", "25", "50", "100", "500"])
+def test_chips_that_are_partly_covered_by_a_badge(value):
+    """White follows on white there, so that the paper seems to be large enough for a card."""
+    table = Felt()
+    for column, radius in enumerate((14, 18, 23, 27)):
+        for row, (across, down) in enumerate(((0.0, 1.1), (0.3, 1.0), (0.5, 0.9), (-0.6, 1.15), (0.4, 0.75))):
+            x, y = 80 + 110 * column + 440 * (row % 2), 60 + 105 * row
+            table.chip(value, x, y, radius, (20, 130, 70))
+            table.panel("16", x + across * radius - 16, y + down * radius - 13, 32, 26, corner=13)
+    assert table.labels() == []
+
+
+@pytest.mark.parametrize("black", [False, True])
+@pytest.mark.parametrize("size", [1.0, 1.3, 1.6])
+def test_a_mouse_pointer_on_a_white_button(size, black):
+    """Its tip lies where a card has its rank, and a black arrow looks much like a K."""
+    table = Felt()
+    for column, text in enumerate(("Hit", "Stand", "Double", "Split", "Deal")):
+        for row, (across, down) in enumerate(((0, 0), (4, 3), (8, 6), (13, 0), (20, 3), (25, 8))):
+            x, y = 30 + 170 * column, 40 + 90 * row
+            table.panel(text, x, y, 120, 46, corner=5)
+            table.pointer(x + across, y + down, size, black=black)
     assert table.labels() == []
 
 

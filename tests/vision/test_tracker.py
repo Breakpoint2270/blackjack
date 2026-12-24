@@ -437,6 +437,17 @@ def test_a_new_deal_with_one_card_just_where_an_equal_one_lay():
     assert len(labels(table.events)) == 6 + 5
 
 
+def test_the_dealers_card_is_lost_for_a_picture_just_before_he_turns_over_the_other():
+    """My hand went bust and has been cleared. That picture without a single card is no new deal."""
+    table = Table()
+    table.show("3p@116,419 Kp@139,430 9p@162,436 Kd@292,121", pictures=8)
+    table.show("Kd@292,121", pictures=10)
+    table.show("")
+    table.show("Kd@292,121 6d@344,120", pictures=6)
+    assert rounds(table.events) == 0
+    assert sorted(labels(table.events)) == ["3", "6", "9", "K", "K"]
+
+
 def test_hands_that_were_covered_one_after_the_other():
     """As by a banner that passes over the table."""
     table = gone_one_by_one()

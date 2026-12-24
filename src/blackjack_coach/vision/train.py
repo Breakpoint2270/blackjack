@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 
 from ..interfaces import Rect
-from .corners import paper_around
+from .corners import find_corners, paper_around
 from .network import Network, fit, untrained, with_best_temperature
 from .patches import cut_patch
 from .ranks import BUILT_IN, JUNK, LABELS, SIZE, built_in
@@ -71,8 +71,9 @@ _TRIAL_FONTS = (
     "FreeSerif",
     "Inter",
 )
-#: Pictures with numbers per look. They have seeds of their own: those of the looks, turned negative.
-_NUMBERS_PER_LOOK = 12
+#: Pictures with numbers, and with mouse pointers, per look. They have seeds of their own: those of the looks,
+#: turned negative.
+_NUMBERS_PER_LOOK, _POINTERS_PER_LOOK = 12, 4
 #: Patches of each rank, and of junk, that come with the app.
 _BASE_OF_RANK, _BASE_OF_JUNK = 700, 2900
 
@@ -88,9 +89,8 @@ def _look(seed: int) -> tuple[list[np.ndarray], list[str], list[int], bool]:
         for t in random_moments(scene, _MOMENTS, seed, _SPACING)
         for pair in labelled_patches(scene.frame(t), scene.cards_at(t))
     ]
-    found += [
-        (patch, JUNK) for k in range(_NUMBERS_PER_LOOK) for patch in _numbers(-_NUMBERS_PER_LOOK * seed - k)
-    ]
+    for work, count in ((_numbers, _NUMBERS_PER_LOOK), (_pointers, _POINTERS_PER_LOOK)):
+        found += [(patch, JUNK) for k in range(count) for patch in work(-count * seed - k)]
     font = scene.look.card.drawn is None and scene.look.card.font in _TRIAL_FONTS
     return [p for p, _ in found], [label for _, label in found], [seed] * len(found), font
 
@@ -107,7 +107,7 @@ def _numbers(seed: int) -> list[np.ndarray]:
     does not, a 15 should not be taken for a 10."""
     from .mock.looks import families
     from .mock.play import ensure_qt, same_symbol
-    from .train_words import written
+    from .mock.samples import written
 
     ensure_qt()
     picture, places = written(seed, families(), _number)
@@ -119,6 +119,17 @@ def _numbers(seed: int) -> list[np.ndarray]:
         for box, paper in zip(symbols.boxes.tolist(), papers.tolist(), strict=True)
         if any(same_symbol(box, place.getRect()) for _, place in places)
     ]
+
+
+def _pointers(seed: int) -> list[np.ndarray]:
+    """What is found where a mouse pointer lies on a white button. A black arrow looks much like a K."""
+    from .mock.play import ensure_qt
+    from .mock.samples import pointed
+
+    ensure_qt()
+    picture = pointed(seed)
+    dark = darkness_image(picture)
+    return [cut_patch(dark, found.box, found.paper) for found in find_corners(picture, dark)]
 
 
 def _collect(seeds: Sequence[int], processes: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

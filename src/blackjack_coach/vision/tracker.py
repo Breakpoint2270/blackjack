@@ -682,14 +682,14 @@ class Tracker:
     def _note_vanished(self, seen: FrameObservation) -> None:
         """Remembers the hands that vanished at about the same time, the dealer's and mine, until one is back.
 
-        A new deal can have an equal card at the same place, too. But then most of the others are strange.
+        A new deal can have an equal card at the same place, too. But then more of the others are strange.
         """
         if not seen.cards and not self._vanished:
             hands = [h for h in self._hands if all(seen.t - c.seen_at <= _ONE_BY_ONE for c in h.cards)]
             if {Zone.DEALER, Zone.PLAYER} <= {h.zone for h in hands}:
                 self._vanished = [list(h.cards) for h in hands]
         known = sum(not c.hidden for h in (*self._hands, *self._leftovers) for c in h.cards)
-        if known > len(seen.cards) - known and any(
+        if 2 * known >= len(seen.cards) and any(
             2 * sum(not c.hidden for c in cards) >= len(cards) for cards in self._vanished
         ):
             self._vanished = []

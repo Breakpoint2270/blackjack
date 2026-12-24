@@ -27,8 +27,9 @@ from ..interfaces import Rect
 from .symbols import MIN_PAPER, WIDEST_SYMBOL, Symbols, symbols_on_paper, thin_places
 
 #: Lower than this, the visible part of a card needs its suit or a neighbour to be taken for one. The second
-#: limit is for a rank that clearly stands at the left end of a broad piece.
-_LEAST_CARD, _LOW_CARD = 36, 26
+#: limit is for a rank that clearly stands at the left end of a broad piece, the third for narrow pieces: no card is
+#: so small, but a chip can seem to be so high, together with a badge that covers its lower part.
+_LEAST_CARD, _LOW_CARD, _NARROW_CARD = 36, 26, 50
 #: From this height on, in pixels, a rank may have a suit that is as broad as the card.
 _JUMBO = 14
 #: The paper of a card is nearly white. The darkest colour channel may be this much darker than the brightest.
@@ -131,7 +132,8 @@ def _corners_in(
     above, below, farthest_above = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
 
     edge_above = (up <= top_gap + 3) | faint
-    edge_above &= (farthest_above <= top_gap + 3) | ~_suit_ends_at(boxes, boxes[:, 1] - top_gap, symbols)
+    passes = (farthest_above > top_gap + 3) | _margin_goes_on(canvas, boxes, paper, left_gap, top_gap)
+    edge_above &= ~(passes & _suit_ends_at(boxes, boxes[:, 1] - top_gap, symbols))
     good = np.flatnonzero(edge_above & has_strip & ~_starts_a_line(boxes, x + right, symbols.boxes))
     chosen, boxes, paper, left_gap, top_gap, right, above, below = (
         v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below)
@@ -142,12 +144,6 @@ def _corners_in(
         v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below, suit_below)
     )
     beside = _suit_beside(boxes, right, symbols)
-    # On cards with a jumbo index the suits below the rank can fill nearly the whole width. Then it helps to
-    # look for a bit of paper in each row.
-    for n in np.flatnonzero(boxes[:, 3] >= 0.3 * (left_gap + right)):
-        above[n], below[n] = np.maximum(
-            (above[n], below[n]), _rows_of_paper(canvas, boxes[n], paper[n], left_gap[n], right[n])
-        )
     # Between two white cards the edge can be too faint for that.
     above = np.minimum(above, 2 * top_gap + 2)
     edge_goes_on = _left_edge_goes_on(canvas, boxes, paper, left_gap, below)
@@ -163,7 +159,7 @@ def _corners_in(
         far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
         fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
         aside = face.right - box.right >= 2 * left + 0.5 * box.h
-        large = face.h >= (_LOW_CARD if aside else _LEAST_CARD)
+        large = face.h >= (_NARROW_CARD if face.w < _LEAST_CARD else _LOW_CARD if aside else _LEAST_CARD)
         sure = suit_below[n] or (large and (far or fairly_far))
         out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
     return out
@@ -435,6 +431,8 @@ def _paper_above_and_below(
     Ten columns are looked at. Above, the typical one counts. Below, it is the longest: the others may run into
     a broad suit under the rank, a pip or a badge that lies on the card. Columns beside the symbol start at half
     its height, for next to the lower end of a digit in a round badge one may already be outside of the badge.
+    Whenever there are such columns, only they count below: where a badge covers the lower end of a chip, its dark
+    rim follows right under the digit on the chip and cannot be told from the digit's own rim.
     """
     x, y, w, h = (v[:, None] for v in boxes.T)
     first, last = x - 0.7 * left_gap[:, None], x + w + 0.7 * (right[:, None] - w)
@@ -442,33 +440,32 @@ def _paper_above_and_below(
     beside = (columns < x - 1) | (columns > x + w)
 
     def lengths(columns: np.ndarray, start: np.ndarray, step: int, calm: float) -> np.ndarray:
+        """-1 for columns that do not begin on paper."""
         rows = np.where(beside, y + h // 2, start)
         length = canvas.walk(columns, rows, (0, step), paper, reach=_FAR_REACH, calm=calm, halo=_HALO)
         # Without an end it is a white page, unless the cards are very large.
         length = np.where(length == FAR, np.where(h >= 30, _FAR_REACH, 0), length - np.abs(rows - start))
         begins_on_paper = canvas.is_paper(columns, rows + 2 * step, paper)
-        return np.where(begins_on_paper, np.maximum(length, 0), 0)
+        return np.where(begins_on_paper, np.maximum(length, 0), -1)
 
-    above = lengths(columns, y - 1, -1, 1.0)
+    above = lengths(columns, y - 1, -1, 1.0).clip(0)
     typical = _medians(above, above > 0)
     # A soft shadow, such as the next card throws, is not the end yet. A white line as narrow as the outline of
     # a mouse pointer is no paper.
     below = np.minimum(lengths(columns, y + h, 1, 2.0), lengths(columns + 1, y + h, 1, 2.0))
+    known = (beside & (below >= 0)).sum(axis=1, keepdims=True) >= 2
+    below = np.where(beside | ~known, below, 0).clip(0)
     return typical, below.max(axis=1), np.sort(above, axis=1)[:, -2]
 
 
-def _rows_of_paper(
-    canvas: _Canvas, box: np.ndarray, paper: float, left_gap: float, right: float
-) -> tuple[int, int]:
-    """How many rows directly above and below a symbol show some paper within the card's visible width."""
-    x, y, _, h = box.tolist()
-    first, last = x - int(left_gap) + 1, x + int(min(right, 4 * h)) - 1
-    reach = int(2.2 * h)
-    rows = np.concatenate([y - 1 - np.arange(reach), y + h + np.arange(reach)])
-    seen = canvas.brightness(np.arange(first, max(last, first + 1))[None, :], rows[:, None])
-    blank = (np.abs(seen - paper) <= 0.1 * paper).mean(axis=1) < 0.12
-    counts = [int(part.argmax()) if part.any() else reach for part in (blank[:reach], blank[reach:])]
-    return counts[0], counts[1]
+def _margin_goes_on(
+    canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, left_gap: np.ndarray, top_gap: np.ndarray
+) -> np.ndarray:
+    """Does the paper beside each symbol reach farther up than above it, anywhere left of the symbol?"""
+    columns = _whole((boxes[:, 0] - left_gap)[:, None] + left_gap[:, None] * np.array([0.2, 0.35, 0.5, 0.65]))
+    half = boxes[:, 3] // 2
+    up = canvas.walk(columns, (boxes[:, 1] + half)[:, None], (0, -1), paper).max(axis=1) - half
+    return up > top_gap + 3
 
 
 def _left_edge_goes_on(

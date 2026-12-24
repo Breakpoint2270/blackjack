@@ -87,11 +87,14 @@ class Felt:
         size = round((0.95 if len(text) < 3 else 0.6) * radius)
         return self.panel(text, x - inner, y - inner, 2 * inner, 2 * inner, size=size, corner=inner)
 
-    def pointer(self, x: float, y: float) -> Felt:
+    def pointer(self, x: float, y: float, size: float = 1.0, *, black: bool = False) -> Felt:
         p = self._painter()
-        p.setPen(QPen(Qt.GlobalColor.black, 1.1))
-        p.setBrush(Qt.GlobalColor.white)
-        p.drawPolygon(QPolygonF([QPointF(x + dx, y + dy) for dx, dy in POINTER]))
+        fill, rim = Qt.GlobalColor.white, Qt.GlobalColor.black
+        if black:
+            fill, rim = rim, fill
+        p.setPen(QPen(rim, 1.1))
+        p.setBrush(fill)
+        p.drawPolygon(QPolygonF([QPointF(x + size * dx, y + size * dy) for dx, dy in POINTER]))
         p.end()
         return self
 

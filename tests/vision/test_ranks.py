@@ -6,9 +6,14 @@ import pytest
 from blackjack_coach import paths
 from blackjack_coach.interfaces import FACE_LABELS
 from blackjack_coach.vision import load_rank_model, network
+from blackjack_coach.vision.corners import find_corners
+from blackjack_coach.vision.mock.play import ensure_qt
+from blackjack_coach.vision.mock.samples import pointed
 from blackjack_coach.vision.network import softmax, strokes, untrained, with_best_temperature
-from blackjack_coach.vision.patches import PATCH_HEIGHT, PATCH_WIDTH
+from blackjack_coach.vision.patches import PATCH_HEIGHT, PATCH_WIDTH, cut_patch
 from blackjack_coach.vision.ranks import BUILT_IN, JUNK, LABELS, SIZE
+from blackjack_coach.vision.recogniser import LEAST_CHANCE
+from blackjack_coach.vision.symbols import darkness_image
 from blackjack_coach.vision.train import (
     BASE_PATCHES,
     load_base_patches,
@@ -58,6 +63,18 @@ def test_the_base_patches_stand_for_every_label(base):
 def test_it_stays_a_small_download():
     assert sum(p.stat().st_size for p in BUILT_IN.parent.iterdir()) < 8_000_000
     assert BASE_PATCHES.parent == BUILT_IN.parent
+
+
+def test_a_mouse_pointer_is_no_rank():
+    """It may well point at a white button just where a card has its rank. A black arrow resembles a K."""
+    ensure_qt()
+    found = []
+    for seed in range(1, 201):  # it was trained with other pictures of this kind: with those from 0 downwards
+        picture = pointed(seed)
+        dark = darkness_image(picture)
+        found += [cut_patch(dark, place.box, place.paper) for place in find_corners(picture, dark)]
+    ranks = 1 - load_rank_model().predict_proba(np.stack(found))[:, LABELS.index(JUNK)]
+    assert len(found) > 300 and np.mean(ranks > LEAST_CHANCE) < 0.01
 
 
 def test_no_patches_give_no_chances():

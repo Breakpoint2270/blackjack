@@ -11,17 +11,17 @@ from __future__ import annotations
 import argparse
 import random
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtCore import QRectF
 
 from .mock.looks import families
 from .mock.play import ensure_qt, mock_scene, random_moments, workers
+from .mock.samples import written
 from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS, Note
 from .network import Network, fit, untrained, with_best_temperature
 from .shuffles import Areas
@@ -106,124 +106,6 @@ def label_of(word: str) -> str:
     return bare if bare in LABELS and bare != OTHER else OTHER
 
 
-def written(
-    seed: int, fonts: Sequence[str], phrase: Callable[[random.Random], str] = _phrase
-) -> tuple[np.ndarray, list[tuple[str, QRectF]]]:
-    """A picture with some lines of text, and what is written where."""
-    rng = random.Random(f"words {seed}")
-    size = rng.choice([rng.uniform(9, 20), rng.uniform(16, 40), rng.uniform(30, 72)])
-    font = QFont(rng.choice(fonts))
-    font.setPixelSize(round(size))
-    font.setWeight(
-        rng.choice([QFont.Weight.Normal, QFont.Weight.Bold, QFont.Weight.Bold, QFont.Weight.Black])
-    )
-    font.setItalic(rng.random() < 0.15)
-    if rng.random() < 0.3:
-        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, size * rng.uniform(-0.02, 0.35))
-    if rng.random() < 0.2:
-        font.setStretch(rng.randint(75, 130))
-    if rng.random() < 0.5:
-        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-    metrics = QFontMetricsF(font)
-    lines = [phrase(rng) for _ in range(rng.choice([1, 1, 1, 2, 3]))]
-    pad = rng.uniform(0.5, 1.5) * size + 8
-    wide = max(metrics.horizontalAdvance(line) for line in lines) + 2 * pad
-    step = metrics.height() * rng.uniform(1.0, 1.3)
-    high = step * len(lines) + 2 * pad
-
-    image = QImage(max(16, int(wide)), max(16, int(high)), QImage.Format.Format_RGB32)
-    p = QPainter(image)
-    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
-    ground = _paint_ground(p, QRectF(0, 0, image.width(), image.height()), pad, rng)
-    ink = _contrasting(ground, rng)
-    style = rng.choice(["plain", "plain", "plain", "outline", "shadow", "soft shadow"])
-    places: list[tuple[str, QRectF]] = []
-    y = pad + metrics.ascent()
-    centred = rng.random() < 0.7
-    for line in lines:
-        x = (wide - metrics.horizontalAdvance(line)) / 2 if centred else pad
-        path = QPainterPath()
-        path.addText(QPointF(x, y), font, line)
-        edge = QColor(0, 0, 0) if ink.lightness() > 110 else QColor(255, 255, 255)
-        if style == "outline":
-            p.strokePath(path, QPen(edge, size * rng.uniform(0.05, 0.14)))
-        elif style == "shadow":
-            p.fillPath(QTransform.fromTranslate(0.05 * size, 0.06 * size).map(path), edge)
-        elif style == "soft shadow":
-            for k in range(1, 5):
-                edge.setAlpha(45)
-                p.strokePath(path, QPen(edge, size * 0.05 * k))
-        if style == "outline" or rng.random() < 0.3:
-            p.fillPath(path, ink)
-        else:
-            p.setPen(ink)
-            p.setFont(font)
-            p.drawText(QPointF(x, y), line)
-        start = 0
-        for word in line.split(" "):
-            letters = word.rstrip(".…:!")
-            shape = QPainterPath()
-            shape.addText(QPointF(x + metrics.horizontalAdvance(line[:start]), y), font, letters)
-            if letters:
-                places.append((letters, shape.boundingRect()))
-            start += len(word) + 1
-        y += step
-    p.end()
-    pixels = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1, 4)
-    pixels = pixels[:, : image.width(), :3].copy()
-    return _worn(pixels, places, rng)
-
-
-def _paint_ground(p: QPainter, box: QRectF, pad: float, rng: random.Random) -> QColor:
-    """Cloth, or a panel on it. Returns the colour behind the text."""
-    cloth = QColor.fromHsv(rng.randrange(360), rng.randint(0, 220), rng.randint(20, 200))
-    p.fillRect(box, cloth)
-    for _ in range(rng.choice([0, 0, 40, 200])):  # a pattern in the cloth
-        p.setPen(QColor(0, 0, 0, 25) if rng.random() < 0.5 else QColor(255, 255, 255, 20))
-        x, y = rng.uniform(0, box.width()), rng.uniform(0, box.height())
-        p.drawLine(QPointF(x, y), QPointF(x + rng.uniform(-6, 6), y + rng.uniform(-6, 6)))
-    if rng.random() < 0.5:
-        return cloth
-    panel = rng.choice([QColor(12, 12, 18), QColor(250, 250, 248), QColor(140, 20, 30), QColor(30, 60, 120)])
-    margin = pad * rng.uniform(0.0, 0.7)
-    corner = rng.choice([0, 6, 12])
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(panel)
-    p.drawRoundedRect(box.adjusted(margin, margin, -margin, -margin), corner, corner)
-    return panel
-
-
-def _contrasting(ground: QColor, rng: random.Random) -> QColor:
-    """An ink that can be read on this ground."""
-    while True:
-        ink = QColor.fromHsv(rng.randrange(360), rng.choice([0, 0, 60, 200]), rng.randint(0, 255))
-        apart = [
-            abs(ink.red() - ground.red()),
-            abs(ink.green() - ground.green()),
-            abs(ink.blue() - ground.blue()),
-        ]
-        if max(apart) >= 90:
-            return ink
-
-
-def _worn(
-    pixels: np.ndarray, places: list[tuple[str, QRectF]], rng: random.Random
-) -> tuple[np.ndarray, list[tuple[str, QRectF]]]:
-    """Slightly blurred, compressed or rescaled, like a browser at an odd zoom."""
-    if rng.random() < 0.3:
-        zoom = rng.uniform(0.75, 1.4)
-        way = rng.choice([cv2.INTER_AREA, cv2.INTER_LINEAR, cv2.INTER_CUBIC])
-        pixels = cv2.resize(pixels, None, fx=zoom, fy=zoom, interpolation=way)
-        turn = QTransform.fromScale(zoom, zoom)
-        places = [(word, turn.mapRect(box)) for word, box in places]
-    if rng.random() < 0.2:
-        pixels = cv2.GaussianBlur(pixels, (3, 3), rng.uniform(0.3, 0.9))
-    if rng.random() < 0.2:
-        _, packed = cv2.imencode(".jpg", pixels, [cv2.IMWRITE_JPEG_QUALITY, rng.randint(50, 95)])
-        pixels = cv2.imdecode(packed, cv2.IMREAD_COLOR)
-    return pixels, places
-
-
 def labelled_words(picture: np.ndarray, places: list[tuple[str, QRectF]]) -> list[tuple[np.ndarray, str]]:
     """What the word finder finds, and what it really is. Finds that are neither one nor the other are left out."""
     out = []
@@ -253,7 +135,7 @@ def _texts(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarra
     fonts = families(held_out=held_out) if held_out else (*families(), *_FANCY)
     out = []
     for seed in seeds:
-        found = labelled_words(*written(seed, fonts))
+        found = labelled_words(*written(seed, fonts, _phrase))
         out += [pair for pair in found if pair[1] != OTHER]
         others = [pair for pair in found if pair[1] == OTHER]
         out += random.Random(seed).sample(others, min(_OTHERS, len(others)))

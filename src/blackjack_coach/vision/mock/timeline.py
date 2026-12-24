@@ -1,0 +1,666 @@
+"""Turns the steps of a game into things that move on a virtual clock.
+
+The timeline knows for every moment where each card lies, whether it is sliding or turning over, which banner
+is up and where the mouse pointer is. It draws nothing. It also writes the truth: what a perfect observer
+would have seen, and when.
+
+Positions are in *scene units*: final pixels divided by the look's zoom.
+"""
+
+from __future__ import annotations
+
+import heapq
+import itertools
+import math
+import random
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from ...interfaces import Action, Zone, hand_total
+from . import game as g
+from .cards import CardArt
+from .looks import Area, CardStyle, Fan, Look
+
+NEVER = math.inf
+
+#: Texts between the rounds. The first list must be recognised as a shuffle, the others must not.
+SHUFFLE_TEXTS = (
+    "SHUFFLING", "Shuffling", "Shuffling...", "Shuffling the shoe...", "Shuffling cards", "SHUFFLE", "Shuffle",
+    "Reshuffling", "RESHUFFLE", "Reshuffling the shoe", "New shoe", "NEW SHOE", "New Shoe", "Shuffling the deck",
+    "Dealer is shuffling", "Cards are being shuffled", "SHUFFLING THE SHOE", "Shuffle in progress",
+    "Cut card - shuffling",
+)  # fmt: skip
+BET_TEXTS = (
+    "Place your bets", "PLACE YOUR BETS", "Place your bet", "Good luck!", "GOOD LUCK", "No more bets",
+    "New round", "NEW HAND", "Next hand", "Dealing...", "Bets please", "Click DEAL to start", "New game",
+)  # fmt: skip
+RESULT_TEXTS = {
+    "win": ("You win!", "YOU WIN", "Winner!", "WIN +50", "You win 25", "Dealer busts"),
+    "lose": ("Dealer wins", "DEALER WINS", "You lose", "House wins", "Lose -10", "Better luck next time"),
+    "push": ("Push", "PUSH", "It's a push", "Stand-off", "Bet returned"),
+    "blackjack": ("BLACKJACK!", "Blackjack", "Blackjack pays 3 to 2", "BLACKJACK +75"),
+    "bust": ("BUST", "Bust!", "Busted", "Too many"),
+}  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class Truth:
+    """Something that became true at scene time ``t``. ``data`` is a line of the truth file."""
+
+    t: float
+    data: dict[str, Any]
+
+
+class Path:
+    """A position that changes over time: a list of eased moves."""
+
+    def __init__(self, x: float, y: float) -> None:
+        self._moves: list[tuple[float, float, float, float, float, float]] = [(-NEVER, -NEVER, x, y, x, y)]
+
+    def at(self, t: float) -> tuple[float, float]:
+        for start, end, x0, y0, x1, y1 in reversed(self._moves):
+            if t >= start:
+                if t >= end:
+                    return x1, y1
+                u = (t - start) / (end - start)
+                u = 1 - (1 - u) ** 3  # fast at first, then settling
+                return x0 + (x1 - x0) * u, y0 + (y1 - y0) * u
+        return self._moves[0][2], self._moves[0][3]
+
+    @property
+    def end(self) -> tuple[float, float]:
+        return self._moves[-1][4], self._moves[-1][5]
+
+    def go(self, start: float, duration: float, x: float, y: float) -> None:
+        here = self.at(start)
+        self._moves = [m for m in self._moves if m[0] < start]
+        self._moves.append((start, start + duration, *here, x, y))
+
+    def moving(self, t: float) -> bool:
+        return any(start <= t < end for start, end, *_ in self._moves)
+
+
+@dataclass(slots=True)
+class CardSprite:
+    number: int  # deal order, which is also the stacking order
+    card: g.Card
+    owner: int
+    hand: int
+    art: CardArt
+    path: Path
+    born: float
+    at_rest: float  # when it first lies still and, if it is dealt open, face up
+    face_from: float = 0.0  # its face shows from the middle of this turn on; NEVER while hidden
+    turn: tuple[float, float] | None = None
+    fade_in: float = 0.0
+    leaves: tuple[float, float] = (NEVER, NEVER)
+
+    @property
+    def zone(self) -> Zone:
+        return {g.DEALER: Zone.DEALER, g.ME: Zone.PLAYER}.get(self.owner, Zone.OTHER)
+
+    def squeeze(self, t: float) -> float:
+        """Width of the card while it turns over: 1 flat, 0 edge-on."""
+        if self.turn is None or not self.turn[0] < t < self.turn[1]:
+            return 1.0
+        return abs(math.cos(math.pi * (t - self.turn[0]) / (self.turn[1] - self.turn[0])))
+
+    def face_up(self, t: float) -> bool:
+        return t >= self.face_from
+
+    def opacity(self, t: float) -> float:
+        start, end = self.leaves
+        out = 1.0 if t < start else 0.0 if t >= end else 1 - (t - start) / (end - start)
+        coming = 1.0 if not self.fade_in else min(1.0, max(0.0, (t - self.born) / self.fade_in))
+        return out * coming
+
+
+@dataclass(frozen=True, slots=True)
+class Note:
+    """A text that is on the table for a while."""
+
+    text: str
+    kind: str  # "bets", "result", "shuffle" or "question"
+    start: float
+    end: float
+
+
+@dataclass(slots=True)
+class _Schedule:
+    """Intervals in which something moves, so that still pictures need not be drawn again."""
+
+    spans: list[tuple[float, float]] = field(default_factory=list)
+
+    def add(self, start: float, end: float | None = None) -> None:
+        self.spans.append((start, start if end is None else end))
+
+    def any_between(self, since: float, until: float) -> bool:
+        self.spans = [s for s in self.spans if s[1] >= since]
+        return any(start <= until and end > since for start, end in self.spans)
+
+
+def place(
+    area: tuple[float, float, float, float],
+    card: tuple[float, float],
+    count: int,
+    fan: Fan,
+    strip: tuple[float, float],
+) -> list[tuple[float, float]]:
+    """Top left corners of ``count`` cards of one hand inside ``area``.
+
+    Cards move closer together when the hand gets long, but the index of a covered card (``strip``: its width
+    and height) always stays visible, as in any usable simulator.
+    """
+    left, top, right, bottom = area
+    w, h = card
+    gaps = max(1, count - 1)
+    dx = max(min(fan.dx * w, (right - left - w) / gaps), strip[0]) if fan.kind != "cascade" else fan.dx * w
+    dy = min(abs(fan.dy) * h, max(0.0, bottom - top - h) / gaps)
+    if fan.kind == "cascade":
+        dy = max(dy, strip[1])
+    wide, tall = w + dx * (count - 1), h + dy * (count - 1)
+    x = (left + right - wide) / 2 if fan.centred else left
+    if fan.centred:
+        y = (top + bottom - tall) / 2
+    else:
+        # Room for a hand of five, so that the first card has a fixed place.
+        y = top + max(0.0, bottom - top - h - 4 * dy) / 2
+    if fan.dy < 0:  # climbing: the first card is the lowest
+        y += dy * (count - 1) if fan.centred else min(4 * dy, max(0.0, bottom - top - h))
+        dy = -dy
+    return [(x + dx * n, y + dy * n) for n in range(count)]
+
+
+def total_text(cards: Iterable[g.Card], rng_style: int) -> str:
+    """What a badge next to a hand says."""
+    values = [c.value for c in cards]
+    if not values:
+        return ""
+    total, soft = hand_total(values)
+    if soft and total < 21 and rng_style == 0:
+        return f"{total - 10}/{total}"
+    if len(values) == 2 and total == 21 and rng_style != 2:
+        return "BJ"
+    return str(total)
+
+
+class Timeline:
+    """Plays a game on a virtual clock. ``advance(t)`` must be called with growing times."""
+
+    def __init__(
+        self,
+        look: Look,
+        game: g.Game,
+        size: tuple[int, int],
+        *,
+        speed: float = 1.0,
+        decision_delay: float = 0.6,
+        interactive: bool = False,
+    ) -> None:
+        self.size = (size[0] / look.zoom, size[1] / look.zoom)
+        self.game = game
+        self.interactive = interactive
+        self._speed = speed
+        self._delay = decision_delay
+        self._rng = random.Random(f"mock timeline {look.seed}")
+        max_hands = game.rules.max_split_hands
+        self.look = look = replace(look, card=self._fitting_style(look, max_hands))
+        self.arts = {
+            g.DEALER: self._art(look.dealer_scale, 1.0),
+            g.ME: self._art(1.0, 1.0),
+            **{n: self._art(look.others_scale, 1.0) for n in range(1, len(look.board.seats) + 1)},
+        }
+        self.cards: list[CardSprite] = []
+        self.notes: list[Note] = []
+        #: Totals next to the hands: (owner, hand) -> [(from when, text), ...]
+        self.badges: dict[tuple[int, int], list[tuple[float, str]]] = {}
+        #: Which hand is highlighted from when on.
+        self.focus: list[tuple[float, tuple[int, int] | None]] = [(0.0, None)]
+        self.pointer = Path(self.size[0] * 0.6, self.size[1] * 0.93) if look.motion.pointer else None
+        self.waiting: g.Decide | None = None
+        self.waiting_for_deal = interactive
+        self.finished_at: float | None = None
+        self.shoe = self.round = 1
+        self._dealt: list[tuple[float, int]] = [(-NEVER, 0)]
+        self._hands: dict[tuple[int, int], list[CardSprite]] = {}
+        self._steps = game.steps()
+        self._queue: list[g.Step] = []
+        self._answer: Action | None = None
+        self._clock = 0.4
+        self._numbers = itertools.count(1)
+        self._truth: list[tuple[float, int, dict[str, Any]]] = []
+        self._order = itertools.count()
+        self._changes = _Schedule()
+        self._badge_style = self._rng.randrange(3)
+        w, h = self.size
+        self._shoe_spot = (w * self._rng.choice([0.93, 0.9, 1.05]), h * self._rng.uniform(-0.1, 0.12))
+        self._tray = (w * self._rng.choice([-0.15, 0.05]), h * self._rng.uniform(-0.2, 0.1))
+
+    # .. asking ..
+
+    @property
+    def dealer_zone(self) -> tuple[float, float, float, float]:
+        return self._zone(self.look.board.dealer)
+
+    @property
+    def player_zone(self) -> tuple[float, float, float, float]:
+        return self._zone(self.look.board.player)
+
+    def _zone(self, area: Area) -> tuple[float, float, float, float]:
+        """What a user would draw around the hand: the area with a little margin."""
+        return (
+            max(0.0, area.left - 0.012), max(0.0, area.top - 0.02),
+            min(1.0, area.right + 0.012), min(1.0, area.bottom + 0.02),
+        )  # fmt: skip
+
+    def moved(self, since: float, until: float) -> bool:
+        """Could the picture at ``until`` differ from the one at ``since``?"""
+        return self._changes.any_between(since, until)
+
+    def truth(self, t: float) -> list[Truth]:
+        """Everything that became true up to ``t`` and was not handed out before."""
+        out = []
+        while self._truth and self._truth[0][0] <= t:
+            when, _, data = heapq.heappop(self._truth)
+            out.append(Truth(when, data))
+        return out
+
+    def cards_left(self, t: float) -> int:
+        dealt = next(count for when, count in reversed(self._dealt) if when <= t)
+        return 52 * self.game.rules.decks - dealt
+
+    def active_hand(self, t: float) -> tuple[int, int] | None:
+        return next((key for when, key in reversed(self.focus) if when <= t), None)
+
+    # .. playing ..
+
+    def advance(self, t: float) -> None:
+        self.cards = [c for c in self.cards if c.leaves[1] > t]
+        self.notes = [n for n in self.notes if n.end > t]
+        self.focus = self.focus[-12:]
+        while self._clock <= t and self.finished_at is None and self.waiting is None:
+            if self.waiting_for_deal:
+                return
+            step = self._next()
+            if step is None:
+                self.finished_at = self._clock
+                self._tell(self._clock, {"type": "exit"})
+                return
+            self._perform(step)
+
+    def answer(self, action: Action, t: float) -> None:
+        """I pressed a button of the window."""
+        if self.waiting is None or action not in self.waiting.options:
+            return
+        self.waiting, self._answer = None, action
+        self._clock = max(self._clock, t)
+
+    def deal(self, t: float) -> None:
+        if self.waiting_for_deal:
+            self.waiting_for_deal = False
+            self._clock = max(self._clock, t)
+
+    def _next(self) -> g.Step | None:
+        if self._queue:
+            return self._queue.pop(0)
+        try:
+            answer, self._answer = self._answer, None
+            return self._steps.send(answer) if answer is not None else next(self._steps)
+        except StopIteration:
+            return None
+
+    def _perform(self, step: g.Step) -> None:
+        match step:
+            case g.StartRound():
+                self._start_round(step)
+            case g.Deal():
+                self._deal(step)
+            case g.Reveal():
+                self._reveal()
+            case g.Decide():
+                self._decide(step)
+            case g.Decision():
+                self._decision(step)
+            case g.Split():
+                self._split(step)
+            case g.ClearHand(owner=owner, hand=hand):
+                self._clock += self._time(0.45)
+                self._clear([(owner, hand)], self._clock)
+                self._clock += self._time(0.4)
+            case g.EndRound():
+                self._end_round(step)
+            case g.Shuffle(shoe=shoe):
+                self._shuffle(shoe)
+
+    # .. one method per step ..
+
+    def _start_round(self, step: g.StartRound) -> None:
+        self.shoe, self.round = step.shoe, step.round
+        if self.look.motion.bets_message and not self.interactive:
+            self._note(self._rng.choice(BET_TEXTS), "bets", self._clock, self._time(0.8))
+            self._clock += self._time(self._rng.choice([0.5, 0.9, 1.1]))
+        self._wander()
+
+    def _deal(self, step: g.Deal) -> None:
+        look, start = self.look, self._clock
+        key = (step.owner, step.hand)
+        hand = self._hands.setdefault(key, [])
+        art = self.arts[step.owner]
+        motion = look.motion
+        opening = len(hand) < 2 and not any(h > 0 for _, h in self._hands)
+        style = motion.arrival
+        slide = self._time(motion.slide)
+        turn = self._time(motion.flip) if style == "slide and flip" and step.face_up else 0.0
+        sprite = CardSprite(next(self._numbers), step.card, *key, art, Path(*self._shoe_spot), start, start)
+        if step.owner == g.DEALER and look.hole_card_left and len(hand) == 1:
+            # The hidden card goes to the left of the open one, whichever was dealt first.
+            hand.insert(0 if not step.face_up else 1, sprite)
+        else:
+            hand.append(sprite)
+        self._settle(key, start, skip=sprite)
+        x, y = self._places(key)[hand.index(sprite)]
+        if style in ("slide", "slide and flip"):
+            sprite.path.go(start, slide, x, y)
+            sprite.at_rest = start + slide + turn
+            if turn:
+                sprite.turn = (start + slide, sprite.at_rest)
+                sprite.face_from = start + slide + turn / 2
+        else:
+            sprite.path = Path(x, y)
+            if style == "fade":
+                sprite.fade_in = self._time(0.2)
+                sprite.at_rest = start + sprite.fade_in
+        self._changes.add(start, sprite.at_rest)
+        self.cards.append(sprite)
+        self._dealt = [*self._dealt[-20:], (start, self._dealt[-1][1] + 1)]
+        if step.face_up:
+            self._tell(sprite.at_rest, self._card_line(sprite))
+            self._update_badge(key, sprite.at_rest)
+        else:
+            sprite.face_from = NEVER
+            self._tell(sprite.at_rest, {"type": "hole"})
+        if not (motion.deal_at_once and opening):
+            self._clock += max(self._time(motion.interval), sprite.at_rest - start)
+        elif step.owner == g.DEALER and len(hand) == 2:
+            self._clock += self._time(motion.interval)
+
+    def _reveal(self) -> None:
+        hand = self._hands[(g.DEALER, 0)]
+        hole = next(c for c in hand if c.face_from == NEVER)
+        start, turn = self._clock + self._time(0.15), self._time(self.look.motion.flip)
+        if turn:
+            hole.turn = (start, start + turn)
+        hole.face_from = start + turn / 2
+        self._changes.add(start, start + turn)
+        self._tell(start + turn, self._card_line(hole))
+        self._update_badge((g.DEALER, 0), start + turn)
+        self._focus((g.DEALER, 0), start)
+        self._clock = start + turn + self._time(self.look.motion.interval * 0.8)
+
+    def _decide(self, step: g.Decide) -> None:
+        self._focus((step.owner, step.hand), self._clock)
+        if (
+            step.dealer.value == 1
+            and len(step.cards) == 2
+            and not step.from_split
+            and self._rng.random() < 0.5
+        ):
+            self._note("Insurance?", "question", self._clock, self._time(0.6))
+        if self.interactive:
+            self.waiting = step
+            return
+        delay = self._time(self._delay) * self._rng.uniform(0.8, 1.2)
+        self._point_at(self.button_spot(self._rng.randrange(4)), self._clock + 0.4 * delay, 0.5 * delay)
+        self._clock += delay
+
+    def _decision(self, step: g.Decision) -> None:
+        self._tell(
+            self._clock,
+            {
+                "type": "decision",
+                "hand": step.hand,
+                "cards": [c.label for c in step.cards],
+                "dealer": step.dealer.label,
+                "action": str(step.action),
+            },
+        )
+        if self._rng.random() < 0.3:
+            self._wander()
+        self._clock += self._time(0.1)
+
+    def _split(self, step: g.Split) -> None:
+        start, shift = self._clock, self._time(self.look.motion.shift)
+        mine = sorted(h for owner, h in self._hands if owner == step.owner)
+        for n in reversed([h for h in mine if h > step.hand]):
+            self._rename((step.owner, n), (step.owner, n + 1))
+        first, second = self._hands[(step.owner, step.hand)]
+        second.hand = step.hand + 1
+        self._hands[(step.owner, step.hand)] = [first]
+        self._hands[(step.owner, step.hand + 1)] = [second]
+        for owner, n in list(self._hands):
+            if owner == step.owner:
+                self._settle((owner, n), start)
+        for n in (step.hand, step.hand + 1):
+            self._update_badge((step.owner, n), start)
+        self._tell(start + shift, {"type": "split"})
+        self._clock = start + shift + self._time(0.3)
+
+    def _end_round(self, step: g.EndRound) -> None:
+        motion = self.look.motion
+        mine = step.results[g.ME]
+        self._focus(None, self._clock)
+        lasting = self._time(motion.result_time)
+        text = self._rng.choice(RESULT_TEXTS[mine[0]])
+        if self._rng.random() < 0.8:
+            self._note(text, "result", self._clock + 0.25 * lasting, 0.75 * lasting)
+        end = self._clock + lasting
+        following = self._next()
+        if isinstance(following, g.Shuffle) and motion.shuffle_before_clearing:
+            following = None
+            end = self._clock + 0.5 * lasting
+            self._banner(step.shoe, end)
+            end += self._time(motion.shuffle_time) + 0.2
+        if following is not None:
+            self._queue.append(following)
+        owners = sorted(self._hands)
+        gone = self._clear(owners, end)
+        self._tell(gone, {"type": "round_end"})
+        self.badges.clear()
+        self._changes.add(end)
+        self._clock = gone + self._time(motion.empty_time)
+        self._hands = {}
+        self.waiting_for_deal = self.interactive
+
+    def _shuffle(self, shoe: int) -> None:
+        self._clock += self._time(0.2)
+        self._banner(shoe, self._clock)
+        self._clock += self._time(self.look.motion.shuffle_time + self._rng.uniform(0.0, 0.6))
+
+    def _banner(self, shoe: int, start: float) -> None:
+        self.shoe = shoe
+        self._dealt.append((start, 0))
+        text = self._rng.choice(SHUFFLE_TEXTS)
+        self._note(text, "shuffle", start, self._time(self.look.motion.shuffle_time))
+        self._tell(start, {"type": "shuffle"})
+
+    # .. helpers ..
+
+    def _time(self, seconds: float) -> float:
+        return seconds / self._speed
+
+    def _tell(self, t: float, data: dict[str, Any]) -> None:
+        kind = data["type"]
+        if kind != "exit":
+            data["shoe"] = self.shoe
+        if kind not in ("exit", "shuffle"):
+            data["round"] = self.round
+        heapq.heappush(self._truth, (t, next(self._order), data))
+
+    def _card_line(self, sprite: CardSprite) -> dict[str, Any]:
+        return {
+            "type": "card",
+            "seq": sprite.number,
+            "label": sprite.card.label,
+            "suit": sprite.card.suit,
+            "zone": str(sprite.zone),
+            "hand": sprite.hand,
+        }
+
+    def _note(self, text: str, kind: str, start: float, lasting: float) -> None:
+        self.notes.append(Note(text, kind, start, start + lasting))
+        self._changes.add(start)
+        self._changes.add(start + lasting)
+
+    def _focus(self, key: tuple[int, int] | None, t: float) -> None:
+        self.focus.append((t, key))
+        self._changes.add(t)
+
+    def _update_badge(self, key: tuple[int, int], t: float) -> None:
+        shown = [c.card for c in self._hands[key] if c.face_from != NEVER]
+        self.badges.setdefault(key, []).append((t, total_text(shown, self._badge_style)))
+        self._changes.add(t)
+
+    def _rename(self, old: tuple[int, int], new: tuple[int, int]) -> None:
+        self._hands[new] = self._hands.pop(old)
+        for sprite in self._hands[new]:
+            sprite.hand = new[1]
+        if old in self.badges:
+            self.badges[new] = self.badges.pop(old)
+
+    def _clear(self, keys: Sequence[tuple[int, int]], start: float) -> float:
+        """Takes hands off the table. Returns when the last card is gone."""
+        motion = self.look.motion
+        lasting = 0.0 if motion.clear == "vanish" else self._time(0.25)
+        end = start
+        for n, key in enumerate(keys):
+            begin = start + (self._time(0.18) * n if motion.clear_one_by_one else 0.0)
+            for sprite in self._hands.pop(key, []):
+                end = begin + lasting
+                if motion.clear == "sweep":
+                    sprite.path.go(begin, lasting * 1.2, *self._tray)
+                sprite.leaves = (end if motion.clear == "sweep" else begin, end)
+                self._changes.add(begin, end)
+            self.badges.pop(key, None)
+        return end
+
+    def _wander(self) -> None:
+        """The pointer crosses the table on its way to somewhere, sometimes stopping for a moment."""
+        if self.pointer is None or self._rng.random() < 0.4:
+            return
+        w, h = self.size
+        start = self._clock + self._time(self._rng.uniform(0.0, 0.5))
+        over = (w * self._rng.uniform(0.2, 0.8), h * self._rng.uniform(0.15, 0.8))
+        self._point_at(over, start, self._time(0.35))
+        away = (w * self._rng.uniform(0.1, 0.9), h * self._rng.uniform(0.9, 0.97))
+        self._point_at(away, start + self._time(self._rng.uniform(0.4, 0.8)), self._time(0.35))
+
+    def _point_at(self, spot: tuple[float, float], start: float, lasting: float) -> None:
+        if self.pointer is not None:
+            self.pointer.go(start, lasting, *spot)
+            self._changes.add(start, start + lasting)
+
+    def button_spot(self, n: int) -> tuple[float, float]:
+        """Centre of the n-th action button."""
+        x, y, w, h = self.button_box(n)
+        return x + w * 0.6, y + h * 0.6
+
+    def button_box(self, n: int) -> tuple[float, float, float, float]:
+        w, h = self.size
+        if self.look.table.buttons == "column":
+            return w * 0.885, h * (0.68 + 0.058 * n), w * 0.1, h * 0.048
+        return w * (0.27 + 0.12 * n), h * 0.925, w * 0.105, h * 0.058
+
+    # .. layout ..
+
+    def _area(self, key: tuple[int, int]) -> tuple[float, float, float, float]:
+        """The part of the table that belongs to one hand, in scene units."""
+        owner, hand = key
+        board = self.look.board
+        area = {g.DEALER: board.dealer, g.ME: board.player}.get(owner) or board.seats[owner - 1]
+        w, h = self.size
+        left, right = area.left * w, area.right * w
+        hands = max(1, sum(1 for o, _ in self._hands if o == owner))
+        if hands > 1:
+            order = sorted(n for o, n in self._hands if o == owner)
+            gap = 0.03 * (right - left)
+            width = (right - left - gap * (hands - 1)) / hands
+            left += order.index(hand) * (width + gap)
+            right = left + width
+        return left, area.top * h, right, area.bottom * h
+
+    def _places(self, key: tuple[int, int]) -> list[tuple[float, float]]:
+        art = self.arts[key[0]]
+        count = len(self._hands[key])
+        reserved = 0
+        if key[0] == g.DEALER and self.look.hole_card_left and count == 1:
+            reserved = 1 if self._hands[key][0].face_from != NEVER else 0
+            count = 2
+        fan = fan_of(self.look, key[0])
+        spots = place(self._area(key), (art.width, art.height), count, fan, self._strip(art))
+        # Most programs put resting cards on whole pixels.
+        z = self.look.zoom
+        return [(round(x * z) / z, round(y * z) / z) for x, y in spots][reserved:]
+
+    @staticmethod
+    def _strip(art: CardArt) -> tuple[float, float]:
+        return art.index_width + 0.035 * art.width, art.index_height + 0.02 * art.height
+
+    def _settle(self, key: tuple[int, int], start: float, skip: CardSprite | None = None) -> None:
+        """Moves the cards of a hand to where they belong now."""
+        shift = self._time(self.look.motion.shift)
+        for sprite, (x, y) in zip(self._hands[key], self._places(key), strict=True):
+            if sprite is skip or sprite.path.end == (x, y):
+                continue
+            sprite.path.go(start, shift, x, y)
+            self._changes.add(start, start + shift)
+
+    # .. sizes ..
+
+    def _art(self, scale: float, minimum: float) -> CardArt:
+        look = self.look
+        height = max(look.card.height * scale, 66.0) / look.zoom * minimum
+        return CardArt(look.card, height, look.seed, look.zoom)
+
+    def _fitting_style(self, look: Look, max_hands: int) -> CardStyle:
+        """Smaller cards, and if need be a smaller index, until every hand has room."""
+        style = look.card
+        w, h = self.size
+        board = look.board
+        demands = [
+            (board.dealer, fan_of(look, g.DEALER), 6, 1, look.dealer_scale),
+            (board.player, fan_of(look, g.ME), 5, max_hands, 1.0),
+            *((seat, fan_of(look, 1), 5, 1, look.others_scale) for seat in board.seats),
+        ]
+        while True:
+            probe = CardArt(style, 100.0, 0)
+            strip_x, strip_y = (v / 100.0 for v in self._strip(probe))
+            fits = True
+            for area, fan, cards, hands, scale in demands:
+                tall = max(style.height * scale, 66.0) / look.zoom
+                room_x = (area.right - area.left) * w * (1 - 0.03 * (hands - 1)) / hands
+                room_y = (area.bottom - area.top) * h
+                wide = style.aspect * tall
+                if fan.kind == "cascade":
+                    fits &= tall * (1 + strip_y * (cards - 1)) <= room_y and wide <= room_x
+                else:
+                    fits &= wide + strip_x * tall * (cards - 1) <= room_x and tall <= room_y
+            if fits:
+                return style
+            if style.height > 78:
+                style = replace(style, height=style.height * 0.95)
+            elif style.rank_height * style.height > 9.5:
+                style = replace(style, rank_height=style.rank_height * 0.93)
+                if style.face == "jumbo" and style.rank_height < 0.24:
+                    style = replace(style, face="big suit")
+            else:
+                return style
+
+
+def fan_of(look: Look, owner: int) -> Fan:
+    """How somebody's cards are fanned. Other players: like mine, but side by side takes too much room."""
+    if owner == g.DEALER:
+        return look.dealer_fan
+    if owner == g.ME or look.my_fan.kind != "side":
+        return look.my_fan
+    return replace(look.my_fan, kind="fan", dx=0.4)

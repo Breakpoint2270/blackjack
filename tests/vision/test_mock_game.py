@@ -19,7 +19,13 @@ from blackjack_coach.vision.mock import game as g
 
 def steps_of(seed=1, rounds=0, shoes=0, seats=0, rules=None, policy=g.basic_strategy, **house):
     table = g.Game(
-        rules or Rules(), g.HouseStyle(**house), seats=seats, seed=seed, shoes=shoes, rounds=rounds, policy=policy
+        rules or Rules(),
+        g.HouseStyle(**house),
+        seats=seats,
+        seed=seed,
+        shoes=shoes,
+        rounds=rounds,
+        policy=policy,
     )
     return list(table.steps())
 

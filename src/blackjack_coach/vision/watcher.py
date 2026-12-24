@@ -1,0 +1,140 @@
+"""Watches the table: gets one picture after the other and says what happened.
+
+It joins the parts of this package: the recogniser reads the cards in a picture, the tracker compares them with
+the cards it knows, and the shuffle spotter looks for signs that the shoe is being shuffled.
+
+What it gets is whatever is on the screen in the chosen region, so nothing about a picture is taken for granted.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import replace
+
+import cv2
+import numpy as np
+
+from ..config import VisionConfig
+from ..interfaces import Calibration, DetectedCard, FrameObservation, RankModel, Rect, TableEvent
+from .ranks import load_rank_model
+from .recogniser import ReadCard, Recogniser
+from .shuffles import ShuffleSpotter
+from .tracker import Tracker
+
+log = logging.getLogger(__name__)
+
+#: Pictures smaller than this cannot show a table.
+_LEAST_SIDE = 48
+#: Something of a hidden card is still there if this share of its printed details looks as before. Colours may
+#: differ by so much, because a soft shadow may fall on it.
+_LEAST_LEFT, _SAME_COLOUR = 0.25, 14
+#: Details are compared in squares of this many pixels.
+_SQUARE = 4
+
+
+class TableWatcher:
+    """Turns pictures of the table into table events. To be used from one thread."""
+
+    def __init__(
+        self, calibration: Calibration, vision: VisionConfig, model: RankModel | None = None
+    ) -> None:
+        self._recogniser = Recogniser(calibration, model if model is not None else load_rank_model())
+        self._tracker = Tracker(vision)
+        self._shuffles = ShuffleSpotter()
+        self._frame: np.ndarray | None = None
+        self._observation: FrameObservation | None = None
+
+    @property
+    def last_observation(self) -> FrameObservation | None:
+        """What was recognised in the last picture."""
+        return self._observation
+
+    @property
+    def places(self) -> dict[int, Rect]:
+        """Where each counted card is now: its id, and the place of its rank in the picture."""
+        return self._tracker.places
+
+    def process(self, frame: np.ndarray, t: float) -> list[TableEvent]:
+        """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region."""
+        picture = _usable(frame)
+        if picture is None:
+            return []
+        known = self._frame
+        if known is not None and picture.shape != known.shape:
+            known = None
+        same = known is not None and cv2.norm(picture, known, cv2.NORM_INF) == 0
+        if same and self._observation is not None:
+            observation = replace(self._observation, t=t, shuffle_cue=None)
+        else:
+            observation = self._recogniser.observe(picture, t)
+            self._frame = picture.copy()  # the caller may use the same memory for the next picture
+
+        events = self._tracker.update(observation, self._still_there)
+        cue = self._shuffles.look(self._frame, t, changed=not same, cards=observation.cards)
+        if cue is not None:
+            observation = replace(observation, shuffle_cue=(cue.reason, cue.confidence))
+            events.append(cue)
+            if not cue.needs_confirmation:
+                self._tracker.shuffled()
+        self._observation = observation
+        return events
+
+    def set_model(self, model: RankModel) -> None:
+        """Use another recogniser from the next picture on."""
+        self._recogniser.model = model
+        self._observation = None
+
+    def teach_shuffle(self, t: float) -> None:
+        """The user says that the shoe is being shuffled or was just now. Remember what that looks like."""
+        self._shuffles.teach(t)
+        self._tracker.shuffled()
+
+    def reset(self) -> None:
+        """Forget the table, for example after a pause or when another region was chosen."""
+        self._tracker.reset()
+        self._shuffles.reset()
+        self._frame = self._observation = None
+
+    def _still_there(self, card: DetectedCard) -> bool:
+        """Can a part of this card still be seen at its place, although its rank is not found?"""
+        if not isinstance(card, ReadCard) or card.picture is None or self._frame is None:
+            return False
+        before = card.picture
+        left, top = card.box.x - card.inset[0], card.box.y - card.inset[1]
+        height, width = before.shape[:2]
+        if left < 0 or top < 0:
+            return False
+        now = self._frame[top : top + height, left : left + width]
+        if now.shape != before.shape:
+            return False
+        details = _details(before)
+        if not details.any():
+            return False
+        changed = _in_squares(cv2.absdiff(now, before).max(axis=2)) > _SAME_COLOUR
+        return np.count_nonzero(details & ~changed) >= _LEAST_LEFT * np.count_nonzero(details)
+
+
+def _usable(frame: np.ndarray) -> np.ndarray | None:
+    """The picture as three bytes per pixel, or None if there is nothing to be seen in it."""
+    if not isinstance(frame, np.ndarray) or frame.dtype != np.uint8:
+        return None
+    if frame.ndim == 2:
+        frame = np.repeat(frame[:, :, None], 3, axis=2)
+    if frame.ndim != 3 or frame.shape[2] < 3 or min(frame.shape[:2]) < _LEAST_SIDE:
+        return None
+    return np.ascontiguousarray(frame[:, :, :3])
+
+
+def _in_squares(picture: np.ndarray) -> np.ndarray:
+    """The largest value in each small square."""
+    height, width = (side // _SQUARE for side in picture.shape)
+    squares = picture[: height * _SQUARE, : width * _SQUARE].reshape(height, _SQUARE, width, _SQUARE)
+    return squares.max(axis=(1, 3))
+
+
+def _details(picture: np.ndarray) -> np.ndarray:
+    """The small squares that show both paper and ink. A dark thing on top cannot look the same there."""
+    dark = picture.min(axis=2)
+    paper = np.percentile(dark, 80)
+    brightest, darkest = _in_squares(dark), 255 - _in_squares(255 - dark)
+    return (brightest > 0.85 * paper) & (darkest < 0.6 * paper)

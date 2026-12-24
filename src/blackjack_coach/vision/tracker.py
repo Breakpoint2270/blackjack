@@ -290,6 +290,11 @@ class Tracker:
                 found[hand.cards[n]] = out.rest[m]
         if hand.away and 2 * len(found) < len(hand.cards):
             return  # one card where a whole hand was taken away is a new card
+        # While some cards were covered, their hand may have moved. If that explains more of them, it is so.
+        back = [c for c in found if c.gone]
+        moved, _ = self._best_move(hand, [c for c in hand.cards if c.gone], out.rest)
+        if back and len(moved) > len(back):
+            found = {c: d for c, d in found.items() if c not in back}
         out.seen |= found
         _take(out.rest, found.values())
 
@@ -300,22 +305,27 @@ class Tracker:
         it is not judged before it has come to rest; see ``_lone_moves``.
         """
         missing = [c for c in hand.cards if c not in out.seen]
-        rest = [d for d in out.rest if d.zone is hand.zone]
-        moves = [
-            (_moved_along(missing, c, d, rest), _distance(c.box, d.box), _shift(c.box, d.box))
-            for c in missing
-            for d in rest
-            if d.label == c.label
-        ]
-        reach = (_ONE_SEAT if hand.zone is Zone.OTHER else _FARTHEST) * self._width(hand.cards[0].box)
-        moves = [m for m in moves if m[1] <= reach]
-        found, _, shift = max(moves, key=lambda m: (len(m[0]), -m[1]), default=({}, 0.0, (0.0, 0.0)))
+        found, shift = self._best_move(hand, missing, out.rest)
         if len(found) < 2 or 2 * len(found) < len(missing):
             return
         if len(missing) == len(hand.cards):
             out.shifted |= {c: shift for c in missing if c not in found}
         out.seen |= found
         _take(out.rest, found.values())
+
+    def _best_move(
+        self, hand: _Hand, cards: list[_Card], seen: list[DetectedCard]
+    ) -> tuple[dict[_Card, DetectedCard], tuple[float, float]]:
+        """The shift with which most of these cards are found again, and where they are then."""
+        places = [d for d in seen if d.zone is hand.zone]
+        reach = (_ONE_SEAT if hand.zone is Zone.OTHER else _FARTHEST) * self._width(hand.cards[0].box)
+        moves = [
+            (_moved_along(cards, c, d, places), _shift(c.box, d.box))
+            for c in cards
+            for d in places
+            if d.label == c.label and _distance(c.box, d.box) <= reach
+        ]
+        return max(moves, key=lambda m: (len(m[0]), -math.hypot(*m[1])), default=({}, (0.0, 0.0)))
 
     def _find_misread(self, hand: _Hand, out: _Explained) -> None:
         """Something else is read exactly where a known card must be."""

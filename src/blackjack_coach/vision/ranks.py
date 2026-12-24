@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .. import paths
@@ -39,33 +40,37 @@ _DIRECTIONS = 8
 _FIELD = 4
 FEATURES = _DIRECTIONS * (PATCH_HEIGHT // _FIELD) * (PATCH_WIDTH // _FIELD) + PATCH_HEIGHT * PATCH_WIDTH // 4
 
+#: A little blur and a slope (a Sobel filter), for one axis and for the other. They reach two pixels far.
+_ACROSS = np.convolve([0.2, 0.6, 0.2], [-1, 0, 1])
+_ALONG = np.convolve([0.2, 0.6, 0.2], [1, 2, 1])
+_RIM = 2
+
 
 def strokes(patches: np.ndarray) -> np.ndarray:
     """What the network is given: ``FEATURES`` numbers per patch."""
-    n = len(patches)
-    picture = np.zeros((n, PATCH_HEIGHT + 4, PATCH_WIDTH + 4), np.float32)
-    picture[:, 2:-2, 2:-2] = patches
-    picture /= 255
-    # A little blur, then the slope in x and y (a Sobel filter). Each step eats one pixel of the rim.
-    soft = 0.2 * (picture[:, :-2] + picture[:, 2:]) + 0.6 * picture[:, 1:-1]
-    soft = 0.2 * (soft[:, :, :-2] + soft[:, :, 2:]) + 0.6 * soft[:, :, 1:-1]
-    across = soft[:, :, 2:] - soft[:, :, :-2]
-    across = across[:, :-2] + 2 * across[:, 1:-1] + across[:, 2:]
-    down = soft[:, 2:] - soft[:, :-2]
-    down = down[:, :, :-2] + 2 * down[:, :, 1:-1] + down[:, :, 2:]
-    steep = np.sqrt(across * across + down * down)
+    n, high, wide = len(patches), PATCH_HEIGHT, PATCH_WIDTH
+    # All patches in one tall picture with a rim around each, so that they need only one call.
+    tall = np.zeros((n, high + 2 * _RIM, wide + 2 * _RIM), np.float32)
+    tall[:, _RIM:-_RIM, _RIM:-_RIM] = patches
+    tall /= 255
 
+    def filtered(kernel_x: np.ndarray, kernel_y: np.ndarray) -> np.ndarray:
+        out = cv2.sepFilter2D(tall.reshape(-1, wide + 2 * _RIM), cv2.CV_32F, kernel_x, kernel_y)
+        return out.reshape(tall.shape)[:, _RIM:-_RIM, _RIM:-_RIM].reshape(n * high, wide)
+
+    right, down = filtered(_ACROSS, _ALONG), filtered(_ALONG, _ACROSS)
+    steep = np.float32(np.cos(np.pi / 4)) * cv2.magnitude(right, down)
+    fields = (wide // _FIELD, n * high // _FIELD)
     parts = []
     for k in range(_DIRECTIONS):
         angle = 2 * np.pi * k / _DIRECTIONS
         # 1 for an edge in exactly this direction, falling to 0 at the neighbouring directions.
-        along = np.float32(np.cos(angle)) * across + np.float32(np.sin(angle)) * down
-        share = np.maximum(along - np.float32(np.cos(np.pi / 4)) * steep, 0)
-        fields = share.reshape(n, PATCH_HEIGHT // _FIELD, _FIELD, PATCH_WIDTH // _FIELD, _FIELD)
-        parts.append(3.4 * fields.mean(axis=(2, 4), dtype=np.float32).reshape(n, -1))
-    small = picture[:, 2:-2, 2:-2].reshape(n, PATCH_HEIGHT // 2, 2, PATCH_WIDTH // 2, 2).mean(axis=(2, 4))
-    parts.append(small.reshape(n, -1))
-    return np.concatenate(parts, axis=1).astype(np.float32)
+        along = np.float32(np.cos(angle)) * right + np.float32(np.sin(angle)) * down
+        share = np.maximum(along - steep, 0)
+        parts.append(3.4 * cv2.resize(share, fields, interpolation=cv2.INTER_AREA).reshape(n, -1))
+    plain = tall[:, _RIM:-_RIM, _RIM:-_RIM].reshape(n * high, wide)
+    parts.append(cv2.resize(plain, (wide // 2, n * high // 2), interpolation=cv2.INTER_AREA).reshape(n, -1))
+    return np.concatenate(parts, axis=1, dtype=np.float32)
 
 
 @dataclass(frozen=True, eq=False)

@@ -124,6 +124,11 @@ class Scene:
             x, y = sprite.path.at(t)
             rank = sprite.art.face(sprite.card).rank.translated(x, y)
             covers = above + [self._card_shape(other, t) for other in sprites[n + 1 :]]
+            squeeze, middle = sprite.squeeze(t), x + sprite.art.width / 2
+            if squeeze < 1:  # turning over: everything moves towards the middle
+                rank = QRectF(
+                    middle + (rank.x() - middle) * squeeze, rank.y(), rank.width() * squeeze, rank.height()
+                )
             found.append(
                 VisibleCard(
                     number=sprite.number,

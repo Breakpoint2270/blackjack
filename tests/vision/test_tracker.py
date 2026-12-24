@@ -292,6 +292,15 @@ def test_a_hand_that_moves_while_one_of_its_cards_is_covered():
     assert table.show("10p@490,400 6p@510,400 2p@530,400 3p@550,400 9d@500,100", pictures=20) == []
 
 
+def test_a_long_hand_that_moved_while_it_was_covered():
+    """The 4 seems to lie where a 4 lay before, but it is another one."""
+    table = Table()
+    table.show("10p@500,400 7p@520,400 3d@410,100 4d@500,100", pictures=5)
+    table.show("10p@500,400 7p@520,400", pictures=8)
+    events = table.show("10p@500,400 7p@520,400 3d@320,100 4d@410,100 4d@500,100 5d@590,100", pictures=5)
+    assert sorted(labels(events)) == ["4", "5"]
+
+
 # --------------------------------------------------------------------------------------------------
 # Rounds
 # --------------------------------------------------------------------------------------------------

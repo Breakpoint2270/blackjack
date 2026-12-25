@@ -2,8 +2,11 @@
 
 It writes many short texts in many fonts, sizes, colours and styles, lets the word finder look for words in
 them, and trains a network with what was found. So the network meets words as they are found in real use, also
-broken and merged ones. Mock tables show it banners that lie over the print on the cloth, and everything else
-that changes on a table and could be mistaken for words.
+broken and merged ones. Mock tables show it banners that lie over cards and over the print on the cloth, and
+everything else that changes on a table and could be mistaken for words.
+
+A false alarm would reset the count in the middle of a shoe. So once the network can read, it is shown as many
+tables again, and what it gets wrong there, or nearly so, is trained once more together with everything else.
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from __future__ import annotations
 import argparse
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -28,11 +31,17 @@ from .network import Network, fit, untrained, with_best_temperature
 from .shuffles import Areas
 from .words import FRESH, LABELS, MODEL, NEW, OTHER, SHUFFLE_WORDS, SIZE, find_words, save
 
-_HIDDEN = 96
-#: Most finds are parts of words. So many of them are taken from each text.
+_HIDDEN = 160
+#: Most finds are parts of words. So many of them are taken from each text and each banner.
 _OTHERS = 6
 #: Moments on each mock table, and banners shown at each of them.
-_MOMENTS, _BANNERS = 4, 2
+_MOMENTS, _BANNERS = 4, 6
+#: Window sizes of the mock tables: the smaller, the more often a banner lies over something.
+_SIZES = ((1100, 720), (960, 620), (1100, 720), (1360, 860))
+#: What the network is less sure of than this is trained again.
+_SURE = 0.98
+#: Seeds of the tables on which its mistakes are looked for start here.
+_SECOND = 500_000
 #: Seeds of the texts for tuning start here, those for reported results at 2,000,000.
 _TUNING = 1_000_000
 #: Lettering that banners like, but that is too odd for cards.
@@ -86,10 +95,14 @@ _ORDINARY = (
 
 def _phrase(rng: random.Random) -> str:
     kind = rng.random()
-    if kind < 0.6:
+    if kind < 0.45:
         text = rng.choice(_ANNOUNCEMENTS)
     elif kind < 0.75:
         text = rng.choice(_TABLE_TEXTS)
+        if rng.random() < 0.3:
+            text += rng.choice([" {}", " +{}", " ${}", " {}.50"]).format(
+                rng.choice([5, 10, 25, 50, 75, 100, 250])
+            )
     elif kind < 0.82:
         text = " ".join(rng.choices(_LOOKALIKES.split(), k=rng.randint(1, 3)))
     elif kind < 0.95:
@@ -136,32 +149,65 @@ def _texts(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarra
     fonts = families(held_out=held_out) if held_out else (*families(), *_FANCY)
     out = []
     for seed in seeds:
-        found = labelled_words(*written(seed, fonts, _phrase))
-        out += [pair for pair in found if pair[1] != OTHER]
-        others = [pair for pair in found if pair[1] == OTHER]
-        out += random.Random(seed).sample(others, min(_OTHERS, len(others)))
+        out += _some(labelled_words(*written(seed, fonts, _phrase)), random.Random(seed))
     return out
+
+
+def _some(found: list[tuple[np.ndarray, str]], rng: random.Random) -> list[tuple[np.ndarray, str]]:
+    """All the words that matter, and a few of the others."""
+    others = [pair for pair in found if pair[1] == OTHER]
+    return [pair for pair in found if pair[1] != OTHER] + rng.sample(others, min(_OTHERS, len(others)))
 
 
 def _tables(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarray, str]]:
     """What the shuffle spotter reads on mock tables: whatever has changed there, and banners of all kinds."""
-    ensure_qt()
-    cv2.setNumThreads(1)
+    return [
+        pair
+        for seed in seeds
+        for found in _banners(seed, held_out)
+        for pair in _some(found, random.Random(seed))
+    ]
+
+
+def _mistakes(seeds: Sequence[int], model: Network) -> list[tuple[np.ndarray, str]]:
+    """Everything on mock tables that the network takes for something else, or nearly so."""
     out = []
     for seed in seeds:
-        scene = mock_scene(seed, seats=seed % 4, held_out=("font",) if held_out else ())
-        line, rng, before = scene.timeline, random.Random(f"banners {seed}"), None
-        for t in random_moments(scene, _MOMENTS, seed, (2.0, 14.0)):
-            line.notes = [n for n in line.notes if n.kind != "shuffle"]
-            notes, plain = line.notes, scene.frame(t)
-            if before is not None:
-                out += _news(before, plain, [])
-            for _ in range(_BANNERS):
-                note = Note(_phrase(rng), rng.choice(("bets", "result", "shuffle")), t - 1, t + 1)
-                line.notes = [*notes, note]
-                out += _news(plain, scene.frame(t), scene.words_of(note))
-            before, line.notes = plain, notes
+        pairs = [pair for found in _banners(seed) for pair in found]
+        if pairs:
+            sure = _chance_of_the_right_kind(model, *map(np.array, zip(*pairs, strict=True)))
+            out += [pair for pair, chance in zip(pairs, sure, strict=True) if chance < _SURE]
     return out
+
+
+def _chance_of_the_right_kind(model: Network, pictures: np.ndarray, labels: np.ndarray) -> np.ndarray:
+    """How likely each find is what it is. The words for shuffling all say the same."""
+    names = list(model.labels)
+    kinds = {
+        label: [names.index(w) for w in (SHUFFLE_WORDS if label in SHUFFLE_WORDS else (label,))]
+        for label in set(labels.tolist())
+    }
+    chances = model.predict_proba(pictures)
+    return np.array([row[kinds[label]].sum() for row, label in zip(chances, labels.tolist(), strict=True)])
+
+
+def _banners(seed: int, held_out: bool = False) -> Iterator[list[tuple[np.ndarray, str]]]:
+    """The finds on one mock table: for each moment what is new since the last one, and for each of its banners."""
+    ensure_qt()
+    cv2.setNumThreads(1)
+    size = _SIZES[seed // 4 % len(_SIZES)]
+    scene = mock_scene(seed, seats=seed % 4, size=size, held_out=("font",) if held_out else ())
+    line, rng, before = scene.timeline, random.Random(f"banners {seed}"), None
+    for t in random_moments(scene, _MOMENTS, seed, (2.0, 14.0)):
+        line.notes = [n for n in line.notes if n.kind != "shuffle"]
+        notes, plain = line.notes, scene.frame(t)
+        if before is not None:
+            yield _news(before, plain, [])
+        for _ in range(_BANNERS):
+            note = Note(_phrase(rng), rng.choice(("bets", "result", "shuffle")), t - 1, t + 1)
+            line.notes = [*notes, note]
+            yield _news(plain, scene.frame(t), scene.words_of(note))
+        before, line.notes = plain, notes
 
 
 def _news(
@@ -178,7 +224,7 @@ def _news(
 
 
 def _collect(work, seeds: range, processes: int) -> tuple[np.ndarray, np.ndarray]:
-    parts = [seeds[i : i + 100] for i in range(0, len(seeds), 100)]
+    parts = [seeds[i : i + 20] for i in range(0, len(seeds), 20)]
     with workers(processes) as pool:
         pairs = [pair for part in pool.imap(work, parts) for pair in part]
     return np.array([p for p, _ in pairs]), np.array([label for _, label in pairs])
@@ -207,7 +253,7 @@ def _shares(model: Network, pictures: np.ndarray, labels: np.ndarray) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m blackjack_coach.vision.train_words", description=__doc__)
     parser.add_argument("--texts", type=int, default=18_000)
-    parser.add_argument("--tables", type=int, default=700, help="how many mock tables to look at")
+    parser.add_argument("--tables", type=int, default=1000, help="how many mock tables to look at, twice")
     parser.add_argument("--processes", type=int, default=2)
     parser.add_argument("--out", type=Path, default=MODEL)
     options = parser.parse_args(argv)
@@ -224,9 +270,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     unseen = _collect(
         partial(_texts, held_out=True), range(_TUNING, _TUNING + options.texts // 10), options.processes
     )
-    seeds = range(_TUNING, _TUNING + options.tables // 5)
+    seeds = range(_TUNING, _TUNING + options.tables // 10)
     played = _collect(_tables, seeds, options.processes)
     strange = _collect(partial(_tables, held_out=True), seeds, options.processes)
+    model = fit(untrained(LABELS, SIZE, _HIDDEN), pictures, labels, epochs=6, rate=2e-3)
+    say(f"trained once; tables: {_shares(model, *played)}")
+    others = range(_SECOND, _SECOND + options.tables)
+    mistakes = _collect(partial(_mistakes, model=model), others, options.processes)
+    say(f"{len(mistakes[1]):,} finds on other tables that it gets wrong, or nearly so")
+    pictures, labels = np.concatenate([pictures, mistakes[0]]), np.concatenate([labels, mistakes[1]])
     model = fit(untrained(LABELS, SIZE, _HIDDEN), pictures, labels, epochs=12, rate=2e-3)
     # Tables are where it counts how sure the network is.
     model = with_best_temperature(model, *played)

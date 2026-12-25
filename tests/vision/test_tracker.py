@@ -1,7 +1,8 @@
 """The tracker alone: hand-written tables for each rule, and random games with tired eyes.
 
 A card is written as rank, zone and place: ``"10p@500,400"`` is a ten in my zone. ``p`` is the player's zone,
-``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful.
+``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful. The suit
+may stand behind the rank: ``"10sp@500,400"`` is the ten of spades. Without it, nobody can tell the suit.
 """
 
 import random
@@ -28,18 +29,18 @@ from blackjack_coach.vision.mock.referee import Referee, Score
 from blackjack_coach.vision.recogniser import ReadCard
 from blackjack_coach.vision.tracker import Tracker
 
-from .eyes import Eyes, TiredEyes
+from .eyes import Eyes, SeenCard, TiredEyes
 
 ZONES = {"p": Zone.PLAYER, "d": Zone.DEALER, "o": Zone.OTHER}
 WIDTH, HEIGHT = 80, 112  # of a card; its rank is 14 x 20
 
 
-def card(text: str) -> ReadCard:
-    label, zone, x, y, doubt = re.fullmatch(r"(\w+?)([pdo])@(\d+),(\d+)(\?)?", text).groups()
+def card(text: str) -> SeenCard:
+    label, suit, zone, x, y, doubt = re.fullmatch(r"(\w+?)([shdc]?)([pdo])@(\d+),(\d+)(\?)?", text).groups()
     x, y, confidence = int(x), int(y), 0.6 if doubt else 0.98
     face = Rect(x - 5, y - 5, WIDTH, HEIGHT)
     chances = ((label, confidence), ("Q" if label != "Q" else "K", 1 - confidence))
-    return ReadCard(Rect(x, y, 14, 20), label, confidence, ZONES[zone], chances, face=face)
+    return SeenCard(Rect(x, y, 14, 20), label, confidence, ZONES[zone], chances, face=face, suit=suit)
 
 
 class Table:
@@ -59,7 +60,9 @@ class Table:
         new = []
         for _ in range(pictures):
             self.t += 1 / 15
-            new += self.tracker.update(FrameObservation(self.t, tuple(cards)), self.still_there)
+            new += self.tracker.update(
+                FrameObservation(self.t, tuple(cards)), self.still_there, None, Eyes().alike
+            )
         self.events += new
         return new
 
@@ -308,6 +311,24 @@ def test_equal_cards_in_a_narrow_hand_that_moves_by_half_a_card():
     assert labels(table.show("10p@500,400 Jd@491,100 Jd@509,100 3d@527,100 8d@545,100", pictures=5)) == ["8"]
 
 
+def test_equal_cards_with_large_ranks_that_move_by_half_a_step():
+    """The third 2 comes to lie as far to the right of the second one's place as the first one moves to the left. The
+    pair was not split for that."""
+    table = Table()
+
+    def hand(*places: int) -> list[SeenCard]:
+        return [
+            SeenCard(
+                Rect(x, 410, 27, 49), "2", 0.99, Zone.PLAYER, (("2", 0.99),), face=Rect(x - 6, 400, 93, 133)
+            )
+            for x in places
+        ]
+
+    assert labels(table.look(hand(487, 536), 14)) == ["2", "2"]
+    [event] = table.look(hand(463, 511, 560), 6)
+    assert event.label == "2"
+
+
 @pytest.mark.parametrize("pictures", range(3, 16))
 def test_a_card_that_made_room_is_misread_in_a_single_picture(pictures):
     """It takes a while until it is clear that my king has moved and is not a third card. Whenever the slip comes,
@@ -371,6 +392,39 @@ def test_a_card_moves_to_the_other_row_of_another_players_hand():
     after = "Ao@42,456 Ao@102,456 4o@162,456 Ao@222,456 6o@43,511 3o@103,511 9d@500,100"
     assert labels(table.show(after, pictures=5)) == []
     assert labels(table.show(f"{after} 9o@163,511", pictures=5)) == ["9"]
+
+
+def test_another_player_gets_five_cards_at_once():
+    """The first one moves farther than to the next seat then. But the row reaches from there to where it was."""
+    table = Table()
+    table.look(hand_of(["4", "3"], 300, WIDTH, 0.5 * WIDTH, Zone.OTHER), 5)
+    events = table.look(hand_of(["4", "3", "3", "2", "2", "2", "4"], 300, WIDTH, 0.5 * WIDTH, Zone.OTHER), 5)
+    assert sorted(labels(events)) == ["2", "2", "2", "3", "4"]
+
+
+def test_the_ranks_of_that_row_are_not_equally_wide():
+    """So their middles are not equally far apart."""
+    table = Table()
+    wide = {"A": 15, "3": 10, "5": 9}
+
+    def row(ranks: str, left: float) -> list[SeenCard]:
+        cards = []
+        for n, label in enumerate(ranks):
+            x = round(left + 24.5 * n)
+            rank, face = Rect(x, 356, wide[label], 12), Rect(x - 4, 352, 49, 68)
+            cards.append(SeenCard(rank, label, 0.99, Zone.OTHER, ((label, 0.99),), face=face))
+        return cards
+
+    table.look(row("A3", 940), 5)
+    assert sorted(labels(table.look(row("A3AAA55", 879), 5))) == ["5", "5", "A", "A", "A"]
+
+
+def test_the_next_player_gets_the_same_ranks_as_the_one_who_is_gone():
+    """There is a wider space between two seats, so the first hand has not moved over there."""
+    table = Table()
+    table.show("7o@100,300 8o@128,300 5o@300,300 6o@328,300", pictures=5)
+    events = table.show("5o@300,300 6o@328,300 7o@356,300 8o@384,300", pictures=5)
+    assert sorted(labels(events)) == ["7", "8"]
 
 
 def test_an_equal_card_moves_past_while_another_players_hand_is_laid_out_anew():
@@ -454,7 +508,7 @@ def hand_of(labels: list[str], y: float, width: float, step: float, zone: Zone) 
         x, high = left + n * step, 0.23 * width
         rank = Rect(round(x + 0.06 * width), round(y + 0.07 * width), round(0.6 * high), round(high))
         face = Rect(round(x), round(y), round(width), round(1.43 * width))
-        cards.append(ReadCard(rank, label, 0.99, zone, ((label, 0.99),), face=face))
+        cards.append(SeenCard(rank, label, 0.99, zone, ((label, 0.99),), face=face))
     return cards
 
 
@@ -595,6 +649,29 @@ def test_the_next_deal_repeats_three_ranks_of_the_last_one():
     assert rounds(table.events) == 1
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # A blackjack, and I get the same two ranks again, but the dealer another one.
+        ("Jp@308,373 Ap@365,373 4d@405,80", "Jp@308,373 Ap@365,373 8d@405,80"),
+        ("Jp@308,373 Ap@365,373 4d@405,80", "Jp@308,373 Ap@365,373 8d@460,80"),
+        ("8p@308,373 5p@365,373 Qd@405,80", "9p@308,373 5p@365,373 Qd@405,80"),
+        ("8p@308,373 5p@365,373 Qd@405,80", "5p@308,373 9p@365,373 Qd@405,80"),
+        # All three ranks once more, but not the suits.
+        ("Jsp@308,373 Ahp@365,373 4cd@405,80", "Jhp@308,373 Ahp@365,373 4cd@405,80"),
+        ("8sp@308,373 8hp@365,373 4cd@405,80", "8sp@308,373 8hp@365,373 4dd@405,80"),
+    ],
+)
+def test_the_same_ranks_after_the_table_was_empty(before, after):
+    """My cards and the dealer's appear at once, some time after the last ones were taken away."""
+    table = Table()
+    table.show(before, pictures=20)
+    assert rounds(table.show(pictures=20)) == 1
+    events = table.show(after, pictures=6)
+    assert sorted(labels(events)) == sorted(card(c).label for c in after.split())
+    assert not [e for e in events if not isinstance(e, CardSeen)]
+
+
 def test_the_next_deal_fades_in_where_equal_cards_faded_out():
     """My 3 and J and the dealer's A were followed by the same three ranks. The table was empty in between, only not
     for long: it could be seen that nothing was left of the old cards before the new ones appeared."""
@@ -665,6 +742,146 @@ def test_a_new_deal_takes_the_place_of_the_old_one_from_one_picture_to_the_next(
     events = table.show(after, pictures=10)
     assert rounds(events) == 1
     assert sorted(labels(events)) == sorted(card(c).label for c in after.split())
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100", "10sp@500,400 6hp@520,400 9cd@500,100"),
+        ("10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100", "10sp@500,400 6hp@520,400 9cd@455,100"),
+        # Two of my three, and the last one of the dealer's.
+        (
+            "10hp@490,400 6sp@510,400 2cp@530,400 9hd@455,100 8sd@545,100",
+            "6hp@500,400 2hp@520,400 8dd@500,100",
+        ),
+        # Only one of them has another suit.
+        ("10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100", "10hp@500,400 6sp@520,400 9cd@500,100"),
+        ("10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100", "10hp@500,400 6hp@520,400 9hd@500,100"),
+        # I had too many. The dealer did not draw any more.
+        ("10hp@490,400 6sp@510,400 9cp@530,400 5hd@500,100", "10sp@500,400 6hp@520,400 5cd@500,100"),
+    ],
+)
+def test_a_new_deal_with_nothing_but_ranks_that_lay_there_before(before, after):
+    """It is noticed because a card has another suit, soon enough for the first decision."""
+    table = Table()
+    table.show(before, pictures=20)
+    events = table.show(after, pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == sorted(card(c).label for c in after.split())
+    assert table.seconds(3, after) == []
+
+
+@pytest.mark.parametrize(
+    "seen",
+    [
+        "10hp@500,400 6sp@520,400 9hd@455,100",
+        "10hp@500,400 6sp@520,400",
+        "6sp@520,400 9hd@455,100",
+        "10hp@500,400 6sp@520,400 9d@455,100",  # its suit is covered as well
+    ],
+)
+def test_something_in_front_of_the_dealers_cards_is_no_new_deal(seen):
+    """Banners often lie there when the round is over. What can be seen has the suits that it always had."""
+    table = Table()
+    everything = "10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100"
+    table.show(everything, pictures=20)
+    assert table.seconds(3, seen) == []
+    assert table.show(everything, pictures=5) == []
+
+
+def test_two_equal_ranks_of_mine_may_be_mistaken_for_one_another():
+    """After the hand has moved, one 8 lies where the other was. Neither of them is another card."""
+    table = Table()
+    table.show("8hp@500,400 8sp@520,400 9hd@455,100 7sd@545,100", pictures=20)
+    assert table.seconds(2, "8hp@480,400 8sp@500,400 9hd@455,100") == []
+
+
+def test_nobody_gets_a_card_after_the_dealer_has_drawn():
+    """Same ranks, and nobody can tell the suits: that is no reason to believe in a new deal yet. But my next card is
+    one."""
+    table = Table()
+    table.show("10p@500,400 6p@520,400 9d@455,100 8d@545,100", pictures=20)
+    assert table.seconds(2, "10p@500,400 6p@520,400 9d@455,100") == []
+    events = table.show("10p@490,400 6p@510,400 4p@530,400 9d@455,100", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["10", "4", "6", "9"]
+
+
+def test_the_dealer_draws_again_in_the_midst_of_his_old_row():
+    """My cards and his upcard have the ranks and suits of the last round, so only what he draws gives it away."""
+    table = Table()
+    dealers = "3s@331,79 4s@404,79 2s@478,79 3h@552,79 4h@625,79 2h@700,79".replace("@", "d@")
+    table.show(f"10sp@462,396 3sp@552,396 {dealers}", pictures=20)
+    assert table.show("10sp@462,396 3sp@552,396 2sd@478,79", pictures=14) == []
+    events = table.show("10sp@462,396 3sp@552,396 2sd@442,79 6sd@515,79 Ahd@586,79", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["10", "2", "3", "6", "A"]
+
+
+def test_my_next_hand_lies_in_the_midst_of_a_long_one():
+    """I had too many, so the dealer has the same card alone again. One of my new ranks was there before, too."""
+    table = Table()
+    mine = "4hp@388,412 2sp@430,412 3dp@473,412 2hp@515,412 2sp@558,412 2dp@600,412 10cp@640,412"
+    table.show(f"{mine} Asd@496,96", pictures=20)
+    events = table.show("2dp@494,412 3sp@536,412 Ahd@496,96", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["2", "3", "A"]
+
+
+@pytest.mark.parametrize("left", ["10hp@460,400", "6sp@500,400", "Kdp@540,400"])
+def test_a_word_in_front_of_my_long_hand_is_no_new_deal(left):
+    """Only one of my cards can still be seen, and a letter is taken for another. But that one looks as ever."""
+    table = Table()
+    table.show("10hp@460,400 2sp@480,400 6sp@500,400 3cp@520,400 Kdp@540,400 9hd@500,100", pictures=20)
+    events = table.show(f"{left} Jsp@490,402 9hd@500,100", pictures=20)
+    events += table.show(
+        "10hp@460,400 2sp@480,400 6sp@500,400 3cp@520,400 Kdp@540,400 9hd@500,100", pictures=60
+    )
+    assert rounds(events) == 0
+
+
+def test_other_players_get_new_cards_while_mine_have_the_same_ranks_again():
+    table = Table()
+    table.show(
+        "9p@486,418 2p@520,418 6p@555,418 5d@448,101 6d@520,101 Jd@592,101 3o@97,345 Jo@123,345", pictures=20
+    )
+    events = table.show("2p@503,418 6p@537,418 6d@556,101 5o@84,345 2o@110,345 Jo@136,345", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["2", "2", "5", "6", "6", "J"]
+
+
+def test_the_next_deal_gives_another_player_two_ranks_of_the_last_one():
+    """They lie as if his old hand had moved to the right. But there are other new cards, and the dealer has only one."""
+    table = Table()
+    dealers = "2d@300,102 2d@386,102 3d@473,102 6d@559,102"
+    table.show(f"4p@278,419 3p@362,419 {dealers} 2o@30,332 Ao@59,332 10o@89,332", pictures=20)
+    others = "5o@30,332 3o@62,332 2o@94,332 Ao@123,332"
+    events = table.show(f"4p@278,419 3p@362,419 2d@300,102 {others}", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["2", "2", "3", "3", "4", "5", "A"]
+
+
+def test_the_new_upcard_can_only_be_one_of_the_dealers_two_equal_cards():
+    table = Table()
+    table.show(
+        "Ap@473,424 4p@518,417 10p@563,410 5d@431,100 Ad@518,99 5d@606,100 5o@47,348 3o@86,342 3o@125,335",
+        pictures=20,
+    )
+    events = table.show("Ap@496,420 4p@541,413 5d@475,100 2o@66,345 Ao@105,338 3o@144,332", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["2", "3", "4", "5", "A", "A"]
+
+
+def test_the_dealers_last_card_was_counted_although_the_next_upcard_looks_like_the_first():
+    """My hand was cleared long before. Then his second card is replaced by the next deal."""
+    table = Table()
+    table.show("6p@387,402 7p@504,402 Kp@621,402 Jhd@456,92", pictures=8)
+    table.show("Jhd@456,92", pictures=8)
+    assert labels(table.show("Jhd@456,92 9d@561,92", pictures=20)) == ["9"]
+    events = table.show("Jsd@456,92 5o@50,332 3o@82,332 Ap@445,402 2p@562,402", pictures=6)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == ["2", "3", "5", "A", "J"]
+    assert not [e for e in events if isinstance(e, CardRetracted)]
 
 
 def test_a_card_that_was_first_taken_for_one_of_the_last_round_is_counted_once():

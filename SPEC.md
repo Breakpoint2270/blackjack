@@ -168,9 +168,16 @@ Confidence must be calibrated, because it decides when the user is asked. It has
 fans, several hands, two- and four-colour decks, different card sizes, face-down cards, a mouse pointer or
 chip over a card, and digits that are not cards (chips, totals, bets, banners).
 
+Each picture gets two looks. The first knows nothing of the table (`corners.py`, `symbols.py`, `recogniser.py`).
+Cards that it reads beyond doubt show how the ranks of this table are printed, and the second look searches for more
+of the same print (`familiar.py`). `CardReader` (`reader.py`) lets both work on pictures of any size: a high one is
+read in a copy that is a whole number of times smaller, never lower than 720 pixels and never so small that ranks
+have fewer than 11.
+
 **Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
-dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself.
+dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself, and
+tables without any animation, where a hand is laid out anew from one picture to the next.
 `NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels.
 
 **Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
@@ -197,6 +204,7 @@ QPainter (suits as vector paths). Options:
 | `--animation` / `--no-animation` | cards slide and turn over, or every picture simply shows the next state |
 | `--start-after S` | an empty table for so long, to choose it before the first card |
 | `--pos X,Y`, `--size W,H` | window placement |
+| `--times X` | the same table on a high-resolution screen: the window and all that is in it are so many times larger |
 | `--truth FILE` | ground truth as JSON lines, flushed at once |
 
 Truth lines all have `"mono"` (`time.monotonic()` of the first paint that shows it, at its final place) and
@@ -221,7 +229,9 @@ replayed quickly and repeatably. CLIs that print their numbers and exit non-zero
 `python -m blackjack_coach.vision.evaluate` (accuracy on unseen frames) and
 `python -m blackjack_coach.vision.replay` (whole shoes, zero missed or doubled cards).
 
-**Speed:** under 40 ms per 1100×720 frame on one core; unchanged frames cost almost nothing.
+**Speed:** about 0.1 s for a 1100×720 frame in which something changed, on one core, and up to 0.2 s for one of
+3300×2160; unchanged frames cost almost nothing. (The first plan was 40 ms. The second look takes the rest, and it is
+worth it: what counts is that advice is there within a second of the card.)
 
 ## 6. Panel and pad (C)
 
@@ -284,7 +294,8 @@ load_advisor(folder, rules) -> StrategyEngine | None     # the challenger, only 
 
 ## 8. Quality bar
 
-Everything below is demonstrated with real command output (see README, "Check it yourself"):
+Everything below is demonstrated with real command output. `python -m blackjack_coach.verify.checklist run` runs it
+all and keeps the output in `evidence/`, `... checklist show` sums it up (see README, "Check it yourself"):
 
 | # | Claim | Check |
 |---|---|---|

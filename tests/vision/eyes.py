@@ -11,24 +11,33 @@ from __future__ import annotations
 import random
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 from blackjack_coach.interfaces import FACE_LABELS, DetectedCard, FrameObservation, Rect
 from blackjack_coach.vision.mock.scene import VisibleCard
 from blackjack_coach.vision.recogniser import ReadCard
 
+RED = {"h", "d"}
+
+
+@dataclass(frozen=True, slots=True)
+class SeenCard(ReadCard):
+    suit: str = field(default="", compare=False)
+
 
 def read_card(
     card: VisibleCard, label: str | None = None, confidence: float = 0.99, wobble=(0, 0)
-) -> ReadCard:
+) -> SeenCard:
     x, y, w, h = card.rank
     label = label or card.label
-    return ReadCard(
+    return SeenCard(
         box=Rect(round(x) + wobble[0], round(y) + wobble[1], round(w), round(h)),
         label=label,
         confidence=confidence,
         zone=card.zone,
         candidates=((label, confidence),),
         face=Rect(*(round(v) for v in card.face)),
+        suit=card.suit,
     )
 
 
@@ -46,6 +55,14 @@ class Eyes:
             abs(c.rank[0] - card.box.x) <= 2 and abs(c.rank[1] - card.box.y) <= 2 and c.clear >= 0.3
             for c in self._table
         )
+
+    def alike(self, one: SeenCard, other: SeenCard) -> bool | None:
+        """They tell red from black, but not the two of a colour."""
+        if not (one.suit and other.suit):
+            return None
+        if one.suit == other.suit:
+            return True
+        return False if (one.suit in RED) != (other.suit in RED) else None
 
 
 class TiredEyes(Eyes):

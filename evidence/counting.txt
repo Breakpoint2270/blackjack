@@ -1,0 +1,59 @@
+$ python -m blackjack_coach.engine.simulate counting --paths 10000 --rounds-per-path 10000 --seed 20261225
+commit b713ef3 and changes that are not in it, started 2026-12-25 07:36:43 UTC
+Counting: Hi-Lo with index plays, bets by the same formula as in the app
+
+Rules    8 decks, dealer stands on soft 17, blackjack pays 1.5 to 1, no double after split, no
+         surrender, up to 2 hands after splitting
+Shoe     shuffled after 50% of the cards, give or take 5 points
+Bets     bankroll 10,000, table 10 to 500 in steps of 5, 50% of Kelly, at most 2.0% of the bankroll
+Sample   10,000 bankrolls x 10,000 rounds = 100,000,000 rounds for each column, seed 20261225
+         The columns differ in the rounds that the counter plays, and get the same shoes. The last
+         one is what the app advises. A round that the counter sits out is played by another seat.
+
+Rounds that the counter plays               every round  true count 0 and up    only with an edge
+In the long run this                              loses                 wins                 wins
+Share of rounds played                           100.0%                53.1%                12.1%
+Average bet                                       11.38                12.71                22.10
+EV per round dealt, played or not
+  money                                         -0.0406              +0.0132              +0.0272
+    95% confidence interval          -0.0436 to -0.0376   +0.0106 to +0.0158   +0.0250 to +0.0294
+  in average bets                               -0.357%              +0.104%              +0.123%
+    95% confidence interval          -0.383% to -0.330%   +0.083% to +0.124%   +0.113% to +0.133%
+EV per round played
+  money                                         -0.0406              +0.0248              +0.2255
+    95% confidence interval          -0.0436 to -0.0376   +0.0199 to +0.0298   +0.2073 to +0.2436
+  in average bets                               -0.357%              +0.195%              +1.020%
+    95% confidence interval          -0.383% to -0.330%   +0.156% to +0.234%   +0.939% to +1.102%
+Max drawdown within 10,000 rounds (share of the peak before it)
+  median                                    1,895 (18%)          1,435 (13%)          1,125 (10%)
+  95th percentile                           3,573 (34%)          2,712 (26%)          2,120 (20%)
+  worst                                     6,142 (61%)          5,042 (48%)          3,742 (35%)
+Bankroll at the end, from 10,000
+  5th percentile                                  7,170                8,005                8,548
+  median                                          9,532               10,079               10,218
+  95th percentile                                12,185               12,425               12,195
+  bankrolls that ended lower                      61.7%                47.6%                42.4%
+Risk of ruin within 10,000 rounds: cannot cover the minimum bet any more
+  ruined out of 10,000                                0                    0                    0
+  risk                                            0.00%                0.00%                0.00%
+    95% confidence interval              0.00% to 0.04%       0.00% to 0.04%       0.00% to 0.04%
+
+By true count before the deal (column "every round"; results in bets)
+   count    rounds   average bet   measured EV        95% interval    engine
+   <= -6     0.09%         10.00        -2.52%    -3.23% to -1.81%    -3.56%
+      -5     0.27%         10.00        -2.57%    -2.99% to -2.16%    -3.02%
+      -4     0.94%         10.00        -2.62%    -2.84% to -2.39%    -2.55%
+      -3     2.85%         10.00        -1.99%    -2.12% to -1.86%    -2.06%
+      -2     7.85%         10.00        -1.50%    -1.58% to -1.42%    -1.57%
+      -1    19.97%         10.00        -1.06%    -1.11% to -1.01%    -1.07%
+       0    37.79%         10.00        -0.59%    -0.63% to -0.56%    -0.61%
+      +1    18.90%         10.00        -0.12%    -0.17% to -0.07%    -0.14%
+      +2     7.44%         13.15        +0.38%    +0.30% to +0.46%    +0.37%
+      +3     2.69%         30.62        +0.94%    +0.81% to +1.08%    +0.87%
+      +4     0.88%         50.56        +1.45%    +1.21% to +1.69%    +1.43%
+      +5     0.25%         71.56        +2.54%    +2.09% to +2.99%    +2.04%
+   >= +6     0.08%        100.85        +2.88%    +2.10% to +3.67%    +2.85%
+The engine column is what the bets are based on. It was worked out before the run, not from it.
+
+Time     28.4 s, 10.6 million rounds per second
+exit code 0, finished 2026-12-25 07:37:15 UTC

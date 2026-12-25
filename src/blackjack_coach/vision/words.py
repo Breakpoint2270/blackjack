@@ -74,6 +74,9 @@ _FRAMES = (
 )
 #: In so many of these frames even a real word may be hard to read.
 _POOR_FRAMES = 3
+#: What only so many of the ways to find lettering show as a word is often a piece of one, or a few run together. It
+#: speaks of a shuffle by accident ten times more often than its picture alone suggests.
+_FEW_WAYS, _ACCIDENTS = 2, 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +179,13 @@ def shuffle_phrases(picture: np.ndarray, reader: Network) -> list[Phrase]:
             for word, chance in zip(words, at_first, strict=True)
         ]
 
+    def lone(word: Word, chance: float) -> float:
+        return chance if len(word.pictures) > _FEW_WAYS else chance / (chance + _ACCIDENTS * (1 - chance))
+
     each = chances[:, [labels.index(w) for w in SHUFFLE_WORDS]]
     which = np.add.reduceat(each, first).argmax(axis=1)
     phrases = [
-        Phrase(SHUFFLE_WORDS[w], word.box, chance)
+        Phrase(SHUFFLE_WORDS[w], word.box, lone(word, chance))
         for w, word, chance in zip(which, words, likely(*SHUFFLE_WORDS), strict=True)
     ]
     fresh_ones = {fresh: likely(fresh) for fresh in FRESH}

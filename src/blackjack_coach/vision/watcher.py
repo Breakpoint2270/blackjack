@@ -28,6 +28,7 @@ from .ranks import load_rank_model
 from .reader import CardReader
 from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
+from .suits import alike
 from .tracker import Tracker
 
 log = logging.getLogger(__name__)
@@ -89,7 +90,7 @@ class TableWatcher:
                 self._reader.in_copy(c.face or c.box) for c in observation.cards if isinstance(c, ReadCard)
             ],
             stage=stage,
-            events=self._tracker.update(observation, self._still_there, self._unchanged),
+            events=self._tracker.update(observation, self._still_there, self._unchanged, alike),
         )
         for event in events:
             if isinstance(event, ShuffleSeen):

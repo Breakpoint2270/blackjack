@@ -102,6 +102,28 @@ def test_a_pointer_that_crosses_the_ranks_changes_nothing():
     assert show.show(first_deal(), 1) == []
 
 
+def test_the_next_deal_has_the_same_ranks_at_the_same_places():
+    """On a table without animation. The suits show that these are other cards, before anything else happens."""
+    show = Show()
+    show.show(Felt())
+    show.show(first_deal().card("8c", 434, 60), 1)
+    again = Felt().card("Ks", 300, 380).card("9h", 400, 60).card("6c", 334, 380)
+    assert told(show.show(again)) == ["NewRound", "K player", "9 dealer", "6 player"]
+    assert show.show(again, 2) == []
+
+
+@pytest.mark.parametrize("veil", [None, (0, 0, 0)])
+def test_a_banner_over_the_dealers_second_card_is_no_new_deal(veil):
+    show = Show()
+    show.show(Felt())
+    dim = 0.0 if veil is None else 0.5
+    show.show(first_deal().card("8c", 434, 60), 1)
+    over = Felt().card("Kh", 300, 380, dim=dim).card("9s", 400, 60, dim=dim).card("6d", 334, 380, dim=dim)
+    over = over.card("8c", 434, 60, dim=dim).panel("Dealer wins", 432, 40, 300, 60, size=30)
+    assert show.show(over, 3) == []
+    assert show.show(first_deal().card("8c", 434, 60), 1) == []
+
+
 def test_a_window_that_covers_the_table_for_a_while_does_not_change_the_count():
     show = Show()
     page = Felt(900, 600, WHITE).panel(

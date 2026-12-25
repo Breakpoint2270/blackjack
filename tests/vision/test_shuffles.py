@@ -20,6 +20,7 @@ from blackjack_coach.vision import TableWatcher, words
 from blackjack_coach.vision.evaluate import calibration_of
 from blackjack_coach.vision.mock.play import mock_scene
 from blackjack_coach.vision.mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
+from blackjack_coach.vision.replay import shoes_to_play
 from blackjack_coach.vision.taught import TaughtShuffles
 from blackjack_coach.vision.words import LABELS, SIZE, find_words, shuffle_phrases
 
@@ -93,11 +94,12 @@ class Reader:
         return chances
 
 
-def certainty_with(chance) -> float:
-    """How surely a word that can be seen in several ways is "shuffling", if its pictures have these chances."""
+def certainty_with(chance, ways=max) -> float:
+    """How surely a word that can be seen in several ways is "shuffling", if its pictures have these chances. With
+    ``min`` it is one that only a single way shows."""
     picture = sign("Dealer wins")
-    word = max(find_words(picture), key=lambda w: len(w.pictures))
-    assert len(word.pictures) >= 4
+    word = ways(find_words(picture), key=lambda w: len(w.pictures))
+    assert len(word.pictures) >= 4 if ways is max else len(word.pictures) == 1
     return next(p.confidence for p in shuffle_phrases(picture, Reader(chance)) if p.box == word.box)
 
 
@@ -119,6 +121,14 @@ def test_a_word_must_also_be_read_in_other_frames():
     assert certainty_with(lambda look: 0.99) == pytest.approx(0.99)
 
 
+def test_what_only_one_way_shows_must_speak_more_clearly():
+    """It may be a piece of a word, or two run together, that looks like another one by accident."""
+    assert certainty_with(lambda look: 0.97) == pytest.approx(0.97)
+    assert 0.5 < certainty_with(lambda look: 0.97, min) < 0.9
+    assert certainty_with(lambda look: 0.8, min) < 0.5
+    assert certainty_with(lambda look: 0.9999, min) > 0.99
+
+
 @pytest.mark.parametrize("seed, t", [(1003030, 85.8), (1003023, 191.9)])
 def test_a_banner_over_the_print_on_the_cloth(seed, t):
     scene = mock_scene(seed, seats=seed % 4, rules=Rules(penetration=0.1), penetration_jitter=0, rounds=14)
@@ -129,6 +139,20 @@ def test_a_banner_over_the_print_on_the_cloth(seed, t):
         events += shuffles(watcher.process(scene.frame(n / 15), n / 15))
     assert [note.kind for note in line.notes if note.start <= t < note.end] == ["shuffle"]
     assert [e.needs_confirmation for e in events] == [False]
+
+
+def test_a_banner_half_on_a_card_is_no_shuffle():
+    """ "You win 25" lay across a card of mine. The "win" and what was left of the "25" once looked like "shuffle"."""
+    shoe = shoes_to_play(12, 5_500_000, 2)[11]
+    scene = mock_scene(shoe.seed, seats=shoe.seats, rules=Rules(penetration=shoe.penetration), rounds=shoe.rounds,
+                       held_out=shoe.held_out, shoes=1, animated=shoe.animated, times=shoe.times)  # fmt: skip
+    line, t = scene.timeline, 195.6
+    watcher, events = TableWatcher(calibration_of(scene), VisionConfig()), []
+    for n in range(round(15 * (t - 2)), round(15 * (t + 1))):
+        line.advance(n / 15)
+        events += shuffles(watcher.process(scene.frame(n / 15), n / 15))
+    assert "You win 25" in [note.text for note in line.notes if note.start <= t < note.end]
+    assert events == []
 
 
 # -- When an announcement counts. --

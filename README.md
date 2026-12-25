@@ -1,1 +1,297 @@
 # Blackjack Coach
+
+A small panel that sits beside **your own play-money blackjack simulator**, watches the table, keeps track of every
+card and shows the best move, what it is worth, the chances of the next card, the count and how much to bet.
+
+<!-- picture: the panel beside a table -->
+
+* It only gives advice. It never clicks, types or places bets, and it contains nothing that could.
+* It never claims to know the next card. A shuffled shoe is random. What it shows is the exact chance of every card,
+  worked out from the cards that are left.
+* It works in two ways: it can **watch the screen**, or you **enter the cards yourself** on a small pad. Everything
+  works either way, and you can switch at any time.
+* Everything stays on your computer. The app does not use the internet.
+
+> **For play money on your own simulator only.** Do not use it in a casino, online or not. Casinos forbid such
+> programs, and in some places the law does, too.
+
+**Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
+[Choose the table](#choose-the-table-on-the-screen) · [Read the panel](#read-the-panel) ·
+[Manual mode](#manual-mode) · [Settings](#settings) · [Make it better](#teach-it-your-simulator) ·
+[What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
+
+## Install
+
+You need a computer with Windows 10 or 11, a Mac with an Apple chip (M1 or newer), or Linux, and about 1 GB of free
+space. You do this once.
+
+### 1. Get Python
+
+The app needs Python 3.12 or newer; 3.13 is the version it was tested with.
+
+* **Windows:** install the [Python install manager](https://apps.microsoft.com/detail/9NQ7512CXL7T) from the Microsoft
+  Store. Then open the Start menu, type `terminal`, press Enter, and in the window that opens type
+  `py install 3.13` and press Enter.
+* **Mac:** download Python 3.13 from [python.org/downloads](https://www.python.org/downloads/) and open the file.
+* **Linux (Ubuntu 24.04, Debian 13 or newer):** open a terminal and type
+
+  ```
+  sudo apt install python3-venv libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1
+  ```
+
+### 2. Get the app
+
+On the GitHub page of this project press the green button **Code**, then **Download ZIP**. The project is private, so
+you must be signed in. Unpack the file (on Windows: right-click it, **Extract All**). You get a folder, sometimes with
+another one of the same name inside. The right one is the one with this README in it.
+
+### 3. Open a terminal in that folder
+
+* **Windows:** open the folder in the Explorer, click into the address bar at the top, type `cmd` and press Enter.
+* **Mac:** open the app *Terminal*, type `cd` and a space, drag the folder into the window, press Enter.
+* **Linux:** right-click an empty place in the folder, **Open in Terminal**.
+
+### 4. Install it
+
+Copy these lines into the terminal, one after the other, and press Enter after each. The second one takes a few
+minutes.
+
+Windows:
+
+```
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install .
+```
+
+Mac:
+
+```
+python3.13 -m venv .venv
+.venv/bin/python -m pip install .
+```
+
+Linux:
+
+```
+python3 -m venv .venv
+.venv/bin/python -m pip install .
+```
+
+## Start
+
+Open a terminal in the folder again (step 3 above) and type:
+
+| Windows | Mac, Linux |
+|---|---|
+| `.venv\Scripts\blackjack-coach` | `.venv/bin/blackjack-coach` |
+
+The panel appears at the right edge of the screen, and beside it the card pad. The very first start takes a little
+longer, because the app prepares its maths: usually a few seconds, on a slow computer up to a minute.
+
+You can drag both windows wherever you like. They stay on top of other windows and remember their places. To end the
+app, press the ✕ in the panel.
+
+**On a Mac** the system asks whether the terminal may record the screen when you choose the table for the first time.
+Allow it (System Settings → Privacy & Security → Screen & System Audio Recording), then start the app again.
+
+## Try it first with the practice table
+
+The app comes with a practice table that deals and plays by itself. It is the best way to see how everything works.
+Open a second terminal in the folder and type:
+
+| Windows | Mac, Linux |
+|---|---|
+| `.venv\Scripts\blackjack-coach-mock-table --start-after 60` | `.venv/bin/blackjack-coach-mock-table --start-after 60` |
+
+You now have 60 seconds to choose that table, as described next. Then watch how the panel follows the cards. With
+`--no-autoplay` you can play yourself, and `--seats 2` adds two other players.
+
+## Choose the table on the screen
+
+You do this once for your simulator. Put its window where you want to have it, and move the panel and the pad to a
+place where they cover no cards. Then press **Screen** in the panel. (If you want to choose again later, press
+**···** and then **Choose the table on the screen**.)
+
+The screen freezes, and you draw three boxes with the mouse. After each one press **Use this box** or Enter.
+
+1. **The table.** Everything inside this box is watched. Every place where a card can lie belongs inside. Buttons and
+   chips do no harm, but the box should not be larger than it has to be.
+
+   <img src="docs/images/choose-1-table.png" width="560" alt="A box around the whole table">
+
+2. **The dealer's cards.** Leave room to the right for a hand of six cards.
+
+   <img src="docs/images/choose-2-dealer.png" width="560" alt="A box around the place of the dealer's cards">
+
+3. **Your own cards.** Leave room for two hands beside each other, in case you split. Cards outside both boxes count
+   as those of other players.
+
+   <img src="docs/images/choose-3-my-cards.png" width="560" alt="A box around the place of your own cards">
+
+You can drag the edges and corners of a box, or move it with the arrow keys. **Back** returns to the box before, and
+**Cancel** leaves everything as it was.
+
+**Then check it:** play one round and compare the cards in the panel with those on the table. If one is missing or
+wrong, see [Problems](#if-something-does-not-work).
+
+If you move the simulator's window or change its size, choose the table again. Start watching at the beginning of a
+shoe, or right after a shuffle: the app can only count the cards that it has seen.
+
+## Read the panel
+
+<img src="docs/images/panel.png" width="300" align="right" alt="The panel: best move, value of each option, cards, chances, count and bet">
+
+From top to bottom:
+
+* **The best move** in large letters, with its value (EV). EV is what the hand brings on average, measured in bets:
+  +0.737 means that on average you win 74% of your bet. It is an average over many hands. A good move can still lose.
+* **Every option** with its value. The bar shows how much worse it is than the best one.
+* **The cards** of this round. Click a card if it is wrong, and pick the right one. A card with a question mark is one
+  that the app is not sure about.
+* **The chance of each card next**, in percent. Hatched bars are the cards with which you would bust.
+* **The count.** The running count goes up when small cards leave the shoe and down when tens and aces do. The true
+  count is the same per deck that is left. High is good for you.
+* **The next round:** who has the edge, and how much to bet. When the house has the edge, the advice is to sit out.
+
+Sometimes the panel asks something, right where you are looking:
+
+<img src="docs/images/question.png" width="300" alt="Which card is this? Three guesses, all ranks, and: Not a card">
+
+One click on the right card is enough. You can also ignore it and play on: then the best guess counts. **Was the shoe
+shuffled?** comes up when the app is not sure about a shuffle.
+
+<br clear="right">
+
+## Manual mode
+
+<img src="docs/images/pad.png" width="240" align="right" alt="The card pad">
+
+Press **Manual** in the panel. The card pad opens, and you enter every card that you see, those of the dealer and of
+the other players as well. Every card makes the numbers more exact.
+
+1. Enter the cards in the order of the deal: your first card, the dealer's card, your second card. The pad moves on
+   by itself. **Player**, **Dealer** and **Other** choose where the next card goes, if you want something else.
+2. Look at the panel, make your move in the simulator, and enter the card that you get. If you like, tell the app what
+   you did (**Hit**, **Stand**, **Double**, **Split**), so that it can log your decision. After **Split** the pad goes
+   from hand to hand; **Next hand** does the same by hand.
+3. Enter the dealer's other cards, and those of other players under **Other**.
+4. Press **New round**. When the simulator shuffles, press **Shuffle**.
+
+**Undo** takes back the last thing, as often as you like.
+
+You can do all of it with the keyboard, as long as the pad or the panel is the active window (click it once):
+
+| Key | Meaning |
+|---|---|
+| `A` or `1`, `2` to `9` | ace, two to nine |
+| `0`, `T`, `J`, `Q` or `K` | ten, jack, queen or king (they all count as ten) |
+| `P`, `D`, `O` | next card is mine (player), the dealer's, another player's |
+| `F1` `F2` `F3` `F4` | I hit, stood, doubled, split |
+| `F5` `F6` | I surrendered, I took insurance |
+| `Tab` | next hand after a split |
+| `U` or Backspace | undo |
+| `N` or Enter | new round |
+| `S` | shuffle |
+
+**Hotkeys while the simulator is the active window:** install one more part (Windows:
+`.venv\Scripts\python -m pip install ".[hotkeys]"`, Mac and Linux: `.venv/bin/python -m pip install ".[hotkeys]"`)
+and turn on **Hotkeys also work while the simulator has the keyboard** in the settings. They are the same keys together
+with Ctrl and Alt (Mac: Control and Option). The app only listens to them. It never presses a key itself.
+
+## Settings
+
+Press **···** and then **Settings**. Set the rules of your simulator first, because the advice depends on them.
+
+| Page | What you find there |
+|---|---|
+| Table rules | Decks, reshuffle point, what the dealer does on soft 17, blackjack payout, surrender, doubling, splitting |
+| Money | Bankroll, smallest and largest bet, how careful the bets are |
+| Screen | How often the app looks at the table, and how sure it must be of a card |
+| App | How it starts, hotkeys, log |
+
+At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
+that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.
+
+**One thing to check:** *Hands after splitting* is set to "2: split once". If your simulator lets you split again, choose
+a higher number.
+
+## Teach it your simulator
+
+* **Cards:** every time you correct a card or answer a question, the app keeps the small picture of it. After some
+  corrections choose **···** → **Retrain card recognition**. The new version is used only if it does better on pictures
+  that it was not trained with. Otherwise the old one stays.
+* **Shuffles:** the app knows the usual words, such as "Shuffling". If your simulator shows something else, press
+  **Shuffle** on the pad while it can be seen. From then on the app knows what it looks like.
+* **Your decisions:** the app notes every decision and what it cost compared with the best move, never whether you won.
+  To see where you lose the most:
+
+  | Windows | Mac, Linux |
+  |---|---|
+  | `.venv\Scripts\python -m blackjack_coach.learning.report` | `.venv/bin/python -m blackjack_coach.learning.report` |
+
+* **The strategy learner:** a second, learned strategy can challenge the maths
+  (`python -m blackjack_coach.learning.challenger train`, then `evaluate`). It is used only if it beats the maths on
+  shoes that it has never seen. In our own run it did not, so the maths gives the advice. The panel always says who does.
+
+## What to expect
+
+**Blackjack is a losing game, even if you play every hand perfectly.** With the rules above and always the same bet,
+perfect play loses about 0.6% of every bet on average. Only the count can change that. When many tens and aces are left,
+you have a small edge for a while, and that is when it pays to bet more.
+
+How much that is worth was simulated: 10,000 players with a bankroll of 10,000 each, bets from 10 to 500, and 10,000
+rounds for every one of them, which makes 100 million rounds in all.
+
+| | Bets in every round | Sits out when the count is negative | Bets only with an edge, as the app advises |
+|---|---|---|---|
+| Rounds with a bet | 100% | 53% | 12% |
+| Average bet | 11.38 | 12.71 | 22.10 |
+| **Result per 100 rounds dealt** | **−4.06** | **+1.32** | **+2.72** |
+| True value, with 95% certainty | −4.36 to −3.76 | +1.06 to +1.58 | +2.50 to +2.94 |
+| Deepest fall on the way, half of the players / worst of all | 1,895 / 6,142 | 1,435 / 5,042 | 1,125 / 3,742 |
+| Players who lost everything | none | none | none |
+| Players who had less in the end than at the start | 62% | 48% | 42% |
+
+So even with perfect counting the edge is tiny: less than 3 in play money for every 100 rounds, with bets of 22 on
+average. After 10,000 rounds, four out of ten players are still behind. Luck decides far more than skill, even over a
+long time.
+
+<!-- results: recognition -->
+
+## If something does not work
+
+| Problem | What helps |
+|---|---|
+| The panel says that it covers the table | Move the panel or the pad aside. What it covers cannot be read. |
+| No cards appear | Is **Screen** chosen, and not paused? Choose the table again. On a Mac, allow the terminal to record the screen. |
+| A card is missing or wrong | Click it in the panel and pick the right one, or add it with the pad. If it happens often, make the simulator's window larger and choose the table again. |
+| My cards show up as those of others, or the other way round | Choose the table again, with a larger box around your own cards. |
+| The count is wrong | Press **Shuffle** on the pad when the next shoe begins. Until then the count includes the mistake. |
+| "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
+| Linux: the table cannot be read at all | With Wayland no program may look at the screen. Choose "Ubuntu on Xorg" when you sign in, or use manual mode. |
+| Something else | The file `logs/app.log` in the data folder says what happened. |
+
+**The data folder** holds the settings, your corrections, the log of your decisions and the trained models. Delete it to
+start from scratch:
+
+* Windows: `%LOCALAPPDATA%\BlackjackCoach`
+* Mac: `~/Library/Application Support/BlackjackCoach`
+* Linux: `~/.local/share/BlackjackCoach`
+
+**Tested on** Linux only (Ubuntu 24.04 with X11). Windows and Mac should work, because all parts exist for them, but
+nobody has tried it yet.
+
+## Check it yourself
+
+Everything claimed here can be checked. This runs all tests and measurements one after the other, which takes about an
+hour and a half, and shows the results in one table (on Windows with `.venv\Scripts\python`):
+
+```
+.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m blackjack_coach.verify.checklist run
+.venv/bin/python -m blackjack_coach.verify.checklist show
+```
+
+What our own run printed is in the folder [`evidence`](evidence). [SPEC.md](SPEC.md) describes how the app is built,
+[DECISIONS.md](DECISIONS.md) what was decided along the way and why, and [REVIEW.md](REVIEW.md) what an independent
+review found.

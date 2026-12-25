@@ -1,0 +1,68 @@
+$ python -m blackjack_coach.vision.replay --seed 5500000 --processes 2
+commit b713ef3, started 2026-12-25 07:32:43 UTC
+seed 5500000, 0 other players, 50% dealt
+  cards dealt 202, reported 202: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 38, found 38, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.13 s; pictures 4,718, changed 2,964, 43.1 ms each on average, 99% within 135 ms
+seed 5500001, 1 other players, 50% dealt, no animation
+  cards dealt 223, reported 223: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 26, found 26, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.20 s; pictures 1,077, changed 430, 23.9 ms each on average, 99% within 121 ms
+seed 5500002, 2 other players, 75% dealt
+  cards dealt 310, reported 310: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 28, found 28, joined 0, torn 0; splits 1; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.07 s, 95% within 0.13 s; pictures 5,135, changed 2,483, 41.8 ms each on average, 99% within 169 ms
+seed 5500003, 3 other players, 50% dealt, new font
+  cards dealt 208, reported 208: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 16, found 16, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.07 s, 95% within 0.13 s; pictures 2,678, changed 1,568, 41.7 ms each on average, 99% within 122 ms
+seed 5500004, 0 other players, 85% dealt, no animation
+  cards dealt 342, reported 342: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 63, found 63, joined 0, torn 0; splits 2; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.20 s; pictures 1,961, changed 226, 7.6 ms each on average, 99% within 55 ms
+seed 5500005, 1 other players, 50% dealt, new layout
+  cards dealt 212, reported 212: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 25, found 25, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.12 s, 95% within 0.13 s; pictures 3,889, changed 2,651, 46.1 ms each on average, 99% within 142 ms
+seed 5500006, 2 other players, 50% dealt
+  cards dealt 219, reported 219: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 20, found 20, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.13 s; pictures 2,508, changed 447, 18.3 ms each on average, 99% within 179 ms
+seed 5500007, 3 other players, 50% dealt, no animation
+  cards dealt 224, reported 224: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 16, found 16, joined 0, torn 0; splits 2; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.20 s; pictures 771, changed 255, 26.4 ms each on average, 99% within 145 ms
+seed 5500008, 0 other players, 75% dealt
+  cards dealt 331, reported 331: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 61, found 61, joined 0, torn 0; splits 1; shuffles 1, found 1, asked about 0, false 0, needless questions 3
+  reported after coming to rest: median 0.13 s, 95% within 0.13 s; pictures 6,307, changed 2,643, 24.9 ms each on average, 99% within 93 ms
+    68.7 s: needless question about a shuffle
+    138.3 s: needless question about a shuffle
+    177.0 s: needless question about a shuffle
+seed 5500009, 1 other players, 50% dealt, new font
+  cards dealt 196, reported 196: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 24, found 24, joined 0, torn 0; splits 1; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.13 s; pictures 3,351, changed 1,354, 35.7 ms each on average, 99% within 166 ms
+seed 5500010, 2 other players, 85% dealt, no animation
+  cards dealt 353, reported 354: missed 0, counted twice 1, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 31, found 31, joined 0, torn 0; splits 1; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.20 s; pictures 1,555, changed 124, 12.3 ms each on average, 99% within 163 ms
+    91.3 s: 4c (card 333) reported again
+seed 5500011, 3 other players, 50% dealt, new layout
+  cards dealt 220, reported 220: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 16, found 16, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 1, needless questions 1
+  reported after coming to rest: median 0.07 s, 95% within 0.13 s; pictures 3,520, changed 1,158, 34.2 ms each on average, 99% within 194 ms
+    195.6 s: a shuffle reported that was none
+    51.4 s: needless question about a shuffle
+seed 5500012, 1 other players, 50% dealt, 2 times the usual size
+  cards dealt 228, reported 228: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 27, found 27, joined 0, torn 0; splits 0; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.13 s; pictures 4,020, changed 1,407, 42.5 ms each on average, 99% within 238 ms
+seed 5500013, 2 other players, 50% dealt, no animation, 4 times the usual size
+  cards dealt 211, reported 211: missed 0, counted twice 0, phantoms 0, misread 0 (asked about 0), wrong zone 0, wrong hand 0; asked 0 times in all
+  rounds 20, found 20, joined 0, torn 0; splits 1; shuffles 1, found 1, asked about 0, false 0, needless questions 0
+  reported after coming to rest: median 0.13 s, 95% within 0.20 s; pictures 857, changed 331, 50.3 ms each on average, 99% within 235 ms
+
+14 shoes, 3,479 cards: missed 0, counted twice 1, phantoms 0, misread 0, wrong zone 0, wrong hand 0; rounds 411 of 411; shuffles 14, found 14, asked about 0, false 1, needless questions 4
+FAIL: cards were missed or counted twice
+exit code 1, finished 2026-12-25 07:47:09 UTC

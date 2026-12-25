@@ -43,6 +43,11 @@ Choices made without asking, why, and what would change them. Newest section las
 * **"Within the 95% interval"** cannot hold for every one of many hands: a perfect engine still misses 1 in 20.
   All hands are fixed in advance and printed, and the check also tests that the miss rate is about 5% and that
   no hand is outside the simultaneous interval.
+* **The simulated house edge is about 0.03 points worse than the published one.** The published number is for a
+  fresh shoe. With a cut card, rounds with many small cards use up more cards, so a shoe has slightly more bad
+  rounds than good ones. The simulation deals whole shoes and shows that; the gap is well inside the 0.1 allowed.
+* **Few cards left.** The engine refuses to answer when the shoe could run out in the middle of the hand, and the
+  panel says so, instead of showing numbers that would not be exact.
 
 ## Cards and corrections
 
@@ -52,6 +57,34 @@ Choices made without asking, why, and what would change them. Newest section las
 * **Inferred moves.** In screen mode the app cannot see whether you doubled. If two cards became three and then
   the dealer played, it assumes the reading that costs less EV (hit then stand, or double) and marks the log
   entry "inferred". Press the button on the pad to record it exactly.
+* **A decision is priced with what you could know.** If other players draw after you, their cards do not count
+  for the decision you made before.
+* **Whose word counts.** You know better than the recogniser: once you have named a card, a second reading does not
+  change it. Only when a card turns out not to lie there at all does it go, whatever it was called.
+* **Undo** takes back the last thing that happened, seen or typed, and reaches back through three shoes.
+
+## Reading the screen
+
+* **A card counts after three equal pictures** (0.2 seconds at 15 pictures per second), never while it still
+  moves. That is what keeps sliding and turning cards from being counted twice.
+* **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
+  beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
+  overlooked. That takes about 0.1 seconds for each picture in which something changed.
+* **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
+  it allow.
+* **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
+  count as a split only if the first two cards were a pair.
+* **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same
+  ranks to the same places, from one picture to the next. Suits do not matter for the count, but there they are
+  compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card
+  after the dealer has drawn, and a hand grows only at its end. If nothing at all tells the two deals apart, the last
+  round seems to go on until somebody gets another card, and up to three cards can be missing from the count.
+* **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
+  "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
+* **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.
+* **What it cannot read well**, found in tests with made-up tables: letters only three pixels wide, very small
+  slanted ones, white cards without an edge on a white table, and ranks that are more than half covered. If it is
+  unsure it asks. If it is wrong you can correct the card with a click. Ranks lower than 9 pixels were not tested.
 
 ## Technology
 
@@ -59,7 +92,7 @@ Choices made without asking, why, and what would change them. Newest section las
 * **OpenCV plus a small numpy classifier** instead of a neural-network framework: installs in seconds, reads a
   frame in milliseconds, and can be retrained from your corrections on an ordinary computer.
 * **numba** for the maths: exact EVs in milliseconds and millions of simulated rounds per second, without a
-  compiler on your machine. The first start compiles for up to a minute, then it is cached.
+  compiler on your machine. The first start compiles for a few seconds, then it is cached.
 * **Python 3.12 to 3.15**, because current scikit-learn and numpy need at least 3.12.
 
 ## Platforms
@@ -68,3 +101,31 @@ Choices made without asking, why, and what would change them. Newest section las
 * **Not tested on Windows or macOS.** The code avoids anything Linux-only and all dependencies publish wheels for
   Windows 10/11 and Apple-silicon Macs. numba no longer supports Intel Macs. Wayland blocks screen capture
   for all programs of this kind; manual mode works there.
+
+## How the checks were run
+
+* **Seeds decide the made-up tables, cards and shoes.** Training used seeds below 1,000,000 and all tuning seeds
+  from 1,000,000 to 1,999,999. Every official check got seeds that had never been used before, and none was
+  repeated with the same ones. All of them are listed here, with their results:
+
+| Official check | Seeds from | Single pictures | Whole shoes |
+|---|---|---|---|
+| First | 2,000,000 and 2,500,000 | 99.48% of 13,029: passed | 12 shoes, 2,964 cards, none missed, none twice: passed |
+| Second | 3,000,000 and 3,500,000 | 99.76% of 13,135: passed | 12 shoes, 3,056 cards, none missed, **one counted twice: failed** |
+| Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
+
+* **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
+  from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after
+  the failure the cause was fixed, along with fifteen rarer ones that turned up in a simulation of 1,190 shoes.
+  The third check added windows of 1.5 to 4 times the usual size.
+* **What went wrong in the third one.** Another player got five cards from one picture to the next. His hand moved so
+  far that one of his old cards was taken for a new one. And a banner "You win 25", half on top of a card, was read
+  as "shuffle". A simulation of many thousand further rounds then also showed the new deals that look like the last
+  one. The reader of shuffle words was trained afresh with more banners, above all with those that it had got wrong.
+  Of 16,620 banners that say something else, it now takes 2 for a shuffle and asks about 7. With the old one it was 2 and
+  17 of only 4,260.
+* **The end-to-end check judges by the dealt cards alone.** The mock table writes down what it deals and when, and a
+  separate program compares that with everything the panel showed: cards, count, advice, bet, log and times.
+* **Nothing in the app can act.** A test reads the whole source code and fails if any part could click, type, start
+  programs or use the network. The end-to-end check is the one exception: it plays the user, by pressing the keys
+  of the app's own pad. The app never loads it.

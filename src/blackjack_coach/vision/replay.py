@@ -40,11 +40,16 @@ class Shoe:
     rounds: int = 0
     #: Cards slide and turn over, or are simply there from one moment to the next.
     animated: bool = True
+    #: The window and all that is in it are so many times larger than usual, as on a high-resolution screen.
+    times: float = 1.0
 
     def __str__(self) -> str:
         known = f", new {' and '.join(self.held_out)}" if self.held_out else ""
         moves = "" if self.animated else ", no animation"
-        return f"seed {self.seed}, {self.seats} other players, {self.penetration:.0%} dealt{known}{moves}"
+        size = "" if self.times == 1 else f", {self.times:g} times the usual size"
+        return (
+            f"seed {self.seed}, {self.seats} other players, {self.penetration:.0%} dealt{known}{moves}{size}"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +77,7 @@ def play(shoe: Shoe, *, fps: float = 15.0, speed: float = 1.0) -> Result:
         rounds=shoe.rounds,
         speed=speed,
         animated=shoe.animated,
+        times=shoe.times,
     )
     line = scene.timeline
     watcher = TableWatcher(calibration_of(scene), VisionConfig(fps=fps), load_rank_model())
@@ -122,28 +128,35 @@ def is_clean(score: Score) -> bool:
     return score.missed == score.doubled == 0
 
 
-def shoes_to_play(count: int, first: int) -> list[Shoe]:
+def shoes_to_play(count: int, first: int, large: int = 0) -> list[Shoe]:
     """Different looks and tables: every number of seats, normal and deep shoes, now and then an unknown look, and
-    every third one without animation."""
+    every third one without animation. Some more are played in large windows."""
     depths = (0.5, 0.5, 0.75, 0.5, 0.85, 0.5)
     unknown: tuple[tuple[str, ...], ...] = ((), (), (), ("font",), (), ("layout",))
-    return [Shoe(first + n, n % 4, depths[n % 6], unknown[n % 6], animated=n % 3 != 1) for n in range(count)]
+    shoes = [Shoe(first + n, n % 4, depths[n % 6], unknown[n % 6], animated=n % 3 != 1) for n in range(count)]
+    return shoes + [
+        Shoe(first + count + n, 1 + n % 3, 0.5, animated=n % 2 == 0, times=(2.0, 4.0, 3.0)[n % 3])
+        for n in range(large)
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m blackjack_coach.vision.replay", description=__doc__)
     parser.add_argument("--shoes", type=int, default=12)
+    parser.add_argument(
+        "--large", type=int, default=2, help="more shoes, in windows of 2 to 4 times the size"
+    )
     parser.add_argument("--seed", type=int, default=FIRST_SEED, help="seed of the first shoe")
     parser.add_argument("--processes", type=int, default=2)
     options = parser.parse_args(argv)
     total, clean = Score(), True
     with workers(options.processes) as pool:
-        for result in pool.imap(play, shoes_to_play(options.shoes, options.seed)):
+        for result in pool.imap(play, shoes_to_play(options.shoes, options.seed, options.large)):
             print(report(result), flush=True)
             total += result.score
             clean &= is_clean(result.score)
     print(
-        f"\n{options.shoes} shoes, {total.dealt:,} cards: missed {total.missed}, counted twice {total.doubled}, "
+        f"\n{options.shoes + options.large} shoes, {total.dealt:,} cards: missed {total.missed}, counted twice {total.doubled}, "
         f"phantoms {total.phantoms}, misread {total.misread}, wrong zone {total.wrong_zone}, "
         f"wrong hand {total.wrong_hand}; rounds {total.rounds_found} of {total.rounds}; {_shuffles(total)}"
     )

@@ -31,9 +31,18 @@ def test_a_whole_shoe_is_counted_without_a_mistake():
     assert (score.shuffles, score.shuffles_found, score.false_shuffles) == (1, 1, 0), text
 
 
+@pytest.mark.parametrize(("times", "animated"), [(3, False), (2, True)])
+def test_a_large_window_is_followed_just_as_well(times, animated):
+    result = play(Shoe(2_900_502, 1, 0.5, rounds=3, times=times, animated=animated), speed=2.0)
+    score, text = result.score, report(result)
+    assert score.dealt >= 15 and score.rounds == 3, text
+    assert (score.missed, score.doubled, score.phantoms, score.misread, score.asked) == (0, 0, 0, 0, 0), text
+    assert f"{times} times the usual size" in text
+
+
 def test_the_command_says_pass_or_fail(monkeypatch, capsys):
-    monkeypatch.setattr(replay, "shoes_to_play", lambda count, first: [Shoe(first, 1, 0.5, rounds=1)])
-    options = ["--shoes", "1", "--seed", "2900501", "--processes", "1"]
+    monkeypatch.setattr(replay, "shoes_to_play", lambda count, first, large: [Shoe(first, 1, 0.5, rounds=1)])
+    options = ["--shoes", "1", "--large", "0", "--seed", "2900501", "--processes", "1"]
     assert replay.main(options) == 0
     text = capsys.readouterr().out
     assert "missed 0, counted twice 0" in text
@@ -49,6 +58,10 @@ def test_the_shoes_differ_in_seats_depth_and_look():
     assert {s.seats for s in shoes} == {0, 1, 2, 3}
     assert {s.penetration for s in shoes} >= {0.5, 0.75}
     assert {s.held_out for s in shoes} == {(), ("font",), ("layout",)}
+    assert {s.times for s in shoes} == {1.0}
+    more = replay.shoes_to_play(12, 2_500_000, large=2)
+    assert more[:12] == shoes and {s.times for s in more[12:]} == {2.0, 4.0}
+    assert len({s.seed for s in more}) == 14 and {s.animated for s in more[12:]} == {True, False}
 
 
 # -- The referee. --

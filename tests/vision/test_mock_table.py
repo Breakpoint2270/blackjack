@@ -11,6 +11,7 @@ import time
 from collections import Counter
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -59,6 +60,16 @@ def test_a_seed_decides_everything():
         picture = shown(first, t)
         assert np.array_equal(picture, shown(again, t))
         assert not np.array_equal(picture, shown(other, t))
+
+
+def test_on_a_high_resolution_screen_the_same_table_is_larger():
+    usual, large = (mock_scene(1_940_012, seats=1, times=times) for times in (1, 3))
+    small, big = shown(usual, 8.0), shown(large, 8.0)
+    assert big.shape == (2160, 3300, 3) and len(large.cards_at(8.0)) >= 3
+    assert np.abs(cv2.resize(big, (1100, 720), interpolation=cv2.INTER_AREA) - small.astype(float)).mean() < 3
+    for a, b in zip(usual.cards_at(8.0), large.cards_at(8.0), strict=True):
+        assert a.label == b.label
+        assert b.rank[2:] == pytest.approx([3 * side for side in a.rank[2:]], rel=0.1)
 
 
 def test_random_looks_differ_in_what_matters():

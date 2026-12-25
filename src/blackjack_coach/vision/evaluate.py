@@ -8,9 +8,9 @@ from 2,000,000 on are used for nothing else.
 * Accuracy = visible cards read rightly / (visible cards + phantoms). A phantom is a card reported where none
   is, or a wrong reading of a card that is too much covered to count as visible.
 * The main number is for the fonts and layouts that also occur in training. Some others were kept out of it
-  altogether, and get numbers of their own.
+  altogether, and get numbers of their own. So do windows that are larger, as on high-resolution screens.
 
-Ends with exit code 1 if the main accuracy is below 99%.
+Ends with exit code 1 if any of these numbers is below 99%.
 """
 
 from __future__ import annotations
@@ -29,17 +29,20 @@ from ..interfaces import Calibration, FrameObservation, Rect
 from .mock.play import READABLE, mock_scene, random_moments, workers
 from .mock.scene import Scene, VisibleCard
 from .ranks import load_rank_model
-from .recogniser import Recogniser
+from .reader import CardReader
 
 FIRST_SEED = 2_000_000
 REQUIRED = 0.99
 
-#: The sets that are measured: name, what is unknown to the recogniser, share of the pictures.
+#: The sets that are measured: name, share of the pictures, and what is special about them.
 _SETS = (
-    ("known fonts and layouts", (), 1.0),
-    ("fonts never seen in training", ("font",), 0.25),
-    ("layouts never seen in training", ("layout",), 0.25),
+    ("known fonts and layouts", 1.0, {}),
+    ("fonts never seen in training", 0.25, {"held_out": ("font",)}),
+    ("layouts never seen in training", 0.25, {"held_out": ("layout",)}),
+    ("large windows", 0.1, {"large": True}),
 )
+#: So many times larger than usual are large windows.
+_SIZES = (1.5, 2.0, 3.0, 4.0)
 
 
 @dataclass
@@ -126,16 +129,17 @@ def compare(seen: FrameObservation, cards: Sequence[VisibleCard], ask_below: flo
     return tally
 
 
-def examine(seed: int, *, moments: int, held_out: Sequence[str] = ()) -> Tally:
+def examine(seed: int, *, moments: int, held_out: Sequence[str] = (), large: bool = False) -> Tally:
     """Random moments of the game that belongs to one seed."""
     cv2.setNumThreads(1)
-    scene = mock_scene(seed, seats=seed % 4, held_out=held_out)
-    recogniser = Recogniser(calibration_of(scene), load_rank_model())
+    times = _SIZES[seed // 4 % len(_SIZES)] if large else 1.0
+    scene = mock_scene(seed, seats=seed % 4, held_out=held_out, times=times)
+    reader = CardReader(calibration_of(scene), load_rank_model())
     total = Tally()
     for t in random_moments(scene, moments, seed):
         frame = scene.frame(t)
         start = time.perf_counter()
-        seen = recogniser.observe(frame, t)
+        seen = reader.observe(frame, t)
         seconds = time.perf_counter() - start
         tally = compare(seen, scene.cards_at(t), VisionConfig().ask_below, f"seed {seed}, {t:.2f} s")
         tally.seconds.append(seconds)
@@ -173,9 +177,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = []
     with workers(options.processes) as pool:
         seed = options.seed
-        for name, held_out, share in _SETS:
+        for name, share, special in _SETS:
             looks = max(1, round(share * options.pictures / options.per_look))
-            work = partial(examine, moments=options.per_look, held_out=held_out)
+            work = partial(examine, moments=options.per_look, **special)
             tally = sum(pool.imap(work, range(seed, seed + looks), chunksize=4), Tally())
             seed += looks
             results.append(tally)
@@ -183,8 +187,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             for note in tally.notes[: options.notes]:
                 print("    " + note)
             print()
-    passed = results[0].accuracy >= REQUIRED
-    print(f"{'PASS' if passed else 'FAIL'}: {results[0].accuracy:.3%}, required are {REQUIRED:.0%}")
+    lowest = min(tally.accuracy for tally in results)
+    passed = lowest >= REQUIRED
+    print(f"{'PASS' if passed else 'FAIL'}: {lowest:.3%} or more in every set, required are {REQUIRED:.0%}")
     return 0 if passed else 1
 
 

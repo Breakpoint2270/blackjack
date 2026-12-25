@@ -541,6 +541,11 @@ def without_animation(look: Look) -> Look:
     return replace(look, motion=still)
 
 
+def enlarged(look: Look, times: float) -> Look:
+    """The same table on a screen with so many times more pixels across and down. The window needs them, too."""
+    return replace(look, zoom=look.zoom * times, card=replace(look.card, height=look.card.height * times))
+
+
 def themed_look(name: str, *, seed: int = 0, seats: int = 0) -> Look:
     """One of the ``THEMES``. The seed only decides small things, such as the texts of banners."""
     sans = _first_family("Helvetica Neue", "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans")

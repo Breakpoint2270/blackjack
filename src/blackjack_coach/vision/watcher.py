@@ -1,7 +1,7 @@
 """Watches the table: gets one picture after the other and says what happened.
 
-It joins the parts of this package: the recogniser reads the cards in a picture, the tracker compares them with
-the cards it knows, and the shuffle spotter looks for signs that the shoe is being shuffled.
+It joins the parts of this package: the reader finds the cards in a picture, the tracker compares them with the
+cards it knows, and the shuffle spotter looks for signs that the shoe is being shuffled.
 
 What it gets is whatever is on the screen in the chosen region, so nothing about a picture is taken for granted.
 """
@@ -25,7 +25,8 @@ from ..interfaces import (
     TableEvent,
 )
 from .ranks import load_rank_model
-from .recogniser import ReadCard, Recogniser
+from .reader import CardReader
+from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
 from .tracker import Tracker
 
@@ -48,7 +49,7 @@ class TableWatcher:
     def __init__(
         self, calibration: Calibration, vision: VisionConfig, model: RankModel | None = None
     ) -> None:
-        self._recogniser = Recogniser(calibration, model if model is not None else load_rank_model())
+        self._reader = CardReader(calibration, model if model is not None else load_rank_model())
         self._tracker = Tracker(vision)
         self._shuffles = ShuffleSpotter()
         self._frame: np.ndarray | None = None
@@ -76,15 +77,17 @@ class TableWatcher:
         if same and self._observation is not None:
             observation = replace(self._observation, t=t, shuffle_cue=None)
         else:
-            observation = self._recogniser.observe(picture, t)
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
+            observation = self._reader.observe(self._frame, t)
 
         stage = self._tracker.stage
         events = self._shuffles.look(
-            self._frame,
+            self._reader.copy,  # words are about as large as the ranks
             t,
             changed=not same,
-            cards=[c.face or c.box for c in observation.cards if isinstance(c, ReadCard)],
+            cards=[
+                self._reader.in_copy(c.face or c.box) for c in observation.cards if isinstance(c, ReadCard)
+            ],
             stage=stage,
             events=self._tracker.update(observation, self._still_there, self._unchanged),
         )
@@ -98,7 +101,7 @@ class TableWatcher:
 
     def set_model(self, model: RankModel) -> None:
         """Use another recogniser from the next picture on."""
-        self._recogniser.model = model
+        self._reader.model = model
         self._observation = None
 
     def teach_shuffle(self, t: float) -> None:
@@ -108,7 +111,7 @@ class TableWatcher:
 
     def reset(self) -> None:
         """Forget the table, for example after a pause or when another region was chosen."""
-        self._recogniser.forget()
+        self._reader.forget()
         self._tracker.reset()
         self._shuffles.reset()
         self._frame = self._observation = None

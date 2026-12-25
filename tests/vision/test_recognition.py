@@ -22,6 +22,12 @@ def test_cards_on_tables_never_seen_before():
     assert total.wrong_zone == 0
 
 
+def test_cards_in_large_windows():
+    total = sum((examine(seed, moments=2, large=True) for seed in range(2_900_200, 2_900_208)), Tally())
+    assert total.pictures == 16 and total.visible > 60
+    assert total.accuracy == 1 and total.wrong_zone == 0, "\n".join(total.notes)
+
+
 @pytest.mark.parametrize(
     ("seed", "moment"),
     [
@@ -222,7 +228,8 @@ def test_the_command_says_pass_or_fail(monkeypatch, capsys):
     options = ["--pictures", "8", "--per-look", "4", "--processes", "1", "--seed", "2900100"]
     assert evaluate.main(options) == 0
     text = capsys.readouterr().out
-    assert "known fonts and layouts" in text and "fonts never seen" in text and "layouts never seen" in text
+    for name in ("known fonts and layouts", "fonts never seen", "layouts never seen", "large windows"):
+        assert name in text
     assert text.rstrip().splitlines()[-1].startswith("PASS")
     monkeypatch.setattr(evaluate, "REQUIRED", 1.01)
     assert evaluate.main(options) == 1

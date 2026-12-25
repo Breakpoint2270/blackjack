@@ -253,6 +253,33 @@ def test_the_window_changes_its_size():
     assert {c.label for c in show.watcher.last_observation.cards} == {"K", "9", "6"}
 
 
+# -- Large windows on high-resolution screens. --
+
+
+@pytest.mark.parametrize(("times", "card"), [(4, 680), (3, 90)])
+def test_a_round_in_a_large_window(times, card):
+    """Most games grow with their window. Some do not, and then small cards lie on a large table."""
+
+    def table(*cards: tuple[str, int, int]) -> Felt:
+        felt = Felt(900 * times, 600 * times)
+        for text, n, y in cards:
+            felt.card(text, 300 * times + round(0.3 * card * n), y * times, card)
+        return felt
+
+    show, deal = Show(), [("Kh", 0, 380), ("9s", 1, 60), ("6d", 1, 380)]
+    assert show.show(table(), 0.4) == []
+    events = [told(show.show(table(*deal[: n + 1]))) for n in range(3)]
+    assert events == [["K player"], ["9 dealer"], ["6 player"]]
+    deal.append(("5c", 2, 380))
+    assert told(show.show(table(*deal), 3)) == ["5 player"]
+    text = card / 5  # the words are as large as the ranks
+    x, y, w, h = 300 * times, 240 * times, round(12 * text), round(2 * text)
+    banner = table(*deal).panel("Shuffling...", x, y, w, h, size=round(text), fill=(20, 20, 26), ink=WHITE)
+    assert show.show(banner, 1) == []
+    assert told(show.show(table(), 0.8)) == ["NewRound", "ShuffleSeen"]
+    assert told(show.show(table(("Kh", 0, 380)))) == ["K player"]
+
+
 def desktop() -> Felt:
     """A desktop with icons, a text window, a table of numbers and a task bar."""
     left = Qt.AlignmentFlag.AlignLeft

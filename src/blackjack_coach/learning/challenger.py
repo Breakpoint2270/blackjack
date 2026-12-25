@@ -13,6 +13,7 @@ repeating ``evaluate`` with other shoes until it says yes would only prove patie
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 from collections.abc import Iterable
@@ -80,7 +81,15 @@ def _train(folder: Path, rules: Rules, args: argparse.Namespace) -> None:
     path = training.train_challenger(rules, folder, shoes=args.shoes, seed=args.seed, workers=args.workers)
     _show([*_trained(StrategyModel.load(path)), ("Time", f"{perf_counter() - began:.0f} s")])
     print("\nThe app does not use it unless it passes the gate. Next step:")
-    print("  python -m blackjack_coach.learning.challenger evaluate")
+    print(f"  {_this_python()} -m blackjack_coach.learning.challenger evaluate")
+
+
+def _this_python() -> str:
+    """What to type in this folder to start the Python that has the app. Just "python" may be another one."""
+    python = Path(sys.executable)
+    with contextlib.suppress(ValueError):
+        python = python.relative_to(Path.cwd())
+    return f'"{python}"' if " " in str(python) else str(python)
 
 
 def _evaluate(folder: Path, rules: Rules, args: argparse.Namespace) -> None:
@@ -108,7 +117,7 @@ def _status(folder: Path, rules: Rules, args: argparse.Namespace) -> None:
         elif report is None:
             _show([("Verdict", "none yet")])
         else:
-            verdict = f"{'used' if report.promoted else 'not used'}, because {report.reason}"
+            verdict = f"{'used' if report.confirmed else 'not used'}, because {report.reason}"
             _show([("Verdict", verdict), *_judged(report)])
     else:
         _show([("Challenger", "none yet")])

@@ -410,6 +410,11 @@ class Coach(QObject):
                 self._lost += record.ev_loss
         self._drafts = waiting
 
+    @property
+    def _unwritten(self) -> tuple[int, float]:
+        """Decisions that the log cannot write for now: how many, and what they cost."""
+        return self._decisions.waiting if self._decisions is not None else (0, 0.0)
+
     # .. files ..
 
     def _remember(self, **places: Any) -> None:
@@ -510,8 +515,8 @@ class Coach(QObject):
             question=questions[0] if questions else None,
             questions_waiting=max(0, len(questions) - 1),
             advice_source=active.source if active else "engine",
-            decisions_logged=self._logged,
-            ev_lost=self._lost,
+            decisions_logged=self._logged - self._unwritten[0],
+            ev_lost=self._lost - self._unwritten[1],
             can_undo=session.can_undo,
         )
 
@@ -550,6 +555,9 @@ class Coach(QObject):
             answer = self.brain.about_hand(query)
             if isinstance(answer, Refusal):
                 return Level.WARN, answer.reason
+        if waiting := self._unwritten[0]:
+            what = "A decision" if waiting == 1 else f"{waiting} decisions"
+            return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
             return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
         if self._teacher is not None:

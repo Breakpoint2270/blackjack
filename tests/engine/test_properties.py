@@ -167,7 +167,16 @@ class TestRefusals:
         with pytest.raises(ValueError, match="not enough"):
             advise(HandQuery((10, 6), 10, (0, 0, 0, 0, 0, 0, 0, 0, 0, 2)), Rules())
 
-    def test_the_limit_for_a_round_is_68_pips_with_one_split(self):
-        assert next_round_edge((0, 0, 0, 0, 0, 0, 0, 1, 0, 6), Rules()).edge < 1
+    def test_the_limit_for_a_round_is_77_pips_with_one_split(self):
+        """10 for the upcard, one hand gone over with 30, one with 21, and 16 for the dealer."""
+        assert next_round_edge((0, 0, 0, 0, 0, 0, 1, 0, 0, 7), Rules()).edge < 1
         with pytest.raises(ValueError, match="not enough"):
-            next_round_edge((0, 0, 0, 0, 0, 0, 1, 0, 0, 6), Rules())
+            next_round_edge((0, 0, 0, 0, 0, 1, 0, 0, 0, 7), Rules())
+
+    def test_a_split_hand_that_goes_over_uses_more_than_21_pips(self):
+        """The reviewer's example: four 4s, three 2s and a 9 are 31 pips, and two hands of threes can use them up."""
+        threes = HandQuery((3, 3), 2, (0, 3, 0, 4, 0, 0, 0, 0, 1, 0))
+        with pytest.raises(ValueError, match="not enough"):
+            advise(threes, Rules())
+        aces = HandQuery((1, 1), 2, (0, 3, 0, 4, 0, 0, 0, 0, 1, 1))  # one card each, so these are enough
+        assert Action.SPLIT in advise(aces, Rules()).evs

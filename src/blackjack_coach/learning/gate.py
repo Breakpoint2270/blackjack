@@ -113,6 +113,18 @@ class GateReport:
     samples: int = 0
     seconds: float = field(default=0.0, compare=False)
 
+    @property
+    def confirmed(self) -> bool:
+        """Promoted, and the numbers agree. Nobody knows what has happened to a stored report."""
+        numbers = (self.ci_low, self.gain, self.ci_high)
+        return (
+            self.promoted is True
+            and isinstance(self.shoes, int)
+            and self.shoes >= MIN_SHOES
+            and all(isinstance(number, float) and math.isfinite(number) for number in numbers)
+            and 0 < self.ci_low <= self.gain <= self.ci_high
+        )
+
 
 # -- The verdict --
 
@@ -315,7 +327,10 @@ def load_advisor(
     except OSError:
         return None
     report = _matching_report(folder, data, rules)
-    if report is None or not report.promoted:
+    if report is None or report.promoted is False:
+        return None
+    if not report.confirmed:
+        log.warning("Not using the challenger: its verdict %s contradicts itself", verdict_file(folder))
         return None
     try:
         return Challenger(StrategyModel.parse(data, path), engine or MathsEngine())

@@ -134,8 +134,11 @@ You can drag the edges and corners of a box, or move it with the arrow keys. **B
 **Then check it:** play one round and compare the cards in the panel with those on the table. If one is missing or
 wrong, see [Problems](#if-something-does-not-work).
 
-If you move the simulator's window or change its size, choose the table again. Start watching at the beginning of a
-shoe, or right after a shuffle: the app can only count the cards that it has seen.
+Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
+
+**If you move the simulator's window,** the app follows it and says so. On a table with nothing printed on it, it cannot
+always do that. Then choose the table again, also after you have changed the size of the window. You can do that at any
+time, even in the middle of a round: cards that were counted before are not counted again.
 
 ## Read the panel
 
@@ -158,7 +161,8 @@ Sometimes the panel asks something, right where you are looking:
 <img src="docs/images/question.png" width="300" alt="Which card is this? Three guesses, all ranks, and: Not a card">
 
 One click on the right card is enough. You can also ignore it and play on: then the best guess counts. **Was the shoe
-shuffled?** comes up when the app is not sure about a shuffle.
+shuffled?** comes up when the app is not sure about a shuffle. **Is it still the same round?** comes up when you have
+chosen the table again, or it was out of sight, and the cards on it are not quite the ones from before.
 
 <br clear="right">
 
@@ -179,6 +183,9 @@ the other players as well. Every card makes the numbers more exact.
 
 **Undo** takes back the last thing, as often as you like.
 
+The pad also works while the app watches the screen. But then enter only what the app does not see by itself, or it
+counts twice.
+
 You can do all of it with the keyboard, as long as the pad or the panel is the active window (click it once):
 
 | Key | Meaning |
@@ -196,7 +203,8 @@ You can do all of it with the keyboard, as long as the pad or the panel is the a
 **Hotkeys while the simulator is the active window:** install one more part (Windows:
 `.venv\Scripts\python -m pip install ".[hotkeys]"`, Mac and Linux: `.venv/bin/python -m pip install ".[hotkeys]"`)
 and turn on **Hotkeys also work while the simulator has the keyboard** in the settings. They are the same keys together
-with Ctrl and Alt (Mac: Control and Option). The app only listens to them. It never presses a key itself.
+with Ctrl and Alt (Mac: Control and Option). On Windows only the left Alt key counts. On Linux F1 to F6 are left out,
+because there these keys together switch the whole screen. The app only listens to the keys. It never presses one itself.
 
 ## Settings
 
@@ -229,9 +237,14 @@ a higher number.
   |---|---|
   | `.venv\Scripts\python -m blackjack_coach.learning.report` | `.venv/bin/python -m blackjack_coach.learning.report` |
 
-* **The strategy learner:** a second, learned strategy can challenge the maths
-  (`python -m blackjack_coach.learning.challenger train`, then `evaluate`). It is used only if it beats the maths on
+* **The strategy learner:** a second, learned strategy can challenge the maths. It is used only if it beats the maths on
   shoes that it has never seen. In our own run it did not, so the maths gives the advice. The panel always says who does.
+  To repeat that, type the first line, wait until it is done, and then type the second:
+
+  | Windows | Mac, Linux |
+  |---|---|
+  | `.venv\Scripts\python -m blackjack_coach.learning.challenger train` | `.venv/bin/python -m blackjack_coach.learning.challenger train` |
+  | `.venv\Scripts\python -m blackjack_coach.learning.challenger evaluate` | `.venv/bin/python -m blackjack_coach.learning.challenger evaluate` |
 
 ## What to expect
 
@@ -270,6 +283,7 @@ compare the panel with the table for a round or two, and correct what is wrong.
 | A card is missing or wrong | Click it in the panel and pick the right one, or add it with the pad. If it happens often, make the simulator's window larger and choose the table again. |
 | My cards show up as those of others, or the other way round | Choose the table again, with a larger box around your own cards. |
 | The count is wrong | Press **Shuffle** on the pad when the next shoe begins. Until then the count includes the mistake. |
+| "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |
 | "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
 | Linux: the table cannot be read at all | With Wayland no program may look at the screen. Choose "Ubuntu on Xorg" when you sign in, or use manual mode. |
 | Something else | The file `logs/app.log` in the data folder says what happened. |
@@ -286,7 +300,8 @@ nobody has tried it yet.
 
 ## Check it yourself
 
-Everything claimed here can be checked. This runs all tests and measurements one after the other, which takes about an
+Everything claimed here can be checked. (One of the checks plays the user and presses the keys of the card pad. It lies
+in the folder `verify`, and the app never uses it.) This runs all tests and measurements one after the other, which takes about an
 hour and a half, and shows the results in one table (on Windows with `.venv\Scripts\python`):
 
 ```

@@ -288,6 +288,13 @@ def impatient(monkeypatch):
     monkeypatch.setattr(decision_log, "CLOSE_PATIENCE_S", 0.3)
 
 
+def wait_until(done, patience=5.0):
+    end = time.monotonic() + patience
+    while not done():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
 def make_empty_log(path):
     with closing(DecisionLog(path)) as log:
         assert log.summary().decisions == 0
@@ -317,6 +324,20 @@ class TestTrouble:
             with closing(sqlite3.connect(path, isolation_level=None)) as other:
                 other.execute("BEGIN IMMEDIATE")
                 assert log.summary().decisions == 1
+
+    def test_what_waits_to_be_written_is_known(self, path, impatient):
+        make_empty_log(path)
+        with closing(sqlite3.connect(path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            log = DecisionLog(path)
+            for n in range(3):
+                log.record(costing(0.1, round=n))
+            wait_until(lambda: log.waiting[0] == 3)
+            assert log.waiting[1] == pytest.approx(0.3)
+            other.execute("COMMIT")
+        wait_until(lambda: log.waiting == (0, 0.0))
+        log.close()
+        assert rows(path) == 3
 
     def test_a_file_that_stays_locked_does_not_keep_the_app_from_closing(self, path, impatient, caplog):
         make_empty_log(path)

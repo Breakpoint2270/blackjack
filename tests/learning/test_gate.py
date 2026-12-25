@@ -317,6 +317,34 @@ class TestTheStoredVerdict:
             assert load_advisor(folder, Rules()) is None
         assert "verdict" in caplog.text
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"promoted": "false"},
+            {"promoted": "true"},
+            {"promoted": 1},
+            {"promoted": None},
+            {"shoes": MIN_SHOES - 1},
+            {"shoes": "many"},
+            {"gain": -0.31, "ci_low": -0.33, "ci_high": -0.29},
+            {"ci_low": -0.01},
+            {"ci_low": 0.0},
+            {"ci_low": math.nan},
+            {"ci_low": None},
+            {"ci_low": "0.1"},
+            {"ci_high": math.inf},
+            {"gain": -1.0},
+            {"gain": math.nan},
+        ],
+    )
+    def test_a_verdict_that_contradicts_itself_is_no_approval(self, folder, change, caplog):
+        verdict = json.loads(gate.verdict_file(folder).read_text())
+        verdict["report"].update(change)
+        gate.verdict_file(folder).write_text(json.dumps(verdict))
+        with caplog.at_level(logging.WARNING):
+            assert load_advisor(folder, Rules(), engine=ENGINE) is None
+        assert "contradicts itself" in caplog.text
+
     def test_a_verdict_cannot_be_moved_to_a_broken_model(self, folder, caplog):
         path = folder / "challenger.npz"
         path.write_bytes(b"rubbish")

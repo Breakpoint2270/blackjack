@@ -45,6 +45,8 @@ def test_settings_are_read(tmp_path):
         b"[]",
         b'{"version": 1, "rules": {"decks": 99}}',
         b'{"version": 1, "ui": 5}',
+        b'{"betting": {"bankroll": ' + b"9" * 5000 + b"}}",
+        b"[" * 200_000,
     ],
 )
 def test_a_settings_file_that_cannot_be_used_is_kept_and_said(tmp_path, content):

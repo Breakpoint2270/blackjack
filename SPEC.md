@@ -54,9 +54,14 @@ so in the final report; the integrator changes it.
 * `CardSeen.joins` says which hand a new player card lies on, and `HandsLayout` which cards form which hand. Two
   groups count as a split only if the first two cards of the round had equal value.
 * `NewRound` clears the table but keeps the count. `ShuffleSeen` puts every card back.
+* Watching may begin in the middle of a round whose cards are known already: typed in, or seen before the table was
+  chosen again or went out of sight. The first look hands over all cards on the table together. They are compared one by
+  one with the known ones, and only new ones are counted. If it cannot be told whether it is still the same round,
+  the user is asked, and until then the likelier answer counts.
 * Seeing a card the shoe cannot contain any more, or far more cards than the penetration allows, means a
   shuffle was missed: ask the user.
-* Undo removes the last thing that happened, whatever its source.
+* Undo removes the last thing that happened, whatever its source, with all that followed from it. If that was the
+  answer to a question, the question is there again.
 
 ## 4. Engine (A)
 
@@ -86,8 +91,9 @@ warm_up(rules: Rules) -> None                                       # compile/lo
   best play, including taking insurance when it is worth it.
 * **Kelly.** stake = `kelly_fraction` × edge / variance × bankroll, capped by `max_bankroll_fraction` and
   `max_bet`, rounded *down* to `bet_step`. Edge ≤ 0: sit out (or `min_bet` if `can_sit_out` is false). If the
-  result is below `min_bet`: suggest `min_bet` only if that is no more than the *full* Kelly stake, else sit
-  out and say that the edge is too small for this bankroll and table minimum. Never above the bankroll.
+  result is below `min_bet`: suggest `min_bet` only if that is no more than the *full* Kelly stake and no more
+  than `max_bankroll_fraction` of the bankroll, else sit out and say why. Never above the bankroll. Only a player who
+  cannot sit out is told to bet a minimum above these limits.
 * **Speed** (one core, after warm-up): `advise` under 150 ms for the slowest hand, `next_round_edge` under 1 s.
 
 `engine/strategy.py`: total-dependent basic strategy derived from the engine for any `Rules`, plus Hi-Lo
@@ -155,7 +161,10 @@ TableWatcher(calibration, vision: VisionConfig, model: RankModel | None = None)
     .last_observation: FrameObservation | None
     .set_model(model)            # swap after retraining
     .teach_shuffle(t)            # the user says "a shuffle is happening / just happened": learn its look
-    .reset()                     # forget the table (new calibration, resume after pause)
+    .reset()                     # forget the table (it was out of sight)
+WindowFollower()                 # notices that the simulator's window was moved, and finds it
+    .in_place(table, t, covered) -> bool
+    .find(wider_picture, was, covered) -> (x, y) | None
 load_rank_model(path: Path | None = None) -> RankModel      # None: newest retrained model, else built-in
 train.train_rank_model(patches, labels, *, sample_weight=None, seed=0) -> RankModel
 train.load_base_patches() -> tuple[np.ndarray, np.ndarray]  # shipped training set: patches, label strings

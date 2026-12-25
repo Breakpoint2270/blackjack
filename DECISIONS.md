@@ -47,7 +47,10 @@ Choices made without asking, why, and what would change them. Newest section las
   fresh shoe. With a cut card, rounds with many small cards use up more cards, so a shoe has slightly more bad
   rounds than good ones. The simulation deals whole shoes and shows that; the gap is well inside the 0.1 allowed.
 * **Few cards left.** The engine refuses to answer when the shoe could run out in the middle of the hand, and the
-  panel says so, instead of showing numbers that would not be exact.
+  panel says so, instead of showing numbers that would not be exact. It sets aside 30 points for a split hand that goes
+  over, 21 for the last one and 16 for the dealer.
+* **The bet limit has the last word.** If even the table minimum is more than the largest share of the bankroll that you
+  allow, the advice is to sit out.
 
 ## Cards and corrections
 
@@ -61,7 +64,13 @@ Choices made without asking, why, and what would change them. Newest section las
   for the decision you made before.
 * **Whose word counts.** You know better than the recogniser: once you have named a card, a second reading does not
   change it. Only when a card turns out not to lie there at all does it go, whatever it was called.
-* **Undo** takes back the last thing that happened, seen or typed, and reaches back through three shoes.
+* **Undo** takes back the last thing that happened, seen or typed, and reaches back through three shoes. "Yes, shuffled"
+  and what it did to the round are one step.
+* **Looking at the table again in the same round.** Each card on the table is compared with the ones known: the same
+  value in the same place first, then what was corrected, then the same value elsewhere. From how many fit, and from
+  what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
+  this is still the same round. Above 90% it does not ask. Otherwise the panel asks, and the likelier answer counts
+  meanwhile. The first version began a new round at the slightest difference, and then every card counted twice.
 
 ## Reading the screen
 
@@ -72,13 +81,18 @@ Choices made without asking, why, and what would change them. Newest section las
   overlooked. That takes about 0.1 seconds for each picture in which something changed.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
+* **A moved window is followed.** The app remembers up to 300 fine details in each of 24 parts of the table, such as
+  edges of print. After a new deal at least a tenth of them are still where they were. If hardly any is, the window has
+  been moved, and the app looks for them in a picture three times as wide and high. In practice it found 153 of
+  157 moves to the pixel, and saw no move in 7,493 pictures of tables that stood still. If it does not find the table,
+  it looks at it afresh, as if it had been chosen again. A table with hardly any print cannot be followed.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
   count as a split only if the first two cards were a pair.
 * **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same
   ranks to the same places, from one picture to the next. Suits do not matter for the count, but there they are
   compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card
   after the dealer has drawn, and a hand grows only at its end. If nothing at all tells the two deals apart, the last
-  round seems to go on until somebody gets another card, and up to three cards can be missing from the count.
+  round seems to go on until somebody gets another card, and up to four cards can be missing from the count.
 * **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.
@@ -113,8 +127,8 @@ Choices made without asking, why, and what would change them. Newest section las
 | First | 2,000,000 and 2,500,000 | 99.48% of 13,029: passed | 12 shoes, 2,964 cards, none missed, none twice: passed |
 | Second | 3,000,000 and 3,500,000 | 99.76% of 13,135: passed | 12 shoes, 3,056 cards, none missed, **one counted twice: failed** |
 | Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
-| Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, all 14 shuffles noticed: passed |
-| Fifth | 7,000,000 and 7,500,000 | 99.79% of 13,157: passed | 14 shoes, 3,376 cards, none missed, none twice, all 14 shuffles noticed: passed |
+| Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, 13 of 14 shuffles noticed and 1 asked about: passed |
+| Fifth | 7,000,000 and 7,500,000 | 99.79% of 13,157: passed | 14 shoes, 3,376 cards, none missed, none twice, 12 of 14 shuffles noticed and 2 asked about: passed |
 
 * **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
   from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after
@@ -133,5 +147,6 @@ Choices made without asking, why, and what would change them. Newest section las
 * **The end-to-end check judges by the dealt cards alone.** The mock table writes down what it deals and when, and a
   separate program compares that with everything the panel showed: cards, count, advice, bet, log and times.
 * **Nothing in the app can act.** A test reads the whole source code and fails if any part could click, type, start
-  programs or use the network. The end-to-end check is the one exception: it plays the user, by pressing the keys
-  of the app's own pad. The app never loads it.
+  programs or use the network. There are two exceptions, both in `verify/`, which is only there for checking: the
+  end-to-end check plays the user, by pressing the keys of the app's own pad, and the checklist starts the checks one
+  after the other. A second test makes sure that the app never loads them.

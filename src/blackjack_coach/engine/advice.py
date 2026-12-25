@@ -40,9 +40,8 @@ def advise(q: HandQuery, rules: Rules) -> Advice:
     """Exact EV of every legal move on this hand, given the unseen cards.
 
     Raises ValueError, with a sentence fit for the panel, if the query makes no sense or if too few cards
-    are left. "Enough" means: even if every hand the player can end up with (up to the split limit) grows
-    to 21, at least 16 pips (aces as 1) stay in the shoe for the dealer. Then no hand can run out of cards,
-    whatever comes.
+    are left. "Enough" means: whatever the hands grow to that the player can end up with (up to the split limit), at
+    least 16 pips (aces as 1) stay in the shoe for the dealer. Then no hand can run out of cards, whatever comes.
     """
     began = perf_counter()
     shoe = _checked_shoe(q.unseen)
@@ -57,7 +56,8 @@ def advise(q: HandQuery, rules: Rules) -> Advice:
     grow = max(0, 21 - hard)
     if Action.SPLIT in actions:
         most_hands = rules.max_split_hands - q.hands_in_play + 1
-        grow = max(grow, 21 * most_hands - hard)
+        one_card_each = hard == 2 and not rules.hit_split_aces
+        grow = max(grow, (11 * most_hands if one_card_each else _most_pips(most_hands)) - hard)
     _require_pips(shoe, DEALER_PIPS + grow)
     no_blackjack = _chance_to_act(shoe, up, rules)
 
@@ -121,12 +121,12 @@ def next_round_edge(unseen: Counts, rules: Rules) -> EdgeEstimate:
     """The player's advantage on a round dealt from ``unseen``: the average over all possible deals.
 
     Best play on every hand, and insurance whenever it is worth it. Raises ValueError if too few cards are
-    left for a round that cannot run out of cards: 16 pips for the dealer, 10 for the upcard and 21 for
-    every hand the split limit allows.
+    left for a round that cannot run out of cards: 16 pips for the dealer, 10 for the upcard and as many as the
+    hands can use that the split limit allows.
     """
     began = perf_counter()
     shoe = _checked_shoe(unseen)
-    _require_pips(shoe, DEALER_PIPS + 10 + 21 * rules.max_split_hands)
+    _require_pips(shoe, DEALER_PIPS + 10 + _most_pips(rules.max_split_hands))
     edge, variance = round_result(shoe, rules)
     return EdgeEstimate(edge, variance, "exact", (perf_counter() - began) * 1000.0)
 
@@ -259,6 +259,11 @@ def _check_values(values: Iterable[int]) -> None:
     for v in values:
         if not isinstance(v, Integral) or not 1 <= v <= 10:
             raise ValueError(f"{v!r} is not a card value. Values go from 1 (ace) to 10.")
+
+
+def _most_pips(hands: int) -> int:
+    """What so many hands can use while the dealer still has to draw: one with 21, the others gone over with 30."""
+    return 21 + 30 * (hands - 1)
 
 
 def _require_pips(shoe: np.ndarray, needed: float) -> None:

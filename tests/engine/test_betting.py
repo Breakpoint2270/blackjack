@@ -1,7 +1,7 @@
 """Bet sizing: every branch of the Kelly rule in SPEC section 4, by hand."""
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from blackjack_coach.engine import suggest_bet
@@ -53,6 +53,12 @@ def test_capped_by_the_table_maximum():
     assert got.reason == "Edge +6.00%, half Kelly would go above the table maximum of 125."
 
 
+def test_a_table_maximum_between_two_steps():
+    got = bet(0.06, max_bet=128)
+    assert got.stake == 125
+    assert got.reason == "Edge +6.00%, half Kelly would go above the table maximum of 128: bet 125."
+
+
 @pytest.mark.parametrize("edge", [-0.0061, 0.0])
 def test_no_edge_means_sitting_out(edge):
     got = bet(edge)
@@ -75,6 +81,26 @@ def test_below_the_minimum_but_covered_by_full_kelly():
     got = bet(0.0015)
     assert (got.stake, got.sit_out) == (10.0, False)
     assert got.reason == "Edge +0.15% is small: bet the table minimum of 10."
+
+
+def test_a_minimum_above_the_share_of_the_bankroll_is_never_suggested():
+    # Full Kelly 12 and half Kelly 6 as before, but 2% of the bankroll are only 6.
+    got = bet(0.05, bankroll=300)
+    assert (got.stake, got.sit_out) == (0.0, True)
+    assert got.full_kelly == pytest.approx(12)
+    assert got.reason == (
+        "Edge +5.00%, but the table minimum of 10 is more than 2% of your bankroll. Sit this one out."
+    )
+    must = bet(0.05, bankroll=300, can_sit_out=False)
+    assert must.stake == 10
+    assert must.reason.endswith("is more than 2% of your bankroll. Bet no more than the minimum.")
+    assert bet(0.05, bankroll=500).stake == 10, "exactly 2% is still allowed"
+
+
+def test_large_steps_do_not_make_the_edge_small():
+    got = bet(0.05, bankroll=900, bet_step=25)  # at most 18
+    assert got.stake == 10
+    assert got.reason == "Edge +5.00%: bet the table minimum of 10."
 
 
 def test_edge_too_small_for_this_bankroll_and_minimum():
@@ -123,6 +149,7 @@ def test_an_edge_that_is_not_a_number_is_refused():
 )
 def test_limits_hold_for_every_setting(edge, variance, bankroll, limits, step, fraction, share, can_sit_out):
     low, spread = limits
+    assume(step <= low * spread)
     config = BettingConfig(bankroll, low, low * spread, step, fraction, share, can_sit_out)
     got = suggest_bet(EdgeEstimate(edge, variance, "exact"), config)
     assert got.sit_out == (got.stake == 0)
@@ -131,6 +158,7 @@ def test_limits_hold_for_every_setting(edge, variance, bankroll, limits, step, f
     assert got.full_kelly <= bankroll
     if can_sit_out:
         assert got.stake <= got.full_kelly
+        assert got.stake <= share * bankroll * (1 + 1e-6)
         assert edge > 0 or got.sit_out
     else:
         assert got.sit_out == (bankroll < low)

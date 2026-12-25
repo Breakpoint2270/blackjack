@@ -44,7 +44,7 @@ from blackjack_coach.interfaces import (
     Zone,
     full_shoe,
 )
-from blackjack_coach.learning import CorrectionStore
+from blackjack_coach.learning import CorrectionStore, decision_log
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
 ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
@@ -57,7 +57,7 @@ class SameThread(QObject):
     #: What it says instead of answering certain kinds of question.
     instead: dict = {}
 
-    def __init__(self, name, parent=None):
+    def __init__(self, name, parent=None, *, tries=2):
         super().__init__(parent)
         self._waiting = []
 
@@ -282,6 +282,31 @@ def test_decisions_are_not_kept_if_the_user_does_not_want_it(play, home):
     assert state.decisions_logged == 0
     player.coach.close()
     assert not paths.decision_log().exists()
+
+
+def test_decisions_that_cannot_be_saved_are_not_counted_as_logged(play, home, monkeypatch):
+    monkeypatch.setattr(decision_log, "RETRY_S", 0.05)
+    full = [True]
+    save = decision_log._LogFile.save
+
+    def fail(self, rows):
+        if full:
+            raise sqlite3.OperationalError("database or disk is full")
+        save(self, rows)
+
+    monkeypatch.setattr(decision_log._LogFile, "save", fail)
+    player = play()
+    player.do(AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.HIT), AddCard(4), StartNewRound())
+    player.qtbot.waitUntil(lambda: player.do().level is Level.WARN, timeout=5000)
+    state = player.do()
+    assert (state.decisions_logged, state.ev_lost) == (0, 0.0)
+    assert state.status == "2 decisions cannot be saved for now. Is the disk full? I will go on trying."
+    full.clear()
+    player.qtbot.waitUntil(lambda: player.do().decisions_logged == 2, timeout=5000)
+    state = player.do()
+    assert state.ev_lost > 0.25 and state.level is Level.OK
+    player.coach.close()
+    assert len(decisions(home)) == 2
 
 
 def test_undoing_the_end_of_a_round_does_not_log_it_twice(play):

@@ -152,13 +152,15 @@ def load(path: Path | None = None) -> AppConfig:
     """Read the settings; a missing file means defaults."""
     path = path or paths.config_file()
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")  # as some editors on Windows write it
     except FileNotFoundError:
         return AppConfig()
     try:
         raw = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{path} is not valid JSON (line {exc.lineno}): {exc.msg}") from exc
+    except (ValueError, RecursionError) as exc:  # a number with thousands of digits, or endless brackets
+        raise ConfigError(f"{path} cannot be read: {exc}") from exc
     return from_dict(raw)
 
 

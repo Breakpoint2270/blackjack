@@ -4,6 +4,8 @@ This reads the source code. If it fails because of something new, that thing doe
 """
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,9 +13,10 @@ import pytest
 import blackjack_coach
 
 ROOT = Path(blackjack_coach.__file__).parent
-#: This one plays the user in a test: it presses the keys of the app's own pad. The app never loads it.
-PLAYS_THE_USER = ROOT / "verify" / "end_to_end.py"
-FILES = sorted(set(ROOT.rglob("*.py")) - {PLAYS_THE_USER})
+#: These belong to the checks. The first plays the user: it presses the keys of the app's own pad. The other starts
+#: the checks one after the other. The app never loads them.
+CHECKS_ONLY = {ROOT / "verify" / "end_to_end.py", ROOT / "verify" / "checklist.py"}
+FILES = sorted(set(ROOT.rglob("*.py")) - CHECKS_ONLY)
 
 #: Modules that send input, start other programs, reach into the system or talk to other computers.
 FORBIDDEN = {
@@ -101,9 +104,29 @@ def test_nothing_can_act_for_the_user(file):
     assert pynput <= ({"pynput.keyboard"} if file.name == "hotkeys.py" else set())
 
 
-def test_the_app_does_not_load_what_plays_the_user():
+def test_the_app_does_not_load_what_only_the_checks_need():
     for file in FILES:
-        assert "end_to_end" not in file.read_text(encoding="utf-8"), file
+        text = file.read_text(encoding="utf-8")
+        assert not any(check.stem in text for check in CHECKS_ONLY), file
+
+
+def test_the_running_app_has_none_of_it():
+    """The same once more, by looking at what is there after everything has been loaded."""
+    code = """
+import importlib, pkgutil, sys
+import blackjack_coach
+for part in ("app", "engine", "learning", "ui", "vision"):
+    package = importlib.import_module(f"blackjack_coach.{part}")
+    for module in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
+        if not module.name.endswith("__main__"):
+            importlib.import_module(module.name)
+importlib.import_module("blackjack_coach.__main__")
+print(*sorted(name for name in sys.modules if name.startswith("blackjack_coach.")))
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    loaded = done.stdout.split()
+    assert "blackjack_coach.app.coach" in loaded and "blackjack_coach.vision.watcher" in loaded, done.stderr
+    assert not {f"blackjack_coach.verify.{check.stem}" for check in CHECKS_ONLY} & set(loaded)
 
 
 def test_this_test_would_notice():

@@ -161,6 +161,7 @@ def test_impossible_rules_are_refused(bad):
         {"min_bet": 0},
         {"min_bet": 50, "max_bet": 10},
         {"bet_step": 0},
+        {"bet_step": 25, "max_bet": 20},
         {"kelly_fraction": 0},
         {"kelly_fraction": 1.5},
         {"max_bankroll_fraction": 0},

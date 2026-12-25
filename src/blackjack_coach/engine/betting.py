@@ -1,6 +1,6 @@
 """How much to bet on the next round: a cautious fraction of the Kelly stake, inside the table limits.
 
-The formula is one compiled function, ``kelly_stake``. The app reaches it through ``suggest_bet`` and the
+The formula is one function, ``kelly_stake``. The app reaches it through ``suggest_bet`` and the
 simulator calls it directly, so a simulated bankroll is bet exactly the way the panel advises.
 """
 
@@ -14,7 +14,8 @@ from ..interfaces import BetAdvice, BettingConfig, EdgeEstimate
 
 # Why the stake is what it is.
 KELLY, SHARE_CAP, TABLE_MAX, ROUNDED_UP = 0, 1, 2, 3  # a real bet
-HOUSE_EDGE, TOO_SMALL, NO_MONEY = 4, 5, 6  # sit out, or the table minimum for a player who has to bet
+# Sit out, or the table minimum for a player who has to bet.
+HOUSE_EDGE, TOO_SMALL, OVER_SHARE, NO_MONEY = 4, 5, 6, 7
 
 
 @njit(nogil=True, cache=True)
@@ -26,7 +27,8 @@ def kelly_stake(
     * Full Kelly is edge / variance * bankroll, and never more than the bankroll.
     * The stake is ``kelly_fraction`` of it, at most ``max_bankroll_fraction`` of the bankroll and the table
       maximum, rounded down to a multiple of ``bet_step``.
-    * Is that below the table minimum, then the minimum is still right as long as full Kelly covers it.
+    * Is that below the table minimum, then the minimum is still right as long as full Kelly covers it and it is no
+      more than ``max_bankroll_fraction`` of the bankroll.
     * Otherwise, and whenever the edge is not positive: sit out, or bet the minimum if that is not possible.
     """
     if bankroll < min_bet:
@@ -34,18 +36,18 @@ def kelly_stake(
     if edge <= 0.0:
         return (0.0 if can_sit_out else min_bet), 0.0, HOUSE_EDGE
     full = min(bankroll, edge / variance * bankroll) if variance > 0.0 else bankroll
-    stake, why = kelly_fraction * full, KELLY
-    if stake > max_bankroll_fraction * bankroll:
-        stake, why = max_bankroll_fraction * bankroll, SHARE_CAP
+    stake, why, share = kelly_fraction * full, KELLY, max_bankroll_fraction * bankroll
+    if stake > share:
+        stake, why = share, SHARE_CAP
     if stake > max_bet:
         stake, why = max_bet, TABLE_MAX
     # The tiny extra keeps 0.3 / 0.1 from counting as less than 3 steps.
     stake = min(stake, floor(stake / bet_step + 1e-9) * bet_step)
     if stake >= min_bet:
         return stake, full, why
-    if min_bet <= full:
+    if min_bet <= min(full, share * (1 + 1e-9)):
         return min_bet, full, ROUNDED_UP
-    return (0.0 if can_sit_out else min_bet), full, TOO_SMALL
+    return (0.0 if can_sit_out else min_bet), full, (OVER_SHARE if min_bet <= full else TOO_SMALL)
 
 
 def suggest_bet(edge: EdgeEstimate, betting: BettingConfig) -> BetAdvice:
@@ -53,14 +55,15 @@ def suggest_bet(edge: EdgeEstimate, betting: BettingConfig) -> BetAdvice:
     if not (isfinite(edge.edge) and isfinite(edge.variance)):
         raise ValueError("The edge is not a number, so there is no bet to suggest.")
     b = betting
-    stake, full, why = kelly_stake(
+    # Without compiling, which would take half a second on the window's own thread. It is the same function.
+    stake, full, why = kelly_stake.py_func(
         float(edge.edge), float(edge.variance), float(b.bankroll), float(b.min_bet), float(b.max_bet),
         float(b.bet_step), float(b.kelly_fraction), float(b.max_bankroll_fraction), b.can_sit_out,
     )  # fmt: skip
-    return BetAdvice(stake, stake == 0.0, edge.edge, full, _reason(why, stake, edge.edge, betting))
+    return BetAdvice(stake, stake == 0.0, edge.edge, full, _reason(why, stake, full, edge.edge, betting))
 
 
-def _reason(why: int, stake: float, edge: float, b: BettingConfig) -> str:
+def _reason(why: int, stake: float, full: float, edge: float, b: BettingConfig) -> str:
     percent = f"{edge:+.2%}"
     if why == NO_MONEY:
         return f"A bankroll of {money(b.bankroll)} does not cover the table minimum of {money(b.min_bet)}."
@@ -73,13 +76,18 @@ def _reason(why: int, stake: float, edge: float, b: BettingConfig) -> str:
             f"and a table minimum of {money(b.min_bet)}."
         )
         return f"{small} Sit this one out." if stake == 0 else f"{small} Bet no more than the minimum."
+    share = f"{b.max_bankroll_fraction:.2%}".rstrip("%").rstrip("0").rstrip(".")
+    if why == OVER_SHARE:
+        least = f"Edge {percent}, but the table minimum of {money(b.min_bet)} is more than {share}% of your bankroll."
+        return f"{least} Sit this one out." if stake == 0 else f"{least} Bet no more than the minimum."
     kelly = {1.0: "full", 0.5: "half", 0.25: "quarter"}.get(b.kelly_fraction, f"{b.kelly_fraction:.0%}")
     if why == ROUNDED_UP:
-        return f"Edge {percent} is small: bet the table minimum of {money(stake)}."
+        small = " is small" if b.kelly_fraction * full < b.min_bet else ""  # or the steps are too large
+        return f"Edge {percent}{small}: bet the table minimum of {money(stake)}."
     if why == TABLE_MAX:
-        return f"Edge {percent}, {kelly} Kelly would go above the table maximum of {money(stake)}."
+        above = f"Edge {percent}, {kelly} Kelly would go above the table maximum of {money(b.max_bet)}"
+        return f"{above}." if stake == b.max_bet else f"{above}: bet {money(stake)}."
     if why == SHARE_CAP:
-        share = f"{b.max_bankroll_fraction:.2%}".rstrip("%").rstrip("0").rstrip(".")
         return f"Edge {percent}, limited to {share}% of your bankroll: {money(stake)}."
     return f"Edge {percent}, {kelly} Kelly suggests {money(stake)}."
 

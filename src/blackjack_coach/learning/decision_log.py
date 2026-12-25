@@ -190,6 +190,8 @@ class DecisionLog:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        #: Decisions that could not be written so far, although it was tried: how many, and what they cost.
+        self.waiting: tuple[int, float] = (0, 0.0)
         self._inbox: queue.SimpleQueue[_Row | _Question | _Close] = queue.SimpleQueue()
         self._closed = False
         self._gate = threading.Lock()  # nothing may enter the inbox after the _Close
@@ -243,7 +245,8 @@ class DecisionLog:
             messages = self._next_messages(timeout=RETRY_S if unsaved else None)
             unsaved += [m for m in messages if isinstance(m, dict)]
             if any(isinstance(m, _Close) for m in messages):
-                give_up_at = time.monotonic() + CLOSE_PATIENCE_S
+                # Whatever has kept it from writing for a while will not be over in a few seconds.
+                give_up_at = time.monotonic() + (RETRY_S if in_trouble else CLOSE_PATIENCE_S)
             if unsaved:
                 try:
                     file.save(unsaved)
@@ -255,6 +258,7 @@ class DecisionLog:
                             "Cannot write to %s (%s); trying again until it works", self.path, problem
                         )
                     in_trouble = True
+                self.waiting = len(unsaved), math.fsum(row["ev_loss"] for row in unsaved)
             for message in messages:
                 if isinstance(message, _Question):
                     message.reply(file)

@@ -3,7 +3,10 @@
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -11,11 +14,14 @@ REPO = Path(__file__).resolve().parent.parent
 # compiling takes far longer than the tests; everything else goes to a throwaway folder.
 os.environ.setdefault("NUMBA_CACHE_DIR", str(REPO / ".numba_cache"))
 os.environ["BLACKJACK_COACH_HOME"] = tempfile.mkdtemp(prefix="bjc-test-")
-if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+if sys.platform.startswith("linux"):
+    # Also if there is a screen. On that, tests running side by side would take the keyboard from each other. To try
+    # one of them on the screen, start it alone with QT_QPA_PLATFORM=xcb. Tests about real screens bring their own.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 # Windows need this kind of application. Tests that only draw would start a smaller one, and there can be only one.
-from PySide6.QtWidgets import QApplication  # noqa: E402  (it reads the settings above)
+from PySide6.QtCore import QEvent  # noqa: E402  (Qt reads the settings above)
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 application = QApplication.instance() or QApplication(sys.argv[:1])
 
@@ -27,3 +33,13 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
     import cv2
 
     cv2.setNumThreads(1)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def no_windows_left_behind() -> Iterator[None]:
+    """The app has one panel and one pad, which make room for each other, even while they are hidden."""
+    yield
+    for window in application.topLevelWidgets():
+        window.close()
+        window.deleteLater()
+    application.sendPostedEvents(None, QEvent.Type.DeferredDelete)

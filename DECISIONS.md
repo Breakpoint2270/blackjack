@@ -113,6 +113,7 @@ Choices made without asking, why, and what would change them. Newest section las
 | First | 2,000,000 and 2,500,000 | 99.48% of 13,029: passed | 12 shoes, 2,964 cards, none missed, none twice: passed |
 | Second | 3,000,000 and 3,500,000 | 99.76% of 13,135: passed | 12 shoes, 3,056 cards, none missed, **one counted twice: failed** |
 | Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
+| Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, all 14 shuffles noticed: passed |
 
 * **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
   from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after

@@ -4,6 +4,7 @@ It watches, counts and advises. It never clicks, types or places bets.
 """
 
 import os as _os
+from contextlib import suppress as _suppress
 
 __version__ = "1.0.0"
 
@@ -12,4 +13,5 @@ __version__ = "1.0.0"
 if "NUMBA_CACHE_DIR" not in _os.environ:
     from . import paths as _paths
 
-    _os.environ["NUMBA_CACHE_DIR"] = str(_paths.numba_cache_dir())
+    with _suppress(OSError):  # without a data folder the app does not start, and says why
+        _os.environ["NUMBA_CACHE_DIR"] = str(_paths.numba_cache_dir())

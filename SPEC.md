@@ -178,12 +178,14 @@ have fewer than 11.
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
 dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself, and
 tables without any animation, where a hand is laid out anew from one picture to the next.
-`NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels.
+`NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels. When a new deal
+brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
+names of suits, only whether two of them can be the same).
 
 **Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
-the shoe...", "New shoe" in any common font), (2) a look the user has taught with `teach_shuffle`, saved in
-`paths.shuffle_cues_dir()`, (3) the session's sanity check. One banner gives one event. Unsure: set
-`needs_confirmation`.
+the shoe...", "New shoe" in any common font; `words.py` reads it, `shuffles.py` watches for it), (2) a look
+the user has taught with `teach_shuffle`, saved in `paths.shuffle_cues_dir()`, (3) the session's sanity check.
+One banner gives one event. Unsure: set `needs_confirmation`.
 
 **Seeds.** Training uses seeds below 1,000,000, tuning 1,000,000-1,999,999, reported tests 2,000,000 and up.
 Some fonts and layouts are held out of training completely, and the accuracy on them is reported separately.

@@ -32,10 +32,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"Blackjack Coach {__version__}")
     options = parser.parse_args(argv)
 
+    from PySide6.QtCore import QLockFile
+
     from . import paths
     from .interfaces import Level, Mode
 
-    _write_log(paths.log_file())
+    try:
+        only_one = QLockFile(str(paths.home() / "running.lock"))
+        only_one.setStaleLockTime(
+            0
+        )  # an app may run for days; the lock of one that crashed is noticed anyway
+        if not only_one.tryLock(0) and only_one.error() == QLockFile.LockError.LockFailedError:
+            print(
+                "Blackjack Coach is already running. Look for its panel, or close it first.", file=sys.stderr
+            )
+            return 1
+        _write_log(paths.log_file())
+    except OSError as problem:
+        print(f"Blackjack Coach cannot write to its data folder: {problem}", file=sys.stderr)
+        return 1
     from PySide6.QtWidgets import QApplication
 
     from .app.coach import Coach

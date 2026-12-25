@@ -7,6 +7,7 @@ import sys
 import time
 
 import pytest
+from PySide6.QtCore import QLockFile
 
 from blackjack_coach import __version__
 from blackjack_coach.__main__ import load_settings, main
@@ -55,6 +56,29 @@ def test_a_settings_file_that_cannot_be_used_is_kept_and_said(tmp_path, content)
     assert not file.exists() and (tmp_path / "settings.broken.json").read_bytes() == content
 
 
+def test_a_second_start_says_that_the_app_is_running(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    running = QLockFile(str(tmp_path / "running.lock"))
+    assert running.tryLock(0)
+    assert main([]) == 1
+    assert "already running" in capsys.readouterr().err
+    assert not (tmp_path / "logs").exists()  # and leaves the files of the other one alone
+
+
+def test_a_data_folder_that_cannot_be_written_is_said(tmp_path):
+    (tmp_path / "file").touch()
+    home = tmp_path / "file" / "home"
+    app = subprocess.run(
+        [sys.executable, "-m", "blackjack_coach"],
+        env={**os.environ, "BLACKJACK_COACH_HOME": str(home), "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert app.returncode == 1 and app.stderr.count("\n") == 1
+    assert "cannot write" in app.stderr and str(home) in app.stderr
+
+
 def children(pid: int) -> list[int]:
     listed = subprocess.run(
         ["ps", "-o", "pid=", "--ppid", str(pid)], capture_output=True, text=True, check=False
@@ -96,7 +120,7 @@ def test_a_real_start_and_ctrl_c(tmp_path):
         while any(map(alive, started)) and time.monotonic() < until:
             time.sleep(0.05)
         assert not any(map(alive, started))
-        assert (tmp_path / "settings.json").exists()
+        assert (tmp_path / "settings.json").exists() and not (tmp_path / "running.lock").exists()
     finally:
         if app.poll() is None:
             app.kill()

@@ -53,11 +53,13 @@ class Table:
 
     def show(self, cards: str = "", *, pictures: int = 1) -> list:
         """The same cards for some pictures. Returns the events of these pictures."""
+        return self.look([card(c) for c in cards.split()], pictures)
+
+    def look(self, cards: list[ReadCard], pictures: int = 1) -> list:
         new = []
         for _ in range(pictures):
             self.t += 1 / 15
-            seen = FrameObservation(self.t, tuple(card(c) for c in cards.split()))
-            new += self.tracker.update(seen, self.still_there)
+            new += self.tracker.update(FrameObservation(self.t, tuple(cards)), self.still_there)
         self.events += new
         return new
 
@@ -368,6 +370,77 @@ def test_hands_of_any_width_that_are_centred_again_and_shrink_when_they_are_long
 
 
 # --------------------------------------------------------------------------------------------------
+# Tables without animation, and eyes that look too rarely to notice one
+# --------------------------------------------------------------------------------------------------
+
+
+def lay(table: Table, mine: str, dealers: str, step: float = 1.1, pictures: int = 5) -> list:
+    """Both hands, each centred, ``step`` card widths from card to card. Returns the new events."""
+    cards = hand_of(mine.split(), 400, WIDTH, step * WIDTH, Zone.PLAYER)
+    cards += hand_of(dealers.split(), 60, WIDTH, step * WIDTH, Zone.DEALER)
+    # Any card at the place of another one looks as if something of that one was still there.
+    table.still_there = lambda old: any((c.box.x, c.box.y) == (old.box.x, old.box.y) for c in cards)
+    return table.look(cards, pictures)
+
+
+@pytest.mark.parametrize("step", [0.25, 0.5, 1.1])
+@pytest.mark.parametrize(
+    "drawn", ["6", "3", "6 2", "3 6", "6 3", "3 3", "6 2 7", "6 2 7 A", "2 2 3 6", "3 3 3 3 3 3"]
+)
+def test_the_dealer_has_drawn_all_his_cards_from_one_picture_to_the_next(drawn, step):
+    """With an even number of new ones, the middle card lies where his first one was."""
+    table = Table()
+    lay(table, "10 8", "3", step)
+    events = lay(table, "10 8", "3 " + drawn, step)
+    assert sorted(labels(events)) == sorted(drawn.split())
+    assert not [e for e in events if not isinstance(e, CardSeen)]
+
+
+@pytest.mark.parametrize("step", [0.25, 0.5, 1.1])
+@pytest.mark.parametrize("known", ["6 6", "6 2", "2 6 6", "6 6 6"])
+def test_a_hand_that_moves_by_a_whole_card(known, step):
+    """Some of its cards come to lie where equal ones of the same hand were."""
+    table = Table()
+    lay(table, "10 8", known, step)
+    assert labels(lay(table, "10 8", known + " 2 7", step)) == ["2", "7"]
+
+
+def test_my_last_card_and_all_the_dealers_come_at_once():
+    """I doubled. The dealer may only draw after me, so my card comes first."""
+    table = Table()
+    lay(table, "5 6", "9")
+    assert labels(lay(table, "5 6 K", "9 7 A")) == ["K", "7", "A"]
+
+
+def test_the_first_cards_come_at_once():
+    assert labels(lay(Table(), "5 6", "9")) == ["5", "9", "6"]
+
+
+def test_a_card_that_makes_room_before_it_was_counted_is_still_reported_first():
+    table = Table()
+    lay(table, "K", "", pictures=1)
+    lay(table, "K", "J", pictures=1)
+    assert labels(lay(table, "K 3", "J")) == ["K", "J", "3"]
+
+
+def test_an_unclear_card_is_still_reported_before_those_that_came_later():
+    mine = "5p@500,400 6p@520,400 Kp@540,400? 9d@500,100"
+    table = Table()
+    table.show("5p@500,400 6p@520,400 9d@500,100", pictures=5)
+    table.show(mine, pictures=3)
+    assert labels(table.show(mine + " 7d@520,100", pictures=6)) == ["K", "7"]
+
+
+def test_the_dealer_draws_faster_than_his_cards_come_to_rest():
+    table = Table()
+    lay(table, "10 8", "3")
+    drawn = ["6", "2", "A", "4", "3"]
+    for n in range(1, len(drawn)):
+        assert lay(table, "10 8", " ".join(["3", *drawn[:n]]), pictures=2) == []
+    assert labels(lay(table, "10 8", "3 " + " ".join(drawn))) == drawn
+
+
+# --------------------------------------------------------------------------------------------------
 # Rounds
 # --------------------------------------------------------------------------------------------------
 
@@ -394,6 +467,60 @@ def test_a_new_deal_after_a_short_pause_or_none(empty):
     after = table.events[table.events.index(next(e for e in table.events if isinstance(e, NewRound))) :]
     assert labels(after) == ["10", "4", "2"]
     assert events[-1].joins == after[1].card_id
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("10p@500,400 6p@520,400 9d@500,100", "4p@500,400 Kp@520,400 9d@500,100"),  # the same upcard
+        ("10p@490,400 6p@510,400 2p@530,400 9d@500,100", "4p@500,400 Kp@520,400 9d@500,100"),
+        (
+            "10p@500,400 6p@520,400 9d@455,100 8d@545,100",
+            "10p@500,400 6p@520,400 5d@500,100",
+        ),  # my same cards
+        ("10p@500,400 6p@520,400 9d@455,100 8d@545,100", "4p@500,400 6p@520,400 8d@500,100"),
+        ("10p@490,400 6p@510,400 2p@530,400 9d@455,100 8d@545,100", "Kp@500,400 3p@520,400 9d@455,100"),
+        # An equal ace in another zone says nothing about the dealer's.
+        (
+            "Ap@490,400 3p@510,400 6p@530,400 Ad@455,100 8d@545,100",
+            "Qp@500,400 Ap@520,400 Kd@455,100 8d@545,100",
+        ),
+        # Another player gets the same two cards again.
+        (
+            "4p@500,400 Qp@520,400 6d@455,100 7d@545,100 Jo@900,100 Qo@920,100 10o@900,300 9o@920,300",
+            "Ap@500,400 Qp@520,400 9d@500,100 Jo@900,100 Qo@920,100 6o@900,300 4o@920,300",
+        ),
+    ],
+)
+def test_a_new_deal_takes_the_place_of_the_old_one_from_one_picture_to_the_next(before, after):
+    """Some of the new cards look just like those that lay there before. All of them are new."""
+    table = Table()
+    here = lambda old: any(re.search(f"@{old.box.x},{old.box.y}\\b", c) for c in lying.split())  # noqa: E731
+    table.still_there = here
+    lying = before
+    table.show(before, pictures=10)
+    lying = after
+    events = table.show(after, pictures=10)
+    assert rounds(events) == 1
+    assert sorted(labels(events)) == sorted(card(c).label for c in after.split())
+
+
+def test_a_card_that_was_first_taken_for_one_of_the_last_round_is_counted_once():
+    """The new deal is only recognised when its second card comes. The first one is taken back then."""
+    table = Table()
+    table.show("Kp@490,400 2p@510,400 Kp@530,400 3d@455,100 8d@545,100", pictures=10)
+    table.still_there = lambda old: old.label == "3"
+    table.show("Ap@560,400 8d@545,100", pictures=4)
+    table.still_there = None
+    table.show("Ap@500,400 Qp@520,400 8d@545,100 7d@455,100", pictures=10)
+    counted = {}
+    for event in table.events:
+        if isinstance(event, CardSeen):
+            counted[event.card_id] = event.label
+        elif isinstance(event, CardRetracted):
+            del counted[event.card_id]
+    assert sorted(counted.values()) == sorted(["K", "2", "K", "3", "8", "A", "Q", "8", "7"])
+    assert rounds(table.events) == 1
 
 
 def test_a_new_deal_with_everybodys_cards_at_once():
@@ -614,13 +741,15 @@ def test_places_tell_where_the_counted_cards_are():
 # --------------------------------------------------------------------------------------------------
 
 
-def play(seed: int, eyes: Eyes, *, held_out=(), penetration=0.1) -> tuple[Score, Referee]:
+def play(
+    seed: int, eyes: Eyes, *, held_out=(), penetration=0.1, fps=15.0, animated=True
+) -> tuple[Score, Referee]:
     """One shoe with a random look, watched by the given eyes."""
     rules = Rules(penetration=penetration)
-    scene = mock_scene(seed, seats=seed % 4, rules=rules, shoes=1, held_out=held_out)
+    scene = mock_scene(seed, seats=seed % 4, rules=rules, shoes=1, held_out=held_out, animated=animated)
     tracker, referee, t = Tracker(VisionConfig()), Referee(), 0.0
     while scene.timeline.finished_at is None or t < scene.timeline.finished_at + 1.0:
-        t += 1 / 15
+        t += 1 / fps
         scene.timeline.advance(t)
         truth, cards = scene.timeline.truth(t), scene.cards_at(t)
         seen = eyes.look(t, cards)
@@ -659,3 +788,18 @@ def test_whole_shoes_with_tired_eyes(seed):
     hopeless = [n for n in referee.unreported() if eyes.best_view[n] < 3]
     score.missed -= len(hopeless)
     assert mistakes(score) == {}, score.notes
+
+
+@pytest.mark.parametrize("seed", range(3200, 3216))
+def test_whole_shoes_at_tables_without_animation(seed):
+    score, _ = play(seed, Eyes(), animated=False)
+    assert mistakes(score) == {}, score.notes
+    assert score.rounds_found == score.rounds > 0
+
+
+@pytest.mark.parametrize("seed", range(3300, 3316))
+@pytest.mark.parametrize("fps", [7.0, 4.0])
+def test_whole_shoes_on_a_slow_computer(seed, fps):
+    score, _ = play(seed, Eyes(), fps=fps)
+    assert mistakes(score) == {}, score.notes
+    assert score.rounds_found == score.rounds > 0

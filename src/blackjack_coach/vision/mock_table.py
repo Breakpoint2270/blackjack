@@ -199,6 +199,12 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--rounds", type=int, default=0, help="stop after so many rounds (0: no limit)")
     parser.add_argument("--speed", type=float, default=1.0, help="1.0 deals a card about every 0.6 s")
     parser.add_argument(
+        "--animation",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="let cards slide and turn over, or simply show the next state of the game",
+    )
+    parser.add_argument(
         "--autoplay",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -253,6 +259,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         # A pause of so many real seconds, however fast the cards fly.
         decision_delay=options.decision_delay * options.speed,
         interactive=not options.autoplay,
+        animated=options.animation,
     )
     about = {"theme": look.name, "seed": options.seed, "seats": options.seats, "decks": options.decks}
     window = TableWindow(scene, TruthFile(options.truth), about)

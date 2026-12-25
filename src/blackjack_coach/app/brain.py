@@ -1,0 +1,141 @@
+"""Answers from the maths engine, without waiting for them.
+
+``Brain`` remembers what it was asked. A question it cannot answer yet is passed on to a worker process; the
+caller gets None and asks again when ``news`` says that something has come in. An answer is always looked up
+by the exact hand and cards it was worked out for, so a late one can never be shown for another hand.
+
+There are two processes. One deals with hands, where every millisecond counts. The other works out the edge on
+the next round, which takes a hundred times as long and must not get in the way.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from ..interfaces import Advice, Counts, EdgeEstimate, HandQuery, Rules, StrategyEngine
+from .workers import Question, Refusal, Worker
+
+#: So many answers are remembered. A shoe has a few hundred cards, and each asks a few questions.
+_MEMORY = 3000
+
+
+@dataclass(frozen=True, slots=True)
+class WarmUp:
+    """Load everything, and on the very first start compile it."""
+
+    rules: Rules
+
+    def answer(self) -> bool:
+        from .. import engine
+
+        engine.warm_up(self.rules)
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class AboutHand:
+    """What is every move worth?"""
+
+    query: HandQuery
+    rules: Rules
+    #: Where a trained challenger may lie. It is only asked if it has passed its test for these rules. None: ask
+    #: the maths engine in any case.
+    models: Path | None = None
+
+    def answer(self) -> Advice:
+        from .. import engine
+
+        advisor = _challenger(self.models, self.rules) if self.models is not None else None
+        return (advisor or engine).advise(self.query, self.rules)
+
+
+@dataclass(frozen=True, slots=True)
+class AboutNextRound:
+    """Who has the edge if a round is dealt from these cards?"""
+
+    unseen: Counts
+    rules: Rules
+
+    def answer(self) -> EdgeEstimate:
+        from .. import engine
+
+        return engine.next_round_edge(self.unseen, self.rules)
+
+
+@lru_cache(maxsize=8)
+def _challenger(models: Path, rules: Rules) -> StrategyEngine | None:
+    """Looked up once per process and set of rules. A new verdict counts from the next start of the app."""
+    from ..learning import load_advisor
+
+    return load_advisor(models, rules)
+
+
+class Brain(QObject):
+    """Ask ``about_hand`` and ``about_next_round`` as often as you like."""
+
+    #: Something that was asked for can be answered now.
+    news = Signal()
+
+    def __init__(self, models: Path, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        #: Whether hands are answered at full speed. On the very first start that takes a few seconds.
+        self.ready = False
+        self._models = models
+        self._rules = Rules()
+        self._known: dict[Question, object] = {}
+        self._hands = Worker("advice", self)
+        self._rounds = Worker("next round", self)
+        self._hands.answered.connect(self._hands_awake)
+        for worker in (self._hands, self._rounds):
+            worker.answered.connect(self._learn)
+
+    def start(self, rules: Rules) -> None:
+        self.use_rules(rules)
+        for worker in (self._hands, self._rounds):
+            worker.ask(WarmUp(rules))
+
+    def use_rules(self, rules: Rules) -> None:
+        self._rules = rules
+
+    def close(self) -> None:
+        for worker in (self._hands, self._rounds):
+            worker.close()
+
+    # .. questions ..
+
+    def about_hand(self, query: HandQuery) -> Advice | Refusal | None:
+        """The advice for the panel. None: not known yet, but being worked out."""
+        return self._look_up(AboutHand(query, self._rules, self._models))
+
+    def cost_of_moves(self, query: HandQuery) -> Advice | Refusal | None:
+        """The same from the maths engine, whoever advises. Decisions are always judged by its exact numbers."""
+        advice = self.about_hand(query)
+        if isinstance(advice, Advice) and advice.source != "engine":
+            return self._look_up(AboutHand(query, self._rules))
+        return advice
+
+    def about_next_round(self, unseen: Counts) -> EdgeEstimate | Refusal | None:
+        """Only the latest question is pursued: with every card the last one is out of date."""
+        question = AboutNextRound(unseen, self._rules)
+        if question not in self._known:
+            self._rounds.ask_instead(question)
+        return self._known.get(question)
+
+    def _look_up(self, question: AboutHand) -> Advice | Refusal | None:
+        if question not in self._known:
+            self._hands.ask(question)
+        return self._known.get(question)
+
+    def _hands_awake(self) -> None:
+        self.ready = True
+
+    def _learn(self, question: Question, answer: object) -> None:
+        if not isinstance(question, WarmUp):
+            self._known[question] = answer
+            if len(self._known) > _MEMORY:
+                del self._known[next(iter(self._known))]
+        self.news.emit()

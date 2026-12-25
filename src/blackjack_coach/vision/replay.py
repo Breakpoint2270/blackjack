@@ -38,10 +38,13 @@ class Shoe:
     held_out: tuple[str, ...] = ()
     #: Stop after so many rounds. 0: play the whole shoe.
     rounds: int = 0
+    #: Cards slide and turn over, or are simply there from one moment to the next.
+    animated: bool = True
 
     def __str__(self) -> str:
         known = f", new {' and '.join(self.held_out)}" if self.held_out else ""
-        return f"seed {self.seed}, {self.seats} other players, {self.penetration:.0%} dealt{known}"
+        moves = "" if self.animated else ", no animation"
+        return f"seed {self.seed}, {self.seats} other players, {self.penetration:.0%} dealt{known}{moves}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +71,7 @@ def play(shoe: Shoe, *, fps: float = 15.0, speed: float = 1.0) -> Result:
         shoes=1,
         rounds=shoe.rounds,
         speed=speed,
+        animated=shoe.animated,
     )
     line = scene.timeline
     watcher = TableWatcher(calibration_of(scene), VisionConfig(fps=fps), load_rank_model())
@@ -119,10 +123,11 @@ def is_clean(score: Score) -> bool:
 
 
 def shoes_to_play(count: int, first: int) -> list[Shoe]:
-    """Different looks and tables: every number of seats, normal and deep shoes, now and then an unknown look."""
+    """Different looks and tables: every number of seats, normal and deep shoes, now and then an unknown look, and
+    every third one without animation."""
     depths = (0.5, 0.5, 0.75, 0.5, 0.85, 0.5)
     unknown: tuple[tuple[str, ...], ...] = ((), (), (), ("font",), (), ("layout",))
-    return [Shoe(first + n, n % 4, depths[n % len(depths)], unknown[n % len(unknown)]) for n in range(count)]
+    return [Shoe(first + n, n % 4, depths[n % 6], unknown[n % 6], animated=n % 3 != 1) for n in range(count)]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

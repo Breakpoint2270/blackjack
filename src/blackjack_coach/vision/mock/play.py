@@ -17,7 +17,7 @@ from ..corners import find_corners
 from ..patches import cut_patch
 from ..symbols import darkness_image
 from .game import Game, HouseStyle, Policy, basic_strategy
-from .looks import Look, random_look
+from .looks import Look, random_look, without_animation
 from .scene import Scene, VisibleCard
 from .timeline import Timeline
 
@@ -73,14 +73,17 @@ def mock_scene(
     decision_delay: float = 0.6,
     policy: Policy = basic_strategy,
     interactive: bool = False,
+    animated: bool = True,
 ) -> Scene:
     """The table that belongs to a seed: its look, its habits and its cards. If it is ``interactive``, it waits
-    for somebody to press its buttons."""
+    for somebody to press its buttons. If it is not ``animated``, cards are there from one moment to the next."""
     ensure_qt()
     rules = rules or Rules()
     look = look or random_look(
         seed, seats=seats, max_hands=rules.max_split_hands, held_out=held_out, crowded=crowded
     )
+    if not animated:
+        look = without_animation(look)
     game = Game(
         rules,
         house_style(seed),

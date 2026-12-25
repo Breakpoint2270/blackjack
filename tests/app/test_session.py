@@ -177,6 +177,15 @@ class TestHands:
         assert s.hand_views(lambda q: None)[0].status == "done"
         assert s.queries() == {}
 
+    def test_what_the_dealers_check_says_counts_only_while_i_can_act(self):
+        s = manual()
+        known = []
+        for card in (10, 1, 6, 5):  # me, the dealer, me, me
+            play(s, card)
+            known.append(s.checked_upcard)
+        play(s, SetTarget(Zone.DEALER), 9)
+        assert [*known, s.checked_upcard] == [None, None, 1, 1, None]
+
 
 class TestManualSplit:
     def test_pair_separates_and_play_moves_on(self):
@@ -274,6 +283,45 @@ class TestUncertainty:
         play(s, seen(2, "5"), NewRound(3.0))
         assert s.questions() == ()
         assert s.cards_seen == 2
+
+
+class TestLastWord:
+    """A card can be read twice, and the user can name it. Who is right?"""
+
+    def test_the_tracker_may_correct_itself(self):
+        s = play(screen(), seen(1, "8"), CardRelabelled(1, "3"))
+        assert cards_of(s) == [("3",)]
+        assert s.unseen == remove_cards(EIGHT, (3,))
+
+    def test_the_users_answer_beats_a_later_reading(self):
+        s = play(screen(), seen(1, "8", needs_confirmation=True), CorrectCard(1, "3"), CardRelabelled(1, "8"))
+        assert cards_of(s) == [("3",)]
+        play(s, Undo(), Undo())  # the reading, then the answer
+        assert cards_of(s) == [("8",)]
+        assert len(s.questions()) == 1
+
+    def test_not_a_card_stays_not_a_card(self):
+        s = play(screen(), seen(1, "8"), CorrectCard(1, None), CardRelabelled(1, "7"))
+        assert s.unseen == EIGHT
+
+    def test_a_card_reported_again_under_another_number_counts_once(self):
+        s = play(screen(), seen(1, "8"), CorrectCard(1, "3"), CardRetracted(1), seen(2, "3"))
+        assert s.unseen == remove_cards(EIGHT, (3,))
+
+    def test_a_correction_also_corrects_the_decision_made_before_it(self):
+        s = play(
+            screen(),
+            seen(1, "10"),
+            seen(2, "9", Zone.DEALER),
+            seen(3, "8", joins=1),
+            seen(4, "2", joins=3),
+            CorrectCard(3, "3"),
+            NewRound(5.0),
+        )
+        hit, stand = (d for _, d in s.collect_decisions())
+        assert (hit.query.cards, hit.chosen) == ((10, 3), Action.HIT)
+        assert hit.query.unseen == remove_cards(EIGHT, (10, 9, 3))
+        assert (stand.query.cards, stand.chosen) == ((10, 3, 2), Action.STAND)
 
 
 class TestMissedShuffle:
@@ -398,3 +446,187 @@ class TestDecisionLog:
         s = play(manual(), 10, 9, 2, 5, StartNewRound())
         fields = set(records(s, self.HIT_IS_BEST)[0].__dataclass_fields__)
         assert not fields & {"won", "win", "result", "outcome", "payout", "profit"}
+
+    def test_a_shuffle_in_the_middle_of_a_round_loses_no_decision(self):
+        s = play(manual(), 10, 10, 6, ReportAction(Action.HIT), 5, 10, Shuffle())
+        assert [d.chosen for _, d in s.collect_decisions()] == [Action.HIT]
+        assert s.collect_decisions() == []
+
+    def test_a_confirmed_missed_shuffle_loses_no_decision(self):
+        s = play(manual(), 10, 10, 6, 5, 10, StartNewRound(), 9, 10, 9)
+        play(s, ShuffleSeen(1.0, needs_confirmation=True), AnswerShuffle(True))
+        assert [d.chosen for _, d in s.collect_decisions()] == [Action.HIT]
+
+    def test_a_round_with_an_open_question_waits_for_the_answer(self):
+        s = play(
+            screen(),
+            seen(1, "10"),
+            seen(2, "9", Zone.DEALER),
+            seen(3, "8", joins=1, needs_confirmation=True),
+            seen(4, "10", Zone.DEALER),
+            NewRound(5.0),
+        )
+        assert s.collect_decisions() == []
+        play(s, CorrectCard(3, "3"))
+        assert [d.query.cards for _, d in s.collect_decisions()] == [(10, 3)]
+
+    def test_a_question_nobody_answers_does_not_hold_the_log_up_for_ever(self):
+        s = play(
+            screen(),
+            seen(1, "10"),
+            seen(2, "9", Zone.DEALER),
+            seen(3, "8", joins=1, needs_confirmation=True),
+            NewRound(4.0),
+            seen(5, "2"),
+            NewRound(6.0),
+        )
+        assert [d.query.cards for _, d in s.collect_decisions()] == [(10, 8)]
+
+
+class TestSwitchingModes:
+    """Cards on the table must not count again because somebody else looks at them now."""
+
+    SAME_TABLE = (seen(11, "K"), seen(12, "9", Zone.DEALER), seen(13, "6", joins=11))
+
+    def test_watching_begins_on_an_empty_table(self):
+        s = manual()
+        s.set_manual(False)
+        s.first_look([])
+        play(s, seen(1, "5"))
+        assert s.unseen == remove_cards(EIGHT, (5,))
+        assert not s.manual
+
+    def test_typed_cards_that_lie_on_the_table_count_once(self):
+        s = play(manual(), 2, 3, StartNewRound(), 10, 9, 6)
+        s.set_manual(False)
+        s.first_look(self.SAME_TABLE)
+        assert s.unseen == remove_cards(EIGHT, (2, 3, 10, 9, 6))
+        assert cards_of(s) == [("K", "6")]
+        assert s.round == 2
+        # and the tracker's ids are in use now
+        play(s, seen(14, "4", joins=13))
+        assert cards_of(s) == [("K", "6", "4")]
+
+    def test_cards_that_were_not_typed_are_added(self):
+        s = play(manual(), 10, 9)
+        s.set_manual(False)
+        s.first_look([*self.SAME_TABLE, seen(14, "2", Zone.OTHER)])
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 2))
+        assert s.round == 1
+
+    def test_another_round_lies_on_the_table(self):
+        s = play(manual(), 10, 5, 7)
+        s.set_manual(False)
+        s.first_look(self.SAME_TABLE)
+        assert s.unseen == remove_cards(EIGHT, (10, 5, 7, 10, 9, 6))
+        assert s.round == 2
+
+    def test_the_same_values_in_other_places_are_other_cards(self):
+        s = play(manual(), 9, 10, 6)  # my nine against a ten
+        s.set_manual(False)
+        s.first_look(self.SAME_TABLE)  # my king against a nine
+        assert s.unseen == remove_cards(EIGHT, (9, 10, 6, 10, 9, 6))
+
+    def test_the_table_is_empty_so_the_round_is_over(self):
+        s = play(manual(), 10, 9, 6)
+        s.set_manual(False)
+        s.first_look([])
+        assert s.between_rounds
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6))
+
+    def test_what_happens_within_the_first_look_is_understood(self):
+        s = play(manual(), 10, 9, 6)
+        s.set_manual(False)
+        misread = seen(12, "Q", Zone.DEALER)
+        s.first_look(
+            [
+                seen(11, "K"),
+                misread,
+                CardRelabelled(12, "9"),
+                seen(13, "6", joins=11),
+                seen(14, "2"),
+                CardRetracted(14),
+            ]
+        )
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6))
+        assert s.round == 1
+
+    def test_the_round_ends_within_the_first_look(self):
+        s = play(manual(), 10, 9, 6)
+        s.set_manual(False)
+        s.first_look([*self.SAME_TABLE, NewRound(1.0), seen(15, "3")])
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 3))
+        assert s.round == 2
+
+    def test_choosing_the_table_again_changes_nothing(self):
+        s = play(
+            screen(),
+            seen(1, "4"),
+            NewRound(2.0),
+            seen(3, "K"),
+            seen(4, "9", Zone.DEALER),
+            seen(5, "6", joins=3),
+        )
+        s.first_look(self.SAME_TABLE)
+        assert s.unseen == remove_cards(EIGHT, (4, 10, 9, 6))
+        assert s.round == 2
+
+    def test_typing_goes_on_where_watching_stopped(self):
+        s = play(screen(), *self.SAME_TABLE)
+        s.set_manual(True)
+        play(s, 4)
+        assert cards_of(s) == [("K", "6", "4")]
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 4))
+
+    def test_undo_takes_back_cards_and_not_the_mode(self):
+        s = play(screen(), *self.SAME_TABLE)
+        s.set_manual(True)
+        play(s, Undo())
+        assert s.manual
+        assert cards_of(s) == [("K",)]
+        play(s, Undo(), Undo())
+        assert not s.can_undo
+        assert s.manual
+
+    def test_a_split_made_by_hand_survives_the_switch(self):
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), 3)
+        assert cards_of(s) == [("8", "3"), ("8",)]
+        s.set_manual(False)
+        play(s, seen(20, "K", Zone.OTHER), Undo())  # replays the round
+        assert cards_of(s) == [("8", "3"), ("8",)]
+
+
+class TestChangingTheRules:
+    def test_the_same_cards_from_another_shoe(self):
+        s = play(manual(), 10, 9, 6, StartNewRound(), 5)
+        s.set_rules(Rules(decks=2))
+        assert s.unseen == remove_cards(full_shoe(2), (10, 9, 6, 5))
+        assert s.round == 2
+        assert cards_of(s) == [("5",)]
+
+    def test_a_question_that_the_new_rules_answer_is_gone(self):
+        s = play(manual(Rules(decks=1)), *(5,) * 5)
+        assert isinstance(s.questions()[0], ShuffleQuestion)
+        s.set_rules(Rules(decks=8))
+        assert s.questions() == ()
+
+
+class TestLongSessions:
+    def test_old_shoes_are_forgotten_but_still_counted(self):
+        s = manual()
+        for _ in range(50):
+            play(s, 10, 9, 6, Shuffle())
+        assert s.shoe == 51
+        assert len(s._journal) < 20
+        play(s, Undo())
+        assert s.shoe == 50
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6))
+        assert len({shoe for shoe, _ in s.collect_decisions()}) == 50
+
+
+class TestThinking:
+    def test_no_answer_is_not_the_same_as_not_yet(self):
+        s = play(manual(), 10, 9, 6)
+        assert s.hand_views(lambda q: None)[0].pending
+        assert s.hand_views(lambda q: None, lambda q: True)[0].pending
+        assert not s.hand_views(lambda q: None, lambda q: False)[0].pending

@@ -1,0 +1,557 @@
+"""The app itself: owns the game, the windows and everything that runs beside them.
+
+Everything in this file happens on the window's thread, and nothing in it takes long. Pictures are taken and
+read on threads (``eyes``), maths and training run in processes (``brain``, ``workers``), files are written by a
+thread of their own. What they find out comes back as signals. After every change the complete state of the panel
+is put together anew and shown; the windows keep no state themselves.
+
+The app gives advice. It has no way to click, type or bet anywhere.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from math import ceil
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QWidget
+
+from .. import config as settings
+from .. import engine, paths
+from ..config import AppConfig
+from ..interfaces import (
+    Advice,
+    AnswerShuffle,
+    AppCommand,
+    BetAdvice,
+    CardQuestion,
+    CorrectCard,
+    EdgeEstimate,
+    HandQuery,
+    Level,
+    Mode,
+    PanelState,
+    Rect,
+    Shuffle,
+    ShuffleSeen,
+    TableEvent,
+    UserCommand,
+)
+from ..ui import GlobalHotkeys, ManualPad, SettingsDialog, SidePanel, calibrate
+from .brain import Brain
+from .eyes import Eyes, Sighting
+from .session import Draft, GameSession, price_decisions
+from .workers import Refusal, Worker
+
+log = logging.getLogger(__name__)
+
+#: So long the table may be without a card before the panel says so, in seconds.
+_LONG_EMPTY = 120.0
+#: A message about something that happened stays so many seconds, and longer for a longer text.
+_NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
+#: Covering this share of the dealer's or the player's area is worth a warning.
+_COVERS = 0.05
+
+_GEOMETRY = {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide}
+
+
+@dataclass(frozen=True, slots=True)
+class Retrain:
+    """Train the card recogniser with the user's corrections. Takes about a minute."""
+
+    corrections: Path
+    models: Path
+
+    def answer(self) -> Any:
+        from ..learning import retrain
+
+        return retrain(self.corrections, self.models)
+
+
+class Coach(QObject):
+    """``start`` shows the windows, ``close`` ends everything. In between everything is a signal."""
+
+    #: Every state of the panel, right after it has been handed to the windows.
+    shown = Signal(object)
+    #: From the thread that writes files: a sentence about what went wrong, and that everything is written.
+    _file_trouble = Signal(str)
+    _files_written = Signal()
+
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        brain: Brain | None = None,
+        eyes: Eyes | None = None,
+        choose_table: Callable[[QWidget], Any] = calibrate,
+    ) -> None:
+        super().__init__()
+        self.config = config
+        self.session = GameSession(config.rules, manual=True, auto_target=config.ui.auto_target)
+        self.brain = brain or Brain(paths.models_dir(), self)
+        self.eyes = eyes or Eyes(self)
+        self.panel, self.pad = SidePanel(), ManualPad()
+        self.hotkeys = GlobalHotkeys(self.handle, self)
+        self._choose_table = choose_table
+
+        self._files = ThreadPoolExecutor(1, thread_name_prefix="files")
+        self._corrections: Any = None  # only touched on that thread
+        self._decisions: Any = None
+        self._teacher: Worker | None = None
+
+        self._paused = False
+        self._trouble = ""  # that keeps us from seeing
+        self._empty_since: float | None = None
+        self._covering = False
+        self._notice: tuple[Level, str, float] | None = None  # until when
+        self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
+        self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
+        self._logged, self._lost = 0, 0.0
+        self._edge: EdgeEstimate | None = None
+        self._version = 0
+        self._due = self._in_dialog = self._closed = False
+        self._status: tuple[Level, str] = (Level.OK, "")
+
+        for window in (self.panel, self.pad):
+            window.command.connect(self.handle)
+            window.installEventFilter(self)
+        self.panel.moved.connect(lambda x, y: self._remember(panel_pos=(x, y)))
+        self.pad.moved.connect(lambda x, y: self._remember(pad_pos=(x, y)))
+        self.brain.news.connect(self._news)
+        self.eyes.saw.connect(self._saw)
+        self.eyes.trouble.connect(self._cannot_see)
+        self.eyes.in_view.connect(self._cards_in_view)
+        self.hotkeys.failed.connect(self._warn)
+        self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
+        self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
+        self._clock = QTimer(self, interval=500)
+        self._clock.timeout.connect(self._tick)
+
+    # .. beginning and end ..
+
+    def start(self, mode: Mode | None = None) -> None:
+        from ..learning import DecisionLog
+
+        self.brain.start(self.config.rules)
+        self._decisions = DecisionLog(paths.decision_log())
+        self.pad.set_rules(self.config.rules)
+        ui = self.config.ui
+        for window, place in ((self.panel, ui.panel_pos), (self.pad, ui.pad_pos)):
+            window.setWindowOpacity(ui.opacity)
+            window.place(place)
+        self.panel.show()
+        if ui.global_hotkeys:
+            self.hotkeys.start()
+        if (mode or ui.start_mode) is Mode.SCREEN and self.config.vision.calibration is not None:
+            self._watch()
+        else:
+            self.pad.show()
+        self._clock.start()
+        self._refresh()
+
+    def close(self) -> None:
+        """Stop everything and write down what is still open."""
+        if self._closed:
+            return
+        self._closed = True
+        self._clock.stop()
+        self.panel.hide()
+        self.pad.hide()
+        self.hotkeys.stop()
+        self.eyes.stop(wait=1.0)
+        self.brain.close()
+        if self._teacher is not None:
+            self._teacher.close()
+        self._files.shutdown()
+        if self._decisions is not None:
+            self._decisions.close()
+
+    # .. what the user does ..
+
+    @property
+    def mode(self) -> Mode:
+        return Mode.MANUAL if self.session.manual else Mode.SCREEN
+
+    def handle(self, command: UserCommand) -> None:
+        """Everything the panel, the pad and the hotkeys say."""
+        if self._closed:
+            return
+        match command:
+            case AppCommand():
+                self._app_command(command)
+                return
+            case CorrectCard(card_id=card_id, label=label):
+                self._keep_correction(card_id, label)
+            case Shuffle():
+                self.eyes.teach_shuffle(time.monotonic())
+            case AnswerShuffle(shuffled=yes):
+                if yes and self._doubted_shuffle:
+                    self.eyes.teach_shuffle(time.monotonic())
+                self._doubted_shuffle = False
+        self.session.handle(command)
+        self._something_happened()
+
+    def _app_command(self, command: AppCommand) -> None:
+        if command is AppCommand.QUIT:
+            self.close()
+            QApplication.quit()
+            return
+        if self._in_dialog:  # a hotkey or the panel, while a dialog waits for an answer
+            return
+        match command:
+            case AppCommand.TOGGLE_PAUSE:
+                self._pause(not self._paused)
+            case AppCommand.SHOW_PAD:
+                self.pad.setVisible(not self.pad.isVisible())
+            case AppCommand.MODE_MANUAL:
+                self._type_cards()
+            case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
+                self._pause(False)
+            case AppCommand.MODE_SCREEN if self.config.vision.calibration is not None:
+                self._watch()
+            case AppCommand.MODE_SCREEN | AppCommand.CALIBRATE:
+                self._calibrate()
+            case AppCommand.SETTINGS:
+                self._change_settings()
+            case AppCommand.RETRAIN:
+                self._retrain()
+        self.refresh_soon()
+
+    def _type_cards(self) -> None:
+        self.eyes.stop()
+        self._paused, self._trouble, self._empty_since = False, "", None
+        self.session.set_manual(True)
+        self._cover_windows()
+        self.pad.show()
+        self._remember(start_mode=Mode.MANUAL)
+
+    def _watch(self) -> None:
+        """Follow the table on the screen. The first look comes in a moment."""
+        self._paused, self._trouble = False, ""
+        self._empty_since = time.monotonic()
+        self.session.set_manual(False)
+        self.pad.hide()
+        self._cover_windows()
+        self.eyes.start(self.config.vision.calibration, self.config.vision)
+        self._remember(start_mode=Mode.SCREEN)
+
+    def _pause(self, paused: bool) -> None:
+        if self.mode is Mode.SCREEN:
+            self._paused = paused
+            self._empty_since = None if paused else time.monotonic()
+            self.eyes.pause(paused)
+
+    def _calibrate(self) -> None:
+        watching = self.mode is Mode.SCREEN
+        self.eyes.stop()  # the selector covers the table
+        self._in_dialog = True
+        try:
+            chosen = self._choose_table(self.panel)
+        finally:
+            self._in_dialog = False
+        if chosen is not None:
+            self.config = replace(self.config, vision=replace(self.config.vision, calibration=chosen))
+            self._save_settings()
+        if chosen is not None or watching:
+            self._watch()
+
+    def _change_settings(self) -> None:
+        self._in_dialog = True
+        try:
+            new = SettingsDialog(self.config, self.panel).result_config()
+        finally:
+            self._in_dialog = False
+        if new is not None:
+            # The windows may have been moved while the dialog was open.
+            now = self.config.ui
+            self.apply(replace(new, ui=replace(new.ui, panel_pos=now.panel_pos, pad_pos=now.pad_pos)))
+
+    def apply(self, new: AppConfig) -> None:
+        """Use other settings from now on. The cards seen so far stay counted."""
+        old, self.config = self.config, new
+        if new.rules != old.rules:
+            self.brain.use_rules(new.rules)
+            self.session.set_rules(new.rules)
+            self.pad.set_rules(new.rules)
+            self._edge = None
+        self.session.auto_target = new.ui.auto_target
+        for window in (self.panel, self.pad):
+            window.setWindowOpacity(new.ui.opacity)
+        if new.ui.global_hotkeys != old.ui.global_hotkeys:
+            (self.hotkeys.start if new.ui.global_hotkeys else self.hotkeys.stop)()
+        if new.vision != old.vision and self.mode is Mode.SCREEN:
+            self._watch()
+        self._save_settings()
+        self._something_happened()
+
+    # .. what the others say ..
+
+    def _saw(self, sighting: Sighting) -> None:
+        if self.session.manual:
+            return
+        self._doubted_shuffle |= any(_doubtful(event) for event in sighting.events)
+        if sighting.first_look:
+            self.session.first_look(sighting.events)
+        else:
+            for event in sighting.events:
+                self.session.handle(event)
+        self._something_happened()
+
+    def _cannot_see(self, why: str) -> None:
+        self._trouble = why
+        self.refresh_soon()
+
+    def _cards_in_view(self, number: int) -> None:
+        self._empty_since = None if number else time.monotonic()
+
+    def _news(self) -> None:
+        """The brain knows something new."""
+        self._log_decisions()
+        self.refresh_soon()
+
+    def _tick(self) -> None:
+        """Messages come and go with time."""
+        if self._find_status() != self._status:
+            self.refresh_soon()
+
+    def notice(self, text: str, level: Level = Level.OK) -> None:
+        """Tell the user something that happened. It goes away by itself."""
+        self._notice = level, text, time.monotonic() + _NOTICE + _NOTICE_PER_LETTER * len(text)
+        self.refresh_soon()
+
+    def _warn(self, text: str) -> None:
+        self.notice(text, Level.WARN)
+
+    # .. learning ..
+
+    def _keep_correction(self, card_id: int, label: str | None) -> None:
+        """Save what the user calls a card, together with its picture. Typed cards have none."""
+        if not self.config.learning.save_corrections:
+            return
+        asked = any(isinstance(q, CardQuestion) and q.card_id == card_id for q in self.session.questions())
+        image = self.session.card_image(card_id)
+        if image is None or image[0] is None:
+            return
+        patch, predicted, confidence = image
+        kind = "asked" if asked else "fixed"
+        self._write(
+            "The correction could not be saved",
+            lambda: self._store().add(patch, label or "junk", predicted, min(1.0, confidence), kind),
+        )
+
+    def _store(self) -> Any:
+        if self._corrections is None:
+            from ..learning import CorrectionStore
+
+            self._corrections = CorrectionStore(paths.corrections_dir())
+        return self._corrections
+
+    def _retrain(self) -> None:
+        if self._teacher is None:
+            self._teacher = Worker("retraining", self)
+            self._teacher.answered.connect(self._retrained)
+            self._files.submit(self._files_written.emit)  # first the corrections given a moment ago
+
+    def _teach(self) -> None:
+        if self._teacher is not None:
+            self._teacher.ask(Retrain(paths.corrections_dir(), paths.models_dir()))
+
+    def _retrained(self, _: object, report: Any) -> None:
+        assert self._teacher is not None
+        self._teacher.close()
+        self._teacher.deleteLater()
+        self._teacher = None
+        if not isinstance(report, Refusal) and report.installed:
+            self.eyes.reload_model()
+        self.notice(report.reason, Level.WARN if isinstance(report, Refusal) else Level.OK)
+
+    def _log_decisions(self) -> None:
+        """Write down every finished round for which the engine has worked out what the moves were worth."""
+        self._drafts += self.session.collect_decisions()
+        if not self.config.learning.log_decisions:
+            self._drafts.clear()
+        waiting = []
+        for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
+            drafts = [(s, d) for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            answers = {d.query: self.brain.cost_of_moves(d.query) for _, d in drafts}
+            if None in answers.values():
+                waiting += drafts
+                continue
+            known = [d for _, d in drafts if isinstance(answers[d.query], Advice)]
+            for record in price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time()):
+                self._decisions.record(record)
+                self._logged += 1
+                self._lost += record.ev_loss
+        self._drafts = waiting
+
+    # .. files ..
+
+    def _remember(self, **places: Any) -> None:
+        """Keep something about the windows for the next start."""
+        ui = replace(self.config.ui, **places)
+        if ui != self.config.ui:
+            self.config = replace(self.config, ui=ui)
+            self._save_settings()
+
+    def _save_settings(self) -> None:
+        config = self.config
+        self._write("The settings could not be saved", lambda: settings.save(config))
+
+    def _write(self, complaint: str, job: Callable[[], None]) -> None:
+        def attempt() -> None:
+            try:
+                job()
+            except Exception as problem:  # a full disk must not end the game
+                log.exception(complaint)
+                self._file_trouble.emit(f"{complaint}: {problem}"[:90])
+
+        self._files.submit(attempt)
+
+    # .. our own windows on the watched part of the screen ..
+
+    def eventFilter(self, window: QObject, event: QEvent) -> bool:
+        if event.type() in _GEOMETRY:
+            self._cover_windows()
+        return False
+
+    def _cover_windows(self) -> None:
+        """Say where our windows are, so that the cards on them are not taken for cards on the table."""
+        if self._closed:
+            return
+        places = [on_screen(w) for w in (self.panel, self.pad) if w.isVisible()]
+        self.eyes.cover(places)
+        chosen = self.config.vision.calibration
+        self._covering = chosen is not None and any(
+            _share_covered(zone, chosen.region, place) > _COVERS
+            for zone in (chosen.dealer_zone, chosen.player_zone)
+            for place in places
+        )
+
+    # .. showing ..
+
+    def _something_happened(self) -> None:
+        self._log_decisions()
+        self.refresh_soon()
+
+    def refresh_soon(self) -> None:
+        """Once, after everything that is happening right now."""
+        if not self._due:
+            self._due = True
+            QTimer.singleShot(0, self, self._refresh)
+
+    def _refresh(self) -> None:
+        self._due = False
+        if self._closed:
+            return
+        state = self._state()
+        self.panel.render(state)
+        self.pad.render(state)
+        self.shown.emit(state)
+
+    def _state(self) -> PanelState:
+        session, brain = self.session, self.brain
+        self._version += 1
+        mine = session.active_hand
+        queries = session.queries()
+        for query in sorted(queries, key=lambda n: n != mine):  # the hand being played comes first
+            brain.about_hand(queries[query])
+        hands = session.hand_views(self._advice, lambda query: brain.about_hand(query) is None)
+        edge, edge_pending, bet = self._next_round()
+        questions = session.questions()
+        self._status = level, status = self._find_status()
+        active = hands[mine].advice if hands else None
+        return PanelState(
+            version=self._version,
+            mode=self.mode,
+            level=level,
+            status=status,
+            paused=self._paused,
+            target=session.target,
+            hands=hands,
+            active_hand=mine,
+            dealer=session.dealer_cards,
+            others=session.other_cards,
+            next_card=self._next_card(),
+            cards_seen=session.cards_seen,
+            cards_left=sum(session.unseen),
+            running_count=session.running_count,
+            true_count=session.true_count,
+            edge=edge,
+            edge_pending=edge_pending,
+            bet=bet,
+            question=questions[0] if questions else None,
+            questions_waiting=max(0, len(questions) - 1),
+            advice_source=active.source if active else "engine",
+            decisions_logged=self._logged,
+            ev_lost=self._lost,
+            can_undo=session.can_undo,
+        )
+
+    def _advice(self, query: HandQuery) -> Advice | None:
+        answer = self.brain.about_hand(query)
+        return answer if isinstance(answer, Advice) else None
+
+    def _next_round(self) -> tuple[EdgeEstimate | None, bool, BetAdvice | None]:
+        """The edge, whether it is still the one from before the last card, and the bet that goes with it."""
+        answer = self.brain.about_next_round(self.session.unseen)
+        if answer is not None:
+            self._edge = answer if isinstance(answer, EdgeEstimate) else None
+        bet = engine.suggest_bet(self._edge, self.config.betting) if self._edge is not None else None
+        return self._edge, answer is None, bet
+
+    def _next_card(self) -> tuple[float, ...]:
+        """The exact chance of every value, given all that is known."""
+        try:
+            return engine.next_card_odds(self.session.unseen, self.session.checked_upcard, self.config.rules)
+        except ValueError:  # the shoe is empty
+            return ()
+
+    def _find_status(self) -> tuple[Level, str]:
+        """The one message that matters most now."""
+        now = time.monotonic()
+        if self._notice is not None and now > self._notice[2]:
+            self._notice = None
+        watching = self.mode is Mode.SCREEN and not self._paused
+        if watching and self._trouble:
+            return Level.ERROR, self._trouble
+        if not self.brain.ready:
+            return Level.BUSY, "Getting the maths ready. The first start takes a little longer."
+        if self._notice is not None:
+            return self._notice[:2]
+        for query in self.session.queries().values():
+            answer = self.brain.about_hand(query)
+            if isinstance(answer, Refusal):
+                return Level.WARN, answer.reason
+        if watching and self._covering:
+            return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
+        if self._teacher is not None:
+            return Level.OK, "Retraining card recognition. You can go on playing."
+        if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
+            return Level.OK, "No cards for a while. If the table has moved, choose it again in the menu."
+        return Level.OK, ""
+
+
+def on_screen(window: QWidget) -> Rect:
+    """Where a window is, in the pixels in which the screen is captured."""
+    ratio, origin = window.devicePixelRatioF(), window.screen().geometry().topLeft()
+    frame = window.frameGeometry()
+    left = origin.x() + (frame.x() - origin.x()) * ratio
+    top = origin.y() + (frame.y() - origin.y()) * ratio
+    return Rect(int(left), int(top), ceil(frame.width() * ratio) + 1, ceil(frame.height() * ratio) + 1)
+
+
+def _share_covered(zone: tuple[float, float, float, float], region: Rect, place: Rect) -> float:
+    left, right = region.x + zone[0] * region.w, region.x + zone[2] * region.w
+    top, bottom = region.y + zone[1] * region.h, region.y + zone[3] * region.h
+    wide, high = min(right, place.right) - max(left, place.x), min(bottom, place.bottom) - max(top, place.y)
+    return max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top))
+
+
+def _doubtful(event: TableEvent) -> bool:
+    return isinstance(event, ShuffleSeen) and event.needs_confirmation

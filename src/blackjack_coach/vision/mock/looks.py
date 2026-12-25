@@ -528,6 +528,16 @@ def random_look(
 THEMES = ("classic", "casino", "modern", "mobile", "web")
 
 
+def without_animation(look: Look) -> Look:
+    """The same table in a simple simulator, which only ever shows the next state of the game: cards are there at
+    once, the dealer's all together, and the next deal takes the place of the last one."""
+    still = replace(
+        look.motion, arrival="pop", slide=0.0, flip=0.0, shift=0.0, interval=0.0, deal_at_once=True,
+        clear="vanish", clear_one_by_one=False, empty_time=0.0, bets_message=False,
+    )  # fmt: skip
+    return replace(look, motion=still)
+
+
 def themed_look(name: str, *, seed: int = 0, seats: int = 0) -> Look:
     """One of the ``THEMES``. The seed only decides small things, such as the texts of banners."""
     sans = _first_family("Helvetica Neue", "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans")

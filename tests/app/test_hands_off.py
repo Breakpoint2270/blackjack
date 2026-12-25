@@ -11,7 +11,9 @@ import pytest
 import blackjack_coach
 
 ROOT = Path(blackjack_coach.__file__).parent
-FILES = sorted(ROOT.rglob("*.py"))
+#: This one plays the user in a test: it presses the keys of the app's own pad. The app never loads it.
+PLAYS_THE_USER = ROOT / "verify" / "end_to_end.py"
+FILES = sorted(set(ROOT.rglob("*.py")) - {PLAYS_THE_USER})
 
 #: Modules that send input, start other programs, reach into the system or talk to other computers.
 FORBIDDEN = {
@@ -97,6 +99,11 @@ def test_nothing_can_act_for_the_user(file):
             assert node.attr in LISTENING, f"line {node.lineno}: keyboard.{node.attr}"
     pynput = {name for name in imported if within(name, "pynput")}
     assert pynput <= ({"pynput.keyboard"} if file.name == "hotkeys.py" else set())
+
+
+def test_the_app_does_not_load_what_plays_the_user():
+    for file in FILES:
+        assert "end_to_end" not in file.read_text(encoding="utf-8"), file
 
 
 def test_this_test_would_notice():

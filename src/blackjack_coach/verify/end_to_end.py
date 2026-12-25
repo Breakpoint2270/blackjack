@@ -331,6 +331,7 @@ class Typist:
                 case g.Split():
                     self._note("split")
                 case g.EndRound():
+                    wait_until(lambda: not self._sees.edge_pending, "the next bet", 5)
                     self._note("round_end")
                     self._press_or_click("N", self._pad.new_round)
                 case g.Shuffle():

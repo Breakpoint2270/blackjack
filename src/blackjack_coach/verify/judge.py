@@ -53,7 +53,7 @@ class Moment:
     table: Cards  # what lies there; for "cleared" what lay there
     query: HandQuery | None = None  # for "decision"
     action: Action | None = None  # what the player did
-    last_card: float = 0.0  # when the last card before a decision could be seen
+    last_card: float = 0.0  # when the last card before it could be seen
 
 
 def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
@@ -63,7 +63,9 @@ def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
     unseen, table, hands = list(full_shoe(decks)), Counter(), 1
 
     def note(kind: str, mono: float, **more: Any) -> None:
-        out.append(Moment(kind, mono, shoe, number, tuple(unseen), Counter(table), **more))
+        out.append(
+            Moment(kind, mono, shoe, number, tuple(unseen), Counter(table), last_card=last_card, **more)
+        )
 
     for fact in facts:
         mono = fact["mono"]
@@ -78,7 +80,7 @@ def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
             case "decision":
                 cards = tuple(LABEL_TO_VALUE[label] for label in fact["cards"])
                 query = HandQuery(cards, LABEL_TO_VALUE[fact["dealer"]], tuple(unseen), hands > 1, hands)
-                note("decision", mono, query=query, action=Action(fact["action"]), last_card=last_card)
+                note("decision", mono, query=query, action=Action(fact["action"]))
             case "round_end" if table:  # after a shuffle with the cards still there it has already been noted
                 note("cleared", mono)
                 table, hands, number = Counter(), 1, number + 1
@@ -248,30 +250,27 @@ def _advice(happened: Sequence[Moment], painted: Sequence[Painted], config: AppC
 
 
 def _next_bet(happened: Sequence[Moment], painted: Sequence[Painted], config: AppConfig) -> Check:
-    """When the table is cleared, the edge and the bet for the next round, worked out for all cards seen."""
-    notes, waits, rounds, overtaken = [], [], 0, 0
+    """After the last card of every round: the edge and the bet for the next one, for exactly the cards left."""
+    notes, waits, rounds = [], [], 0
     first: dict[tuple[int, Counts], tuple[float, Any, Any]] = {}
     for p in painted:
-        if not p.table and not p.state.edge_pending and p.state.edge is not None:
+        if not p.state.edge_pending and p.state.edge is not None:
             first.setdefault((p.shoe, p.unseen), (p.mono, p.state.edge, p.state.bet))
     for m, following in zip(happened, [*happened[1:], None], strict=True):
         if m.kind != "cleared" or (following is not None and following.kind == "shuffle"):
             continue
         rounds += 1
         if (m.shoe, m.unseen) not in first:
-            if following is not None and following.mono - m.mono < ADVICE_LIMIT:
-                overtaken += 1  # the next card came before anybody could have read it
-            else:
-                notes.append(f"shoe {m.shoe}, after round {m.round}: no bet for exactly these cards")
+            notes.append(f"shoe {m.shoe}, after round {m.round}: no bet for exactly these cards")
             continue
         mono, edge, bet = first[m.shoe, m.unseen]
-        waits.append(max(0.0, mono - m.mono))
+        waits.append(mono - m.last_card)
+        if waits[-1] >= ADVICE_LIMIT:
+            notes.append(f"shoe {m.shoe}, after round {m.round}: only after {waits[-1]:.2f} s")
         right = engine.next_round_edge(m.unseen, config.rules)
         if edge.edge != right.edge or bet != engine.suggest_bet(right, config.betting):
             notes.append(f"shoe {m.shoe}, after round {m.round}: {edge.edge:+.3%} is not {right.edge:+.3%}")
-    says = f"right after {len(waits) - len(notes)} of {rounds} rounds, {_spread(waits)}"
-    if overtaken:
-        says += f"; {overtaken} times the next card came first"
+    says = f"right after {rounds - len(notes)} of {rounds} rounds, {_spread(waits)} after the last card"
     return Check("next bet", bool(waits) and not notes, says, notes)
 
 

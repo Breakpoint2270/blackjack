@@ -82,6 +82,24 @@ def test_broken_settings_are_explained(raw, message):
         config.load()
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"betting": {"bankroll": NaN}}',
+        '{"betting": {"max_bet": Infinity}}',
+        '{"vision": {"fps": NaN}}',
+        '{"ui": {"panel_pos": [Infinity, 1]}}',
+        '{"ui": {"pad_pos": [1, -99999999999999]}}',
+        '{"ui": {"panel_pos": [1]}}',
+        '{"ui": 5}',
+        '{"rules": null}',
+    ],
+)
+def test_impossible_numbers_and_groups_are_refused(text):
+    with pytest.raises(ConfigError):
+        config.from_dict(json.loads(text))
+
+
 ANYTHING = st.recursive(
     st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=5),
     lambda inner: st.lists(inner, max_size=5) | st.dictionaries(st.text(max_size=5), inner, max_size=3),

@@ -194,6 +194,8 @@ QPainter (suits as vector paths). Options:
 | `--speed X` | 1.0 deals a card about every 0.6 s; larger is faster |
 | `--autoplay` / `--no-autoplay` | plays basic strategy by itself, or shows Deal/Hit/Stand/Double/Split buttons |
 | `--decision-delay S` | thinking time of the automatic player before each move |
+| `--animation` / `--no-animation` | cards slide and turn over, or every picture simply shows the next state |
+| `--start-after S` | an empty table for so long, to choose it before the first card |
 | `--pos X,Y`, `--size W,H` | window placement |
 | `--truth FILE` | ground truth as JSON lines, flushed at once |
 
@@ -208,6 +210,7 @@ Truth lines all have `"mono"` (`time.monotonic()` of the first paint that shows 
 {"type":"decision","hand":0,"cards":["Q","6"],"dealer":"10","action":"hit","shoe":1,"round":3}   before the move is made
 {"type":"round_end","shoe":1,"round":3}             table cleared
 {"type":"shuffle","shoe":1}                         banner shown; shoe 1 is finished
+{"type":"input","what":"MouseButtonPress"}          the table received a click or a key
 {"type":"exit"}
 ```
 

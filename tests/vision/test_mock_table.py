@@ -13,6 +13,8 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 from blackjack_coach.interfaces import Action, Rules
 from blackjack_coach.vision import mock_table
@@ -187,7 +189,7 @@ def test_the_defaults_of_the_program():
 @pytest.mark.parametrize(
     "wrong",
     [["--speed", "0"], ["--size", "100,100"], ["--pos", "4"], ["--seats", "7"], ["--theme", "none"],
-     ["--decision-delay", "-1"]],
+     ["--decision-delay", "-1"], ["--start-after", "-1"]],
     ids=" ".join,
 )  # fmt: skip
 def test_options_that_make_no_sense_are_refused(wrong, capsys):
@@ -293,6 +295,28 @@ def test_it_stops_after_the_given_number_of_rounds(tmp_path):
     options = ("--rounds", "2", "--speed", "20", "--decision-delay", "0", "--theme", "random", "--seed", "5")
     facts = run(tmp_path / "truth.jsonl", *options)
     assert [f["round"] for f in facts if f["type"] == "round_end"] == [1, 2]
+
+
+def test_it_waits_with_the_first_card_and_notes_what_it_receives(tmp_path):
+    """The place of the table is known at once, so that it can be chosen while it is still empty."""
+    ensure_qt()
+    path = tmp_path / "truth.jsonl"
+    scene = mock_scene(3, rounds=1, speed=16, look=themed_look("classic", seed=3), decision_delay=0.0)
+    window = mock_table.TableWindow(scene, mock_table.TruthFile(path), start_after=0.5)
+    window.show()
+    deadline = time.monotonic() + 20
+    while window.isVisible():
+        QTest.qWait(10)
+        assert time.monotonic() < deadline
+        if path.read_text().count("\n") == 1:  # only the place
+            QTest.mouseClick(window, Qt.MouseButton.LeftButton)
+            QTest.keyClick(window, Qt.Key.Key_A)
+    facts = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    place, first = facts[0], next(f for f in facts if f["type"] == "card")
+    assert place["type"] == "window" and first["mono"] - place["mono"] >= 0.5
+    received = [f["what"] for f in facts if f["type"] == "input"]
+    assert received[:2] == ["MouseButtonPress", "KeyPress"]
+    assert facts[-1]["type"] == "exit"
 
 
 def test_impossible_rules_are_explained(capsys):

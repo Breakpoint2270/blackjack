@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import os
 import tempfile
 from dataclasses import dataclass, field
@@ -103,12 +104,11 @@ def from_dict(raw: dict[str, Any]) -> AppConfig:
                 values["calibration"] = _calibration(values["calibration"])
             for key in ("panel_pos", "pad_pos"):
                 if name == "ui" and values.get(key) is not None:
-                    x, y = values[key]
-                    values[key] = (int(x), int(y))
+                    values[key] = _place(*values[key])
             for key, value in values.items():
                 _check_type(known[key].default, value)
             built[name] = cls(**values)
-        except (TypeError, ValueError, KeyError) as exc:
+        except (TypeError, ValueError, KeyError, OverflowError) as exc:
             raise ConfigError(f"bad setting in {name!r}: {exc}") from exc
     return AppConfig(**built)
 
@@ -121,8 +121,17 @@ def _check_type(default: Any, value: Any) -> None:
     elif isinstance(default, int):
         if isinstance(value, bool) or not isinstance(value, int):
             raise TypeError(f"expected a whole number, got {value!r}")
-    elif isinstance(default, float) and (isinstance(value, bool) or not isinstance(value, int | float)):
+    elif isinstance(default, float) and (
+        isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value)
+    ):
         raise TypeError(f"expected a number, got {value!r}")
+
+
+def _place(x: Any, y: Any) -> tuple[int, int]:
+    """Where a window was. No desktop is larger than this, and Qt cannot take much larger numbers."""
+    if not max(abs(x), abs(y)) <= 100_000:
+        raise ValueError(f"({x}, {y}) is on no screen")
+    return int(x), int(y)
 
 
 def _calibration(raw: dict[str, Any]) -> Calibration:

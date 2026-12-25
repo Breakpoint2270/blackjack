@@ -7,7 +7,8 @@ all the way down: there is nothing to win.
 With ``--truth FILE`` it writes down what really happens, one JSON object per line, so that a test can compare
 it with what the coach has seen. Each line carries ``mono``, the ``time.monotonic()`` of the first picture that
 shows it. The first line, ``window``, says which part of the screen the table covers, in pixels. It is written
-again if the window is moved.
+again if the window is moved. A click or a key that the table receives is written down as ``input``: the coach only
+watches, so in a test there must be none.
 
 The window shows the same scene that ``replay`` and ``evaluate`` use without a window. There the clock is
 virtual, here it is the real one.
@@ -24,7 +25,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from PySide6.QtCore import QPoint, QPointF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QCloseEvent,
     QExposeEvent,
@@ -51,6 +52,14 @@ _LONGEST_STEP = 0.1
 #: and between the end of the game and the end of the program, so that the end can be seen.
 _BEFORE, _AFTER = 0.4, 1.0
 
+_INPUT = {
+    QEvent.Type.MouseButtonPress,
+    QEvent.Type.MouseButtonDblClick,
+    QEvent.Type.Wheel,
+    QEvent.Type.KeyPress,
+    QEvent.Type.TouchBegin,
+}
+
 
 class TruthFile:
     """What really happened, as JSON lines. Without a file it writes nothing."""
@@ -72,9 +81,12 @@ class TruthFile:
 class TableWindow(QRasterWindow):
     """Shows a scene in real time and notes when each thing could first be seen."""
 
-    def __init__(self, scene: Scene, truth: TruthFile, about: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, scene: Scene, truth: TruthFile, about: dict[str, Any] | None = None, *, start_after: float = 0.0
+    ) -> None:
         super().__init__()
         self._scene = scene
+        self._start_after = start_after
         self._truth = truth
         self._about = about or {}
         self._picture: QImage | None = None
@@ -100,9 +112,13 @@ class TableWindow(QRasterWindow):
             QTimer.singleShot(round(1000 * _BEFORE), self._start)
 
     def _start(self) -> None:
-        if self._last_look is None:
-            self._last_look = time.monotonic()
+        if self._place is None:
             self._say_where()
+            QTimer.singleShot(round(1000 * self._start_after), self._begin)
+
+    def _begin(self) -> None:
+        if not self._over:
+            self._last_look = time.monotonic()
             self._timer.start(_TICK)
 
     def _tick(self) -> None:
@@ -164,6 +180,11 @@ class TableWindow(QRasterWindow):
         if self._place is not None and self._place != self.place():
             self._say_where()
 
+    def event(self, event: QEvent) -> bool:
+        if event.type() in _INPUT:
+            self._truth.write("input", {"what": event.type().name}, time.monotonic())
+        return super().event(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         line = self._scene.timeline
         if line.interactive and event.button() == Qt.MouseButton.LeftButton:
@@ -213,12 +234,18 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--decision-delay", type=float, default=1.0, help="thinking time before each move, in seconds"
     )
+    parser.add_argument(
+        "--start-after",
+        type=float,
+        default=0.0,
+        help="seconds until the first card, to choose the table first",
+    )
     parser.add_argument("--pos", type=_pair, metavar="X,Y", help="where the window goes")
     parser.add_argument("--size", type=_pair, metavar="W,H", default=(1100, 720), help="pixels of the table")
     parser.add_argument("--truth", type=Path, metavar="FILE", help="write what really happens as JSON lines")
     options = parser.parse_args(argv)
-    if options.speed <= 0 or options.decision_delay < 0:
-        parser.error("--speed must be above 0 and --decision-delay not below it")
+    if options.speed <= 0 or min(options.decision_delay, options.start_after) < 0:
+        parser.error("--speed must be above 0, --decision-delay and --start-after not below it")
     if min(options.size) < 480:
         parser.error("--size must be at least 480,480")
     return options
@@ -262,7 +289,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         animated=options.animation,
     )
     about = {"theme": look.name, "seed": options.seed, "seats": options.seats, "decks": options.decks}
-    window = TableWindow(scene, TruthFile(options.truth), about)
+    window = TableWindow(scene, TruthFile(options.truth), about, start_after=options.start_after)
     if options.pos is not None:
         ratio, origin = window.devicePixelRatio(), window.screen().geometry().topLeft()
         x, y = options.pos

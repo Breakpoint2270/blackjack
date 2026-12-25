@@ -399,7 +399,8 @@ class CardSeen:
     t: float  # when it was first visible
     source: Source = Source.SCREEN
     confidence: float = 1.0
-    #: For a player's card: the id of a card already in the same hand. None for the first card of a hand.
+    #: For my cards and those of other players: the id of a card already in the same hand. None for the first
+    #: card of a hand, and when it is not known.
     joins: int | None = None
     #: Counted with the best guess, but the user should be asked.
     needs_confirmation: bool = False

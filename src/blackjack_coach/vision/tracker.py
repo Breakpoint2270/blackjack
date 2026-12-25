@@ -693,7 +693,7 @@ class Tracker:
             card.zone,
             reading.since,
             confidence=confidence,
-            joins=neighbour.id if neighbour is not None and card.zone is Zone.PLAYER else None,
+            joins=neighbour.id if neighbour is not None and card.zone is not Zone.DEALER else None,
             needs_confirmation=card.unsure,
             candidates=tuple(reading.chances(self._confirm)),
             patch=clearest.patch,
@@ -947,6 +947,9 @@ class Tracker:
                 ):
                     events.append(HandsLayout(tuple(tuple(c.id for c in g) for g in reported.values())))
                 reported[n].append(card)
+            elif card.zone is Zone.OTHER:
+                companions = self._hand_of(card).cards
+                joins = next((c.id for c in reversed(cards[: cards.index(card)]) if c in companions), None)
             events.append(
                 CardSeen(
                     card.id,

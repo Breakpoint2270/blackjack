@@ -399,6 +399,59 @@ class TestDecisionLog:
         ]
         assert got[0].ev_loss == pytest.approx(0.3)
 
+    def test_a_stand_is_judged_by_what_was_known_when_it_was_made(self):
+        """Players after me draw before the dealer turns his card over. Only then is it clear that I stood."""
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.OTHER), seen(3, "6", Zone.DEALER), seen(4, "2"))
+        play(s, seen(5, "3", Zone.OTHER, joins=2))  # still the first round of cards
+        play(s, seen(6, "4", Zone.OTHER, joins=5), seen(7, "5", Zone.OTHER, joins=6))
+        play(s, seen(8, "K", Zone.DEALER), NewRound(9.0))
+        [stand] = records(s, {Action.STAND: 0.1})
+        assert (stand.cards, stand.chosen) == ((10, 2), Action.STAND)
+        assert stand.unseen == remove_cards(EIGHT, (10, 9, 6, 2, 3))
+
+    def test_what_players_before_me_drew_was_known_to_me(self):
+        s = play(screen(), seen(1, "9", Zone.OTHER), seen(2, "10"), seen(3, "6", Zone.DEALER))
+        play(s, seen(4, "3", Zone.OTHER, joins=1), seen(5, "2"), seen(6, "4", Zone.OTHER, joins=4))
+        play(s, seen(7, "K", Zone.DEALER), NewRound(8.0))
+        [stand] = records(s, {Action.STAND: 0.1})
+        assert stand.unseen == remove_cards(EIGHT, (9, 10, 6, 3, 2, 4))
+
+    def test_after_i_have_drawn_any_other_players_card_means_that_i_stood(self):
+        s = play(manual(), 10, 6, 2, 5, SetTarget(Zone.OTHER), 7, 8, SetTarget(Zone.DEALER), 10)
+        play(s, StartNewRound())
+        got = records(s, {Action.HIT: -0.1, Action.STAND: -0.3, Action.DOUBLE: -0.9})
+        assert [(r.cards, r.unseen) for r in got] == [
+            ((10, 2), remove_cards(EIGHT, (10, 6, 2))),
+            ((10, 2, 5), remove_cards(EIGHT, (10, 6, 2, 5))),
+        ]
+
+    def test_i_had_not_stood_after_all(self):
+        s = play(manual(), 10, 6, 2, 2, SetTarget(Zone.OTHER), 7, SetTarget(Zone.PLAYER), 3)
+        play(s, SetTarget(Zone.DEALER), 10, StartNewRound())
+        got = records(s, {Action.HIT: -0.1, Action.STAND: -0.3, Action.DOUBLE: -0.9})
+        assert [(r.cards, r.chosen, r.unseen) for r in got] == [
+            ((10, 2), Action.HIT, remove_cards(EIGHT, (10, 6, 2))),
+            ((10, 2, 2), Action.HIT, remove_cards(EIGHT, (10, 6, 2, 2, 7))),
+            ((10, 2, 2, 3), Action.STAND, remove_cards(EIGHT, (10, 6, 2, 2, 7, 3))),
+        ]
+
+    @pytest.mark.parametrize("at_once", [True, False])
+    def test_a_split_hand_is_judged_by_what_was_known_before_the_next_one_was_played(self, at_once):
+        """Whether the second cards come together or one by one can only be told by the time between them."""
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
+        play(s, HandsLayout(((1,), (3,))), CardSeen(4, "K", Zone.PLAYER, 10.0, joins=1))
+        play(s, CardSeen(5, "2", Zone.PLAYER, 10.4 if at_once else 12.0, joins=3))
+        play(s, CardSeen(6, "9", Zone.PLAYER, 14.0, joins=5), seen(20, "9", Zone.DEALER), NewRound(21.0))
+        got = records(s, {Action.SPLIT: 0.4, Action.STAND: 0.2, Action.HIT: 0.3})
+        assert [(r.cards, r.chosen) for r in got] == [
+            ((8, 8), Action.SPLIT),
+            ((8, 10), Action.STAND),
+            ((8, 2), Action.HIT),
+            ((8, 2, 9), Action.STAND),
+        ]
+        known = (8, 6, 8, 10, 2) if at_once else (8, 6, 8, 10)
+        assert got[1].unseen == remove_cards(EIGHT, known)
+
     def test_no_decision_when_the_dealer_had_blackjack(self):
         s = play(manual(), 10, 10, 6, SetTarget(Zone.DEALER), 1, StartNewRound())
         assert records(s, self.HIT_IS_BEST) == []

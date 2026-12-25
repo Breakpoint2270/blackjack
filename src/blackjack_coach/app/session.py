@@ -58,6 +58,8 @@ PENETRATION_MARGIN = 0.25
 QUESTION_LIFETIME = 2
 #: Undo reaches back through the present shoe and so many before it. What is older is forgotten.
 SHOES_TO_UNDO = 2
+#: After a split the second cards of both hands are dealt within this time, in seconds, or else one by one.
+DEALT_AT_ONCE = 1.0
 
 
 # -- Journal entries. Table events are stored as they are; these are the additional ones. --
@@ -130,6 +132,16 @@ class _Hand:
     reported: Action | None = None
     #: No more moves on this hand (stood, doubled, surrendered).
     closed: bool = False
+    #: What was known when my turn on this hand was over, if that shows before the dealer turns his card over.
+    left: HandQuery | None = None
+
+
+@dataclass(slots=True)
+class _Seat:
+    """The cards of another player."""
+
+    after_me: bool  # got his first card after mine, so he also plays after me
+    cards: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +169,10 @@ class _Replay:
     hands: list[_Hand] = field(default_factory=list)
     dealer: list[int] = field(default_factory=list)
     others: list[int] = field(default_factory=list)
+    #: Which other player each of these cards belongs to, by id.
+    seats: dict[int, _Seat] = field(default_factory=dict)
+    #: When the last card was dealt.
+    latest: float = 0.0
     active: int = 0
     drafts: list[Draft] = field(default_factory=list)
     #: Drafts of finished rounds by round number.
@@ -254,11 +270,14 @@ class _Replay:
         if e.zone is Zone.PLAYER:
             self._player_card(e, card)
         else:
-            if e.zone is Zone.DEALER and len(self.dealer) == 1:
+            if e.zone is Zone.OTHER:
+                self._other_players_card(e)
+            elif len(self.dealer) == 1:
                 self._dealer_turns_over(card)
             self.cards[e.card_id] = card
             self.seen[card.value - 1] += 1
             (self.dealer if e.zone is Zone.DEALER else self.others).append(e.card_id)
+        self.latest = max(self.latest, e.t)
 
     def _player_card(self, e: CardSeen, card: _Card) -> None:
         if not self.hands:
@@ -268,14 +287,35 @@ class _Replay:
         self.active = min(joined, len(self.hands) - 1)
         hand = self.hands[self.active]
         doubled = hand.reported is Action.DOUBLE
+        # Split hands are played one after the other, from left to right. But some tables deal the second card of
+        # each before the first one is played.
+        at_once = len(hand.cards) < 2 and e.t - self.latest < DEALT_AT_ONCE
+        for earlier in self.hands[: self.active]:
+            if len(earlier.cards) > 2 or not at_once:
+                self._turn_is_over(earlier)
         if len(hand.cards) >= 2 and self.status(hand) == "playing":
             self._decide(hand, Action.HIT)
+        hand.left = None  # it was not over after all
         self.cards[e.card_id] = card
         self.seen[card.value - 1] += 1
         hand.cards.append(e.card_id)
         hand.reported = None
         hand.closed = hand.closed or doubled
         self._advance()
+
+    def _other_players_card(self, e: CardSeen) -> None:
+        """If he plays after me, my own moves are over by now, and I did not know this card when I made them."""
+        seat = self.seats.get(e.joins) if e.joins is not None else None
+        seat = self.seats[e.card_id] = seat or _Seat(after_me=bool(self.hands))
+        seat.cards += 1
+        his_turn = seat.after_me and seat.cards > 2  # the first two are dealt to everybody
+        for hand in self.hands:
+            if his_turn or len(self.hands) > 1 or len(hand.cards) > 2:
+                self._turn_is_over(hand)
+
+    def _turn_is_over(self, hand: _Hand) -> None:
+        if hand.left is None and self.status(hand) == "playing":
+            hand.left = self.query(hand)
 
     def _advance(self) -> None:
         """After a split, move to the next hand that still needs cards."""
@@ -367,7 +407,7 @@ class _Replay:
         """Write down a decision, unless the user has already reported it for these cards."""
         if hand.reported is not None:
             return
-        query = self.query(hand)
+        query = hand.left if action is Action.STAND and not reported and hand.left else self.query(hand)
         if query is not None:
             self.drafts.append(Draft(self.round, self.hands.index(hand), query, action, reported))
 
@@ -384,6 +424,7 @@ class _Replay:
         self.finished[self.round] = self.drafts
         self.drafts = []
         self.hands, self.dealer, self.others, self.active = [], [], [], 0
+        self.seats = {}
         self.round += 1
 
 

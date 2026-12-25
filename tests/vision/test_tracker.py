@@ -639,6 +639,16 @@ def test_a_lone_upcard_that_is_covered_for_a_moment_does_not_end_the_round():
     assert table.seconds(1.0, "9d@500,100") == []
 
 
+def test_another_players_card_says_in_which_hand_it_lies():
+    """Then the app can tell whether that player acts before me or after me."""
+    table = Table()
+    table.show("7o@100,300 9o@700,300 9d@500,100", pictures=3)
+    [ten, six] = table.show("7o@100,300 10o@120,300 9o@700,300 6o@720,300 9d@500,100", pictures=3)
+    seven, nine = (e for e in table.events[:3] if e.zone is Zone.OTHER)
+    assert (seven.joins, nine.joins) == (None, None)
+    assert (ten.joins, six.joins) == (seven.card_id, nine.card_id)
+
+
 def test_another_players_hand_that_stays_longer_is_not_counted_again():
     table = Table()
     table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)

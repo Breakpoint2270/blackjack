@@ -68,7 +68,6 @@ class Recogniser:
         patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
-        chosen = _without_suits(symbols, chosen)
         chosen = _without_pictures(symbols, chosen)
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
         faces = [symbols[n].face for n in chosen]
@@ -203,27 +202,6 @@ def _without_second_index(symbols: list[Corner], chosen: list[int], labels: np.n
         )
 
     return [n for n in chosen if not any(is_second(n, k) for k in chosen if k != n)]
-
-
-def _without_suits(symbols: list[Corner], chosen: list[int]) -> list[int]:
-    """A club without its stem looks like an ace, and the lower end of the rank above it like the edge of a card.
-
-    In a cascade the next card can begin there, too. But then the card above ends there, and the ranks are of
-    about the same size.
-    """
-
-    def is_suit(n: int, k: int) -> bool:
-        rank, suit = symbols[k], symbols[n]
-        return (
-            abs(rank.box.bottom - suit.face.y) <= 3
-            and rank.box.x < suit.box.right
-            and suit.box.x < rank.box.right
-            and suit.box.h < 0.8 * rank.box.h
-            and abs(rank.face.x - suit.face.x) <= _FLUSH
-            and rank.face.bottom > suit.face.y + _FLUSH
-        )
-
-    return [n for n in chosen if not any(is_suit(n, k) for k in chosen if k != n)]
 
 
 def _without_pictures(symbols: list[Corner], chosen: list[int]) -> list[int]:

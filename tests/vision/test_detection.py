@@ -175,6 +175,13 @@ def test_a_badge_that_lies_on_a_card():
     assert table.labels() == ["K"]
 
 
+@pytest.mark.parametrize(("x", "y", "w", "h"), [(160, 150, 44, 60), (180, 200, 44, 60), (150, 190, 60, 40)])
+def test_a_sign_in_the_picture_of_a_court_card(x, y, w, h):
+    """A digit in the corner of something white with a border, but much smaller than the rank of the card."""
+    corner = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+    assert Felt().card("Ks", 100, 100, 200).panel("7", x, y, w, h, size=12, align=corner).labels() == ["K"]
+
+
 def test_chips():
     table = Felt()
     for n, value in enumerate(("1", "5", "10", "25", "50", "100", "500")):

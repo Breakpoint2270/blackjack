@@ -49,10 +49,31 @@ def test_cards_on_tables_never_seen_before():
 )
 def test_moments_that_once_went_wrong(seed, moment):
     """From the seeds that are for tuning."""
-    scene = mock_scene(seed, seats=seed % 4, crowded=False)
-    t = next(t for t in random_moments(scene, 12, seed) if abs(t - moment) < 0.006)
+    assert mistakes_at(seed, moment, crowded=False, among=12) == []
+
+
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (1007002, 13.43),  # ranks that touch the upper edge of the card
+        (1007058, 5.21),  # a rank that interrupts the left edge,
+        (1007033, 34.19),  # and one where the next card is in the way
+        (1007070, 17.39),  # a strip hardly wider than the rank
+        (1007077, 29.94),  # a 10 that touches a pip
+        (1007062, 8.24),  # Q and suit in one piece, with another suit below
+        (1007027, 8.38),  # a low strip whose suit has only a few pixels
+        (1007032, 9.76),  # the upper half of a 9 alone would be a Q
+    ],
+)
+def test_crowded_print_that_once_went_wrong(seed, moment):
+    assert mistakes_at(seed, moment, crowded=True, among=6) == []
+
+
+def mistakes_at(seed: int, moment: float, *, crowded: bool, among: int) -> list[str]:
+    scene = mock_scene(seed, seats=seed % 4, crowded=crowded)
+    t = next(t for t in random_moments(scene, among, seed) if abs(t - moment) < 0.006)
     seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(t), t)
-    assert compare(seen, scene.cards_at(t), 0.9).notes == []
+    return compare(seen, scene.cards_at(t), 0.9).notes
 
 
 # -- The bookkeeping. --

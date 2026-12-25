@@ -141,6 +141,15 @@ def test_what_is_no_card_either_when_the_print_is_known(seed, moment):
     assert mistakes_at(seed, moment, seen_before=True, **AT_REST) == []
 
 
+def test_a_mouse_pointer_on_a_chip():
+    """It covers half of the 0 of a "10". What is left of the number has more paper on its right than on its left."""
+    scene = mock_scene(1_947_103, seats=3, held_out=("font",), shoes=1)
+    scene.timeline.advance(144.3)
+    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(144.3), 144.3)
+    assert len(seen.cards) > 10
+    assert compare(seen, scene.cards_at(144.3), 0.9).notes == []
+
+
 def mistakes_at(
     seed: int,
     moment: float,

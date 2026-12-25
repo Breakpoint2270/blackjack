@@ -68,6 +68,8 @@ class Corner:
     sure: bool
     #: What could be the suit to the right of it.
     beside: Rect | None = None
+    #: It is only sure because there is more paper on its right than on its left.
+    leaning: bool = False
 
 
 def find_corners(
@@ -184,8 +186,9 @@ def _corners_in(
         sure = suit_below[n] or (large and (far or fairly_far))
         # In a chip the digit is in the middle, too. The gaps in small white letters can look like digits.
         leaning = face.right - box.right >= left + max(2, 0.2 * box.h) and (box.h >= 9 or face.h >= 17)
-        sure = sure or (leaning and _something_below(canvas.picture, box, paper[n], left))
-        out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
+        leaning = not sure and leaning and _something_below(canvas.picture, box, paper[n], left)
+        paper_there = float(darkness[chosen[n]])
+        out.append(Corner(box, face, paper_there, bool(sure or leaning), beside[n], bool(leaning)))
     return out
 
 

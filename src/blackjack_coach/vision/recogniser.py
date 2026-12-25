@@ -314,12 +314,16 @@ def _without_pictures(symbols: list[Corner], chosen: list[int]) -> list[int]:
 
 def _with_neighbours(symbols: list[Corner], chosen: list[int], with_suit: set[int]) -> list[int]:
     """Drops narrow strips unless they have a suit or end where another card begins."""
-    # The same symbol is often found several times. It is enough if one of these finds could see the card.
-    sure = [
-        n
-        for n in chosen
-        if n in with_suit or any(s.sure and _same_symbol(s.box, symbols[n].box) for s in symbols)
-    ]
+
+    # The same symbol is often found several times. It is enough if one of these finds could see the card. But half
+    # of the number in the middle of a chip has more paper on its right, too.
+    def is_sure(box: Rect) -> bool:
+        return any(
+            s.sure and _same_symbol(s.box, box) and not (s.leaning and s.box.right + 1 < box.right)
+            for s in symbols
+        )
+
+    sure = [n for n in chosen if n in with_suit or is_sure(symbols[n].box)]
     doubtful = [n for n in chosen if n not in sure]
     while found := [n for n in doubtful if any(_covers(symbols[k], symbols[n]) for k in sure)]:
         sure += found

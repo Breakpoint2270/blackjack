@@ -4,6 +4,9 @@
 caller gets None and asks again when ``news`` says that something has come in. An answer is always looked up
 by the exact hand and cards it was worked out for, so a late one can never be shown for another hand.
 
+If a process fails, that says nothing about the hand. So the question is asked again as soon as the process has
+answered another one.
+
 There are two processes. One deals with hands, where every millisecond counts. The other works out the edge on
 the next round, which takes a hundred times as long and must not get in the way.
 """
@@ -12,9 +15,11 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
@@ -96,6 +101,8 @@ class Brain(QObject):
         self._rules = Rules()
         self._began = 0.0
         self._known: dict[Question, object] = {}
+        #: Answered by a failure, for the time being.
+        self._failed: dict[Question, Refusal] = {}
         self._hands = Worker("advice", self)
         self._rounds = Worker("next round", self)
         self._hands.answered.connect(self._hands_awake)
@@ -119,25 +126,24 @@ class Brain(QObject):
 
     def about_hand(self, query: HandQuery) -> Advice | Refusal | None:
         """The advice for the panel. None: not known yet, but being worked out."""
-        return self._look_up(AboutHand(query, self._rules, self._models))
+        return self._look_up(AboutHand(query, self._rules, self._models), self._hands.ask)
 
     def cost_of_moves(self, query: HandQuery) -> Advice | Refusal | None:
         """The same from the maths engine, whoever advises. Decisions are always judged by its exact numbers."""
         advice = self.about_hand(query)
         if isinstance(advice, Advice) and advice.source != "engine":
-            return self._look_up(AboutHand(query, self._rules))
+            return self._look_up(AboutHand(query, self._rules), self._hands.ask)
         return advice
 
     def about_next_round(self, unseen: Counts) -> EdgeEstimate | Refusal | None:
         """Only the latest question is pursued: with every card the last one is out of date."""
-        question = AboutNextRound(unseen, self._rules)
-        if question not in self._known:
-            self._rounds.ask_instead(question)
-        return self._known.get(question)
+        return self._look_up(AboutNextRound(unseen, self._rules), self._rounds.ask_instead)
 
-    def _look_up(self, question: AboutHand) -> Advice | Refusal | None:
+    def _look_up(self, question: Question, ask: Callable[[Question], None]) -> Any:
+        if question in self._failed:
+            return self._failed[question]
         if question not in self._known:
-            self._hands.ask(question)
+            ask(question)
         return self._known.get(question)
 
     def _hands_awake(self) -> None:
@@ -146,7 +152,13 @@ class Brain(QObject):
             log.info("The maths is ready after %.1f seconds", time.monotonic() - self._began)
 
     def _learn(self, question: Question, answer: object) -> None:
-        if not isinstance(question, WarmUp):
+        if isinstance(answer, Refusal) and answer.passing:
+            self._failed[question] = answer
+        else:
+            # That process works again, so whatever it failed at can be asked once more.
+            kind = AboutNextRound if isinstance(question, AboutNextRound) else AboutHand
+            self._failed = {q: why for q, why in self._failed.items() if not isinstance(q, kind)}
+        if not isinstance(question, WarmUp) and question not in self._failed:
             self._known[question] = answer
             if len(self._known) > _MEMORY:
                 del self._known[next(iter(self._known))]

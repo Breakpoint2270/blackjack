@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Iterable, Mapping
+
 import cv2
 import mss
 import numpy as np
 
 from ..interfaces import Rect
+
+#: While nothing but black is seen, look for the monitor this often, in seconds.
+_LOOK_AGAIN = 2.0
+#: So much of the region has to be on a monitor.
+_LEAST_SHARE = 0.1
+
+
+class NotOnScreen(Exception):
+    """The region lies where there is no monitor. The text is meant for the user."""
 
 
 class ScreenGrabber:
@@ -14,9 +26,24 @@ class ScreenGrabber:
 
     def __init__(self) -> None:
         self._screen = mss.MSS()
+        self._looked = 0.0
 
     def grab(self, region: Rect) -> np.ndarray:
-        """The region as it looks now. Parts that lie outside the screen are black."""
+        """The region as it looks now. Parts that lie outside the screen are black.
+
+        Raises NotOnScreen if nearly all of it does, for example because a monitor has been unplugged.
+        """
+        picture = self._picture(region)
+        if not picture.any() and time.monotonic() - self._looked >= _LOOK_AGAIN:
+            self._looked = time.monotonic()
+            with mss.MSS() as now:  # the one that takes the pictures remembers how the monitors were
+                if share_on_screen(region, now.monitors[1:]) < _LEAST_SHARE:
+                    raise NotOnScreen(
+                        "The chosen part is not on any screen now. Please choose the table again."
+                    )
+        return picture
+
+    def _picture(self, region: Rect) -> np.ndarray:
         everything = self._screen.monitors[0]  # all monitors together
         left, top = max(region.x, everything["left"]), max(region.y, everything["top"])
         right = min(region.right, everything["left"] + everything["width"])
@@ -42,3 +69,13 @@ class ScreenGrabber:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+def share_on_screen(region: Rect, monitors: Iterable[Mapping[str, int]]) -> float:
+    """How much of the region lies on these monitors. Parts that two of them show count twice."""
+    seen = 0
+    for m in monitors:
+        wide = min(region.right, m["left"] + m["width"]) - max(region.x, m["left"])
+        high = min(region.bottom, m["top"] + m["height"]) - max(region.y, m["top"])
+        seen += max(0, wide) * max(0, high)
+    return seen / max(1, region.w * region.h)

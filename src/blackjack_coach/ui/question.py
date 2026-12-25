@@ -14,7 +14,16 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QImage, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QWidget
 
-from ..interfaces import FACE_LABELS, AnswerShuffle, CardQuestion, CardView, CorrectCard, ShuffleQuestion
+from ..interfaces import (
+    FACE_LABELS,
+    AnswerRound,
+    AnswerShuffle,
+    CardQuestion,
+    CardView,
+    CorrectCard,
+    RoundQuestion,
+    ShuffleQuestion,
+)
 from . import theme
 from .parts import CENTER, RIGHT, HintPlace, Key, Looks, Text
 
@@ -55,11 +64,11 @@ class _GuessKey(Key):
 
 
 class QuestionCard(_Paper):
-    """Asks what a card is, or whether the shoe was shuffled."""
+    """Asks what a card is, whether the shoe was shuffled, or whether the round is still the same."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self._question: CardQuestion | ShuffleQuestion | None = None
+        self._question: CardQuestion | ShuffleQuestion | RoundQuestion | None = None
         self._picture: QPixmap | None = None
         self._ready_at = 0.0
         self.waiting = Text(self, 12, weight=theme.MEDIUM, ink=theme.INK_SOFT, align=RIGHT)
@@ -74,12 +83,12 @@ class QuestionCard(_Paper):
             key.clicked.connect(lambda _=False, key=key: self._name_card(key.text()))
         self.not_a_card.clicked.connect(lambda: self._name_card(None))
         self.reason = Text(self, 14, ink=theme.INK, lines=4)
-        self.yes = Key(self, "Yes, shuffled", size=14, look=Looks.ON_PAPER_STRONG)
-        self.no = Key(self, "No", size=14, look=Looks.ON_PAPER)
-        self.yes.clicked.connect(lambda: self._answer(AnswerShuffle(True)))
-        self.no.clicked.connect(lambda: self._answer(AnswerShuffle(False)))
+        self.yes = Key(self, "", size=14, look=Looks.ON_PAPER_STRONG)
+        self.no = Key(self, "", size=14, look=Looks.ON_PAPER)
+        self.yes.clicked.connect(lambda: self._decide(True))
+        self.no.clicked.connect(lambda: self._decide(False))
 
-    def ask(self, question: CardQuestion | ShuffleQuestion | None, waiting: int) -> None:
+    def ask(self, question: CardQuestion | ShuffleQuestion | RoundQuestion | None, waiting: int) -> None:
         """Show ``question``; ``waiting`` more are queued behind it."""
         self.waiting.setText(f"{waiting} more to ask" if waiting else "")
         if question == self._question:
@@ -90,14 +99,22 @@ class QuestionCard(_Paper):
         for widget in (*self.guesses, *self.others, self.not_a_card):
             widget.setVisible(about_card)
         for widget in (self.reason, self.yes, self.no):
-            widget.setVisible(isinstance(question, ShuffleQuestion))
+            widget.setVisible(isinstance(question, ShuffleQuestion | RoundQuestion))
         if isinstance(question, CardQuestion):
             self._ask_about_card(question)
         elif isinstance(question, ShuffleQuestion):
-            self.title.setText("Was the shoe shuffled?")
-            self.reason.setText(question.reason)
+            self._ask_yes_or_no("Was the shoe shuffled?", question.reason, "Yes, shuffled", "No")
+        elif isinstance(question, RoundQuestion):
+            self._ask_yes_or_no("Is it still the same round?", question.reason, "Yes, the same", "No, new")
         self._arrange()
         self.update()
+
+    def _ask_yes_or_no(self, title: str, reason: str, yes: str, no: str) -> None:
+        self.title.setText(title)
+        self.reason.setText(reason)
+        for key, text in ((self.yes, yes), (self.no, no)):
+            key.setText(text)
+            key.setAccessibleName(text)
 
     def _ask_about_card(self, question: CardQuestion) -> None:
         self.title.setText("Which card is this?")
@@ -124,7 +141,13 @@ class QuestionCard(_Paper):
         if isinstance(self._question, CardQuestion):
             self._answer(CorrectCard(self._question.card_id, label))
 
-    def _answer(self, command: CorrectCard | AnswerShuffle) -> None:
+    def _decide(self, yes: bool) -> None:
+        if isinstance(self._question, ShuffleQuestion):
+            self._answer(AnswerShuffle(yes))
+        elif isinstance(self._question, RoundQuestion):
+            self._answer(AnswerRound(yes))
+
+    def _answer(self, command: CorrectCard | AnswerShuffle | AnswerRound) -> None:
         now = time.monotonic()
         if now >= self._ready_at:
             self._ready_at = now + SETTLE
@@ -140,7 +163,7 @@ class QuestionCard(_Paper):
         self.title.put(LEFT_EDGE, 24, 180)
         self.waiting.put(LEFT_EDGE + 180, 24, WIDTH - 180)
         bottom = self.height() - 10
-        if isinstance(self._question, ShuffleQuestion):
+        if isinstance(self._question, ShuffleQuestion | RoundQuestion):
             tall = min(52, 30 + (self.height() - MIN_HEIGHT) // 3)
             self.reason.put(LEFT_EDGE, 44, WIDTH, lines=max(2, (bottom - tall - 32) // 17))
             self.yes.setGeometry(LEFT_EDGE, bottom - tall, 176, tall)

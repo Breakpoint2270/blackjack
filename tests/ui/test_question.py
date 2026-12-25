@@ -10,10 +10,12 @@ from PySide6.QtWidgets import QAbstractButton
 
 from blackjack_coach.interfaces import (
     FACE_LABELS,
+    AnswerRound,
     AnswerShuffle,
     CardQuestion,
     CorrectCard,
     PanelState,
+    RoundQuestion,
     ShuffleQuestion,
 )
 from blackjack_coach.ui import question
@@ -96,6 +98,17 @@ def test_shuffle(panel, name, shuffled):
     assert names(panel) == ["Yes, shuffled", "No"]
     QTest.mouseClick(key(panel, name), LEFT_BUTTON)
     assert panel.got == [AnswerShuffle(shuffled)]
+
+
+@pytest.mark.parametrize(("name", "same"), [("Yes, the same", True), ("No, new", False)])
+def test_same_round(panel, name, same):
+    panel.ask(ShuffleQuestion("300 cards are out, more than usual."))
+    panel.ask(RoundQuestion("Counted before: 10 4 against 9."))
+    assert {"Is it still the same round?", "Counted before: 10 4 against 9."} <= set(texts(panel))
+    assert names(panel) == ["Yes, the same", "No, new"]
+    QTest.mouseClick(key(panel, name), LEFT_BUTTON)
+    assert panel.got == [AnswerRound(same)]
+    assert overflow(panel) == [] and hard_to_read(panel) == []
 
 
 def test_by_keyboard(panel):

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import re
-import zipfile
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -102,6 +101,8 @@ class TaughtShuffles:
 
     folder: Path = field(default_factory=paths.shuffle_cues_dir)
     cuttings: list[Cutting] = field(default_factory=list)
+    #: Files that could not be read.
+    damaged: list[Path] = field(default_factory=list)
     _lately: deque[_Look] = field(default_factory=deque)
     _usually: deque[_Look] = field(default_factory=lambda: deque(maxlen=_MOST_USUAL))
     #: What was seen when the user spoke, if it was too early to say what is usual.
@@ -113,6 +114,7 @@ class TaughtShuffles:
                 self.cuttings.append(_load(path))
             except ValueError as error:  # a damaged file must not stop the app
                 log.warning("Ignoring a saved look of a shuffle: %s", error)
+                self.damaged.append(path)
 
     def forget_table(self) -> None:
         """Another region is watched now, or time has passed. The cuttings are kept."""
@@ -247,7 +249,7 @@ def _load(path: Path) -> Cutting:
                 raise ValueError("it was not written by this version of Blackjack Coach")
             picture, proven = saved["picture"], bool(saved["proven"])
             (x, y), (wide, high) = saved["place"].tolist(), saved["table"].tolist()
-    except (OSError, KeyError, EOFError, zipfile.BadZipFile, ValueError) as error:
+    except Exception as error:  # what numpy raises depends on which byte is damaged
         raise ValueError(f"{path} cannot be used: {error}") from error
     fits = (
         picture.dtype == np.uint8

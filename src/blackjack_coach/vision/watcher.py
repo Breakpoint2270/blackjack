@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -50,9 +51,16 @@ class TableWatcher:
     def __init__(
         self, calibration: Calibration, vision: VisionConfig, model: RankModel | None = None
     ) -> None:
-        self._reader = CardReader(calibration, model if model is not None else load_rank_model())
+        damaged: list[Path] = []
+        self._reader = CardReader(calibration, load_rank_model(damaged=damaged) if model is None else model)
         self._tracker = Tracker(vision)
         self._shuffles = ShuffleSpotter()
+        #: What the user should know about saved files, in whole sentences.
+        self.complaints: tuple[str, ...] = ()
+        if damaged:
+            self.complaints += (f"{damaged[0].name} is damaged. Please retrain the card recognition again.",)
+        if self._shuffles.damaged:
+            self.complaints += (f"{self._shuffles.damaged[0].name}, the look of a shuffle, is damaged.",)
         self._frame: np.ndarray | None = None
         self._observation: FrameObservation | None = None
 

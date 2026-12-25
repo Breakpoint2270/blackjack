@@ -26,7 +26,7 @@ from blackjack_coach.interfaces import (
 )
 from blackjack_coach.ui.panel import SidePanel
 from blackjack_coach.ui.parts import CardChip
-from blackjack_coach.ui.samples import FIRST_START, LONG_WARNING, MISSED_SHUFFLE, panel_samples
+from blackjack_coach.ui.samples import FIRST_START, LONG_WARNING, MISSED_SHUFFLE, SAME_ROUND, panel_samples
 from blackjack_coach.ui.sections import PLAY_MONEY_NOTE
 
 from .builders import cards, hand, sixteen_against_ten
@@ -72,6 +72,7 @@ IMPORTANT = {
     "others": ["Hit", "12 against 4", "Others"],
     "question": ["Stand", "19 against 7, check the marked card", "Which card is this?", "2 more to ask"],
     "shuffle-question": ["Stand", "Was the shoe shuffled?", MISSED_SHUFFLE],
+    "round-question": ["Stand", "Is it still the same round?", SAME_ROUND],
     "paused": ["Paused", "Cards on the table are not being followed"],
     "warning": ["Stand", LONG_WARNING],
     "error": ["Needs attention", "The screen could not be captured. Trying again."],

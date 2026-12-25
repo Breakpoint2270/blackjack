@@ -32,6 +32,7 @@ from ..interfaces import (
     Level,
     Mode,
     PanelState,
+    RoundQuestion,
     ShuffleQuestion,
     Zone,
     full_shoe,
@@ -234,6 +235,9 @@ LONG_WARNING = (
 MISSED_SHUFFLE = (
     "318 of 416 cards are out, more than your usual reshuffle point. Was the shoe shuffled before this round?"
 )
+SAME_ROUND = (
+    "Counted before: 10 4 against 9. On the table now: K 4 against 5. The same cards must not count twice."
+)
 
 
 def panel_samples() -> dict[str, PanelState]:
@@ -307,6 +311,7 @@ def panel_samples() -> dict[str, PanelState]:
             **screen, edge=0.005891, stake=20, kelly=45.3, question=question, questions_waiting=2
         ),
         "shuffle-question": replace(decision, question=ShuffleQuestion(MISSED_SHUFFLE), questions_waiting=0),
+        "round-question": replace(decision, question=RoundQuestion(SAME_ROUND), questions_waiting=0),
         "paused": replace(decision, paused=True, status="Paused"),
         "warning": replace(decision, level=Level.WARN, status=LONG_WARNING),
         "error": _Table(RICH).state(

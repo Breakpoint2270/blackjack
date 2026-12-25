@@ -126,7 +126,9 @@ class Coach(QObject):
         self.brain.news.connect(self._news)
         self.eyes.saw.connect(self._saw)
         self.eyes.trouble.connect(self._cannot_see)
+        self.eyes.note.connect(self._warn)
         self.eyes.in_view.connect(self._cards_in_view)
+        self.eyes.moved.connect(self._table_moved)
         self.hotkeys.failed.connect(self._warn)
         self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
@@ -254,8 +256,7 @@ class Coach(QObject):
             self.eyes.pause(paused)
 
     def _calibrate(self) -> None:
-        watching = self.mode is Mode.SCREEN
-        self.eyes.stop()  # the selector covers the table
+        self.eyes.pause(True)  # the selector covers the table
         self._in_dialog = True
         try:
             chosen = self._choose_table(self.panel)
@@ -263,11 +264,12 @@ class Coach(QObject):
             self._in_dialog = False
         if self._closed:  # in the meantime
             return
-        if chosen is not None:
-            self.config = replace(self.config, vision=replace(self.config.vision, calibration=chosen))
-            self._save_settings()
-        if chosen is not None or watching:
-            self._watch()
+        if chosen is None:
+            self.eyes.pause(self._paused)
+            return
+        self.config = replace(self.config, vision=replace(self.config.vision, calibration=chosen))
+        self._save_settings()
+        self._watch()
 
     def _change_settings(self) -> None:
         self._in_dialog = True
@@ -276,9 +278,10 @@ class Coach(QObject):
         finally:
             self._in_dialog = False
         if new is not None and not self._closed:
-            # The windows may have been moved while the dialog was open.
-            now = self.config.ui
-            self.apply(replace(new, ui=replace(new.ui, panel_pos=now.panel_pos, pad_pos=now.pad_pos)))
+            # The windows and the table may have been moved while the dialog was open.
+            ui, table = self.config.ui, self.config.vision.calibration
+            new = replace(new, ui=replace(new.ui, panel_pos=ui.panel_pos, pad_pos=ui.pad_pos))
+            self.apply(replace(new, vision=replace(new.vision, calibration=table)))
 
     def apply(self, new: AppConfig) -> None:
         """Use other settings from now on. The cards seen so far stay counted."""
@@ -317,6 +320,16 @@ class Coach(QObject):
 
     def _cards_in_view(self, number: int) -> None:
         self._empty_since = None if number else time.monotonic()
+
+    def _table_moved(self, region: Rect) -> None:
+        """The simulator's window lies somewhere else now, and the eyes have followed it."""
+        chosen = self.config.vision.calibration
+        if chosen is not None:
+            calibration = replace(chosen, region=region)
+            self.config = replace(self.config, vision=replace(self.config.vision, calibration=calibration))
+            self._save_settings()
+            self._cover_windows()
+            self.notice("The table has moved. I am following it.")
 
     def _news(self) -> None:
         """The brain knows something new."""
@@ -361,7 +374,7 @@ class Coach(QObject):
 
     def _retrain(self) -> None:
         if self._teacher is None:
-            self._teacher = Worker("retraining", self)
+            self._teacher = Worker("retraining", self, tries=1)
             self._teacher.answered.connect(self._retrained)
             self._files.submit(self._files_written.emit)  # first the corrections given a moment ago
 

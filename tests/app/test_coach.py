@@ -85,6 +85,8 @@ class ToldEyes(QObject):
 
     saw = Signal(object)
     trouble = Signal(str)
+    note = Signal(str)
+    moved = Signal(object)
     in_view = Signal(int)
 
     def __init__(self):
@@ -317,7 +319,7 @@ def test_without_a_table_the_user_chooses_one(play):
     player = play(choose_table=lambda panel: asked.append(panel) or TABLE)
     state = player.do(AppCommand.MODE_SCREEN)
     assert asked == [player.coach.panel]
-    assert state.mode is Mode.SCREEN and player.eyes.words() == ["stop", "start"]
+    assert state.mode is Mode.SCREEN and player.eyes.words() == ["pause", "start"]
     player.files_written()
     assert load(paths.config_file()).vision.calibration == TABLE
 
@@ -325,10 +327,32 @@ def test_without_a_table_the_user_chooses_one(play):
 def test_choosing_no_table_changes_nothing(play):
     player = play()
     state = player.do(AppCommand.MODE_SCREEN)
-    assert state.mode is Mode.MANUAL and player.eyes.words() == ["stop"]
+    assert state.mode is Mode.MANUAL and player.eyes.told == [("pause", True), ("pause", False)]
     watching = play(AppConfig(vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
     state = watching.do(AppCommand.CALIBRATE)
-    assert state.mode is Mode.SCREEN and watching.eyes.told == [("stop",), ("start", TABLE)]
+    assert state.mode is Mode.SCREEN
+    assert watching.eyes.told == [("pause", True), ("pause", False)], "what the eyes know about it stays"
+    watching.do(AppCommand.TOGGLE_PAUSE, AppCommand.CALIBRATE)
+    assert watching.eyes.told[-1] == ("pause", True), "it was paused before"
+
+
+def test_the_table_is_remembered_where_it_was_moved_to(watching):
+    there = replace(TABLE.region, x=TABLE.region.x + 300, y=TABLE.region.y + 40)
+    watching.eyes.moved.emit(there)
+    state = watching.do()
+    assert state.status == "The table has moved. I am following it."
+    table = replace(TABLE, region=there)
+    watching.files_written()
+    assert load(paths.config_file()).vision.calibration == table
+    assert "start" not in watching.eyes.words(), "the eyes have followed it already"
+    watching.do(AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)
+    assert ("start", table) in watching.eyes.told
+
+
+def test_a_damaged_file_is_named(watching):
+    watching.eyes.note.emit("ranks-3.npz is damaged.")
+    state = watching.do()
+    assert (state.level, state.status) == (Level.WARN, "ranks-3.npz is damaged.")
 
 
 def test_commands_wait_while_a_table_is_being_chosen(play):
@@ -339,7 +363,7 @@ def test_commands_wait_while_a_table_is_being_chosen(play):
 
     player = play(choose_table=impatient)
     player.do(AppCommand.CALIBRATE)
-    assert player.eyes.words() == ["stop", "start"]
+    assert player.eyes.words() == ["pause", "start"]
 
 
 def test_cards_typed_before_watching_are_not_counted_again(play):
@@ -627,7 +651,7 @@ def test_closing_while_the_table_is_being_chosen(play):
 
     player = play(choose_table=interrupted)
     player.coach.handle(AppCommand.CALIBRATE)
-    assert player.eyes.words() == ["stop", "stop"]
+    assert player.eyes.words() == ["pause", "stop"]
 
 
 def test_quitting(play, monkeypatch):

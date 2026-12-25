@@ -1,6 +1,7 @@
 """Questions to another process: answered in order, lost only when the process dies, and never in the way."""
 
 import os
+import signal
 import time
 from dataclasses import dataclass
 
@@ -54,6 +55,21 @@ class Die:
 
     def answer(self):
         os._exit(7)
+
+
+@dataclass(frozen=True)
+class DieOnce:
+    """The process that answers it dies, but only the first one."""
+
+    file: str
+
+    def answer(self):
+        if os.path.exists(self.file):
+            return os.getpid()
+        with open(self.file, "w"):
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(10)
 
 
 @pytest.fixture
@@ -115,6 +131,32 @@ def test_a_process_that_dies_is_replaced(qtbot, worker):
     first, died, second = wait_for(qtbot, worker, 3)
     assert isinstance(died[1], Refusal) and died[0] == Die()
     assert isinstance(second[1], int) and second[1] != first[1]
+
+
+def test_if_a_process_dies_the_next_one_gets_the_same_question(qtbot, worker, tmp_path):
+    for question in (Which(1), DieOnce(str(tmp_path / "died")), Double(4)):
+        worker.ask(question)
+    first, second, third = wait_for(qtbot, worker, 3)
+    assert isinstance(second[1], int) and second[1] != first[1], "nobody has to know"
+    assert third == (Double(4), 8)
+
+
+def test_what_should_not_be_repeated_is_not(qtbot, tmp_path):
+    once = Worker("test", tries=1)
+    heard = []
+    once.answered.connect(lambda question, answer: heard.append(answer))
+    try:
+        once.ask(DieOnce(str(tmp_path / "died")))
+        qtbot.waitUntil(lambda: bool(heard), timeout=20_000)
+        assert isinstance(heard[0], Refusal) and heard[0].passing
+    finally:
+        once.close()
+
+
+def test_only_failures_pass(qtbot, worker):
+    for question in (SayNo(), Stumble(), Die()):
+        worker.ask(question)
+    assert [answer.passing for _, answer in wait_for(qtbot, worker, 3)] == [False, True, True]
 
 
 def test_a_process_that_keeps_dying_is_given_up(qtbot, worker):

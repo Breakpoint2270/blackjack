@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -240,6 +241,11 @@ class ShuffleSpotter:
         self._rounds_since_clear += cleared is not None and (cue is None or bool(cue.vague))
         self._cards_since += sum(isinstance(e, CardSeen) for e in (events if cue is None else after))
         return [*before, *after]
+
+    @property
+    def damaged(self) -> list[Path]:
+        """Saved looks of shuffles that could not be read."""
+        return self._taught.damaged
 
     def teach(self, t: float) -> None:
         """The user says that the shoe is being shuffled or was just now."""

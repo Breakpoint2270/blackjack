@@ -108,6 +108,24 @@ def test_too_few_cards_are_a_reason_and_no_crash(qtbot, patient):
     assert isinstance(answer, Refusal) and answer.reason
 
 
+def test_a_failure_is_not_the_answer_to_a_hand(qtbot, patient):
+    """It is said, but the hand is worked out as soon as the process answers again."""
+    failure = Refusal("The calculation stopped unexpectedly.", passing=True)
+    patient.about_hand(SIXTEEN)
+    patient.hands.answer(failure)
+    for _ in range(3):
+        assert patient.about_hand(SIXTEEN) == failure
+    assert patient.hands.asked[1:] == [AboutHand(SIXTEEN, Rules(), patient._models)], "not again and again"
+    patient.about_next_round(without(5))
+    patient.rounds.answer("edge")
+    assert patient.about_hand(SIXTEEN) == failure, "that was the other process"
+    patient.about_hand(TWELVE)
+    patient.hands.answer()
+    assert patient.about_hand(SIXTEEN) is None
+    patient.hands.answer()
+    assert isinstance(patient.about_hand(SIXTEEN), Advice)
+
+
 def test_moves_are_always_judged_by_the_exact_engine(qtbot, patient, tmp_path):
     """Even if a trained challenger gives the advice."""
     exact = engine.advise(TWELVE, Rules())

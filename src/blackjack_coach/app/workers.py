@@ -2,7 +2,7 @@
 
 A ``Worker`` is one process that answers one question after the other. The window asks and goes on; when the
 answer is there, a signal tells. A question that nobody needs any more can be replaced before it is started.
-If the process dies, only the question it was working on is lost, and the next one starts a new process.
+If the process dies, a new one is started, which gets the same question once more.
 
 Everything a ``Worker`` remembers is only touched on the window's thread, so there is nothing to lock. A thread
 that does nothing but wait for answers hands them over through a signal.
@@ -24,7 +24,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 log = logging.getLogger(__name__)
 
 #: A process that dies so many times in a row, without a single answer, is not started again.
-_MOST_CRASHES = 3
+_MOST_CRASHES = 4
 
 
 class Question(Protocol):
@@ -40,6 +40,8 @@ class Refusal:
     reason: str
     #: What went wrong, for the log file. Empty if the question simply has no answer.
     details: str = ""
+    #: It has nothing to do with the question, so later there may be an answer.
+    passing: bool = False
 
 
 class Worker(QObject):
@@ -50,9 +52,11 @@ class Worker(QObject):
     #: From the listening thread: (number of the process, answer). ``_Gone`` when the process has ended.
     _heard = Signal(int, object)
 
-    def __init__(self, name: str, parent: QObject | None = None) -> None:
+    def __init__(self, name: str, parent: QObject | None = None, *, tries: int = 2) -> None:
+        """If the process dies, it is asked the same again until it has had so many ``tries``."""
         super().__init__(parent)
         self._name = name
+        self._tries, self._tried = tries, 0
         self._waiting: dict[Question, None] = {}
         self._asked: Question | None = None
         self._process: Any = None
@@ -97,6 +101,11 @@ class Worker(QObject):
             return
         self._asked = next(iter(self._waiting))
         del self._waiting[self._asked]
+        self._tried = 0
+        self._send()
+
+    def _send(self) -> None:
+        self._tried += 1
         if self._crashes >= _MOST_CRASHES:
             # Not at once, because whoever asks does not expect the answer in the middle of the question.
             self._heard.emit(self._number, Refusal("The calculation keeps failing. Please restart the app."))
@@ -131,7 +140,10 @@ class Worker(QObject):
                 log.error("%s stopped, exit code %s", self._name, self._process.exitcode)
             self._process = self._pipe = self._listener = None
             self._crashes += 1
-            answer = Refusal("The calculation stopped unexpectedly.")
+            if self._asked is not None and self._tried < self._tries:
+                self._send()
+                return
+            answer = Refusal("The calculation stopped unexpectedly.", passing=True)
         elif not isinstance(answer, Refusal):
             self._crashes = 0
         elif answer.details:
@@ -176,7 +188,8 @@ def serve(pipe: Connection) -> None:
         except ValueError as refusal:  # by agreement a sentence for the user
             answer = Refusal(str(refusal))
         except Exception:
-            answer = Refusal("The calculation failed. Details are in the log file.", traceback.format_exc())
+            reason = "The calculation failed. Details are in the log file."
+            answer = Refusal(reason, traceback.format_exc(), passing=True)
         try:
             pipe.send(answer)
         except OSError:

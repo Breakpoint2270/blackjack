@@ -16,7 +16,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import zipfile
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -156,15 +155,7 @@ class StrategyModel:
                     for name, layers in known["layers"].items()
                 }
             return cls(Rules(**known["rules"]), networks, known["fewest_unseen"], known["about"])
-        except (
-            ValueError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            OSError,
-            EOFError,
-            zipfile.BadZipFile,
-        ) as why:
+        except Exception as why:  # what numpy raises depends on which byte is damaged
             raise ValueError(f"{path} is not a usable challenger: {why}") from why
 
 

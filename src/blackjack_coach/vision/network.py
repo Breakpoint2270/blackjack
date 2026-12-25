@@ -14,7 +14,6 @@ Networks are stored as plain numbers in an ``.npz`` file, never as pickled code.
 
 from __future__ import annotations
 
-import zipfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -146,7 +145,7 @@ def load(path: Path, kind: str, labels: tuple[str, ...], size: tuple[int, int]) 
                 out_offset=saved["out_offset"],
                 temperature=float(saved["temperature"]),
             )
-    except (OSError, KeyError, EOFError, zipfile.BadZipFile, ValueError) as error:
+    except Exception as error:  # what numpy raises depends on which byte is damaged
         raise ValueError(f"{path} cannot be used: {error}") from error
     numbers = (network.into, network.into_offset, network.out, network.out_offset)
     hidden = len(network.into_offset)

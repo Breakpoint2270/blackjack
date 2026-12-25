@@ -40,8 +40,11 @@ def load(path: Path) -> Network:
     return network.load(path, _KIND, LABELS, SIZE)
 
 
-def load_rank_model(path: Path | None = None) -> Network:
-    """The model in ``path``, or else the newest one retrained on this computer, or else the built-in one."""
+def load_rank_model(path: Path | None = None, *, damaged: list[Path] | None = None) -> Network:
+    """The model in ``path``, or else the newest one retrained on this computer, or else the built-in one.
+
+    Retrained ones that cannot be read are added to ``damaged``.
+    """
     if path is not None:
         return load(Path(path))
     found = [
@@ -52,6 +55,8 @@ def load_rank_model(path: Path | None = None) -> Network:
             return load(retrained)
         except ValueError as error:  # a damaged file must not stop the app
             log.warning("Ignoring a retrained recogniser: %s", error)
+            if damaged is not None:
+                damaged.append(retrained)
     return built_in()
 
 

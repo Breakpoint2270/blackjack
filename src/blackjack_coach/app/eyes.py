@@ -7,6 +7,9 @@ says is always about the present.
 The first look is special. When watching begins in the middle of a round, some cards already lie on the table and
 may have been counted before. So everything that is found in the first moment is handed over together, marked
 as a first look, and the session sorts out what is new.
+
+When the simulator's window is moved, the watched part of the screen moves with it. The pictures then look as
+they did before, so nobody else has to know.
 """
 
 from __future__ import annotations
@@ -26,16 +29,25 @@ from PySide6.QtCore import QObject, Qt, Signal
 
 from ..config import VisionConfig
 from ..interfaces import Calibration, Rect, TableEvent
-from ..vision import ScreenGrabber, TableWatcher, load_rank_model
+from ..vision import NotOnScreen, ScreenGrabber, TableWatcher, WindowFollower, load_rank_model
 
 log = logging.getLogger(__name__)
 
-#: Seconds in which the cards that already lie on the table are found.
-FIRST_LOOK = 0.8
+#: Seconds in which the cards that already lie on the table are found. It takes a few pictures more than one card
+#: needs, however slowly they come. If cards are seen but none is clear yet, it lasts longer, but not for ever.
+FIRST_LOOK, _LONGEST_FIRST_LOOK = 0.8, 3.0
+_MORE_PICTURES = 2
+#: The table is looked for so long, in seconds. If it is not found by then, it must have changed its look, and what lies
+#: on it is compared with the cards known so far, as if the table had been chosen again. So long it takes at most until
+#: the wider picture for a search is there.
+_LONGEST_SEARCH, _LONGEST_WAIT = 0.6, 0.5
+#: In case the table was only hard to find, its old look is searched for so many times more, once a second.
+_MORE_SEARCHES = 10
 #: Seconds until the next try when no picture can be taken.
 _RETRY = 2.0
 #: Our own windows are painted over in this colour before anybody looks at the picture.
 _COVER = (64, 64, 64)
+_FAILED = "Card recognition failed. Details are in the log file."
 
 
 class Camera(Protocol):
@@ -61,8 +73,12 @@ class Eyes(QObject):
     saw = Signal(object)  # Sighting
     #: What keeps it from seeing, for the user. Empty when that is over.
     trouble = Signal(str)
+    #: Something else that the user should know, once.
+    note = Signal(str)
     #: The number of cards in the picture, whenever it changes.
     in_view = Signal(int)
+    #: The table lies on another part of the screen now: a Rect.
+    moved = Signal(object)
     _said = Signal(object, str, object)  # from the threads: (watch, name of the signal, value)
 
     def __init__(
@@ -76,6 +92,7 @@ class Eyes(QObject):
         self._camera, self._watcher = camera, watcher
         self._watch: _Watch | None = None
         self._covered: tuple[Rect, ...] = ()
+        self._noted: set[str] = set()
         self._said.connect(self._pass_on, Qt.ConnectionType.QueuedConnection)
 
     @property
@@ -117,8 +134,13 @@ class Eyes(QObject):
             self._watch.order(lambda watcher: watcher.teach_shuffle(t))
 
     def _pass_on(self, watch: _Watch, name: str, value: Any) -> None:
-        if watch is self._watch:  # and not a late word from one that was stopped
-            getattr(self, name).emit(value)
+        if watch is not self._watch:  # a late word from one that was stopped
+            return
+        if name == "note":
+            if value in self._noted:
+                return
+            self._noted.add(value)
+        getattr(self, name).emit(value)
 
 
 class _Newest:
@@ -154,6 +176,9 @@ class _Watch:
         #: Our own windows. Replaced as a whole, so both threads may read it at any time.
         self.covered: tuple[Rect, ...] = ()
         self._calibration, self._vision = calibration, vision
+        #: Where the table is now. Also replaced as a whole, by the thread that recognises.
+        self._region = calibration.region
+        self._look_around = threading.Event()  # the next picture should show more than that
         self._camera, self._watcher = camera, watcher
         self._say_to = say
         self._over, self._paused = threading.Event(), threading.Event()
@@ -215,11 +240,17 @@ class _Watch:
                         if self._paused.is_set():
                             due = time.monotonic() + 0.05
                             continue
-                        t, covered = time.monotonic(), self.covered
-                        self._pictures.put((camera.grab(self._calibration.region), t, covered))
+                        t, covered, region = time.monotonic(), self.covered, self._region
+                        if self._look_around.is_set():
+                            self._look_around.clear()
+                            region = _around(region)
+                        self._pictures.put(_Taken(camera.grab(region), region, t, covered))
                         self._trouble("camera", "")
                         # If that took too long, go on from here instead of trying to catch up.
                         due = max(due + period, time.monotonic() + 0.005)
+            except NotOnScreen as problem:
+                self._trouble("camera", str(problem))
+                self._over.wait(_RETRY)
             except Exception as problem:  # each system fails in its own way, and it may be over in a moment
                 log.warning("No picture of the screen: %r", problem)
                 self._trouble("camera", f"The screen cannot be captured ({_first_line(problem)}).")
@@ -229,23 +260,41 @@ class _Watch:
 
     def _recognise(self) -> None:
         cv2.setNumThreads(1)  # the pictures are small, and the engine needs the other cores
+        while not self._over.is_set():
+            try:
+                self._follow_the_table()
+            except Exception:  # nobody would notice if this thread ended
+                log.exception("Recognition has stopped. Starting it again.")
+                self._trouble("recognition", _FAILED)
+                self._over.wait(_RETRY)
+
+    def _follow_the_table(self) -> None:
         watcher = self._watcher(self._calibration, self._vision)
+        for complaint in watcher.complaints:
+            self._say("note", complaint)
+        table = _MovingTable(self)
         first: list[TableEvent] | None = []
         began: float | None = None
-        cards = -1
+        pictures, cards = 0, -1
         while not self._over.is_set():
             taken = self._pictures.take(0.1)
             while not self._orders.empty():
                 self._orders.get()(watcher)
+            taken = table.follow(taken) if taken is not None else None
             if taken is None:
                 continue
-            picture, t, covered = taken
-            _paint_over(picture, self._calibration.region, (*covered, *self.covered))
+            if table.look_again:
+                table.look_again = False
+                watcher.reset()
+                first, began, pictures, cards = [], None, 0, -1
+            picture, t = taken.picture, taken.t
+            for place in taken.covered_parts(self.covered):
+                picture[place.y : place.bottom, place.x : place.right] = _COVER
             try:
                 events = watcher.process(picture, t)
             except Exception:  # one bad picture must not end the watching
                 log.exception("Recognition failed")
-                self._trouble("recognition", "Card recognition failed. Details are in the log file.")
+                self._trouble("recognition", _FAILED)
                 continue
             self._trouble("recognition", "")
             seen = watcher.last_observation
@@ -254,20 +303,105 @@ class _Watch:
                 self._say("in_view", cards)
             if first is not None:
                 began = t if began is None else began
+                pictures += 1
                 first += events
-                if t - began >= FIRST_LOOK:
+                enough = pictures >= self._vision.confirm_frames + _MORE_PICTURES
+                clear = bool(first) or cards <= 0 or t - began >= _LONGEST_FIRST_LOOK
+                if t - began >= FIRST_LOOK and enough and clear:
                     self._say("saw", Sighting(tuple(first), first_look=True))
                     first = None
             elif events:
                 self._say("saw", Sighting(tuple(events)))
 
+    # .. a table that moves ..
 
-def _paint_over(picture: np.ndarray, region: Rect, places: Sequence[Rect]) -> None:
-    for place in places:
-        left, top = max(0, place.x - region.x), max(0, place.y - region.y)
-        right, bottom = place.right - region.x, place.bottom - region.y
-        if right > left and bottom > top:
-            picture[top:bottom, left:right] = _COVER
+    def look_around(self) -> None:
+        self._look_around.set()
+
+    @property
+    def region(self) -> Rect:
+        return self._region
+
+    def move_to(self, region: Rect) -> None:
+        self._region = region
+        self._say("moved", region)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Taken:
+    """A picture of a part of the screen."""
+
+    picture: np.ndarray
+    region: Rect
+    t: float
+    covered: tuple[Rect, ...]  # by our own windows at that moment
+
+    def covered_parts(self, now: Sequence[Rect]) -> list[Rect]:
+        """The parts of the picture where our own windows are, or are by now."""
+        parts = []
+        for place in (*self.covered, *now):
+            left, top = max(0, place.x - self.region.x), max(0, place.y - self.region.y)
+            right, bottom = place.right - self.region.x, place.bottom - self.region.y
+            if right > left and bottom > top:
+                parts.append(Rect(left, top, right - left, bottom - top))
+        return parts
+
+
+class _MovingTable:
+    """Lets the pictures through that show the table at its place. Otherwise it looks where the table is."""
+
+    def __init__(self, watch: _Watch) -> None:
+        self._watch = watch
+        self._follower = WindowFollower()
+        #: Since when the table is not at its place, and when a wider picture was asked for that is not there yet.
+        self._lost: float | None = None
+        self._asked: float | None = None
+        #: The table was out of sight. Nobody knows what happened to its cards in the meantime.
+        self.look_again = False
+        self._searches, self._next_search = 0, 0.0
+
+    def follow(self, taken: _Taken) -> _Taken | None:
+        """The picture, if it can be recognised."""
+        here = self._watch.region
+        covered = taken.covered_parts(self._watch.covered)
+        if taken.region == here:
+            if self._asked is not None and taken.t - self._asked < _LONGEST_WAIT:
+                return None
+            self._asked = None
+            if self._follower.in_place(taken.picture, taken.t, covered):
+                self._lost = None
+                if self._searches and taken.t >= self._next_search:
+                    self._searches, self._next_search = self._searches - 1, taken.t + 1.0
+                    self._watch.look_around()
+                return taken
+            self._lost = taken.t if self._lost is None else self._lost
+            if taken.t - self._lost > _LONGEST_SEARCH:
+                log.info("The table is not found again")
+                self._lost = None
+                self._follower.give_up()
+                self._searches, self._next_search = _MORE_SEARCHES, taken.t + 1.0
+                self.look_again = True
+                return taken
+            self._asked = taken.t
+            self._watch.look_around()
+        elif taken.region == _around(here):
+            self._asked = None
+            if self._lost is not None:
+                place = self._follower.find(taken.picture, (here.w, here.h), covered)
+            else:
+                place = self._follower.find_as_before(taken.picture, covered)
+                if place is not None:
+                    self._searches, self.look_again = 0, True
+            if place is not None:
+                self._lost = None
+                there = Rect(taken.region.x + place[0], taken.region.y + place[1], here.w, here.h)
+                if there != here:
+                    self._watch.move_to(there)
+        return None  # that was a wider picture, or one from before the table was found at its new place
+
+
+def _around(region: Rect) -> Rect:
+    return Rect(region.x - region.w, region.y - region.h, 3 * region.w, 3 * region.h)
 
 
 def _first_line(problem: Exception) -> str:

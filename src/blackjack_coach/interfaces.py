@@ -515,6 +515,13 @@ class AnswerShuffle:
     shuffled: bool
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerRound:
+    """Whether the cards on the table are those that were counted before."""
+
+    same: bool
+
+
 class AppCommand(StrEnum):
     TOGGLE_PAUSE = "toggle_pause"
     CALIBRATE = "calibrate"
@@ -536,6 +543,7 @@ type UserCommand = (
     | ReportAction
     | CorrectCard
     | AnswerShuffle
+    | AnswerRound
     | AppCommand
 )
 
@@ -595,6 +603,13 @@ class ShuffleQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class RoundQuestion:
+    """Ask the user whether the cards on the table have been counted already."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class PanelState:
     """A complete snapshot of what the panel and the pad display. The UI holds no game state."""
 
@@ -619,7 +634,7 @@ class PanelState:
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None
-    question: CardQuestion | ShuffleQuestion | None = None
+    question: CardQuestion | ShuffleQuestion | RoundQuestion | None = None
     questions_waiting: int = 0
     advice_source: str = "engine"
     decisions_logged: int = 0

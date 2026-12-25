@@ -242,6 +242,19 @@ def test_during_a_round_the_shuffle_waits_for_its_end():
     assert kinds == [NewRound, ShuffleSeen]
 
 
+def test_a_window_with_that_word_that_hides_the_cards_is_only_asked_about():
+    """It may be a music player. The simulator shuffles between two rounds."""
+    show = Show()
+    table, _ = show.deal()
+    show.show(table, 3)
+    covered = Felt().panel("", 200, 20, 400, 520, fill=WHITE).panel("Shuffle", 320, 270, 160, 50, size=30)
+    assert show.show(covered, 3) == [], "the round is not over"
+    assert show.show(table, 1) == [], "and no card counts again"
+    events = show.show(Felt(), 2)
+    assert [type(e) for e in events] == [NewRound, ShuffleSeen]
+    assert events[1].needs_confirmation and "in the middle of a hand" in events[1].reason
+
+
 def test_a_button_that_is_always_there_says_nothing():
     def with_button(table: Felt) -> Felt:
         return table.panel("Shuffle", 700, 540, 120, 40)

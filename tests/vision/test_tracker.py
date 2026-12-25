@@ -7,6 +7,7 @@ may stand behind the rank: ``"10sp@500,400"`` is the ten of spades. Without it, 
 
 import random
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -49,6 +50,7 @@ class Table:
     def __init__(self, still_there=None, **config) -> None:
         self.tracker = Tracker(VisionConfig(**config))
         self.still_there = still_there
+        self.covered = None
         self.t = 100.0
         self.events = []
 
@@ -61,7 +63,7 @@ class Table:
         for _ in range(pictures):
             self.t += 1 / 15
             new += self.tracker.update(
-                FrameObservation(self.t, tuple(cards)), self.still_there, None, Eyes().alike
+                FrameObservation(self.t, tuple(cards)), self.still_there, None, Eyes().alike, self.covered
             )
         self.events += new
         return new
@@ -157,6 +159,32 @@ def test_a_doubtful_card_gets_more_time_and_is_then_asked_about():
     assert seen.confidence == pytest.approx(0.6)
 
 
+def with_rank(text: str, height: int) -> SeenCard:
+    """A card whose rank is not as large as the others."""
+    seen = card(text)
+    return replace(seen, box=Rect(seen.box.x, seen.box.y, 2 * height // 3, height))
+
+
+@pytest.mark.parametrize("height, asked", [(12, True), (15, False), (20, False), (28, False), (32, True)])
+def test_a_card_with_a_rank_of_another_size_is_asked_about(height, asked):
+    """It may be a number on a badge, half under another window, or a letter."""
+    known = ("10p@500,400", "9d@500,100", "6p@520,400", "5p@540,400")
+    table = Table()
+    table.show(" ".join(known), pictures=5)
+    new = table.look([*map(card, known), with_rank("7p@700,480", height)], pictures=60)
+    assert [(e.label, e.needs_confirmation) for e in new] == [("7", asked)], (
+        "and the question is not withdrawn"
+    )
+
+
+def test_a_table_that_is_made_larger_asks_for_a_short_time_only():
+    table, asked = Table(), []
+    for n in range(12):
+        lying = [with_rank(f"{m % 7 + 2}p@{100 + 60 * m},400", 20 if m < 4 else 32) for m in range(n + 1)]
+        asked += [e.needs_confirmation for e in table.look(lying, 4) if isinstance(e, CardSeen)]
+    assert asked[:4] == [False] * 4 and asked[-3:] == [False] * 3
+
+
 def test_the_question_is_withdrawn_when_the_card_becomes_clear():
     table = Table()
     [seen] = table.show("7p@500,400?", pictures=9)
@@ -231,6 +259,32 @@ def test_a_table_that_was_covered_for_long_keeps_the_count_right():
     )
     assert mine.joins in counted
     assert latest == max(e.card_id for e in table.events if isinstance(e, CardSeen))
+
+
+@pytest.mark.parametrize("seconds", [1, 5, 60])
+def test_a_table_under_another_window_is_not_a_cleared_one(seconds):
+    """Something else lies where the cards were, so they may still be there. They come to light one by one."""
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.covered = lambda card: True
+    table.seconds(seconds)
+    table.show("9d@500,100", pictures=5)
+    table.show("9d@500,100 6p@520,400", pictures=5)
+    table.covered = lambda card: False
+    table.seconds(1, ROUND)
+    assert sorted(labels(table.events)) == ["10", "6", "9"]
+    assert rounds(table.events) == 0
+
+
+def test_the_round_is_over_when_nothing_lies_there_any_more():
+    table = Table()
+    table.show(ROUND, pictures=3)
+    table.covered = lambda card: True
+    table.seconds(5)
+    assert rounds(table.events) == 0
+    table.covered = lambda card: False
+    table.seconds(2)
+    assert rounds(table.events) == 1
 
 
 def test_a_card_dealt_while_an_equal_one_is_covered_is_new():
@@ -438,6 +492,28 @@ def test_an_equal_card_moves_past_while_another_players_hand_is_laid_out_anew():
     after = "3o@43,447 Ao@103,447 3o@165,447 Ao@224,447 4o@43,518 Ao@103,518 9o@165,518 9d@500,100"
     table.show(after, pictures=8)
     assert labels(table.events[7:]) == ["9"]
+
+
+def test_whole_cards_that_look_low_show_how_wide_a_card_is():
+    """Each has a large mark in the middle, so its face seems to end there. Seen as a card of normal height is only the
+    strip that is left of a covered card."""
+
+    def lay(x: int, y: int, *labels: str) -> list[ReadCard]:
+        cards = []
+        for n, label in enumerate(labels):
+            strip = n < len(labels) - 1
+            box = Rect(x + 18 * n, y - 8 * n, 6, 11)
+            face = Rect(box.x - 3, box.y - 2, 13 if strip else 43, 62 if strip else 38)
+            laid_on = ((13, 0),) if strip else ()
+            cards.append(
+                SeenCard(box, label, 1.0, Zone.OTHER, ((label, 1.0),), face=face, laid_on=laid_on, suit="h")
+            )
+        return cards
+
+    table = Table()
+    table.look(lay(825, 106, "8", "5") + lay(825, 282, "5", "2"), pictures=5)
+    new = table.look(lay(825, 106, "8", "5") + lay(799, 295, "5", "2", "2", "2", "4"), pictures=10)
+    assert sorted(labels(new)) == ["2", "2", "4"]
 
 
 def test_two_rows_of_three_become_rows_of_four_from_one_picture_to_the_next():

@@ -1,0 +1,75 @@
+"""The check with moved, minimised and covered windows, on a few short games."""
+
+import random
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from blackjack_coach.app import eyes
+from blackjack_coach.interfaces import Rect
+from blackjack_coach.verify import moved_window
+from blackjack_coach.verify.moved_window import MISHAPS, SCREEN, TABLE, Desktop, Table, play, report
+
+SEED = 2_900_610
+
+
+@pytest.mark.parametrize("number, mishap", list(enumerate(MISHAPS)))
+def test_the_count_stays_right(number, mishap):
+    result = play(Table(SEED + number, mishap, rounds=2, animated=False))
+    assert result.happened >= 1 and result.dealt >= 4
+    assert result.right and result.counted == result.dealt and result.wrong == 0
+
+
+def test_a_wrong_count_is_noticed(monkeypatch, capsys):
+    """The eyes report a card twice."""
+    look = eyes._Looker.look
+
+    def twice(self, *of):
+        sighting = look(self, *of)
+        if sighting is None or not sighting.cards:
+            return sighting
+        again = replace(sighting.cards[0], card_id=1000 + sighting.cards[0].card_id)
+        return replace(sighting, events=(*sighting.events, again))
+
+    monkeypatch.setattr(eyes._Looker, "look", twice)
+    result = play(Table(SEED, "moved", rounds=1, animated=False))
+    assert not result.right and result.counted > result.dealt
+    assert report([result]) is False
+    assert "count right at the end of 0 of 1 tables" in capsys.readouterr().out
+
+
+def test_a_picture_shows_what_is_there():
+    desktop = Desktop(random.Random(1))
+    table = np.full((TABLE[1], TABLE[0], 3), (1, 2, 3), np.uint8)
+    here = Rect(*desktop.at, *TABLE)
+    assert (desktop.picture(table, here) == table).all()
+    desktop.at = SCREEN[0] - 100, SCREEN[1] - 50
+    corner = desktop.picture(table, Rect(*desktop.at, *TABLE))
+    assert (corner[:50, :100] == (1, 2, 3)).all()
+    assert not corner[50:].any() and not corner[:, 100:].any(), "there is no screen any more"
+    desktop.note = np.full((20, 20, 3), 200, np.uint8), desktop.at[0] + 10, desktop.at[1] + 10
+    assert (desktop.picture(table, Rect(*desktop.at, *TABLE))[10:30, 10:30] == 200).all()
+    desktop.shown, desktop.note = False, None
+    assert not (desktop.picture(table, Rect(*desktop.at, *TABLE))[:50, :100] == (1, 2, 3)).all()
+
+
+def test_the_seeds_are_used_for_nothing_else(monkeypatch):
+    tables = []
+
+    class Pool:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def imap(self, _, given):
+            tables.extend(given)
+            return []
+
+    monkeypatch.setattr(moved_window, "workers", lambda count: Pool())
+    moved_window.main(["--tables", "3", "--seed", "100"])
+    assert [t.seed for t in tables] == list(range(100, 100 + 3 * len(MISHAPS)))
+    assert {t.mishap for t in tables} == set(MISHAPS)
+    assert {t.animated for t in tables} == {True, False}

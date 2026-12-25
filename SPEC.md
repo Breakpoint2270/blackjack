@@ -157,14 +157,19 @@ Public API of `blackjack_coach.vision`:
 ```python
 ScreenGrabber().grab(region: Rect) -> np.ndarray            # BGR uint8, use from one thread
 TableWatcher(calibration, vision: VisionConfig, model: RankModel | None = None)
-    .process(frame: np.ndarray, t: float) -> list[TableEvent]   # causal order; [] when nothing happened
+    .process(frame: np.ndarray, t: float, covered=()) -> list[TableEvent]
+                                 # causal order; [] when nothing happened. covered: places under our own windows
+    .table: TableMemory          # what the table looks like
     .last_observation: FrameObservation | None
     .set_model(model)            # swap after retraining
     .teach_shuffle(t)            # the user says "a shuffle is happening / just happened": learn its look
-    .reset()                     # forget the table (it was out of sight)
-WindowFollower()                 # notices that the simulator's window was moved, and finds it
-    .in_place(table, t, covered) -> bool
-    .find(wider_picture, was, covered) -> (x, y) | None
+    .reset()                     # forget the table
+TableMemory()                    # knows the table by its print, its colours and the cards that lie on it
+    .remember(table, cards, t, covered)       # what it looks like now
+    .in_place(table, covered) -> bool         # is it still at its place, at least for the most part?
+    .find(wider_picture, was, covered) -> (x, y) | None       # where it is now
+    .laid_over(table, covered) -> Callable[[Rect], bool]      # does something else lie at this place?
+    .forget()
 load_rank_model(path: Path | None = None) -> RankModel      # None: newest retrained model, else built-in
 train.train_rank_model(patches, labels, *, sample_weight=None, seed=0) -> RankModel
 train.load_base_patches() -> tuple[np.ndarray, np.ndarray]  # shipped training set: patches, label strings
@@ -190,6 +195,14 @@ tables without any animation, where a hand is laid out anew from one picture to 
 `NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels. When a new deal
 brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
 names of suits, only whether two of them can be the same).
+
+**When the table cannot be seen.** The simulator's window can be moved, dragged or minimised, and other windows can
+lie over it. What is seen at the chosen place then is not the table, so nothing may be concluded from it. Before a
+picture reaches the `TableWatcher`, `app/eyes.py` asks its `TableMemory` whether it shows the table at its place. If
+not, it is searched for in a wider picture. If it is found, the app follows it, and the round goes on. If it is not,
+the panel says that the table is out of sight, and nothing changes until it is back. A card under something that lies
+on the table stays where it was (`laid_over`), and a table that is cleared while cards are hidden is not taken for the
+end of the round. All windows of the app itself, dialogs and menus too, are left out of the picture (`covered`).
 
 **Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
 the shoe...", "New shoe" in any common font; `words.py` reads it, `shuffles.py` watches for it), (2) a look
@@ -319,6 +332,9 @@ all and keeps the output in `evidence/`, `... checklist show` sums it up (see RE
 | 7 | End-to-end run in screen and manual mode | `verify.end_to_end` |
 | 8 | Fresh reviewer has no open critical bugs | review report |
 | 9 | README works for a beginner | README.md, clean-install test |
+
+The moved, minimised and covered window has a check of its own, `verify.moved_window`. It was not asked for, so it is
+listed with a + and does not count.
 
 On check 2: each comparison has a 5% chance of missing its own 95% interval even if the engine is perfect. All
 hands are fixed in advance and all are printed; the check needs at least 20 hands inside their individual

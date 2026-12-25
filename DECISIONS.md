@@ -70,7 +70,9 @@ Choices made without asking, why, and what would change them. Newest section las
   value in the same place first, then what was corrected, then the same value elsewhere. From how many fit, and from
   what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
   this is still the same round. Above 90% it does not ask. Otherwise the panel asks, and the likelier answer counts
-  meanwhile. The first version began a new round at the slightest difference, and then every card counted twice.
+  meanwhile. In 4,000 random cases of each kind, the same round was always recognised, and another round was taken for
+  the old one without a question in 3.3%, or in 0.5% if the user had pressed **New round** before (after typed cards
+  5.5% and 0.7%). A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
 ## Reading the screen
 
@@ -81,11 +83,22 @@ Choices made without asking, why, and what would change them. Newest section las
   overlooked. That takes about 0.1 seconds for each picture in which something changed.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
-* **A moved window is followed.** The app remembers up to 300 fine details in each of 24 parts of the table, such as
-  edges of print. After a new deal at least a tenth of them are still where they were. If hardly any is, the window has
-  been moved, and the app looks for them in a picture three times as wide and high. In practice it found 153 of
-  157 moves to the pixel, and saw no move in 7,493 pictures of tables that stood still. If it does not find the table,
-  it looks at it afresh, as if it had been chosen again. A table with hardly any print cannot be followed.
+* **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
+  such as edges of print, the colours, and the cards that lie there. If a picture does not show enough of that, it does
+  not show the table, and nothing is concluded from it. The app then looks for the table in a picture three times as
+  wide and high. If it finds it, it follows it. If not, it says that the table is out of sight and waits. The first
+  version read whatever was at the chosen place, so a minimised simulator ended the round, and another window dragged
+  across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
+  Such a table is not always found again.
+* **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
+  round, and a table that is cleared meanwhile is not yet the end of it. What the app cannot know is what is dealt
+  under there.
+* **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
+  than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
+  a badge, cut off by the edge of another window, was found out. On practice tables all of 3,498 cards were between
+  these limits.
+* **None of the app's own windows is read.** Not only the panel and the pad: the word "reshuffle" in the settings
+  window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
   count as a split only if the first two cards were a pair.
 * **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same

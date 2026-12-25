@@ -466,12 +466,15 @@ def _tens(boxes: np.ndarray) -> np.ndarray:
     if len(boxes) < 2:
         return np.empty((0, 4), int)
     x, y, w, h = boxes.T
-    tall = np.maximum(h[:, None], h[None, :])
-    level = (np.abs(y[:, None] - y[None, :]) <= 0.16 * tall + 1) & (
-        np.abs((y + h)[:, None] - (y + h)[None, :]) <= 0.16 * tall + 1
+    # If both begin and end at about the same height, none is much taller than the other.
+    one, zero = _may_follow(boxes, 1.5 * h + 3)
+    tall = np.maximum(h[one], h[zero])
+    level = (np.abs(y[one] - y[zero]) <= 0.16 * tall + 1) & (
+        np.abs((y + h)[one] - (y + h)[zero]) <= 0.16 * tall + 1
     )
-    shaped = (w <= 0.78 * h)[:, None] & (w <= WIDEST_SYMBOL * h)[None, :] & (w >= 0.18 * h)[None, :]
-    one, zero = np.nonzero(_follows(boxes, tall) & level & shaped)
+    shaped = (w <= 0.78 * h)[one] & (w <= WIDEST_SYMBOL * h)[zero] & (w >= 0.18 * h)[zero]
+    both = _follows(boxes, one, zero, tall) & level & shaped
+    one, zero = one[both], zero[both]
     left, top = x[one], np.minimum(y[one], y[zero])
     right, bottom = (x + w)[zero], np.maximum((y + h)[one], (y + h)[zero])
     return np.column_stack([left, top, right - left, bottom - top])
@@ -482,11 +485,14 @@ def _tens_that_touch(dark: np.ndarray, boxes: np.ndarray) -> np.ndarray:
     if len(boxes) < 2:
         return np.empty((0, 4), int)
     x, y, w, h = boxes.T
-    overlap = np.minimum((y + h)[:, None], (y + h)[None, :]) - np.maximum(y[:, None], y[None, :])
-    narrow = (w <= 0.6 * h)[:, None] & (overlap >= 0.8 * h[:, None])
-    too_big = ((w > 0.9 * h[:, None]) & (w <= 6 * h[:, None])) | (h > 1.2 * h[:, None])
+    ones, blobs = _may_follow(boxes, h)
+    tall = h[ones]
+    overlap = np.minimum((y + h)[ones], (y + h)[blobs]) - np.maximum(y[ones], y[blobs])
+    narrow = (w <= 0.6 * h)[ones] & (overlap >= 0.8 * tall)
+    too_big = ((w[blobs] > 0.9 * tall) & (w[blobs] <= 6 * tall)) | (h[blobs] > 1.2 * tall)
+    both = _follows(boxes, ones, blobs, tall) & narrow & too_big
     out = []
-    for one, blob in np.argwhere(_follows(boxes, h[:, None]) & narrow & too_big):
+    for one, blob in zip(ones[both], blobs[both], strict=True):
         top, bottom = y[one], y[one] + h[one]
         end = min(x[blob] + w[blob], x[blob] + 2 * h[one])
         for cut in thin_places(255.0 - dark[top:bottom, x[blob] : end], max(2, h[one] // 3), 2):
@@ -494,11 +500,27 @@ def _tens_that_touch(dark: np.ndarray, boxes: np.ndarray) -> np.ndarray:
     return np.array(out, int).reshape(-1, 4)
 
 
-def _follows(boxes: np.ndarray, tall: np.ndarray) -> np.ndarray:
-    """Matrix: does the second symbol stand right behind the first, as in a number?"""
+def _follows(boxes: np.ndarray, one: np.ndarray, other: np.ndarray, tall: np.ndarray) -> np.ndarray:
+    """Does the second symbol of each pair stand right behind the first, as in a number?"""
     x, w = boxes[:, 0], boxes[:, 2]
-    gap = x[None, :] - (x + w)[:, None]
+    gap = x[other] - (x + w)[one]
     return (gap >= -np.maximum(2, 0.1 * tall)) & (gap <= 0.42 * tall)
+
+
+def _may_follow(boxes: np.ndarray, tall: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """All pairs of which that can be true, if the taller of the two is not taller than ``tall`` for each first one.
+
+    A page of text has thousands of letters, so not every one can be compared with every other."""
+    x, end = boxes[:, 0], boxes[:, 0] + boxes[:, 2]
+    order = np.argsort(x, kind="stable")
+    first = np.searchsorted(x[order], end - np.maximum(2, 0.1 * tall), "left")
+    last = np.searchsorted(x[order], end + 0.42 * tall, "right")
+    count = last - first
+    one = np.repeat(np.arange(len(x)), count)
+    number = np.arange(len(one)) - np.repeat(np.cumsum(count) - count, count)
+    other = order[np.repeat(first, count) + number]
+    by_number = np.lexsort((other, one))
+    return one[by_number], other[by_number]
 
 
 def thin_places(ink: np.ndarray, start: int, count: int) -> list[int]:

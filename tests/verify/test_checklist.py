@@ -2,12 +2,13 @@
 
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from blackjack_coach.verify import checklist
-from blackjack_coach.verify.checklist import CHECKS, CLAIMS, Check, Claim, look_up, run
+from blackjack_coach.verify.checklist import CHECKS, CLAIMS, MORE, Check, Claim, look_up, run
 
 #: Something that every Python can run and that prints a line.
 PROGRAM = "platform"
@@ -23,6 +24,7 @@ def project(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(
         checklist, "CHECKS", {"good": Check(PROGRAM, ("src/engine.py",)), "bad": Check("no_such_module", ())}
     )
+    monkeypatch.setattr(checklist, "MORE", ())
     return tmp_path
 
 
@@ -102,6 +104,16 @@ def test_a_check_of_older_code_has_not_passed(project, history):
     assert look_up("good", ()).result == "PASS"
 
 
+def test_a_check_with_other_seeds_has_not_passed(monkeypatch):
+    run("good")
+    other = replace(checklist.CHECKS["good"], module=f"{PROGRAM} --seed 7")
+    monkeypatch.setitem(checklist.CHECKS, "good", other)
+    finding = look_up("good", ())
+    assert finding.result == "OUT OF DATE"
+    assert finding.lines[0] == f"$ python -m {PROGRAM}", "what was really run"
+    assert finding.lines[-1] == f"asked for now: $ python -m {PROGRAM} --seed 7"
+
+
 def test_a_document_must_say_it():
     Path("REVIEW.md").write_text("# Review\n\nOpen critical bugs: 1\n")
     assert look_up("REVIEW.md", (r"^Open critical bugs: 0$",)).result == "FAIL"
@@ -124,6 +136,16 @@ def test_the_table_passes_only_as_a_whole(monkeypatch, capsys):
     assert checklist.main(["show"]) == 0
 
 
+def test_what_was_not_asked_for_is_shown_but_does_not_decide(monkeypatch, capsys):
+    monkeypatch.setattr(checklist, "CLAIMS", (Claim("It runs", {"good": ()}),))
+    monkeypatch.setattr(checklist, "MORE", (Claim("The other one, too", {"bad": ()}),))
+    checklist.main(["run"])
+    assert checklist.main(["show"]) == 0
+    text = capsys.readouterr().out
+    assert "+  FAIL         The other one, too\n" in text
+    assert text.endswith("1 of 1 passed, and + was not asked for\n")
+
+
 def test_only_the_checks_that_are_named_are_run():
     assert checklist.main(["run", "good"]) == 0
     assert [path.name for path in Path("evidence").iterdir()] == ["good.txt"]
@@ -134,4 +156,5 @@ def test_only_the_checks_that_are_named_are_run():
 def test_everything_that_is_asked_for_has_a_check():
     assert len(CLAIMS) == 9
     sources = {source for claim in CLAIMS for source in claim.proof}
-    assert sources - set(CHECKS) == {"README.md", "REVIEW.md"} and set(CHECKS) <= sources
+    assert sources - set(CHECKS) == {"README.md", "REVIEW.md"}
+    assert set(CHECKS) - sources == {source for claim in MORE for source in claim.proof}

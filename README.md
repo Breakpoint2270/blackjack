@@ -136,9 +136,19 @@ wrong, see [Problems](#if-something-does-not-work).
 
 Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
 
-**If you move the simulator's window,** the app follows it and says so. On a table with nothing printed on it, it cannot
-always do that. Then choose the table again, also after you have changed the size of the window. You can do that at any
-time, even in the middle of a round: cards that were counted before are not counted again.
+**If you move the simulator's window,** the app follows it and says so. If you minimise it, or put another window over
+all of it, the panel says **The table is out of sight** and keeps the count until it is back. On a table with nothing
+printed on it, a moved window cannot always be found. Then choose the table again, also after you have changed the size
+of the window. You can do that at any time, even in the middle of a round: cards that were counted before are not
+counted again.
+
+**If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
+table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
+round. If it is not sure it asks, but in about 1 of 30 cases the new cards are so much like the old ones that it takes
+them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 200.
+
+**While you play, keep other windows off the table.** Cards that are dealt and cleared away under another window cannot
+be counted. And next to its edge, a letter or half a number can look like a card.
 
 ## Read the panel
 

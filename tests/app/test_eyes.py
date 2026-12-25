@@ -17,8 +17,10 @@ from blackjack_coach.interfaces import (
     FrameObservation,
     NewRound,
     Rect,
+    ShuffleSeen,
     Zone,
 )
+from blackjack_coach.vision.memory import TableMemory
 
 REGION = Rect(100, 50, 40, 30)
 CALIBRATION = Calibration(REGION, (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
@@ -42,6 +44,7 @@ class Table:
         self.cards = 0
         self.watchers = 0
         self.complaints: tuple[str, ...] = ()
+        self.table = TableMemory()  # which is told nothing, so every picture is taken for the table
 
     # .. as a camera ..
 
@@ -67,7 +70,8 @@ class Table:
         self.watchers += 1
         return self
 
-    def process(self, picture: np.ndarray, t: float) -> list:
+    def process(self, picture: np.ndarray, t: float, covered: list[Rect]) -> list:
+        self.covered = covered
         self.threads.add(threading.current_thread().name)
         number = int(picture[0, -1, 0])
         self.looked.append((number, t, picture))
@@ -146,6 +150,7 @@ def test_our_own_windows_are_painted_over(qtbot, eyes, table):
     covered = np.zeros(picture.shape[:2], bool)
     covered[0:5, 5:15] = True
     assert (picture[covered] == 64).all() and (picture[~covered] == number).all()
+    assert table.covered == [Rect(5, 0, 10, 5)], "and it is told where they are"
 
 
 def test_a_pause_takes_no_pictures_and_forgets_nothing(qtbot, eyes, table):
@@ -285,23 +290,40 @@ def test_what_the_recogniser_complains_about_is_said_once(qtbot, eyes, table):
     assert notes == ["ranks-3.npz is damaged."]
 
 
+def test_cards_that_come_to_an_empty_table_are_a_first_look_again(qtbot, eyes, table):
+    """Perhaps the simulator's window was not there yet when the watching began."""
+    came = []
+
+    def later(number, picture, t):
+        if len(table.looked) in (30, 34, 80):
+            came.append(len(came) + 1)
+            return [seen(len(came))]
+        return []
+
+    table.happens = later
+    eyes.start(CALIBRATION, VISION)
+    qtbot.waitUntil(lambda: len(eyes.heard) == 3, timeout=5000)
+    empty, first, third = eyes.heard
+    assert empty == Sighting((), first_look=True)
+    assert first == Sighting((seen(1), seen(2)), first_look=True)
+    assert third == Sighting((seen(3),))
+
+
 class Desk:
-    """A screen with a window on it that can be moved, and a recogniser that remembers what it was shown."""
+    """A screen with the window of a table on it."""
 
     SIZE = Rect(0, 0, 1000, 700)
     WINDOW = Rect(0, 0, 420, 300)
 
     def __init__(self) -> None:
         self.place: tuple[int, int] | None = (60, 50)
-        self.seen: list[tuple[int, int] | None] = []
-        self.shown: list[np.ndarray] = []
-        self.resets = 0
-        self.complaints = ()
         self.window = self.drawn(1)
+        self.cards = [CardSeen(1, "7", Zone.PLAYER, 0.0), CardSeen(2, "9", Zone.DEALER, 0.0)]
+        self.watchers: list[Watcher] = []
 
     @classmethod
-    def drawn(cls, look: int) -> np.ndarray:
-        window = np.full((cls.WINDOW.h, cls.WINDOW.w, 3), (55, 95, 20), np.uint8)
+    def drawn(cls, look: int, felt: tuple[int, int, int] = (55, 95, 20)) -> np.ndarray:
+        window = np.full((cls.WINDOW.h, cls.WINDOW.w, 3), felt, np.uint8)
         chance = np.random.default_rng(look)
         for x in range(10, 400, 66):
             for y in range(40, 290, 60):
@@ -335,17 +357,32 @@ class Desk:
         picture[top - region.y : bottom - region.y, left - region.x : right - region.x] = part
         return picture
 
-    def watcher(self, *_) -> "Desk":
-        return self
+    def watcher(self, *_) -> "Watcher":
+        self.watchers.append(Watcher(self))
+        return self.watchers[-1]
 
-    def process(self, picture: np.ndarray, t: float) -> list:
-        self.shown.append(picture.copy())
-        return []
 
-    def reset(self) -> None:
-        self.resets += 1
+class Watcher:
+    """Knows its table by the look, and reports each card on it once."""
 
+    complaints = ()
     last_observation = FrameObservation(0.0, ())
+
+    def __init__(self, desk: Desk) -> None:
+        self.desk, self.table = desk, TableMemory()
+        self.shown: list[np.ndarray] = []
+        self.reported: list[CardSeen] = []
+        self.word: ShuffleSeen | None = None
+
+    def process(self, picture: np.ndarray, t: float, covered: list[Rect]) -> list:
+        self.shown.append(picture.copy())
+        self.table.remember(picture, t, [], covered)
+        new = []
+        if np.array_equal(picture, self.desk.window):
+            new = [card for card in self.desk.cards if card not in self.reported]
+            self.reported += new
+        word, self.word = self.word, None
+        return new if word is None else [*new, word]
 
 
 @pytest.fixture
@@ -357,24 +394,31 @@ def desk() -> Desk:
 def looking(qtbot, desk, monkeypatch):
     """Eyes that watch the window, and have had their first look."""
     monkeypatch.setattr(eyes_module, "FIRST_LOOK", 0.15)
+    monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 0.3)
     eyes = Eyes(camera=lambda: desk, watcher=desk.watcher)
-    eyes.heard, eyes.moves = [], []
+    eyes.heard, eyes.moves, eyes.troubles = [], [], []
     eyes.saw.connect(eyes.heard.append)
     eyes.moved.connect(eyes.moves.append)
+    eyes.trouble.connect(eyes.troubles.append)
     eyes.start(Calibration(desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone), VISION)
     qtbot.waitUntil(lambda: bool(eyes.heard), timeout=3000)
     yield eyes
     eyes.stop(wait=2.0)
 
 
+BLUE = (120, 60, 20)
+OUT_OF_SIGHT = "The table is out of sight. If it looks different now, choose it again in the menu."
+
+
 def test_a_moved_window_is_followed_and_recognition_never_knows(qtbot, looking, desk):
+    watcher = desk.watchers[0]
     for place in ((300, 200), (303, 199), (20, 380)):
         desk.place = place
         qtbot.waitUntil(lambda: bool(looking.moves) and looking.moves[-1] == desk.region(), timeout=3000)
-        shown = len(desk.shown)
-        qtbot.waitUntil(lambda n=shown: len(desk.shown) > n + 3, timeout=3000)
-    assert all(np.array_equal(picture, desk.window) for picture in desk.shown)
-    assert desk.resets == 0 and len(looking.heard) == 1
+        shown = len(watcher.shown)
+        qtbot.waitUntil(lambda n=shown: len(watcher.shown) > n + 3, timeout=3000)
+    assert all(np.array_equal(picture, desk.window) for picture in watcher.shown)
+    assert len(looking.heard) == 1 and len(desk.watchers) == 1 and looking.troubles == []
 
 
 def test_a_window_that_is_dragged_slowly_is_followed(qtbot, looking, desk):
@@ -382,24 +426,79 @@ def test_a_window_that_is_dragged_slowly_is_followed(qtbot, looking, desk):
         desk.place = (60 + 10 * step, 50 + 8 * step)
         qtbot.wait(20)
     qtbot.waitUntil(lambda: bool(looking.moves) and looking.moves[-1] == desk.region(), timeout=3000)
-    assert all(np.array_equal(picture, desk.window) for picture in desk.shown)
+    assert all(np.array_equal(picture, desk.window) for picture in desk.watchers[0].shown)
 
 
-def test_after_the_window_was_away_the_table_is_looked_at_afresh(qtbot, looking, desk):
-    """Nobody knows what happened to the cards in the meantime. So they are compared with those known before."""
+@pytest.mark.parametrize("back_at", [(60, 50), (400, 250)])
+def test_when_the_window_is_back_the_game_goes_on_where_it_stopped(qtbot, looking, desk, back_at):
+    """What is seen in the meantime says nothing about the table. No card is counted again, and no round is over."""
+    known = desk.watchers[0]
     desk.place = None
-    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
-    assert looking.heard[1].first_look and desk.resets == 1
-    assert looking.moves == []
-    desk.place = (400, 250)
-    qtbot.waitUntil(lambda: len(looking.heard) == 3, timeout=5000)
-    assert looking.heard[2].first_look and desk.resets == 2
-    assert looking.moves == [desk.region()]
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT], timeout=5000)
+    qtbot.wait(500)
+    assert len(looking.heard) == 1
+    desk.place = back_at
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT, ""], timeout=5000)
+    assert looking.moves == ([] if back_at == (60, 50) else [desk.region()])
+    third = CardSeen(3, "5", Zone.PLAYER, 0.0)
+    desk.cards.append(third)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=3000)
+    assert looking.heard[1] == Sighting((third,))
+    assert all(np.array_equal(picture, desk.window) for picture in known.shown)
 
 
-def test_a_table_that_looks_different_at_once_is_looked_at_afresh(qtbot, looking, desk):
-    desk.window = Desk.drawn(2)
+def test_another_table_at_its_place_is_looked_at_afresh(qtbot, looking, desk):
+    """The simulator may have changed its looks. The user is asked whether it is the same round."""
+    desk.window = Desk.drawn(2, BLUE)
     qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
-    assert looking.heard[1].first_look and desk.resets == 1 and looking.moves == []
+    assert looking.heard[1] == Sighting(tuple(desk.cards), first_look=True)
+    assert looking.troubles == [OUT_OF_SIGHT, ""] and looking.moves == []
     qtbot.wait(300)
     assert len(looking.heard) == 2, "that is what it looks like now"
+
+
+def test_other_words_on_the_same_felt_are_still_the_same_table(qtbot, looking, desk):
+    desk.window = Desk.drawn(2)
+    third = CardSeen(3, "5", Zone.PLAYER, 0.0)
+    desk.cards.append(third)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
+    assert looking.heard[1] == Sighting((third,)) and looking.troubles == [] and len(desk.watchers) == 1
+
+
+def test_a_window_without_cards_of_mine_and_the_dealer_is_no_table(qtbot, looking, desk):
+    desk.cards.pop()
+    desk.window = Desk.drawn(2, BLUE)
+    qtbot.waitUntil(lambda: bool(looking.troubles), timeout=5000)
+    qtbot.wait(700)
+    assert looking.troubles == [OUT_OF_SIGHT] and len(looking.heard) == 1
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_a_shuffle_is_only_a_question_while_the_table_is_out_of_sight(qtbot, looking, desk, later):
+    """It may be the message of the simulator, or a word in any other window."""
+    desk.place = None
+    qtbot.waitUntil(lambda: len(desk.watchers) == 2, timeout=5000)
+    if later:
+        qtbot.wait(400)
+    desk.watchers[1].word = ShuffleSeen(1.0, reason="The table says so.")
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=3000)
+    (event,) = looking.heard[1].events
+    assert event.needs_confirmation and not looking.heard[1].first_look
+    assert event.reason == "The table says so, but the table was out of sight."
+
+
+def test_what_was_there_before_the_table_is_silently_forgotten(qtbot, desk, monkeypatch):
+    """The user has chosen the place, and only then the simulator's window appears there."""
+    monkeypatch.setattr(eyes_module, "FIRST_LOOK", 0.15)
+    table, desk.window, cards, desk.cards = desk.window, Desk.drawn(2, BLUE), desk.cards, []
+    eyes = Eyes(camera=lambda: desk, watcher=desk.watcher)
+    heard, troubles = [], []
+    eyes.saw.connect(heard.append)
+    eyes.trouble.connect(troubles.append)
+    eyes.start(Calibration(desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone), VISION)
+    qtbot.waitUntil(lambda: bool(heard), timeout=3000)
+    desk.window, desk.cards = table, cards
+    qtbot.waitUntil(lambda: len(heard) == 2, timeout=5000)
+    eyes.stop(wait=2.0)
+    assert heard == [Sighting((), first_look=True), Sighting(tuple(cards), first_look=True)]
+    assert troubles == []

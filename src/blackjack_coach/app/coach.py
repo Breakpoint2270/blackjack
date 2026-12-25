@@ -59,6 +59,8 @@ _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 _COVERS = 0.05
 
 _GEOMETRY = {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide}
+#: So many seconds after one of our windows has been moved or closed, a picture may still show it at its old place.
+_FADES = 0.3
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,10 @@ class Coach(QObject):
         self._trouble = ""  # that keeps us from seeing
         self._empty_since: float | None = None
         self._covering = False
+        self._covered: set[Rect] = set()
+        self._uncovered: dict[
+            Rect, float
+        ] = {}  # places that our windows have just left, and until when that is so
         self._notice: tuple[Level, str, float] | None = None  # until when
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
@@ -120,7 +126,7 @@ class Coach(QObject):
 
         for window in (self.panel, self.pad):
             window.command.connect(self.handle)
-            window.installEventFilter(self)
+        QApplication.instance().installEventFilter(self)  # for all windows, see _cover_windows
         self.panel.moved.connect(lambda x, y: self._remember(panel_pos=(x, y)))
         self.pad.moved.connect(lambda x, y: self._remember(pad_pos=(x, y)))
         self.brain.news.connect(self._news)
@@ -132,6 +138,8 @@ class Coach(QObject):
         self.hotkeys.failed.connect(self._warn)
         self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
+        self._fading = QTimer(self, singleShot=True)
+        self._fading.timeout.connect(self._cover_windows)
         self._clock = QTimer(self, interval=500)
         self._clock.timeout.connect(self._tick)
 
@@ -167,9 +175,10 @@ class Coach(QObject):
             pad_pos=(self.pad.x(), self.pad.y()),
         )
         self._closed = True
+        QApplication.instance().removeEventFilter(self)
         self._clock.stop()
+        self._fading.stop()
         for window in (self.panel, self.pad):
-            window.removeEventFilter(self)
             window.hide()
         self.hotkeys.stop()
         self.eyes.stop(wait=1.0)
@@ -442,22 +451,31 @@ class Coach(QObject):
 
     # .. our own windows on the watched part of the screen ..
 
-    def eventFilter(self, window: QObject, event: QEvent) -> bool:
-        if event.type() in _GEOMETRY:
+    def eventFilter(self, thing: QObject, event: QEvent) -> bool:
+        if event.type() in _GEOMETRY and isinstance(thing, QWidget) and thing.isWindow():
             self._cover_windows()
         return False
 
     def _cover_windows(self) -> None:
-        """Say where our windows are, so that the cards on them are not taken for cards on the table."""
+        """Say where our windows are, so that nothing on them is taken for something on the table: no card, and not the
+        word "shuffles" in the settings. That goes for all of them, also dialogs, menus and hints."""
         if self._closed:
             return
-        places = [on_screen(w) for w in (self.panel, self.pad) if w.isVisible()]
-        self.eyes.cover(places)
+        now = time.monotonic()
+        places = {on_screen(w) for w in QApplication.topLevelWidgets() if w.isVisible()}
+        # It takes a moment until a window that was moved or closed is gone from the screen.
+        self._uncovered = {place: until for place, until in self._uncovered.items() if until > now}
+        self._uncovered |= dict.fromkeys(self._covered - places, now + _FADES)
+        self._covered = places
+        if self._uncovered and not self._fading.isActive():
+            self._fading.start(ceil(1000 * _FADES) + 1)
+        self.eyes.cover([*places, *self._uncovered])
         chosen = self.config.vision.calibration
         self._covering = chosen is not None and any(
-            _share_covered(zone, chosen.region, place) > _COVERS
+            _share_covered(zone, chosen.region, on_screen(window)) > _COVERS
             for zone in (chosen.dealer_zone, chosen.player_zone)
-            for place in places
+            for window in (self.panel, self.pad)
+            if window.isVisible()
         )
 
     # .. showing ..

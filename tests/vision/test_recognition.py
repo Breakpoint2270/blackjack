@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from blackjack_coach.interfaces import FrameObservation, Rect, Zone
+from blackjack_coach.interfaces import FrameObservation, Rect, Rules, Zone
 from blackjack_coach.vision import evaluate
 from blackjack_coach.vision.evaluate import Tally, calibration_of, compare, examine
 from blackjack_coach.vision.mock.play import mock_scene, random_moments
@@ -177,6 +177,15 @@ def test_a_mouse_pointer_on_a_chip():
     seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(144.3), 144.3)
     assert len(seen.cards) > 10
     assert compare(seen, scene.cards_at(144.3), 0.9).notes == []
+
+
+def test_a_small_total_right_beside_the_rank_of_a_card():
+    """The badge says "24". The top of so small a 4 is as solid as a suit, and then the 2 would be a rank."""
+    scene = mock_scene(1_972_002, seats=2, rules=replace(Rules(), penetration=0.75), shoes=1)
+    scene.timeline.advance(89.33)
+    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(89.33), 89.33)
+    assert len(seen.cards) == 12
+    assert compare(seen, scene.cards_at(89.33), 0.9).notes == []
 
 
 def mistakes_at(

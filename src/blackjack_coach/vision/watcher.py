@@ -9,6 +9,7 @@ What it gets is whatever is on the screen in the chosen region, so nothing about
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from ..interfaces import (
     ShuffleSeen,
     TableEvent,
 )
+from .memory import TableMemory
 from .ranks import load_rank_model
 from .reader import CardReader
 from .recogniser import ReadCard
@@ -63,6 +65,8 @@ class TableWatcher:
             self.complaints += (f"{self._shuffles.damaged[0].name}, the look of a shuffle, is damaged.",)
         self._frame: np.ndarray | None = None
         self._observation: FrameObservation | None = None
+        #: What the table looks like. Before a picture is processed, it can be asked whether that shows the table.
+        self.table = TableMemory()
 
     @property
     def last_observation(self) -> FrameObservation | None:
@@ -74,14 +78,16 @@ class TableWatcher:
         """Where each counted card is now: its id, and the place of its rank in the picture."""
         return self._tracker.places
 
-    def process(self, frame: np.ndarray, t: float) -> list[TableEvent]:
-        """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region."""
+    def process(self, frame: np.ndarray, t: float, covered: Sequence[Rect] = ()) -> list[TableEvent]:
+        """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region. Our own
+        windows have ``covered`` these places."""
         picture = _usable(frame)
         if picture is None:
             return []
         known = self._frame
         if known is not None and picture.shape != known.shape:
             known = None
+            self._tracker.forget_sizes()
         same = known is not None and cv2.norm(picture, known, cv2.NORM_INF) == 0
         if same and self._observation is not None:
             observation = replace(self._observation, t=t, shuffle_cue=None)
@@ -89,7 +95,8 @@ class TableWatcher:
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
             observation = self._reader.observe(self._frame, t)
 
-        stage = self._tracker.stage
+        is_over = self.table.laid_over(picture, covered)
+        stage, hidden = self._tracker.stage, self._tracker.hidden_cards
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
             t,
@@ -98,8 +105,12 @@ class TableWatcher:
                 self._reader.in_copy(c.face or c.box) for c in observation.cards if isinstance(c, ReadCard)
             ],
             stage=stage,
-            events=self._tracker.update(observation, self._still_there, self._unchanged, alike),
+            covered=any(is_over(_extent(card)) for card in hidden),
+            events=self._tracker.update(
+                observation, self._still_there, self._unchanged, alike, lambda card: is_over(_extent(card))
+            ),
         )
+        self.table.remember(picture, t, map(_extent, observation.cards), covered)
         for event in events:
             if isinstance(event, ShuffleSeen):
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
@@ -123,6 +134,7 @@ class TableWatcher:
         self._reader.forget()
         self._tracker.reset()
         self._shuffles.reset()
+        self.table.forget()
         self._frame = self._observation = None
 
     def _still_there(self, card: DetectedCard) -> bool:
@@ -154,6 +166,14 @@ class TableWatcher:
         if min(x, y) < 0 or before.shape[0] < now.shape[0] or before.shape[1] < now.shape[1]:
             return False
         return cv2.matchTemplate(before, now, cv2.TM_CCOEFF_NORMED).max() >= _LEAST_ALIKE
+
+
+def _extent(card: DetectedCard) -> Rect:
+    """Where the card lies, as far as it can be seen, or about so."""
+    if isinstance(card, ReadCard) and card.face is not None:
+        return card.face
+    box = card.box
+    return Rect(box.x - box.h // 4, box.y - box.h // 4, 3 * box.h, 4 * box.h)
 
 
 def _usable(frame: np.ndarray) -> np.ndarray | None:

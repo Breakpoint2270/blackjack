@@ -11,12 +11,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from blackjack_coach import engine, paths
 from blackjack_coach.app import brain as brain_module
 from blackjack_coach.app import coach as coach_module
-from blackjack_coach.app.coach import Coach, Retrain
+from blackjack_coach.app.coach import Coach, Retrain, on_screen
 from blackjack_coach.app.eyes import Sighting
 from blackjack_coach.app.workers import Refusal
 from blackjack_coach.config import AppConfig, LearningConfig, UiConfig, VisionConfig, load
@@ -45,6 +45,7 @@ from blackjack_coach.interfaces import (
     full_shoe,
 )
 from blackjack_coach.learning import CorrectionStore, decision_log
+from blackjack_coach.ui import SettingsDialog
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
 ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
@@ -647,6 +648,7 @@ def test_our_windows_on_the_table_are_reported_and_painted_over(play):
     player = play(AppConfig(vision=VisionConfig(calibration=replace(TABLE, region=region))), Mode.SCREEN)
     player.coach.panel.move(*panel)
     state = player.settled()
+    player.qtbot.waitUntil(lambda: len(player.eyes.places) == 1, timeout=3000)  # no longer at the old place
     (place,) = player.eyes.places
     frame = player.coach.panel.frameGeometry()
     assert (place.x, place.y) == (frame.x(), frame.y())
@@ -655,7 +657,33 @@ def test_our_windows_on_the_table_are_reported_and_painted_over(play):
     player.coach.panel.move(900, 40)
     assert player.settled().status == ""
     player.do(AppCommand.SHOW_PAD)
-    assert len(player.eyes.places) == 2
+    pad = on_screen(player.coach.pad)
+    player.qtbot.waitUntil(
+        lambda: set(player.eyes.places) == {on_screen(player.coach.panel), pad}, timeout=3000
+    )
+
+
+@pytest.mark.parametrize("window", [SettingsDialog, QMenu, QMessageBox])
+def test_no_window_of_ours_is_taken_for_the_table(watching, window, monkeypatch):
+    """The settings say "Reshuffle", and nobody has shuffled. The same goes for menus and messages."""
+    monkeypatch.setattr(coach_module, "_FADES", 0.2)
+    coach, eyes = watching.coach, watching.eyes
+    before = list(eyes.places)
+    ours = window(AppConfig(), coach.panel) if window is SettingsDialog else window(coach.panel)
+    if window is QMenu:
+        ours.addAction("Settings")
+    watching.qtbot.addWidget(ours)
+    ours.move(1100, 350)
+    ours.show()
+    first = on_screen(ours)
+    assert first in eyes.places and all(place in eyes.places for place in before)
+    ours.move(1150, 380)
+    second = on_screen(ours)
+    assert {first, second} <= set(eyes.places), "a picture may still show it at the old place"
+    watching.qtbot.waitUntil(lambda: first not in eyes.places, timeout=3000)
+    ours.hide()
+    assert second in eyes.places
+    watching.qtbot.waitUntil(lambda: eyes.places == before, timeout=3000)
 
 
 # -- the end -----------------------------------------------------------------------------------------

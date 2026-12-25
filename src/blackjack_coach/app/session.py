@@ -129,6 +129,19 @@ class _Answered:
     journal: tuple[_Entry, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _Unanswered:
+    """What becomes of the first look when the round ends right after this. Undo needs it if it did not end."""
+
+    look: _Look | None
+    covered: frozenset[int]
+
+
+@dataclass(frozen=True, slots=True)
+class _NothingThere(NewRound):
+    """There were no cards when watching began. So the round was over, or the table was not in sight yet."""
+
+
 type _Entry = (
     CardSeen
     | CardRelabelled
@@ -141,12 +154,13 @@ type _Entry = (
     | _Confirmed
     | _Mode
     | _Answered
+    | _Unanswered
 )
 
 #: Entries that say what a card seen earlier really is.
 _SECOND_THOUGHTS = (CardRelabelled, CardRetracted, _Confirmed)
 #: Entries that Undo passes over: a choice, and what belongs to the card before it.
-_NOT_UNDONE = (_Mode, HandsLayout)
+_NOT_UNDONE = (_Mode, HandsLayout, _Unanswered)
 
 
 @dataclass(slots=True, eq=False)
@@ -314,7 +328,7 @@ class _Replay:
                 self.active = to
             case _Mode(manual=manual):
                 self.manual = manual
-            case _Answered():
+            case _Answered() | _Unanswered():
                 pass
             case _:
                 raise TypeError(f"unexpected journal entry {entry!r}")
@@ -521,7 +535,7 @@ class GameSession:
             case CardRelabelled() | CardRetracted() | HandsLayout():
                 self._add(item)
             case NewRound() | StartNewRound():
-                self._forget_look()
+                self._forget_look(undoable=self._table_in_use)
                 if self._table_in_use:
                     self._add(item if isinstance(item, NewRound) else NewRound(0.0, Source.MANUAL))
             case ShuffleSeen(needs_confirmation=True):
@@ -595,6 +609,7 @@ class GameSession:
         is not certain, and until then the likelier of the two counts.
         """
         self._forget_look()
+        self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = max((e.card_id for e in self._journal if isinstance(e, CardSeen)), default=0)
         self._first_id = max(0, self._first_id)
         self._take_look(tuple(_renumbered(e, self._first_id) for e in events))
@@ -619,7 +634,7 @@ class GameSession:
             self._go_on(end, known, pairs, lying)
         else:
             if self._table_in_use:
-                self._add(NewRound(0.0))
+                self._add(NewRound(0.0) if shown else _NothingThere(0.0))
             later = events
         self._look = look
         for event in later:  # the round may be over by now, and the question with it
@@ -639,6 +654,8 @@ class GameSession:
         if end == len(self._journal):
             return same_round.NOT_CHANGED
         ended: Any = self._journal[end]
+        if isinstance(ended, _NothingThere):
+            return same_round.NOTHING_AT_FIRST
         return same_round.SAID_TO_BE_OVER if ended.source is Source.MANUAL else same_round.SEEN_TO_END
 
     def _known_round(self, end: int) -> list[same_round.Counted]:
@@ -654,13 +671,13 @@ class GameSession:
                         read_as[i] = label
                 case CardRelabelled(card_id=i, label=label) if i in cards:
                     read_as[i] = label
-        denied = {e.card_id for e in self._journal[:end] if isinstance(e, _Confirmed) and e.label is None}
+        named = {e.card_id: e.label for e in self._journal[:end] if isinstance(e, _Confirmed)}
         return [
             same_round.Counted(
-                i, state.cards[i].label if i in state.cards else None, card.zone, read_as.get(i)
+                i, state.cards[i].label if i in state.cards else None, card.zone, read_as.get(i), i in named
             )
             for i, card in cards.items()
-            if i in state.cards or i in denied
+            if i in state.cards or (i in named and named[i] is None)
         ]
 
     def _go_on(
@@ -676,11 +693,14 @@ class GameSession:
         now = {e.card_id: e for e in lying if isinstance(e, CardSeen)}
         taken = {}
         for card in known:
-            if card.id in pairs:
-                new = now.pop(pairs[card.id].id)
-                # If it is what was certain before, there is no need to ask.
-                clear = card.fits(pairs[card.id]) and not before[card.id].needs_confirmation
-                taken[card.id] = replace(new, needs_confirmation=new.needs_confirmation and not clear)
+            if card.id not in pairs:
+                continue
+            new = now.pop(pairs[card.id].id)
+            if card.certain or (card.fits(pairs[card.id]) and not before[card.id].needs_confirmation):
+                new = replace(new, needs_confirmation=False)  # it was clear before
+            elif card.read_as is not None and not card.fits(pairs[card.id]):
+                new = _read_differently(new, pairs[card.id].label, card.label)
+            taken[card.id] = new
         others = [e for e in lying if not isinstance(e, CardSeen) or e.card_id in now]
         doubts = [e for e in others if isinstance(e, ShuffleSeen)]
         new_ones = [e for e in others if not isinstance(e, ShuffleSeen)]
@@ -728,8 +748,10 @@ class GameSession:
                     self._do(item)
         self._journal.append(answer)
 
-    def _forget_look(self) -> None:
-        """Another round begins. What was not answered by now stays as it was guessed."""
+    def _forget_look(self, *, undoable: bool = False) -> None:
+        """Another round begins. What was not answered by now stays as it was guessed, unless that is taken back."""
+        if undoable and (self._look is not None or self._covered):
+            self._journal.append(_Unanswered(self._look, frozenset(self._covered)))
         self._target = None
         self._look = None
         self._covered = set()
@@ -739,7 +761,7 @@ class GameSession:
     def _shuffle(self, source: Source) -> None:
         if self._table_in_use:
             self._state.apply(NewRound(0.0))  # that completes its decisions
-        self._forget_look()
+        self._forget_look(undoable=True)
         self._gather_decisions(all_of_them=True)
         self._journal.append(_Shuffled(self._asking, source))
         self._forget_old_shoes()
@@ -779,6 +801,11 @@ class GameSession:
                 self._look, self._journal = entry.look, list(entry.journal)
             elif isinstance(entry, _Answered) and entry.shuffle is not None:
                 self._journal = [e for e in self._journal if e is not entry.shuffle]
+            elif n > 0 and isinstance(before := self._journal[n - 1], _Unanswered):
+                del self._journal[n - 1]
+                self._look, self._covered = before.look, set(before.covered)
+                if self._look is not None:
+                    self._look.since.append(Undo())
             break
         self._asking = asking
         self._target = None
@@ -1079,9 +1106,18 @@ def _with_cards(entries: Iterable[_Entry], taken: Mapping[int, CardSeen]) -> lis
     return result
 
 
+def _read_differently(seen: CardSeen, now: str, before: str | None) -> CardSeen:
+    """The same card has been read twice, and not as the same. So the user is asked."""
+    others = [(label, chance) for label, chance in seen.candidates if label not in (now, before)]
+    candidates = [(now, 0.5), *([(before, 0.5)] if before is not None else []), *others]
+    return replace(seen, needs_confirmation=True, candidates=tuple(candidates))
+
+
 def _light(journal: Iterable[_Entry]) -> tuple[_Entry, ...]:
     """To be kept inside the journal, so without the older ones that are kept in there."""
-    return tuple(e for e in journal if not (isinstance(e, _Answered) and e.look is not None))
+    return tuple(
+        e for e in journal if not (isinstance(e, _Unanswered) or (isinstance(e, _Answered) and e.look))
+    )
 
 
 def _in_words(cards: Iterable[same_round.Counted | same_round.Shown]) -> str:

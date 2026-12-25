@@ -6,7 +6,7 @@
 
 ``run`` keeps everything that a check prints in ``evidence/<check>.txt``, with the command, the version of the
 code and the exit code. ``show`` believes nothing but these files: a check without one has not passed, and
-neither has one whose code has changed since.
+neither has one whose code has changed since, or that ran with other seeds or amounts than are asked for now.
 
 Both work in the folder of the source code. The checks need the "dev" extra, see README.md.
 """
@@ -71,6 +71,10 @@ CHECKS = {
         "blackjack_coach.vision.evaluate --seed 4500000 --processes 2 --notes 80", _VISION
     ),
     "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 4700000 --processes 2", _VISION),
+    "moved-window": Check(
+        "blackjack_coach.verify.moved_window --processes 4",
+        (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py"),
+    ),
     "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1", ("src",)),
     "screen-mode-no-animation": Check(
         f"{_END_TO_END} --mode screen --theme random --seats 3 --no-animation --seed 4000001", ("src",)
@@ -152,6 +156,14 @@ CLAIMS = (
     ),
 )
 
+#: Not asked for, so these are shown as well but do not decide whether everything has passed.
+MORE = (
+    Claim(
+        "The count stays right when the simulator's window is moved, minimised or covered",
+        {"moved-window": (r"^all together, .*", r"^(?:PASS|FAIL.*)$")},
+    ),
+)
+
 
 # -- Running a check --
 
@@ -226,13 +238,17 @@ def look_up(source: str, patterns: Sequence[str], folder: Path = EVIDENCE) -> Fi
     if document:
         return Finding("PASS" if all(found) else "FAIL", (*lines, f"({path.as_posix()})"))
 
-    about = text.splitlines()[1].partition(", started ")[0]
+    command, version, *_ = text.splitlines()
+    about = version.partition(", started ")[0]
     end = re.search(r"^exit code (-?\d+), finished (.*)\Z", text.rstrip(), re.MULTILINE)
-    lines = (f"$ {CHECKS[source].command}", *lines, f"({path.as_posix()}, {about}, {end[2] if end else ''})")
+    lines = (command, *lines, f"({path.as_posix()}, {about}, {end[2] if end else ''})")
     if end is None:
         return Finding("NOT FINISHED", lines)
     if end[1] != "0" or not all(found):
         return Finding("FAIL", (*lines, f"exit code {end[1]}"))
+    asked = f"$ {CHECKS[source].command}"
+    if command != asked:
+        return Finding("OUT OF DATE", (*lines, f"asked for now: {asked}"))
     changed = _changed_since(about, CHECKS[source].about)
     if changed:
         return Finding("OUT OF DATE", (*lines, f"changed since then: {changed}"))
@@ -250,18 +266,22 @@ def _changed_since(version: str, paths: Sequence[str]) -> str:
 
 
 def show(folder: Path = EVIDENCE) -> bool:
-    """Print the table. Returns whether everything has passed."""
-    passed = 0
-    for number, claim in enumerate(CLAIMS, 1):
-        findings = [look_up(source, patterns, folder) for source, patterns in claim.proof.items()]
-        result = next((f.result for f in findings if f.result != "PASS"), "PASS")
-        passed += result == "PASS"
-        print(f"{number}  {result:<12} {claim.text}")
-        for finding in findings:
-            print(*(f"     {line}" for line in finding.lines), sep="\n")
-        print()
-    print(f"{passed} of {len(CLAIMS)} passed")
+    """Print the table. Returns whether everything that was asked for has passed."""
+    passed = sum(_show(str(number), claim, folder) for number, claim in enumerate(CLAIMS, 1))
+    for claim in MORE:
+        _show("+", claim, folder)
+    print(f"{passed} of {len(CLAIMS)} passed" + ", and + was not asked for" * bool(MORE))
     return passed == len(CLAIMS)
+
+
+def _show(mark: str, claim: Claim, folder: Path) -> bool:
+    findings = [look_up(source, patterns, folder) for source, patterns in claim.proof.items()]
+    result = next((f.result for f in findings if f.result != "PASS"), "PASS")
+    print(f"{mark}  {result:<12} {claim.text}")
+    for finding in findings:
+        print(*(f"     {line}" for line in finding.lines), sep="\n")
+    print()
+    return result == "PASS"
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -210,10 +210,12 @@ class ShuffleSpotter:
         cards: Sequence[Rect],
         stage: Stage,
         events: Sequence[TableEvent],
+        covered: bool = False,
     ) -> list[TableEvent]:
         """The events of this picture, and among them the shuffle if one is announced.
 
-        ``cards`` is where cards lie now, ``stage`` how far the round was before these events.
+        ``cards`` is where cards lie now, ``stage`` how far the round was before these events. Something may lie over
+        cards of the round, so that they are ``covered``.
         """
         cleared = next((n + 1 for n, e in enumerate(events) if isinstance(e, NewRound)), None)
         if any(isinstance(e, CardSeen) for e in events) and (cleared or stage is Stage.EMPTY):
@@ -225,7 +227,9 @@ class ShuffleSpotter:
             if t - self._round_began <= _BEGINNING:
                 cue = replace(cue, strange="this round has already begun")
             else:
-                cue, self._held = None, cue
+                # Would the simulator hide the cards while I play? That looks more like the window of another program.
+                strange = "it came in the middle of a hand and hid the cards" if covered else cue.strange
+                cue, self._held = None, replace(cue, strange=strange)
         if cue is None:
             before, after = list(events), []
         else:

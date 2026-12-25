@@ -19,10 +19,12 @@ whether something of a hidden card can still be seen at its place.
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from itertools import combinations
+from statistics import median
 
 from ..config import VisionConfig
 from ..interfaces import (
@@ -46,7 +48,16 @@ type Unchanged = Callable[[DetectedCard, Rect], bool]
 #: Asked about two readings of the same rank: do they look like the same card? False only if the suits surely differ,
 #: None if that is hard to tell.
 type Alike = Callable[[DetectedCard, DetectedCard], bool | None]
+#: Asked about a card that was not found: does something else lie there, so that it may be under it?
+type Covered = Callable[[DetectedCard], bool]
 
+#: On one side of the table all ranks are about equally high. A "card" whose rank is so much lower or higher than those
+#: of the last so many cards there, and at least so many, may be something else, such as a number under the edge of
+#: another window. Of 3,498 cards at practice tables not one was so different.
+_LOWEST, _HIGHEST = 0.7, 1.45
+_LATEST_SIZES, _LEAST_SIZES = 15, 3
+#: What is less wide than this share of a whole card is only a strip of one.
+_STRIP = 0.6
 #: A round has at least two cards of mine and one of the dealer.
 _LEAST_ROUND = 3
 #: So many seconds the dealer's cards and mine must be gone before the table counts as cleared.
@@ -139,6 +150,8 @@ class _Card:
     #: Counted before or after which shuffle.
     shoe: int
     unsure: bool
+    #: Its rank is not as large as the others on this side of the table.
+    odd: bool
     counted_at: float
     #: When it was seen last, and since when it has been there without a longer break.
     seen_at: float
@@ -214,6 +227,7 @@ class Tracker:
 
     def reset(self) -> None:
         """Forget the table. Card ids go on, they are never used twice."""
+        self.forget_sizes()
         self._hands: list[_Hand] = []
         self._readings: list[_Reading] = []
         #: Cards of the last round that still lie there, such as those of another player not yet cleared.
@@ -242,6 +256,15 @@ class Tracker:
         """Where the rank of each counted card is, as far as it can be seen right now."""
         return {c.id: c.box for c in self._cards() if not c.hidden}
 
+    def forget_sizes(self) -> None:
+        """The table is shown larger or smaller from now on."""
+        self._sizes = {zone: deque[float](maxlen=_LATEST_SIZES) for zone in Zone}
+
+    @property
+    def hidden_cards(self) -> list[DetectedCard]:
+        """The counted cards of mine and the dealer's that were not found in the last picture, as they were read last."""
+        return [c.latest for c in self._cards() if c.hidden and c.zone is not Zone.OTHER]
+
     # .. one picture ..
 
     def update(
@@ -250,6 +273,7 @@ class Tracker:
         still_there: StillThere | None = None,
         unchanged: Unchanged | None = None,
         alike: Alike | None = None,
+        covered: Covered | None = None,
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
@@ -287,7 +311,7 @@ class Tracker:
             for card, reading in moves.items():
                 self._found(card, reading.latest, t)
                 self._readings.remove(reading)
-            if self._is_bare(seen, still_there):
+            if self._is_bare(seen, still_there, covered):
                 events += self._clear_table(self._bare_since or t)
         events += self._separated_pairs()
         # A card that has lain there for longer, but needs another look, is reported first.
@@ -322,10 +346,14 @@ class Tracker:
 
     def _measure_cards(self, cards: Sequence[DetectedCard]) -> None:
         """The width of a card, taken from those that nothing covers."""
-        faces = [face for c in cards if (face := getattr(c, "face", None)) is not None]
-        widths = [f.w for f in faces if f.w <= 0.9 * f.h]
+        faces = [(face, c) for c in cards if (face := getattr(c, "face", None)) is not None]
+        widths = [f.w for f, _ in faces if f.w <= 0.9 * f.h]
+        whole = [f.w for f, card in faces if not getattr(card, "laid_on", ())]
+        if widths and whole and max(widths) < _STRIP * median(whole):
+            # A large mark in the middle can make whole cards look low. Those were only strips of covered cards.
+            widths = [median(whole)]
         if widths:
-            self._card_width = max(max(widths), 0.98 * (self._card_width or 0.0))
+            self._card_width = max(*widths, 0.98 * (self._card_width or 0.0))
 
     def _width(self, box: Rect) -> float:
         return self._card_width or 4.0 * box.h
@@ -512,7 +540,7 @@ class Tracker:
                 found = explained.seen.get(card)
                 if found is not None:
                     self._found(card, found, t)
-                    if card.unsure and card.clear >= self._confirm:
+                    if card.unsure and not card.odd and card.clear >= self._confirm:
                         card.unsure = False
                         events.append(CardRelabelled(card.id, card.label, card.confidence))
                     continue
@@ -817,6 +845,7 @@ class Tracker:
         self._readings.remove(reading)
         self._last_round = []
         label, confidence = self._best(reading)
+        odd = self._has_odd_size(reading)
         card = _Card(
             id=self._new_id(),
             label=label,
@@ -825,7 +854,8 @@ class Tracker:
             first=reading.latest,
             latest=reading.latest,
             shoe=self._shoe,
-            unsure=confidence < self._ask_below,
+            unsure=odd or confidence < self._ask_below,
+            odd=odd,
             counted_at=reading.since,
             seen_at=t,
             there_since=reading.since,
@@ -845,6 +875,13 @@ class Tracker:
             patch=clearest.patch,
             picture=clearest.picture,
         )
+
+    def _has_odd_size(self, reading: _Reading) -> bool:
+        sizes = self._sizes[reading.latest.zone]
+        size = median([reading.first.box.h, reading.latest.box.h])
+        odd = len(sizes) >= _LEAST_SIZES and not _LOWEST <= size / median(sizes) <= _HIGHEST
+        sizes.append(size)  # also if it is odd, because the whole table may have been made larger or smaller
+        return odd
 
     def _new_id(self) -> int:
         self._next_id += 1
@@ -1050,7 +1087,9 @@ class Tracker:
             return []
         return [r for r in new if r.latest.zone is not Zone.DEALER and r.appeared > max(gone)]
 
-    def _is_bare(self, seen: FrameObservation, still_there: StillThere | None) -> bool:
+    def _is_bare(
+        self, seen: FrameObservation, still_there: StillThere | None, covered: Covered | None
+    ) -> bool:
         """Have the dealer's cards and mine been gone for a while?"""
         mine, dealers = list(self._cards(Zone.PLAYER)), list(self._cards(Zone.DEALER))
         others = list(self._cards(Zone.OTHER))
@@ -1059,6 +1098,9 @@ class Tracker:
         zones = {c.zone for c in cards}
         # Something that is read there may be one of them on its way to a new place.
         if not cards or any(not c.hidden for c in cards) or any(d.zone in zones for d in seen.cards):
+            self._bare_since = None
+            return False
+        if covered is not None and any(covered(c.latest) for c in cards):  # perhaps they are under it
             self._bare_since = None
             return False
         if self._bare_since is None:

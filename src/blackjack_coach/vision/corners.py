@@ -687,8 +687,18 @@ def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list
     found: list[Rect | None] = []
     for row in _suits_beside(boxes, symbols) & before_edge:
         near = symbols.boxes[row]
+        near = near[~_tops_of_digits(near, symbols)]
         found.append(Rect(*near[np.argmax(near[:, 3] - near[:, 0])].tolist()) if len(near) else None)
     return found
+
+
+def _tops_of_digits(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Which of these solid symbols are only the upper part of a letter or digit? The top of a small 4 looks solid, and
+    then the 2 in the badge with the total 24 seems to have a suit."""
+    digits = symbols.boxes[symbols.hollow]
+    (x, y, w, h), (left, top, wide, high) = boxes.T[:, :, None], digits.T[:, None, :]
+    same_top = (np.abs(left - x) <= 1) & (np.abs(top - y) <= 1) & (np.abs(left + wide - x - w) <= 2)
+    return (same_top & (high >= 1.3 * h)).any(axis=1)
 
 
 def _in_a_number(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> np.ndarray:

@@ -1,0 +1,509 @@
+"""Remembers what the table looks like. So it can tell whether the table can be seen, and where its window has gone.
+
+The user marks the table once, as a part of the screen. But the simulator's window can be moved or minimised, and
+other windows can lie over it. What is seen at the chosen place then is not the table, and nothing may be concluded
+from it, least of all that the round is over. So it is remembered what the table looks like:
+
+* its *print*: all fine details that are there apart from the cards. It is learned once, when the watching begins.
+  What was under a card then is added when it comes to light. Nothing else is, because a window that lies over the
+  table for a while is no part of it.
+* its colours, roughly. On a table with hardly any print, they have to do.
+* the cards that lie there now.
+
+If the print is not where it was, it is looked for in a wider picture. When the window has been moved, all of the
+print is at one other place, and none is left at the old one.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, replace
+from itertools import pairwise
+
+import cv2
+import numpy as np
+
+from ..interfaces import Rect
+
+#: The table is divided into so many columns and rows, and of each at most so many details are compared.
+_COLUMNS, _ROWS = 6, 4
+_MOST = 300
+#: A detail is a pixel that differs so much from the next one. It is the same if it differs by no more than that.
+_EDGE, _SAME = 40, 14
+#: A part of the table, or a card, counts if it has so many details. A table has print if so many parts count.
+_LEAST, _LEAST_PARTS = 25, 4
+#: Less print than that is of use, too, if there are so many parts and all of them are found.
+_LITTLE = 2
+#: While this share of the print is where it was, the table is, too. The rest may be covered, by cards or by another
+#: window. After a move, hardly any of it is still there by chance. If the print is found nowhere else, and more than
+#: that is still there, the table has not moved.
+_IN_PLACE, _STILL_THERE = 0.2, 0.1
+#: A part of the table, or a card, is where so much of its details is.
+_FITS = 0.6
+#: The window has been moved if so many of all parts and cards are found at another place, and at the old one at most so
+#: many of that.
+_MOST_OF_IT, _LEFT = 0.6, 0.25
+#: Some simulators darken the table for a message. Then every step in brightness gets smaller, but at most by so much,
+#: and that share of them is still there. If they get larger by so much, the table was dark before.
+_FAINTEST, _FAINT, _BRIGHTER = 0.25, 0.4, 1.3
+#: The colours are compared in squares of so many pixels, and are the same if they differ by no more than that.
+_CELL, _SAME_COLOUR = 24, 12
+#: They speak for the table if so many are the same, and they outweigh a print that has gone, if so many are. At least
+#: so many must be known.
+_COLOURED, _SURELY_COLOURED, _LEAST_COLOURS = 0.5, 0.8, 0.1
+#: Something lies where a card was if so many of its squares, at least so many, do not have the colour of the table.
+_LAID_OVER, _LEAST_CELLS = 0.5, 2
+#: The shadow of a card reaches so far, in heights of the card.
+_SHADOW = 0.12
+#: The first search is done at a quarter of the size, for so many squares of this side. A square can look much the same
+#: in several places, such as the edge of a card, so each names so many. The best of all places are looked at closely.
+_SCALE, _SQUARES, _SIDE = 4, 10, 32
+_ALIKE, _PLACES, _BEST = 0.7, 8, 5
+#: That is done with only so many details.
+_ROUGHLY = 1000
+#: How often it is noted what the table looks like, in seconds.
+_EVERY = 1.0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Details:
+    """The fine details of a picture: where they are, how bright, and in which part of the table."""
+
+    y: np.ndarray
+    x: np.ndarray
+    #: Where the pixel is that it is compared with: above it or to the left.
+    up: np.ndarray
+    left: np.ndarray
+    #: How bright both are.
+    grey: np.ndarray
+    beside: np.ndarray
+    part: np.ndarray
+
+    @property
+    def parts(self) -> int:
+        """How many parts of the table have enough of them."""
+        return int((np.bincount(self.part, minlength=1) >= _LEAST).sum())
+
+    def fewer(self, number: int) -> _Details:
+        """Only every so manieth of them."""
+        some = np.s_[:: max(1, len(self.y) // number)]
+        return _Details(*(getattr(self, name)[some] for name in self.__slots__))
+
+    def compare(
+        self, picture: np.ndarray, hidden: np.ndarray, dx: int = 0, dy: int = 0, *, faint: bool = False
+    ) -> _Compared:
+        """How much of it is there after such a move? If it may be ``faint``, only the direction of each step in
+        brightness counts."""
+        y, x = self.y + dy, self.x + dx
+        seen = np.nonzero((y > 0) & (x > 0) & (y < picture.shape[0]) & (x < picture.shape[1]))[0]
+        seen = seen[~hidden[y[seen], x[seen]]]
+        y, x, upright = y[seen], x[seen], self.left[seen] == 1
+        here = picture[y, x].astype(np.int16)
+        beside = picture[y - self.up[seen], x - self.left[seen]].astype(np.int16)
+        if faint:
+            step = self.grey[seen] - self.beside[seen]
+            same = (here - beside) * np.sign(step) >= _FAINTEST * np.abs(step)
+        else:
+            same = np.abs(here - self.grey[seen]) <= _SAME
+            same &= np.abs(beside - self.beside[seen]) <= _SAME
+        return _Compared(same, upright, self.part[seen])
+
+    def brighter(self, picture: np.ndarray) -> float:
+        """How much larger the steps in brightness are in this picture of the same place."""
+        now = picture[self.y, self.x].astype(np.int16) - picture[self.y - self.up, self.x - self.left]
+        then = self.grey - self.beside
+        return float(np.median(now * np.sign(then) / np.maximum(1, np.abs(then)))) if len(now) else 1.0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Compared:
+    """Which of the details that could be seen are the same."""
+
+    same: np.ndarray
+    upright: np.ndarray
+    part: np.ndarray
+
+    @property
+    def share(self) -> float:
+        """A long line looks the same after a move along it. So upright and level edges have to fit, each by
+        themselves."""
+        kinds = (self.upright, ~self.upright)
+        return float(min((self.same[k].mean() for k in kinds if np.count_nonzero(k) >= _LEAST), default=0.0))
+
+    @property
+    def parts(self) -> tuple[int, int]:
+        """The number of parts of the table that are there, and of all that could be."""
+        number_of_parts = _COLUMNS * _ROWS
+        there, visible = np.ones(number_of_parts, bool), np.zeros(number_of_parts, bool)
+        for kind in (self.upright, ~self.upright):
+            number = np.bincount(self.part[kind], minlength=number_of_parts)
+            fitting = np.bincount(self.part[kind & self.same], minlength=number_of_parts)
+            counts = number >= _LEAST
+            there &= ~counts | (fitting >= _FITS * number)
+            visible |= counts
+        return int(np.count_nonzero(there & visible)), int(np.count_nonzero(visible))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Print:
+    """What is on the table apart from the cards."""
+
+    table: np.ndarray
+    #: Not known is what a card or one of our own windows has covered ever since.
+    known: np.ndarray
+    details: _Details
+    #: The colour of each small square, and which of them are known.
+    colours: np.ndarray
+    plain: np.ndarray
+
+    @classmethod
+    def of(cls, table: np.ndarray, known: np.ndarray) -> _Print:
+        return cls(table, known, _details(_grey(table), ~known), *_colours(table, known))
+
+    @property
+    def enough(self) -> bool:
+        """Can the table be told by its print?"""
+        return self.details.parts >= _LEAST_PARTS
+
+    def coloured(self, table: np.ndarray, hidden: np.ndarray, *, faint: bool = False) -> float:
+        """The share of the table that has the colour it should have. If it may be ``faint``, all of them may be darker
+        by the same factor."""
+        colours, plain = _colours(table, ~hidden)
+        both = plain & self.plain
+        if np.count_nonzero(both) < _LEAST_COLOURS * both.size:
+            return 0.0
+        now, then = colours[both], self.colours[both]
+        if faint:
+            factor = float(np.median(now.sum(axis=1) / np.maximum(1, then.sum(axis=1))))
+            if not _FAINTEST <= factor <= 1:
+                return 0.0
+            then = then * factor
+        return float((np.abs(now - then).max(axis=1) <= _SAME_COLOUR).mean())
+
+    def looks_right(
+        self,
+        table: np.ndarray,
+        grey: np.ndarray,
+        hidden: np.ndarray,
+        *,
+        faint: bool = False,
+        cards: bool = False,
+    ) -> bool:
+        """For a table with hardly any print. Has it the right colours, and is there anything else that belongs to it?"""
+        coloured = self.coloured(table, hidden, faint=faint)
+        if coloured >= _SURELY_COLOURED and not faint:
+            return True
+        there = self.details.compare(grey, hidden, faint=faint)
+        return coloured >= _COLOURED and (cards or (there.share >= _FAINT if faint else there.parts[0] > 0))
+
+
+class TableMemory:
+    """Remembers what the table looks like. To be used from one thread.
+
+    ``covered`` are always the places in the picture where our own windows are.
+    """
+
+    def __init__(self) -> None:
+        self.forget()
+
+    def forget(self) -> None:
+        """What was seen until now is not the table. The next picture to ``remember`` shows it."""
+        self._print: _Print | None = None
+        #: Where the cards are now, the picture of them in grey, and what they look like.
+        self._places: list[Rect] = []
+        self._latest: np.ndarray | None = None
+        self._cards: list[_Details] = []
+        self._since = -np.inf
+        self._dark = False
+        #: So much of the print must be in place.
+        self._least = _IN_PLACE
+        #: There was only a little print, it is gone now, and it is nowhere else.
+        self._little_is_gone = False
+
+    # .. at its place ..
+
+    def in_place(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
+        """Is this the table? If nothing is known about it yet, it is taken to be."""
+        known = self._print
+        if known is None or known.table.shape != table.shape:
+            self.forget()
+            return True
+        grey, hidden = _grey(table), _mask(table, covered)
+        if known.enough:
+            share = known.details.compare(grey, hidden).share
+            if share >= self._least:
+                self._dark = False
+                self._least = _IN_PLACE if share >= _IN_PLACE else self._least
+                return True
+            if self._dark and known.details.compare(grey, hidden, faint=True).share >= _FAINT:
+                return True
+        if any(card.compare(grey, hidden).share >= _FITS for card in self._cards):
+            return True
+        if known.enough or (self._cards and not self._dark):
+            return False
+        if not known.looks_right(table, grey, hidden, faint=self._dark):
+            return False
+        there, visible = known.details.compare(grey, hidden).parts
+        if there:
+            self._little_is_gone = False
+        # If the little print is gone, the window may have been moved by a little.
+        return there > 0 or visible < _LITTLE or self._dark or self._little_is_gone
+
+    def remember(
+        self, table: np.ndarray, t: float, cards: Iterable[Rect] = (), covered: Iterable[Rect] = ()
+    ) -> None:
+        """This is the table, and there are its cards."""
+        if self._print is not None and self._print.table.shape != table.shape:
+            self.forget()
+        if self._dark:
+            return
+        cards = list(cards)
+        known = self._print
+        if known is None or t - self._since >= _EVERY:
+            self._since = t
+            visible = ~(_mask(table, covered) | _mask(table, map(_with_shadow, cards)))
+            if known is None:
+                self._print = _Print.of(table.copy(), visible)
+            elif np.count_nonzero(new := visible & ~known.known) > _CELL * _CELL:
+                self._print = _Print.of(np.where(new[:, :, None], table, known.table), known.known | new)
+        if cards != self._places:
+            self._places, self._latest = cards, _grey(table)
+            hidden = _mask(table, covered)
+            looks = [_details_of(self._latest, hidden, card) for card in cards]
+            self._cards = [look for look in looks if len(look.y) >= _LEAST]
+
+    def laid_over(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> Callable[[Rect], bool]:
+        """Tells of a place, where a card was, whether something else lies there now. If not, or if nobody knows what
+        the table looks like there, it is bare."""
+        known = self._print
+        if known is None or known.table.shape != table.shape or self._dark:
+            return lambda place: False
+        colours, seen = _colours(table, ~_mask(table, covered))
+        strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
+        rows, columns = strange.shape
+        high, wide = table.shape[0] / rows, table.shape[1] / columns
+
+        def is_over(place: Rect) -> bool:
+            # The squares with their middle in this place.
+            top, bottom = (max(0, round(y / high)) for y in (place.y, place.bottom))
+            left, right = (max(0, round(x / wide)) for x in (place.x, place.right))
+            plain = known.plain[top:bottom, left:right]
+            return np.count_nonzero(plain) >= _LEAST_CELLS and bool(
+                strange[top:bottom, left:right][plain].mean() >= _LAID_OVER
+            )
+
+        return is_over
+
+    # .. elsewhere ..
+
+    def find(
+        self, picture: np.ndarray, was: tuple[int, int], covered: Iterable[Rect] = ()
+    ) -> tuple[int, int] | None:
+        """Where the upper left corner of the table is in this wider picture. Before, it ``was`` there."""
+        known = self._print
+        if known is None:
+            return None
+        grey, hidden = _grey(picture), _mask(picture, covered)
+        for place in self._search(known, grey, hidden):
+            if self._is_there(known, picture, grey, hidden, place, was):
+                return place
+        (x, y), (high, wide) = was, known.table.shape[:2]
+        here = np.s_[y : y + high, x : x + wide]
+        return was if self._is_changed(known, picture[here], grey[here], hidden[here]) else None
+
+    def _is_changed(self, known: _Print, table: np.ndarray, grey: np.ndarray, hidden: np.ndarray) -> bool:
+        """Is that the table, although it does not look as it did?"""
+        if not known.enough:
+            if known.looks_right(table, grey, hidden):  # its cards are gone or have moved
+                self._cards, self._places = [], []
+                self._little_is_gone = True
+                return True
+            faint = any(card.compare(grey, hidden, faint=True).share >= _FAINT for card in self._cards)
+            self._dark = known.looks_right(table, grey, hidden, faint=True, cards=faint)
+            return self._dark
+        if known.details.compare(grey, hidden, faint=True).share >= _FAINT:
+            if known.details.brighter(grey) >= _BRIGHTER:  # it was dark at first
+                self.forget()
+            else:
+                self._dark = True
+            return True
+        if known.details.compare(grey, hidden).share >= _STILL_THERE:
+            self._least = _STILL_THERE
+            return True
+        if known.coloured(table, hidden) >= _SURELY_COLOURED:  # there is other print on it now
+            self.forget()
+            return True
+        return False
+
+    def _search(self, known: _Print, grey: np.ndarray, hidden: np.ndarray) -> Iterator[tuple[int, int]]:
+        """Where the table could be, the likeliest place first."""
+        cards = [(int(np.median(card.y)), int(np.median(card.x))) for card in self._cards][: _SQUARES // 2]
+        squares = _squares(_grey(known.table), _middles(known.details)[: _SQUARES - len(cards)])
+        if self._latest is not None:
+            squares += _squares(self._latest, cards)
+        details = [known.details.fewer(_ROUGHLY), *(card.fewer(_LEAST) for card in self._cards)]
+
+        def like(dx: int, dy: int) -> int:
+            return sum(int(np.count_nonzero(d.compare(grey, hidden, dx, dy).same)) for d in details)
+
+        near = range(-_SCALE - 1, _SCALE + 2)
+        for x, y in _alike_places(squares, grey):
+            yield max(((x + dx, y + dy) for dx in near for dy in near), key=lambda place: like(*place))
+
+    def _is_there(
+        self,
+        known: _Print,
+        picture: np.ndarray,
+        grey: np.ndarray,
+        hidden: np.ndarray,
+        place: tuple[int, int],
+        was: tuple[int, int],
+    ) -> bool:
+        """Does this place show the whole table, and the old one nothing of it?"""
+
+        def count(place: tuple[int, int]) -> tuple[int, int, int]:
+            cards = sum(card.compare(grey, hidden, *place).share >= _FITS for card in self._cards)
+            return *known.details.compare(grey, hidden, *place).parts, cards
+
+        parts, visible, cards = count(place)
+        by_print = parts >= max(_LEAST_PARTS, _MOST_OF_IT * visible)
+        by_all = parts + cards >= _MOST_OF_IT * (visible + len(self._cards)) and (cards >= 2 or parts >= 2)
+        # Or there is hardly any print, but all of it is there, and other cards have been dealt.
+        by_little = _LITTLE <= parts == visible
+        if not (by_print or by_all or by_little):
+            return False
+        left_parts, _, left_cards = count(was)
+        if place != was and left_parts + left_cards > _LEFT * (parts + cards):
+            return False
+        # Finally the colours. A part of the table may lie beyond the edge of the picture.
+        (x, y), (high, wide) = place, known.table.shape[:2]
+        left, top = max(0, x), max(0, y)
+        right, bottom = min(picture.shape[1], x + wide), min(picture.shape[0], y + high)
+        part = np.s_[top - y : bottom - y, left - x : right - x]
+        table, over = np.zeros_like(known.table), np.ones((high, wide), bool)
+        table[part], over[part] = picture[top:bottom, left:right], hidden[top:bottom, left:right]
+        return known.coloured(table, over) >= (_COLOURED if by_print or by_all else _SURELY_COLOURED)
+
+
+# --------------------------------------------------------------------------------------------------
+# Pictures
+# --------------------------------------------------------------------------------------------------
+
+
+def _grey(picture: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY)
+
+
+def _mask(picture: np.ndarray, places: Iterable[Rect]) -> np.ndarray:
+    inside = np.zeros(picture.shape[:2], bool)
+    for place in places:
+        inside[max(0, place.y) : max(0, place.bottom), max(0, place.x) : max(0, place.right)] = True
+    return inside
+
+
+def _with_shadow(card: Rect) -> Rect:
+    more = max(4, round(_SHADOW * card.h))
+    return Rect(card.x - more, card.y - more, card.w + 2 * more, card.h + 2 * more)
+
+
+def _colours(picture: np.ndarray, known: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The mean colour of each small square, and whether all of it is known."""
+    size = [max(1, side // _CELL) for side in reversed(known.shape)]
+    colours = cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+    plain = cv2.resize(known.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0.999
+    return colours.astype(np.float32), plain
+
+
+def _details(grey: np.ndarray, hidden: np.ndarray) -> _Details:
+    """The pixels that differ from the next one, spread evenly over all parts of the picture."""
+    high, wide = grey.shape
+    left, up = np.zeros(grey.shape, bool), np.zeros(grey.shape, bool)
+    left[:, 1:] = cv2.absdiff(grey[:, 1:], grey[:, :-1]) >= _EDGE
+    up[1:] = cv2.absdiff(grey[1:], grey[:-1]) >= _EDGE
+    y, x = np.nonzero((left | up) & ~hidden)
+    part = (y * _ROWS // high) * _COLUMNS + x * _COLUMNS // wide
+    order = np.argsort(part, kind="stable")
+    first = np.searchsorted(part[order], np.arange(_COLUMNS * _ROWS + 1))
+    chosen = [
+        order[a:b][np.linspace(0, b - a - 1, min(_MOST, b - a)).astype(int)]
+        for a, b in pairwise(first)
+        if b > a
+    ]
+    some = np.concatenate(chosen) if chosen else np.zeros(0, int)
+    y, x = y[some], x[some]
+    to_left = left[y, x].astype(int)
+    beside = grey[y - (1 - to_left), x - to_left]
+    return _Details(
+        y, x, 1 - to_left, to_left, grey[y, x].astype(np.int16), beside.astype(np.int16), part[some]
+    )
+
+
+def _details_of(grey: np.ndarray, hidden: np.ndarray, card: Rect) -> _Details:
+    """Those of one card, as places in the whole picture."""
+    left, top = max(0, card.x), max(0, card.y)
+    part = np.s_[top : max(top, card.bottom), left : max(left, card.right)]
+    if min(grey[part].shape) < 2:
+        part = np.s_[:2, :2]
+    details = _details(grey[part], hidden[part])
+    return replace(details, y=details.y + top, x=details.x + left)
+
+
+# --------------------------------------------------------------------------------------------------
+# Search
+# --------------------------------------------------------------------------------------------------
+
+
+def _middles(details: _Details) -> list[tuple[int, int]]:
+    """In the parts of the table with the most details, the one in their middle."""
+    middles = []
+    numbers = np.bincount(details.part, minlength=_COLUMNS * _ROWS)
+    for part in np.argsort(-numbers, kind="stable"):
+        if numbers[part] < _LEAST:
+            break
+        y, x = details.y[details.part == part], details.x[details.part == part]
+        n = int(np.argmin(np.abs(y - np.median(y)) + np.abs(x - np.median(x))))
+        middles.append((int(y[n]), int(x[n])))
+    return middles
+
+
+def _squares(grey: np.ndarray, middles: Iterable[tuple[int, int]]) -> list[tuple[np.ndarray, int, int]]:
+    """What lies around these places, in the small picture, and where that is."""
+    small, squares = _small(grey), []
+    if min(small.shape) < _SIDE:
+        return []
+    for middle in middles:
+        y, x = (
+            min(max(0, place // _SCALE - _SIDE // 2), side - _SIDE)
+            for place, side in zip(middle, small.shape, strict=True)
+        )
+        squares.append((small[y : y + _SIDE, x : x + _SIDE], x, y))
+    return squares
+
+
+def _alike_places(squares: Iterable[tuple[np.ndarray, int, int]], now: np.ndarray) -> list[tuple[int, int]]:
+    """The likeliest places for the table to which these squares belong, to about a small pixel."""
+    small = _small(now)
+    votes: Counter[tuple[int, int]] = Counter()
+    for square, x, y in squares:
+        for left, top in _alike(small, square):
+            votes[left - x, top - y] += 1
+    # The squares may differ by one small pixel, so those next to each other belong together.
+    together = {
+        (x, y): sum(n for (a, b), n in votes.items() if abs(a - x) <= 1 and abs(b - y) <= 1) for x, y in votes
+    }
+    best = sorted(together, key=together.__getitem__, reverse=True)[:_BEST]
+    return [(x * _SCALE, y * _SCALE) for x, y in best if together[x, y] >= 2]
+
+
+def _alike(picture: np.ndarray, square: np.ndarray) -> list[tuple[int, int]]:
+    """Where in the picture something looks most like the square."""
+    alike = cv2.matchTemplate(picture, square, cv2.TM_CCOEFF_NORMED)
+    peaks = (alike >= max(_ALIKE, float(alike.max()) - 0.1)) & (alike == cv2.dilate(alike, np.ones((5, 5))))
+    y, x = np.nonzero(peaks)
+    best = np.argsort(-alike[y, x])[:_PLACES]
+    return [(int(x[n]), int(y[n])) for n in best]
+
+
+def _small(grey: np.ndarray) -> np.ndarray:
+    return cv2.resize(grey, None, fx=1 / _SCALE, fy=1 / _SCALE, interpolation=cv2.INTER_AREA)

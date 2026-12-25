@@ -1,0 +1,296 @@
+"""Is it noticed when the table cannot be seen or has been moved, and is it found again, exactly?"""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+import pytest
+
+from blackjack_coach.interfaces import Rect
+from blackjack_coach.vision.memory import TableMemory
+from blackjack_coach.vision.mock.play import mock_scene
+
+WIDTH, HEIGHT = 1100, 720
+WAS = (WIDTH, HEIGHT)  # the table in the middle of a picture three times as wide and high
+FELT = (55, 95, 20)
+
+
+@dataclass(frozen=True)
+class Moment:
+    picture: np.ndarray
+    t: float
+    cards: list[Rect]
+
+
+def round_of(seed: int) -> list[Moment]:
+    """Two rounds at a table that nobody moves: every fifth picture."""
+    scene = mock_scene(seed, rounds=2, animated=True, size=(WIDTH, HEIGHT))
+    line, moments, t = scene.timeline, [], 0.0
+    while line.finished_at is None or t <= line.finished_at:
+        line.advance(t)
+        cards = [Rect(*map(round, card.face)) for card in scene.cards_at(t)]
+        moments.append(Moment(scene.frame(t).copy(), t, cards))
+        t += 1 / 3
+    return moments
+
+
+@pytest.fixture(scope="module", params=[2_900_600, 2_900_601, 2_900_602, 2_900_603])
+def game(request) -> list[Moment]:
+    return round_of(request.param)
+
+
+@pytest.fixture(scope="module")
+def moment() -> Moment:
+    """The middle of a round."""
+    moments = round_of(2_900_600)
+    return next(m for m in moments[len(moments) // 3 :] if len(m.cards) >= 3)
+
+
+def desk(table: np.ndarray | None, dx: int = 0, dy: int = 0) -> np.ndarray:
+    """The wider picture, with icons and other windows, and the table so far from its old place."""
+    chance = np.random.default_rng(7)
+    desk = np.full((3 * HEIGHT, 3 * WIDTH, 3), (120, 90, 60), np.uint8)
+    for x, y in chance.integers(0, (3 * WIDTH, 3 * HEIGHT), (150, 2)).tolist():
+        cv2.rectangle(desk, (x, y), (x + 48, y + 48), chance.integers(0, 256, 3).tolist(), -1)
+        cv2.putText(desk, "Holiday 2024", (x - 20, y + 70), 0, 0.5, (255, 255, 255), 1)
+    if table is not None:
+        put(desk, table, WAS[0] + dx, WAS[1] + dy)
+    return desk
+
+
+def put(picture: np.ndarray, thing: np.ndarray, x: int, y: int) -> None:
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(picture.shape[1], x + thing.shape[1]), min(picture.shape[0], y + thing.shape[0])
+    if left < right and top < bottom:
+        picture[top:bottom, left:right] = thing[top - y : bottom - y, left - x : right - x]
+
+
+def region(desk: np.ndarray) -> np.ndarray:
+    return desk[HEIGHT : 2 * HEIGHT, WIDTH : 2 * WIDTH].copy()
+
+
+def letter(width: int, height: int) -> np.ndarray:
+    """The window of another program."""
+    window = np.full((height, width, 3), 240, np.uint8)
+    for y in range(24, height, 24):
+        cv2.putText(window, "Please find the minutes attached. " * 4, (12, y), 0, 0.5, (30, 30, 30), 1)
+    return window
+
+
+def memory_of(*moments: Moment) -> TableMemory:
+    memory = TableMemory()
+    for moment in moments:
+        assert memory.in_place(moment.picture)
+        memory.remember(moment.picture, moment.t, moment.cards)
+    return memory
+
+
+MOVES = [
+    (1, 1),
+    (-3, 2),
+    (7, 0),
+    (0, -6),
+    (150, 60),
+    (-420, 0),
+    (0, 300),
+    (-700, -500),
+    (900, 100),
+    (333, -611),
+]
+
+
+def test_a_table_that_is_played_at_does_not_move(game):
+    memory_of(*game)
+
+
+@pytest.mark.parametrize("move", MOVES)
+def test_a_moved_window_is_noticed_and_found_exactly(game, move):
+    middle = len(game) // 2
+    memory = memory_of(game[middle])
+    # The window is moved in the middle of the game, so another card may have come.
+    now = desk(game[middle + 1].picture, *move)
+    assert not memory.in_place(region(now))
+    assert memory.find(now, WAS) == (WAS[0] + move[0], WAS[1] + move[1])
+
+
+def test_after_a_move_its_new_place_is_where_it_belongs(moment):
+    memory = memory_of(moment)
+    assert memory.find(desk(moment.picture, 200, -80), WAS) == (WAS[0] + 200, WAS[1] - 80)
+    assert memory.in_place(moment.picture)
+
+
+def test_a_new_deal_and_a_move_at_the_same_time():
+    game = round_of(2_900_602)
+    memory = memory_of(*game[: len(game) // 4])
+    now = desk(game[-1].picture, -260, 140)
+    assert not memory.in_place(region(now))
+    assert memory.find(now, WAS) == (WAS[0] - 260, WAS[1] + 140)
+
+
+def test_our_own_windows_may_cover_a_part_of_it(moment):
+    ours = Rect(WAS[0] + 300 + WIDTH - 280, WAS[1], 280, HEIGHT)
+    memory = memory_of(moment)
+    now = desk(moment.picture, 300, 50)
+    now[ours.y : ours.bottom, ours.x : ours.right] = 64
+    assert memory.find(now, WAS, [ours]) == (WAS[0] + 300, WAS[1] + 50)
+
+
+def test_our_own_windows_are_not_a_part_of_the_table(moment):
+    """A panel that stands on the table and stays when the table moves is no sign that it is still there."""
+    ours = Rect(100, 60, 330, 560)
+    panel = np.random.default_rng(3).integers(0, 256, (ours.h, ours.w, 3), dtype=np.uint8)
+
+    def with_panel(picture: np.ndarray) -> np.ndarray:
+        picture = picture.copy()
+        put(picture, panel, ours.x, ours.y)
+        return picture
+
+    memory = TableMemory()
+    memory.remember(with_panel(moment.picture), 0.0, [], [ours])
+    assert not memory.in_place(with_panel(region(desk(moment.picture, 60, 35))), [ours])
+
+
+# -- Other windows --
+
+
+@pytest.mark.parametrize("size", [(0.4, 0.95), (0.6, 0.8), (0.9, 0.9), (1.1, 1.1), (0.35, 0.4)])
+@pytest.mark.parametrize("way", [(1, 0), (-1, 0), (0, 1)])
+def test_a_window_that_is_dragged_over_the_table_is_not_followed(game, size, way):
+    """It lies there for a long time, and then it moves. The table does not."""
+    middle = len(game) // 2
+    memory, moment = memory_of(*game[:middle]), game[middle]
+    window = letter(round(size[0] * WIDTH), round(size[1] * HEIGHT))
+    x, y = (WIDTH - window.shape[1]) // 2, (HEIGHT - window.shape[0]) // 2
+    for step in (0,) * 5 + tuple(range(1, 13)):
+        now = desk(moment.picture)
+        put(now, window, WAS[0] + x + 100 * step * way[0], WAS[1] + y + 100 * step * way[1])
+        table = region(now)
+        if memory.in_place(table):
+            memory.remember(table, moment.t + 2 * step, moment.cards)
+        else:
+            assert memory.find(now, WAS) in (None, WAS)
+    assert memory.in_place(moment.picture)
+
+
+def test_what_lies_over_the_table_for_a_while_does_not_become_a_part_of_it(moment):
+    memory, covered = memory_of(moment), moment.picture.copy()
+    put(covered, letter(WIDTH // 2, HEIGHT), 0, 0)
+    for n in range(20):
+        assert memory.in_place(covered)
+        memory.remember(covered, moment.t + n, [])
+    nothing_else = region(desk(None))
+    put(nothing_else, letter(WIDTH // 2, HEIGHT), 0, 0)
+    assert not memory.in_place(nothing_else)
+
+
+def test_what_was_under_a_card_at_first_is_learned_later(moment):
+    """Otherwise a table that was full of cards at first could hardly be told."""
+    left = Rect(0, 0, WIDTH - 200, HEIGHT)
+    memory = TableMemory()
+    memory.remember(moment.picture, 0.0, [left])
+    memory.remember(moment.picture, 1.5, [])
+    now = moment.picture.copy()
+    now[:, WIDTH - 200 :] = 64
+    assert memory.in_place(now)
+
+
+def test_a_closed_window_is_not_found(game):
+    memory = memory_of(*game[: len(game) // 2])
+    empty = desk(None)
+    assert not memory.in_place(region(empty))
+    assert memory.find(empty, WAS) is None
+
+
+def test_the_place_of_a_card_is_bare_or_something_else_lies_there(moment):
+    known = TableMemory()
+    card = Rect(300, 300, 70, 100)
+    assert not known.laid_over(moment.picture)(card), "nobody knows what it looks like there"
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    known.remember(felt, 0.0)
+    assert not known.laid_over(felt)(card)
+    covered = felt.copy()
+    put(covered, letter(500, 500), 200, 200)
+    assert known.laid_over(covered)(card)
+    assert not known.laid_over(covered)(Rect(800, 300, 70, 100))
+    assert known.laid_over(felt, [Rect(200, 200, 500, 500)])(card), "our own windows lie there, too"
+
+
+# -- A table that looks different --
+
+
+def test_a_table_that_gets_dark_for_a_message_has_not_moved(moment):
+    memory = memory_of(moment)
+    dark = (moment.picture * 0.4).astype(np.uint8)
+    cv2.rectangle(dark, (300, 280), (800, 440), (240, 240, 240), -1)
+    cv2.putText(dark, "SHUFFLING", (380, 380), 0, 2, (10, 10, 10), 4)
+    for picture in (dark, dark, moment.picture, moment.picture):
+        assert memory.in_place(picture) or memory.find(desk(picture), WAS) == WAS
+        memory.remember(picture, moment.t + 1, moment.cards)
+    assert memory.in_place(moment.picture)
+
+
+def test_a_table_without_print_is_told_by_its_colour_and_its_cards():
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    memory = TableMemory()
+    memory.remember(felt, 0.0)
+    assert memory.in_place(felt)
+    assert not memory.in_place(region(desk(None)))
+    assert memory.find(desk(None), WAS) is None
+
+
+def with_words(*words: str) -> np.ndarray:
+    table = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    for n, word in enumerate(words):
+        cv2.putText(table, word, (200 + 400 * n, 420), 0, 0.8, (220, 220, 220), 2)
+    return table
+
+
+@pytest.mark.parametrize("move", [(8, 3), (-11, -5), (400, -90)])
+@pytest.mark.parametrize("cards", [[], [Rect(300, 100, 70, 100), Rect(380, 100, 70, 100)]])
+def test_a_little_print_is_enough_if_all_of_it_is_found(move, cards):
+    """Even if the next cards are dealt at the same time."""
+    memory, table = TableMemory(), with_words("INSURANCE", "PAYS 2 TO 1")
+    memory.remember(table, 0.0)
+    dealt = table.copy()
+    for card in cards:
+        put(dealt, letter(card.w, card.h), card.x, card.y)
+    memory.remember(dealt, 1.5, cards)
+    now = desk(table, *move)
+    assert not memory.in_place(region(now))
+    assert memory.find(now, WAS) == (WAS[0] + move[0], WAS[1] + move[1])
+
+
+def test_a_little_print_that_changes_is_looked_for_only_once():
+    memory, table = TableMemory(), with_words("PLACE YOUR BETS", "PLEASE")
+    memory.remember(table, 0.0)
+    other = with_words("NO MORE BETS")
+    assert not memory.in_place(other)
+    assert memory.find(desk(other), WAS) == WAS
+    assert memory.in_place(other) and memory.in_place(other)
+
+
+def test_another_size_is_another_table(moment):
+    smaller = moment.picture[:500, :800]
+    assert memory_of(moment).in_place(smaller)
+    memory = memory_of(moment)
+    memory.remember(smaller, moment.t + 5)
+    assert memory.in_place(smaller)
+
+
+def test_what_was_forgotten_is_not_looked_for(moment):
+    memory = memory_of(moment)
+    memory.forget()
+    assert memory.find(desk(moment.picture, 50, 50), WAS) is None
+    other = region(desk(None))
+    assert memory.in_place(other)
+    memory.remember(other, 0.0)
+    assert not memory.in_place(moment.picture)
+
+
+def test_a_tiny_region_is_no_problem():
+    wide = np.random.default_rng(1).integers(0, 256, (180, 180, 3), dtype=np.uint8)
+    memory = TableMemory()
+    memory.remember(wide[60:120, 60:120].copy(), 0.0, [Rect(-5, -5, 3, 3), Rect(58, 58, 40, 40)])
+    memory.in_place(wide[:60, :60])
+    memory.find(wide, (60, 60))
+    assert not memory.laid_over(wide[60:120, 60:120])(Rect(70, 70, 5, 5))

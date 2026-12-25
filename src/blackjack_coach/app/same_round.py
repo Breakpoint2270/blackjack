@@ -1,8 +1,8 @@
 """Is what lies on the table the round that is known already?
 
 When watching begins, cards may lie there that were counted before: typed in, or seen before the table was chosen
-again. They must not count twice. But they can look a little different now. One was mistyped, or misread and then
-corrected. One is covered by the mouse pointer. Mine were taken for those of another player, because the chosen
+again. They must not count twice. But they can look a little different now. One was mistyped, or misread then or now. One
+is covered by the mouse pointer. Mine were taken for those of another player, because the chosen
 part of the table was too small. And while nobody looked, new cards may have been dealt, or a whole new round.
 
 So the cards are compared one by one, and how well they fit is weighed against what chance would do.
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import product
 
 from ..interfaces import LABEL_TO_VALUE, Zone
 
@@ -20,9 +21,9 @@ _FOUND, _NOT_FOUND = 0.95, 0.05
 #: So often the parts of the table were marked, or cards typed, in such a way that they say nothing about whose card
 #: it is.
 _WRONG_PLACES = 0.1
-#: How often the round has not changed while nobody looked: usually; if the user said that it was over; and if its
-#: cards had been seen to go.
-NOT_CHANGED, SAID_TO_BE_OVER, SEEN_TO_END = 0.9, 0.5, 0.02
+#: How often the round has not changed while nobody looked: usually; if the user said that it was over; if there was
+#: nothing at first, because the table was cleared or not in sight yet; and if its cards had been seen to go.
+NOT_CHANGED, SAID_TO_BE_OVER, NOTHING_AT_FIRST, SEEN_TO_END = 0.9, 0.5, 0.5, 0.02
 #: More certain than this, one way or the other, and the user need not be asked.
 SURE = 0.9
 
@@ -37,6 +38,8 @@ class Counted:
     zone: Zone
     #: What the recogniser took it for. None: it was typed, so a ten may be any card worth ten.
     read_as: str | None = None
+    #: The user has said so.
+    certain: bool = False
 
     def fits(self, card: Shown) -> bool:
         if self.read_as is None:
@@ -60,8 +63,11 @@ class Shown:
     zone: Zone
 
 
-def pair_up(known: Sequence[Counted], shown: Iterable[Shown]) -> dict[int, Shown]:
-    """Which of the cards on the table is which of the known ones, by the id of the known one."""
+def pair_up(known: Sequence[Counted], shown: Sequence[Shown]) -> dict[int, Shown]:
+    """Which of the cards on the table is which of the known ones, by the id of the known one.
+
+    Both are in the order in which they lie in their hands.
+    """
     left = list(shown)
     pairs: dict[int, Shown] = {}
 
@@ -81,7 +87,16 @@ def pair_up(known: Sequence[Counted], shown: Iterable[Shown]) -> dict[int, Shown
     match(cards, lambda card, s: card.fits(s))
     # A king read as a queen, and then a slip of the finger.
     match(cards, lambda card, s: s.zone is card.zone and _value(card.label) == _value(s.label))
-    match((c for c in cards if c.read_as is None), lambda card, s: s.zone is card.zone)
+    # What is left over on both sides is the same card, mistyped or misread then or now. That a card is covered and at
+    # the same time a new one has come is much rarer.
+    for zone in Zone:
+        before = [(n, c) for n, c in enumerate(c for c in cards if c.zone is zone) if c.id not in pairs]
+        now = [(n, s) for n, s in enumerate(s for s in shown if s.zone is zone) if s in left]
+        while before and now:
+            one, other = min(product(before, now), key=lambda pair: abs(pair[0][0] - pair[1][0]))
+            pairs[one[1].id] = other[1]
+            before.remove(one)
+            now.remove(other)
     return pairs
 
 

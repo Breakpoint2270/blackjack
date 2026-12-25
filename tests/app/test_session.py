@@ -792,6 +792,39 @@ class TestLookingAgain:
             ((8, 5, 2), Action.STAND),
         ]
 
+    @pytest.mark.parametrize("right", ["5", "6"])
+    def test_a_card_that_is_read_differently_now_is_asked_about_and_counts_once(self, right):
+        s = play(screen(), *self.TABLE)
+        s.first_look([*self.TABLE[:2], seen(3, "6", joins=1)])
+        assert s.unseen == remove_cards(EIGHT, (8, 10, 6))
+        (question,) = s.questions()
+        assert isinstance(question, CardQuestion)
+        assert [label for label, _ in question.candidates] == ["6", "5"]
+        play(s, CorrectCard(question.card_id, right))
+        assert s.unseen == remove_cards(EIGHT, (8, 10, int(right)))
+        assert s.questions() == ()
+
+    def test_what_the_user_has_said_outweighs_every_reading(self):
+        s = play(screen(), *self.TABLE, CorrectCard(3, "6"))
+        s.first_look([*self.TABLE[:2], seen(3, "9", joins=1)])
+        assert s.unseen == remove_cards(EIGHT, (8, 10, 6))
+        assert s.questions() == ()
+
+    def test_the_cards_were_out_of_sight_for_a_moment(self):
+        """Nothing is there at first, for example because the window opens slowly, and then the same cards."""
+        s = play(screen(), *self.TABLE)
+        s.first_look([])
+        s.first_look(self.TABLE)
+        assert s.unseen == self.COUNTED
+        assert s.round == 1 and cards_of(s) == [("8", "5")]
+
+    def test_other_cards_after_an_empty_table_are_a_new_round(self):
+        s = play(screen(), *self.TABLE)
+        s.first_look([])
+        s.first_look([seen(1, "2"), seen(2, "9", Zone.DEALER), seen(3, "4", joins=1)])
+        assert s.unseen == remove_cards(EIGHT, (8, 10, 5, 2, 9, 4))
+        assert s.round == 2 and s.questions() == ()
+
     def test_a_card_that_was_certain_is_not_asked_about(self):
         s = play(screen(), *self.TABLE)
         s.first_look([replace(self.TABLE[0], needs_confirmation=True), *self.TABLE[1:]])
@@ -821,6 +854,16 @@ class TestIsItTheSameRound:
         assert s.unseen == (self.ONCE if same else self.TWICE)
         assert s.round == (2 if same else 3)
         assert cards_of(s) == [("K", "4")]
+
+    @pytest.mark.parametrize("end", [StartNewRound(), Shuffle(), NewRound(5.0)])
+    @pytest.mark.parametrize("same", [True, False])
+    def test_undo_brings_the_question_back(self, end, same):
+        s = play(self.unclear(), end)
+        assert s.questions() == ()
+        play(s, Undo())
+        assert isinstance(s.questions()[0], RoundQuestion)
+        play(s, AnswerRound(same))
+        assert s.unseen == (self.ONCE if same else self.TWICE)
 
     @pytest.mark.parametrize("same", [True, False])
     def test_what_happened_before_the_answer_is_kept(self, same):

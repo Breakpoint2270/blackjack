@@ -222,13 +222,26 @@ def _frames(outer: Corner, inner: Corner) -> bool:
     return inner.sure and starts_there and contains and goes_on
 
 
-def _likelier(some: list[Find], others: list[Find]) -> list[Find]:
-    """All of these, but where both have found something, only what is more likely."""
+def _likelier(doubtful: list[Find], overlooked: list[Find]) -> list[Find]:
+    """All of these, but where both have found something, only what is more likely.
+
+    Cutting off a part of a rank does not make it any clearer. The left half of a 3 can look like a J.
+    """
+    whole = [
+        find
+        for find in overlooked
+        if not any(_is_left_part(find.symbol.box, other.symbol.box) for other in doubtful)
+    ]
     kept: list[Find] = []
-    for find in sorted((*some, *others), key=lambda find: -find.chance):
+    for find in sorted((*doubtful, *whole), key=lambda find: -find.chance):
         if not any(same_place(find.symbol, other.symbol) for other in kept):
             kept.append(find)
     return kept
+
+
+def _is_left_part(part: Rect, symbol: Rect) -> bool:
+    same = max(abs(part.x - symbol.x), abs(part.y - symbol.y), abs(part.bottom - symbol.bottom)) <= 1
+    return same and symbol.right - part.right > max(1, 0.1 * symbol.w)
 
 
 def _without_repeats(finds: list[Find]) -> list[Find]:

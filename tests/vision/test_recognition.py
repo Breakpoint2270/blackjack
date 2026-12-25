@@ -141,6 +141,29 @@ def test_what_is_no_card_either_when_the_print_is_known(seed, moment):
     assert mistakes_at(seed, moment, seen_before=True, **AT_REST) == []
 
 
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (6000321, 8.97),  # the upper edge of a card that lies on another one
+        (6000491, 10.13),  # the foot of a club
+    ],
+)
+def test_a_line_above_white_paper_is_no_seven(seed, moment):
+    """From an official check that is long over, see DECISIONS.md."""
+    assert mistakes_at(seed, moment, crowded=None, among=4, seen_before=True) == []
+
+
+@pytest.mark.parametrize(("seed", "moment"), [(1950329, 5.39), (6000485, 4.30)])
+def test_stripes_on_the_back_of_a_card_are_no_eight(seed, moment):
+    assert mistakes_at(seed, moment, crowded=None, among=4, seen_before=True) == []
+
+
+def test_a_rank_that_is_not_clear_stays_so():
+    """This 3 is much like a J. Without its right side it would be a J beyond doubt."""
+    (mistake,) = mistakes_at(6000582, 10.47, crowded=None, among=4, seen_before=True)
+    assert "read as J" in mistake and float(mistake.split("(")[1].split(")")[0]) < 0.7
+
+
 def test_a_mouse_pointer_on_a_chip():
     """It covers half of the 0 of a "10". What is left of the number has more paper on its right than on its left."""
     scene = mock_scene(1_947_103, seats=3, held_out=("font",), shoes=1)

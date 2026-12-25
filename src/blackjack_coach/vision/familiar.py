@@ -48,8 +48,8 @@ _LENGTH, _LEAST_LENGTH = 2.2, 1.4
 _LOWEST, _HIGHEST, _USUAL = 0.75, 1.9, 1.4
 #: Ink is darker than the first of these shares of the paper, and what is lighter than the other one is paper.
 _INK, _PAPER = 0.82, 0.85
-#: The ink of a rank has at least so much of the contrast that the others have.
-_CONTRAST = 0.5
+#: The ink of a rank has at least so much of the contrast that the others have, and is in so many of its rows.
+_CONTRAST, _INKED = 0.5, 0.6
 #: So much of the lower or the right side of a rank must be free, and so much of the place behind the card's edge.
 _FREE, _BLANK = 0.45, 0.6
 #: A reading counts for less if another place for the rank is higher, by this power of the heights' ratio.
@@ -256,7 +256,7 @@ class Familiar:
         # A grey line along the edge is no rank.
         contrasts = [p.contrast for some in self._pictures.values() for p in some]
         pale = (1 - _CONTRAST * float(np.median(contrasts))) * paper
-        asked = [a for a in asked if dark[a[2].y : a[2].bottom, a[2].x : a[2].right].min() <= pale]
+        asked = [a for a in asked if _has_ink(dark, a[2], paper, pale)]
         if not asked:
             return None
         patches, chances = read([(box, paper) for _, _, box in asked])
@@ -463,9 +463,15 @@ def _stands_free(dark: np.ndarray, x: int, box: Rect, paper: float) -> bool:
     behind = dark[box.y : box.bottom, x + 1 : min(x + 3, box.x - 1)]
     if behind.size and (behind >= _PAPER * paper).mean() < _BLANK:
         return False
-    below = dark[box.bottom : box.bottom + 2, box.x : box.right].max(axis=0)
-    beside = dark[box.y : box.bottom, box.right : box.right + 2].max(axis=1)
+    below = dark[box.bottom : box.bottom + 2, box.x : box.right]
+    beside = dark[box.y : box.bottom, box.right : box.right + 2]
     return bool(max((below >= _PAPER * paper).mean(), (beside >= _PAPER * paper).mean()) >= _FREE)
+
+
+def _has_ink(dark: np.ndarray, box: Rect, paper: float, pale: float) -> bool:
+    """Is there ink that is not pale, and some in most of the rows? The edge of another card is only a line."""
+    darkest = dark[box.y : box.bottom, box.x : box.right].min(axis=1)
+    return bool(darkest.min() <= pale and (darkest < _INK * paper).mean() >= _INKED)
 
 
 def _begins_at(top: int, below_edge: np.ndarray, paper: float) -> bool:

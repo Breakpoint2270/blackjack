@@ -17,6 +17,8 @@ from functools import lru_cache
 
 from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
 
+from .qt import ensure_qt
+
 type RGB = tuple[int, int, int]
 
 # --------------------------------------------------------------------------------------------------
@@ -55,6 +57,7 @@ def _installed() -> frozenset[str]:
 
 def families(*, held_out: bool = False) -> tuple[str, ...]:
     """Font families of this computer that may be used, in a fixed order."""
+    ensure_qt()  # without it, asking for fonts ends the whole program
     wanted = HELD_OUT_FAMILIES if held_out else _FAMILIES
     found = tuple(name for name in wanted if name in _installed())
     if found:

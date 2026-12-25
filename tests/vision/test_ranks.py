@@ -7,7 +7,7 @@ from blackjack_coach import paths
 from blackjack_coach.interfaces import FACE_LABELS, Rect
 from blackjack_coach.vision import load_rank_model, network
 from blackjack_coach.vision.corners import find_corners
-from blackjack_coach.vision.mock.play import ensure_qt
+from blackjack_coach.vision.mock.qt import ensure_qt
 from blackjack_coach.vision.mock.samples import pointed
 from blackjack_coach.vision.network import softmax, strokes, untrained, with_best_temperature
 from blackjack_coach.vision.patches import PATCH_HEIGHT, PATCH_WIDTH, cut_patch, cut_patches

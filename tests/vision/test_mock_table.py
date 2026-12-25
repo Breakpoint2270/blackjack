@@ -20,7 +20,8 @@ from blackjack_coach.interfaces import Action, Rules
 from blackjack_coach.vision import mock_table
 from blackjack_coach.vision.mock.drawn import drawn_ranks
 from blackjack_coach.vision.mock.looks import THEMES, random_look, themed_look
-from blackjack_coach.vision.mock.play import ensure_qt, mock_scene
+from blackjack_coach.vision.mock.play import mock_scene
+from blackjack_coach.vision.mock.qt import ensure_qt
 
 
 def shown(scene, t: float) -> np.ndarray:
@@ -29,6 +30,13 @@ def shown(scene, t: float) -> np.ndarray:
 
 
 # -- Looks. --
+
+
+def test_a_look_can_be_asked_for_before_anything_else_has_started_qt():
+    """Asking Qt for its fonts too early ends the whole program, without an exception."""
+    code = "from blackjack_coach.vision.mock.looks import random_look, themed_look; themed_look('modern', seed=1)"
+    environment = {name: value for name, value in os.environ.items() if name != "QT_QPA_PLATFORM"}
+    assert subprocess.run([sys.executable, "-c", code], env=environment, timeout=60).returncode == 0
 
 
 def test_every_theme_shows_the_same_game_in_another_look():

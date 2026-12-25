@@ -110,7 +110,8 @@ def _numbers(seed: int) -> list[np.ndarray]:
     """Numbers on paper, in the fonts of the cards. The detector has to see that they are not on a card, but if it
     does not, a 15 should not be taken for a 10."""
     from .mock.looks import families
-    from .mock.play import ensure_qt, same_symbol
+    from .mock.play import same_symbol
+    from .mock.qt import ensure_qt
     from .mock.samples import written
 
     ensure_qt()
@@ -140,7 +141,7 @@ def _covered_suits(seed: int) -> list[np.ndarray]:
 
 
 def _all_corners(draw: Callable[[int], np.ndarray], seed: int) -> list[np.ndarray]:
-    from .mock.play import ensure_qt
+    from .mock.qt import ensure_qt
 
     ensure_qt()
     picture = draw(seed)

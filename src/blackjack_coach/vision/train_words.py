@@ -20,7 +20,8 @@ import numpy as np
 from PySide6.QtCore import QRectF
 
 from .mock.looks import families
-from .mock.play import ensure_qt, mock_scene, random_moments, workers
+from .mock.play import mock_scene, random_moments, workers
+from .mock.qt import ensure_qt
 from .mock.samples import written
 from .mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS, Note
 from .network import Network, fit, untrained, with_best_temperature

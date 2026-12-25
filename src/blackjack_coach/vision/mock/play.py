@@ -5,12 +5,10 @@ from __future__ import annotations
 import multiprocessing
 import os
 import random
-import sys
 from collections.abc import Iterator, Sequence
 from multiprocessing.pool import Pool
 
 import numpy as np
-from PySide6.QtGui import QGuiApplication
 
 from ...interfaces import Rules
 from ..corners import find_corners
@@ -18,6 +16,7 @@ from ..patches import cut_patch
 from ..symbols import darkness_image
 from .game import Game, HouseStyle, Policy, basic_strategy
 from .looks import Look, random_look, without_animation
+from .qt import ensure_qt
 from .scene import Scene, VisibleCard
 from .timeline import Timeline
 
@@ -28,16 +27,6 @@ Box = tuple[float, float, float, float]
 READABLE = 0.9
 #: With less than this share uncovered not even a guess is worth learning.
 _LEAST_CLEAR = 0.5
-
-
-def ensure_qt() -> QGuiApplication:
-    """Fonts and painting need a running Qt, but no window and, on Linux, no screen."""
-    running = QGuiApplication.instance()
-    if running is not None:
-        return running  # type: ignore[return-value]
-    if sys.platform.startswith("linux"):
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    return QGuiApplication([sys.argv[0]])
 
 
 def workers(count: int) -> Pool:

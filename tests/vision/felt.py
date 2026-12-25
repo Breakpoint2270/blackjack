@@ -15,7 +15,7 @@ from blackjack_coach.interfaces import Calibration, FrameObservation, Rect
 from blackjack_coach.vision.mock.cards import CardArt
 from blackjack_coach.vision.mock.game import Card
 from blackjack_coach.vision.mock.looks import themed_look
-from blackjack_coach.vision.mock.play import ensure_qt
+from blackjack_coach.vision.mock.qt import ensure_qt
 from blackjack_coach.vision.ranks import built_in
 from blackjack_coach.vision.recogniser import Recogniser
 

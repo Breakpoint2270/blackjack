@@ -246,11 +246,31 @@ def test_what_can_still_be_seen_of_a_hidden_card_decides():
     assert labels(table.show("8p@516,400 9d@500,100", pictures=5)) == ["8"]
 
 
+def test_the_last_card_of_a_covered_hand_comes_back_first():
+    """A message covers my hand after the dealer has drawn, then a shorter one, beside which one card can be seen.
+    Until the next deal I get no card, so it is none of a new round."""
+    table = Table(still_there=lambda card: card.label not in ("Q", "2"))
+    dealers = "9d@52,184 7d@136,184 4d@220,184"
+    table.show(f"Qp@566,294 2p@646,294 5p@724,294 {dealers}", pictures=8)
+    table.show(dealers, pictures=13)
+    assert table.show(f"5p@724,294 {dealers}", pictures=20) == []
+    assert table.show(f"Qp@566,294 2p@646,294 5p@724,294 {dealers}", pictures=20) == []
+
+
 def test_something_that_was_no_card_is_taken_back():
     table = Table(still_there=lambda c: False)
     table.show(ROUND, pictures=3)
     [ghost] = table.show(ROUND + " Ao@900,300", pictures=4)
     assert table.seconds(4, ROUND) == [CardRetracted(ghost.card_id)]
+
+
+def test_a_lone_card_that_is_taken_away_with_others_was_a_card():
+    """Another player draws an 8, which is laid far below the others, and the hand is over and cleared at once."""
+    table = Table(still_there=lambda c: False)
+    hand = "Qo@719,57 2o@785,57 4o@846,57"
+    table.show(f"{ROUND} {hand}", pictures=8)
+    assert labels(table.show(f"{ROUND} {hand} 8o@722,190", pictures=8)) == ["8"]
+    assert table.seconds(4, ROUND) == []
 
 
 # --------------------------------------------------------------------------------------------------
@@ -288,6 +308,19 @@ def test_equal_cards_in_a_narrow_hand_that_moves_by_half_a_card():
     assert labels(table.show("10p@500,400 Jd@491,100 Jd@509,100 3d@527,100 8d@545,100", pictures=5)) == ["8"]
 
 
+@pytest.mark.parametrize("pictures", range(3, 16))
+def test_a_card_that_made_room_is_misread_in_a_single_picture(pictures):
+    """It takes a while until it is clear that my king has moved and is not a third card. Whenever the slip comes,
+    there is only one king."""
+    table = Table()
+    table.show("Kp@825,447 9d@500,100", pictures=8)
+    table.show("Kp@808,444 Qp@840,452 9d@500,100")
+    table.show("Kp@800,440 Qp@840,452 9d@500,100", pictures=pictures)
+    table.show("6p@800,440 Qp@840,452 9d@500,100")
+    table.show("Kp@800,440 Qp@840,452 9d@500,100", pictures=30)
+    assert labels(table.events) == ["K", "9", "Q"]
+
+
 @pytest.mark.parametrize("pictures", [1, 2, 3, 5])
 def test_a_lone_card_that_makes_room_when_the_new_one_already_lies_there(pictures):
     table = Table()
@@ -310,6 +343,99 @@ def test_a_hand_that_moves_while_one_of_its_cards_is_covered():
     table.show("10p@500,400 2p@540,400 9d@500,100", pictures=3)
     table.show("10p@490,400 2p@530,400 3p@550,400 9d@500,100", pictures=4)
     assert table.show("10p@490,400 6p@510,400 2p@530,400 3p@550,400 9d@500,100", pictures=20) == []
+
+
+def test_an_equal_card_flies_past_while_the_hand_is_laid_out_anew():
+    """My three cards move up, to make room for a second row. The 7 that begins it covers the 7 of the first row
+    for one picture, and is taken for it."""
+    table = Table()
+    hand = "5p@725,385 4p@793,385 7p@862,385"
+    assert labels(table.show(f"{hand} 7d@222,183", pictures=5)) == ["5", "7", "4", "7"]
+    table.show("5p@725,362 4p@793,361 7p@863,362 7d@222,183")
+    table.show("5p@725,347 4p@793,347 7p@823,315 7d@222,183")
+    table.show("5p@725,343 4p@794,343 7p@862,342 7p@767,380 7d@222,183")
+    table.show("5p@725,342 4p@793,342 7p@862,342 7p@737,413 7d@222,183")
+    table.show("5p@725,342 4p@793,342 7p@862,342 7p@726,426 7d@222,183")
+    table.show("5p@725,342 4p@793,342 7p@862,342 7p@725,428 7d@222,183", pictures=60)
+    assert labels(table.events[4:]) == ["7"]
+    assert rounds(table.events) == 0
+
+
+def test_a_card_moves_to_the_other_row_of_another_players_hand():
+    """With a seventh card, two rows of three become one of four and one of three. So the first card of the second
+    row goes to the end of the first one, and it is no new card."""
+    table = Table()
+    table.show("Ao@72,456 Ao@132,456 4o@192,456 Ao@72,511 6o@133,511 3o@193,511 9d@500,100", pictures=5)
+    table.show("Ao@61,456 Ao@121,456 4o@182,456 Ao@124,492 6o@101,511 3o@161,511 9d@500,100")
+    table.show("Ao@43,456 Ao@103,456 4o@164,456 Ao@213,459 6o@48,511 3o@108,511 9d@500,100")
+    after = "Ao@42,456 Ao@102,456 4o@162,456 Ao@222,456 6o@43,511 3o@103,511 9d@500,100"
+    assert labels(table.show(after, pictures=5)) == []
+    assert labels(table.show(f"{after} 9o@163,511", pictures=5)) == ["9"]
+
+
+def test_an_equal_card_moves_past_while_another_players_hand_is_laid_out_anew():
+    """The first ace of the second row goes to the first row. On its way it covers the other one."""
+    table = Table()
+    hand = ["9d@500,100", "3o@70,447", "Ao@133,447", "3o@199,447", "Ao@69,518", "4o@134,518", "Ao@198,518"]
+    for dealt in range(1, 8):
+        table.show(" ".join(hand[:dealt]), pictures=5)
+    table.show("3o@55,447 Ao@116,447 3o@180,447 Ao@157,477 4o@82,518 9o@165,518 9d@500,100")
+    table.show("3o@44,447 Ao@104,447 3o@166,447 Ao@218,449 4o@46,518 Ao@106,518 9o@165,518 9d@500,100")
+    after = "3o@43,447 Ao@103,447 3o@165,447 Ao@224,447 4o@43,518 Ao@103,518 9o@165,518 9d@500,100"
+    table.show(after, pictures=8)
+    assert labels(table.events[7:]) == ["9"]
+
+
+def test_two_rows_of_three_become_rows_of_four_from_one_picture_to_the_next():
+    """My 3 goes to the end of the first row, three cards farther. The aces move up by one, so that one of them
+    seems to have stayed."""
+    table = Table()
+    row = "9d@500,100 6p@574,297 2p@651,297 3p@728,297"
+    table.show(row, pictures=5)
+    table.show(f"{row} 3p@574,396 Ap@649,396 Ap@726,396", pictures=5)
+    events = table.show(f"{row} 3p@806,297 Ap@572,396 Ap@649,396 2p@728,396", pictures=20)
+    assert labels(events) == ["2"]
+    assert rounds(table.events) == 0
+
+
+def test_two_narrow_rows_of_another_player_become_rows_of_four():
+    """The rows are closer together than the cards of a row. The 2 that goes to the first row covers the 6 there for
+    a moment, and the ace below that one moves another way."""
+    table = Table()
+    hand = ["9d@500,100", "2o@700,85", "2o@782,85", "6o@864,85", "2o@700,142", "3o@782,142", "Ao@863,142"]
+    for dealt in range(1, 8):
+        table.show(" ".join(hand[:dealt]), pictures=5)
+    table.show("2o@676,85 2o@758,85 2o@825,108 3o@709,142 Ao@787,142 9d@500,100")
+    table.show("2o@663,85 2o@744,85 6o@826,85 2o@891,89 3o@669,142 Ao@749,142 9d@500,100")
+    after = "2o@660,85 2o@742,85 6o@824,85 2o@906,85 3o@660,142 Ao@741,142 Qo@824,142 9d@500,100"
+    table.show(after, pictures=20)
+    assert labels(table.events[7:]) == ["Q"]
+
+
+def test_three_aces_of_the_second_row_move_up_by_one():
+    """The first of them goes to the first row. The other two come to lie just where the first two would have been if
+    the hand had only been centred again. Only the 10 at the third place shows that the hand was laid out anew."""
+    table = Table()
+    hand = ["9d@500,100", "7p@680,369", "Ap@760,369", "5p@840,369", "Ap@680,456", "Ap@760,456", "Ap@840,456"]
+    for dealt in range(1, 8):
+        table.show(" ".join(hand[:dealt]), pictures=5)
+    table.show("7p@659,369 Ap@739,369 5p@819,369 Ap@787,409 Ap@697,456 Ap@777,456 10p@800,456 9d@500,100")
+    table.show("7p@648,369 Ap@728,369 5p@808,369 Ap@849,382 Ap@660,456 Ap@740,456 10p@800,456 9d@500,100")
+    table.show("7p@642,369 Ap@722,369 5p@802,369 Ap@874,371 Ap@645,456 Ap@725,456 10p@800,456 9d@500,100")
+    after = "7p@640,369 Ap@720,369 5p@800,369 Ap@880,369 Ap@640,456 Ap@720,456 10p@800,456 9d@500,100"
+    table.show(after, pictures=20)
+    assert labels(table.events[7:]) == ["10"]
+
+
+def test_the_nearer_of_two_equal_cards_is_the_old_one_although_it_came_to_rest_later():
+    """Another player's queen makes room for a second one, which was seen first."""
+    table = Table()
+    table.show("9d@500,100 Qo@546,441 3o@586,441", pictures=8)
+    table.show("9d@500,100 Qo@546,441 3o@586,441 Qo@626,441")
+    table.show("9d@500,100 3o@574,441 Qo@626,441")
+    table.show("9d@500,100 Qo@530,441 Qo@626,441")
+    table.show("9d@500,100 Qo@526,441 3o@566,441 Qo@626,441", pictures=20)
+    assert labels(table.events[3:]) == ["Q"]
 
 
 def test_a_long_hand_that_moved_while_it_was_covered():
@@ -455,6 +581,42 @@ def test_a_cleared_table_is_a_new_round():
     assert labels(table.show("10p@500,400", pictures=3)) == ["10"]  # the same rank at the same place
 
 
+def test_the_next_deal_repeats_three_ranks_of_the_last_one():
+    """All cards are dealt at once, and three of them lie where equal ones lay. But the others are strange, and what
+    else lay there is not back. So the table was not just covered."""
+    table = Table()
+    mine_and_his = "4p@826,398 8p@775,397 9p@881,397 7d@291,197 Kd@233,196"
+    table.show(f"{mine_and_his} Qo@100,400 2o@150,400", pictures=20)
+    table.show(mine_and_his, pictures=6)
+    table.show(pictures=22)
+    events = table.show("4p@826,398 8p@775,397 7d@291,197 3o@100,400 6o@150,400", pictures=20)
+    assert sorted(labels(events)) == ["3", "4", "6", "7", "8"]
+    assert not [e for e in events if isinstance(e, CardRetracted)]
+    assert rounds(table.events) == 1
+
+
+def test_the_next_deal_fades_in_where_equal_cards_faded_out():
+    """My 3 and J and the dealer's A were followed by the same three ranks. The table was empty in between, only not
+    for long: it could be seen that nothing was left of the old cards before the new ones appeared."""
+    left = {"3", "J", "A", "K"}  # of which cards something can be seen
+    table = Table(still_there=lambda card: card.label in left)
+    table.show("3p@122,408 Jp@220,408 Ad@405,90 Kd@298,91", pictures=20)
+    table.show("3p@122,408 Jp@220,408", pictures=3)
+    table.show(pictures=4)
+    left.clear()
+    table.show(pictures=4)
+    left.add("3")
+    table.show(pictures=3)
+    table.show("3p@122,408", pictures=18)
+    left.add("J")
+    table.show("3p@122,408 Jp@220,408", pictures=10)
+    left.add("A")
+    table.show("3p@122,408 Jp@220,408 Ad@405,90", pictures=10)
+    assert labels(table.events[-3:]) == ["3", "J", "A"]
+    assert len(labels(table.events)) == 7
+    assert rounds(table.events) == 1
+
+
 @pytest.mark.parametrize("empty", [0, 1, 2, 4, 8])
 def test_a_new_deal_after_a_short_pause_or_none(empty):
     table = Table()
@@ -521,6 +683,20 @@ def test_a_card_that_was_first_taken_for_one_of_the_last_round_is_counted_once()
             del counted[event.card_id]
     assert sorted(counted.values()) == sorted(["K", "2", "K", "3", "8", "A", "Q", "8", "7"])
     assert rounds(table.events) == 1
+
+
+def test_the_dealers_last_card_stays_counted_when_all_others_were_gone_before_it_came():
+    """My hand and the other player's are over and cleared, then the dealer turns over his second card. The next
+    deal has an 8 where the dealer's other card was, so that one seems to have stayed."""
+    table = Table()
+    table.show("8d@295,190 4p@783,354 3p@715,354 Jp@853,354 3o@139,466 Qo@85,466 Ko@192,466", pictures=8)
+    table.show("8d@295,190", pictures=30)
+    assert labels(table.show("8d@295,190 2d@225,190", pictures=20)) == ["2"]
+    table.show(pictures=5)
+    events = table.show("8d@295,190 4p@761,391 3p@832,391 3o@112,488 7o@165,488", pictures=20)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert sorted(labels(events)) == ["3", "3", "4", "7", "8"]
+    assert rounds(events) == 1
 
 
 def test_a_new_deal_with_everybodys_cards_at_once():
@@ -617,6 +793,76 @@ def test_a_split_hand_that_takes_the_place_of_the_one_cleared_beside_it():
     events = table.show("7p@460,400 8p@480,400 4p@500,400 9d@500,100", pictures=8)
     assert labels(events) == ["4"]
     assert events[-1].joins == max(first, second, third)
+
+
+def test_a_split_hand_moves_over_and_gets_a_card_where_an_equal_one_lay():
+    """The first hand was 2, A, J, K and is over. The second one, 2 and 8, moves over and gets a jack, which lands
+    where the other jack was."""
+    table = Table()
+    table.show("2p@570,294 2p@650,294 9d@500,100", pictures=8)
+    table.show("2p@570,294 2p@833,294 9d@500,100", pictures=8)
+    second = "2p@833,294 8p@912,294 9d@500,100"
+    table.show(f"2p@570,294 Ap@648,294 Jp@728,294 {second}", pictures=8)
+    table.show(f"2p@570,294 Ap@648,294 Jp@728,294 Kp@570,402 {second}", pictures=8)
+    table.show(second, pictures=18)
+    before = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.label in "28"]
+    events = table.show("2p@694,294 Jp@728,294 9d@500,100")
+    events += table.show("2p@611,294 8p@689,294 Jp@728,294 9d@500,100")
+    events += table.show("2p@577,294 8p@655,294 Jp@728,294 9d@500,100")
+    events += table.show("2p@570,294 8p@648,294 Jp@728,294 9d@500,100", pictures=8)
+    assert labels(events) == ["J"]
+    assert events[-1].joins in before
+    assert rounds(table.events) == 0
+
+
+@pytest.mark.parametrize("over", ["7p@566,293 2p@639,293 6p@712,293 Jp@566,359", "7p@566,293 2p@639,293"])
+def test_the_second_split_hand_moves_over_and_gets_the_same_card_as_the_first(over):
+    """The first hand began with 7 and 2 and is over. The other 7 takes its place and gets a 2 on the way, which looks
+    as if the first hand were back."""
+    table = Table()
+    table.show("7p@566,293 7p@639,293 9d@500,100", pictures=8)
+    table.show("7p@566,293 7p@829,293 9d@500,100", pictures=8)
+    dealt = over.split()
+    for n in range(2, len(dealt) + 1):
+        table.show(" ".join(dealt[:n]) + " 7p@829,293 9d@500,100", pictures=8)
+    _, second = (e.card_id for e in table.events if isinstance(e, CardSeen) and e.label == "7")
+    table.show("7p@829,293 9d@500,100", pictures=6)
+    table.show("7p@707,293 2p@882,198 9d@500,100")
+    table.show("7p@603,293 2p@678,278 9d@500,100")
+    table.show("7p@569,293 2p@639,293 9d@500,100")
+    events = table.show("7p@566,293 2p@639,293 9d@500,100", pictures=20)
+    assert labels(events) == ["2"]
+    assert events[-1].joins == second
+    assert labels(table.show("7p@566,293 2p@639,293 3p@712,293 9d@500,100", pictures=5)) == ["3"]
+    assert rounds(table.events) == 0
+
+
+def test_the_next_card_appears_at_once_where_the_second_ace_lay_before_the_split():
+    """So something can be seen there, while the ace has already come to rest at its new place."""
+    table = Table()
+    table.show("Ap@266,433 Ap@346,433 9d@500,100", pictures=8)
+    table.still_there = lambda card: card.label == "A"
+    events = table.show("Ap@266,433 Ap@561,433 9d@500,100", pictures=3)
+    assert [type(e) for e in events] == [HandsLayout]
+    assert labels(table.show("Ap@266,433 Ap@561,433 9p@346,433 9d@500,100", pictures=5)) == ["9"]
+
+
+def test_a_third_ace_beside_a_covered_one_is_new():
+    table = Table()
+    table.show("Ap@266,433 Ap@346,433 9d@500,100", pictures=8)
+    table.still_there = lambda card: card.label == "A"
+    assert labels(table.show("Ap@266,433 Ap@426,433 9d@500,100", pictures=20)) == ["A"]
+
+
+def test_a_split_hand_that_was_covered_is_back_before_the_other_one():
+    """Nothing has moved. Something had covered both of my hands, and it goes away from left to right."""
+    table = Table()
+    table.show("7p@566,293 7p@639,293 9d@500,100", pictures=8)
+    table.show("7p@566,293 7p@829,293 9d@500,100", pictures=8)
+    table.show("7p@566,293 2p@639,293 6p@712,293 7p@829,293 9d@500,100", pictures=8)
+    table.show("9d@500,100", pictures=6)
+    table.show("7p@566,293 2p@639,293 9d@500,100", pictures=6)
+    assert table.show("7p@566,293 2p@639,293 6p@712,293 7p@829,293 9d@500,100", pictures=20) == []
 
 
 def test_my_hand_is_cleared_while_the_round_goes_on():

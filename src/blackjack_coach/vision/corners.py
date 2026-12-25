@@ -80,7 +80,7 @@ def find_corners(
     """
     symbols, canvas = symbols_on_paper(dark), _Canvas(dark)
     paper = canvas.paper_level(symbols.boxes)
-    possible = ~symbols.centred & (paper >= MIN_PAPER) & _on_white(frame, symbols.boxes, paper)
+    possible = ~symbols.centred & (paper >= MIN_PAPER) & on_white(frame, symbols.boxes, paper)
     corners = _corners_in(canvas, symbols, possible, paper)
     # The edge of a cream card on a pale grey table shows in a single colour channel only, that of a white card on
     # another one hardly at all. To look for them takes time and could find edges where there are none, so it is
@@ -186,7 +186,7 @@ def _corners_in(
     return out
 
 
-def _on_white(frame: np.ndarray, boxes: np.ndarray, paper: np.ndarray) -> np.ndarray:
+def on_white(frame: np.ndarray, boxes: np.ndarray, paper: np.ndarray) -> np.ndarray:
     """Is the paper around each symbol more or less white? The inside of golden letters is not."""
     if len(boxes) == 0:
         return np.zeros(0, bool)

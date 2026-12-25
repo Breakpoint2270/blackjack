@@ -108,6 +108,7 @@ class TableWatcher:
 
     def reset(self) -> None:
         """Forget the table, for example after a pause or when another region was chosen."""
+        self._recogniser.forget()
         self._tracker.reset()
         self._shuffles.reset()
         self._frame = self._observation = None

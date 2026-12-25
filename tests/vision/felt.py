@@ -24,8 +24,12 @@ POINTER = ((0, 0), (0, 17), (4, 13.5), (6.7, 19.5), (9.3, 18.4), (6.6, 12.6), (1
 
 
 class Felt:
+    #: Has the recogniser seen other cards of this table before?
+    known = False
+
     def __init__(self, width: int = 900, height: int = 600, colour=GREEN, **style) -> None:
         ensure_qt()
+        self._colour, self._changes = colour, style
         self._image = QImage(width, height, QImage.Format.Format_RGB32)
         self._image.fill(QColor(*colour))
         self._style = replace(themed_look("classic").card, **style)
@@ -108,7 +112,18 @@ class Felt:
         picture = self.picture()
         height, width = picture.shape[:2]
         calibration = Calibration(Rect(0, 0, width, height), (0, 0, 1, 0.5), (0, 0.5, 0.6, 1))
-        return Recogniser(calibration, built_in()).observe(picture, 0.0)
+        recogniser = Recogniser(calibration, built_in())
+        for size in (self._art or (120,)) if self.known else ():
+            recogniser.observe(self._others(size).picture(), -1.0)
+        return recogniser.observe(picture, 0.0)
+
+    def _others(self, height: float) -> Felt:
+        """Some cards with the same print, side by side."""
+        cards, step = ("2h", "5s", "7d", "8c", "Kh", "10s"), round(0.9 * height)
+        table = Felt(40 + len(cards) * step, round(height) + 60, self._colour, **self._changes)
+        for n, text in enumerate(cards):
+            table.card(text, 20 + n * step, 30, height)
+        return table
 
     def labels(self) -> list[str]:
         """The ranks that are seen, from left to right."""

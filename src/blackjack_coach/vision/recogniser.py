@@ -6,16 +6,20 @@ its suit. Of those that share a place or a card corner only the clearest is kept
 
 A piece of card that shows little more than the rank could just as well be a white badge with a number. It
 counts only if there is a suit beside the rank, or if the card that covers the rest of it is there, too.
+
+What this overlooks is found by a second look, as soon as it is known how the cards of this table are printed
+(see ``familiar``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect
 from .corners import Corner, find_corners
+from .familiar import Familiar, Find, Read, same_place
 from .patches import cut_patches
 from .symbols import darkness_image
 
@@ -30,10 +34,15 @@ _LEAST_SUIT = 8
 #: How wide a rank can be, compared with its height. What is wider is a rank together with something else.
 _WIDEST = {"10": 1.9, "A": 1.4, "K": 1.4, "Q": 1.25, "J": 1.25}
 _WIDEST_DIGIT = 1.1
+#: And how narrow. Scraps of a card's border can look like a 7. A J can be a mere line.
+_NARROWEST, _NARROWEST_DIGIT = {"J": 0.0}, 0.18
 #: How many guesses a card keeps for the question to the user.
 _GUESSES = 3
 #: The edges of two cards that lie flush are found so many pixels apart at most.
 _FLUSH = 3
+#: A card that is read with this chance shows how the others are printed. Below the other one it is worth to look for
+#: something at the same place that suits this table better.
+_CERTAIN, _DOUBTFUL = 0.97, 0.9
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,28 +60,60 @@ class ReadCard(DetectedCard):
 
 
 class Recogniser:
-    """Cards in single pictures. Knows nothing about what was on the table before."""
+    """Cards in single pictures. From one to the next it remembers only how the cards are printed."""
 
     def __init__(self, calibration: Calibration, model: RankModel) -> None:
         self._calibration = calibration
-        self.model = model
+        self._model = model
+        self._familiar = Familiar()
+
+    @property
+    def model(self) -> RankModel:
+        return self._model
+
+    @model.setter
+    def model(self, model: RankModel) -> None:
+        self._model = model
+        self.forget()  # it may read them differently
+
+    def forget(self) -> None:
+        """Another table may come now."""
+        self._familiar = Familiar()
 
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
         dark = darkness_image(frame)
-        symbols = find_corners(
-            frame, dark, lambda shapes: self._read(dark, shapes)[1].max(axis=1) >= LEAST_CHANCE
-        )
+
+        def read(shapes: list[tuple[Rect, float]]) -> tuple[np.ndarray, np.ndarray]:
+            return self._read(dark, shapes)
+
+        found = self._first_look(frame, dark, read)
+        for find in found:
+            if find.symbol.sure and find.chance >= _CERTAIN:
+                self._familiar.learn(dark, find)
+        found = [
+            replace(find, chances=find.chances * self._familiar.plausible(find.symbol.box.h))
+            for find in found
+        ]
+        clear = [find for find in found if find.chance >= _DOUBTFUL]
+        doubtful = [find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL]
+        overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
+        found = _without_repeats(clear + _likelier(doubtful, overlooked))
+        faces = [find.symbol.face for find in found]
+        cards = [self._card(frame, find, faces) for find in found]
+        return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
+
+    def _first_look(self, frame: np.ndarray, dark: np.ndarray, read: Read) -> list[Find]:
+        """The cards that can be found without knowing the table."""
+        symbols = find_corners(frame, dark, lambda shapes: read(shapes)[1].max(axis=1) >= LEAST_CHANCE)
         if not symbols:
-            return FrameObservation(t, ())
-        patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
+            return []
+        patches, chances = read([(s.box, s.paper) for s in symbols])
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _without_pictures(symbols, chosen)
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
-        faces = [symbols[n].face for n in chosen]
-        cards = [self._card(frame, symbols[n], patches[n], chances[n], faces) for n in chosen]
-        return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
+        return [Find(symbols[n], patches[n], chances[n]) for n in chosen]
 
     def _read(self, dark: np.ndarray, symbols: list[tuple[Rect, float]]) -> tuple[np.ndarray, np.ndarray]:
         """The patch of each symbol, and how likely it shows each of the ranks, in the order of ``FACE_LABELS``.
@@ -81,11 +122,12 @@ class Recogniser:
         """
         different = {symbol: n for n, symbol in enumerate(dict.fromkeys(symbols))}
         patches = cut_patches(dark, list(different))
-        labels = tuple(self.model.labels)
-        chances = self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
+        labels = tuple(self._model.labels)
+        chances = self._model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
         shapes = np.array([(box.w - 1) / box.h for box, _ in different])
         widest = np.array([_WIDEST.get(label, _WIDEST_DIGIT) for label in FACE_LABELS])
-        chances = np.where(shapes[:, None] <= widest, chances, 0.0)
+        narrowest = np.array([_NARROWEST.get(label, _NARROWEST_DIGIT) for label in FACE_LABELS])
+        chances = np.where((shapes[:, None] <= widest) & (shapes[:, None] >= narrowest), chances, 0.0)
         numbers = [different[symbol] for symbol in symbols]
         return patches[numbers], chances[numbers]
 
@@ -108,9 +150,8 @@ class Recogniser:
         _, chances = self._read(dark, [(s.beside, s.paper) for _, s in beside])
         return {n for (n, _), chance in zip(beside, chances.sum(axis=1), strict=True) if chance < 0.1}
 
-    def _card(
-        self, frame: np.ndarray, symbol: Corner, patch: np.ndarray, chances: np.ndarray, faces: list[Rect]
-    ) -> ReadCard:
+    def _card(self, frame: np.ndarray, find: Find, faces: list[Rect]) -> ReadCard:
+        symbol, chances = find.symbol, find.chances
         height, width = frame.shape[:2]
         x, y = symbol.box.center
         best = np.argsort(-chances, kind="stable")[:_GUESSES]
@@ -126,7 +167,7 @@ class Recogniser:
             confidence=float(chances[best[0]]),
             zone=self._calibration.zone_at(x / width, y / height),
             candidates=tuple((FACE_LABELS[n], float(chances[n])) for n in best),
-            patch=patch,
+            patch=find.patch,
             picture=picture,
             face=symbol.face,
             inset=(symbol.box.x - left, symbol.box.y - top),
@@ -162,17 +203,50 @@ def _bonus(symbol: Corner, rival: Corner) -> float:
     if _frames(symbol, rival) or _frames(rival, symbol):
         return 1.0 if _frames(rival, symbol) else -1.0
     if a.right <= b.x + 1 or b.right <= a.x + 1 or a.bottom <= b.y + 1 or b.bottom <= a.y + 1:
-        # Two symbols. Court cards often show their letter a second time in the middle.
-        return _INDEX_BONUS if a.x + a.y < b.x + b.y else 0.0
+        # Two symbols. Court cards often show their letter a second time in the middle, on the same paper.
+        first = a.x + a.y < b.x + b.y and a.x > rival.face.x and a.y >= rival.face.y
+        return _INDEX_BONUS if first else 0.0
     # One is a part of the other. The upper half of a 3 can look like a Q.
     return _WHOLE_BONUS if 1.2 * b.h < a.h <= 3 * b.h else 0.0
 
 
 def _frames(outer: Corner, inner: Corner) -> bool:
-    """Does the larger symbol contain the card's corner with the smaller one? Then it is the card's border."""
+    """Does the larger symbol contain the card's corner with the smaller one? Then it is the card's border.
+
+    That runs along the whole card. A rank has a part that seems to stand in a corner sometimes, too.
+    """
     a, b, face = outer.box, inner.box, inner.face
     starts_there = a.x <= face.x + 1 and a.y <= face.y + 1 and a.x + 2 <= b.x and a.y + 2 <= b.y
-    return inner.sure and starts_there and a.right >= b.right and a.bottom >= b.bottom
+    contains = a.right >= b.right and a.bottom >= b.bottom
+    goes_on = a.right >= face.right - 3 or a.bottom >= face.bottom - 3
+    return inner.sure and starts_there and contains and goes_on
+
+
+def _likelier(some: list[Find], others: list[Find]) -> list[Find]:
+    """All of these, but where both have found something, only what is more likely."""
+    kept: list[Find] = []
+    for find in sorted((*some, *others), key=lambda find: -find.chance):
+        if not any(same_place(find.symbol, other.symbol) for other in kept):
+            kept.append(find)
+    return kept
+
+
+def _without_repeats(finds: list[Find]) -> list[Find]:
+    """The cards without what only repeats the rank of one, in its other upper corner or further down.
+
+    Next to a line in the picture of a court card, or at the card's left edge, that can look like another card.
+    But another card would hide a part of the first one.
+    """
+
+    def repeats(find: Find, card: Find) -> bool:
+        (a, face), (b, other) = ((f.symbol.box, f.symbol.face) for f in (card, find))
+        if find.label != card.label or b.x <= a.x or not (b.right <= face.right and b.bottom <= face.bottom):
+            return False
+        in_the_corner = abs(other.y - face.y) <= _FLUSH and face.right - b.right <= a.x - face.x + 4
+        further_down = b.y >= a.bottom and abs(other.x - face.x) <= 1 and other.bottom <= face.bottom + 1
+        return in_the_corner or further_down
+
+    return [find for find in finds if not any(repeats(find, card) for card in finds if card is not find)]
 
 
 def _same_card(a: Corner, b: Corner) -> bool:

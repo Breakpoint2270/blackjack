@@ -69,11 +69,92 @@ def test_crowded_print_that_once_went_wrong(seed, moment):
     assert mistakes_at(seed, moment, crowded=True, among=6) == []
 
 
-def mistakes_at(seed: int, moment: float, *, crowded: bool, among: int) -> list[str]:
-    scene = mock_scene(seed, seats=seed % 4, crowded=crowded)
-    t = next(t for t in random_moments(scene, among, seed) if abs(t - moment) < 0.006)
-    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(t), t)
-    return compare(seen, scene.cards_at(t), 0.9).notes
+#: Tables where no card is on its way, from the seeds that are for tuning.
+AT_REST = {"crowded": None, "among": 8, "spacing": (3.0, 9.0), "animated": False}
+
+
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (1900028, 5.13),  # a scrap of the card's own border looked like a 7
+        (1900137, 26.30),  # a curve of the 5 looked like a J, and the 5 was taken for the border around it
+    ],
+)
+def test_scraps_that_once_looked_like_ranks(seed, moment):
+    assert mistakes_at(seed, moment, **AT_REST) == []
+
+
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (1900015, 13.81),  # small ranks in narrow strips
+        (1900027, 26.78),
+        (1900034, 24.41),
+        (1900027, 19.09),  # ranks that touch a suit, a pip, a picture or the next card
+        (1900027, 35.30),
+        (1900060, 28.10),
+        (1900120, 19.69),
+        (1900219, 16.62),
+        (1900234, 11.70),
+        (1900088, 23.06),  # a large spade right beside the rank
+        (1900175, 42.19),  # an edge that is not quite straight
+        (1900201, 3.86),
+        (1900201, 17.29),
+        (1900003, 5.14),  # a small 5 that is a little like a 6
+        (1901132, 20.83),  # ranks that reach up to the card's left edge
+        (1901132, 40.70),
+        (1902079, 7.82),  # and a suit that does
+        (1901169, 26.73),  # the next card hides most of the left edge
+        (1901062, 7.86),  # the 0 of a narrow 10 alone looked like a Q
+        (1902049, 52.12),  # the mouse pointer touches the rank and hides a part of the upper edge
+    ],
+)
+def test_what_only_the_second_look_finds(seed, moment):
+    """It has to know how the cards of this table are printed, and that takes some pictures."""
+    assert mistakes_at(seed, moment, seen_before=True, **AT_REST) == []
+
+
+@pytest.mark.parametrize(
+    ("seed", "moment"),
+    [
+        (1901067, 5.30),  # digits on chips
+        (1901258, 35.81),
+        (1901025, 3.82),  # an 8 upside down, with a pip above it
+        (1901130, 6.28),
+        (1901213, 35.09),  # a 9 upside down
+        (1901173, 13.08),  # white letters
+        (1901287, 17.40),  # golden letters
+        (1901115, 32.45),  # words that are much smaller than the ranks
+        (1901360, 27.36),
+        (1902127, 49.06),  # a badge, and the end of a shadow on a pale table beside it
+        (1902218, 33.59),  # the rank in the other upper corner, right behind a line of the picture
+        (1902076, 45.37),  # and once more in the middle of the card
+    ],
+)
+def test_what_is_no_card_either_when_the_print_is_known(seed, moment):
+    assert mistakes_at(seed, moment, seen_before=True, **AT_REST) == []
+
+
+def mistakes_at(
+    seed: int,
+    moment: float,
+    *,
+    crowded: bool | None,
+    among: int,
+    spacing=(2.0, 9.0),
+    animated=True,
+    seen_before=False,
+) -> list[str]:
+    """What is read wrongly in the picture of that moment, either as the first one or after those before it."""
+    scene = mock_scene(seed, seats=seed % 4, crowded=crowded, animated=animated)
+    recogniser = Recogniser(calibration_of(scene), built_in())
+    for t in random_moments(scene, among, seed, spacing):
+        now = abs(t - moment) < 0.006
+        if now or seen_before:
+            seen = recogniser.observe(scene.frame(t), t)
+        if now:
+            return compare(seen, scene.cards_at(t), 0.9).notes
+    raise AssertionError(f"there is no such moment: {moment}")
 
 
 # -- The bookkeeping. --

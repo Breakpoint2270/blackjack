@@ -11,6 +11,12 @@ from .felt import WHITE, Felt
 RANKS = list(FACE_LABELS)
 
 
+@pytest.fixture(autouse=True, params=[False, True], ids=["at first sight", "print known"])
+def known(request, monkeypatch):
+    """When it is known how the cards of a table are printed, the recogniser takes a second look at each picture."""
+    monkeypatch.setattr(Felt, "known", request.param)
+
+
 # -- Every card, in many shapes. --
 
 

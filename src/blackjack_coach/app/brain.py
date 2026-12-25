@@ -28,11 +28,15 @@ class WarmUp:
     """Load everything, and on the very first start compile it."""
 
     rules: Rules
+    #: As in ``AboutHand``.
+    models: Path | None = None
 
     def answer(self) -> bool:
         from .. import engine
 
         engine.warm_up(self.rules)
+        if self.models is not None:
+            _challenger(self.models, self.rules)
         return True
 
 
@@ -95,8 +99,8 @@ class Brain(QObject):
 
     def start(self, rules: Rules) -> None:
         self.use_rules(rules)
-        for worker in (self._hands, self._rounds):
-            worker.ask(WarmUp(rules))
+        self._hands.ask(WarmUp(rules, self._models))
+        self._rounds.ask(WarmUp(rules))
 
     def use_rules(self, rules: Rules) -> None:
         self._rules = rules

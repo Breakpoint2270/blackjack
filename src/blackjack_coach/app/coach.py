@@ -161,8 +161,9 @@ class Coach(QObject):
             return
         self._closed = True
         self._clock.stop()
-        self.panel.hide()
-        self.pad.hide()
+        for window in (self.panel, self.pad):
+            window.removeEventFilter(self)
+            window.hide()
         self.hotkeys.stop()
         self.eyes.stop(wait=1.0)
         self.brain.close()

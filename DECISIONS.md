@@ -114,6 +114,7 @@ Choices made without asking, why, and what would change them. Newest section las
 | Second | 3,000,000 and 3,500,000 | 99.76% of 13,135: passed | 12 shoes, 3,056 cards, none missed, **one counted twice: failed** |
 | Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
 | Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, all 14 shuffles noticed: passed |
+| Fifth | 7,000,000 and 7,500,000 | 99.79% of 13,157: passed | 14 shoes, 3,376 cards, none missed, none twice, all 14 shuffles noticed: passed |
 
 * **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
   from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after
@@ -125,6 +126,10 @@ Choices made without asking, why, and what would change them. Newest section las
   one. The reader of shuffle words was trained afresh with more banners, above all with those that it had got wrong.
   Of 16,620 banners that say something else, it now takes 2 for a shuffle and asks about 7. With the old one it was 2 and
   17 of only 4,260.
+* **Why there was a fifth one, although the fourth had passed.** Its pictures showed a few cards that were not there: a
+  card's border taken for a 7, stripes on a card's back for an 8, an upside-down 6 for a 9. After the repair the code was
+  no longer the one that had been checked. Pictures of the fourth check were used for that repair, so the fifth got
+  tables of its own.
 * **The end-to-end check judges by the dealt cards alone.** The mock table writes down what it deals and when, and a
   separate program compares that with everything the panel showed: cards, count, advice, bet, log and times.
 * **Nothing in the app can act.** A test reads the whole source code and fails if any part could click, type, start

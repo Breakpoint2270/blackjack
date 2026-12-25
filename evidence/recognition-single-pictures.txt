@@ -1,109 +1,102 @@
-$ python -m blackjack_coach.vision.evaluate --seed 6000000 --processes 2 --notes 80
-commit e95533a, started 2026-12-25 09:25:54 UTC
-known fonts and layouts: 99.617% of 13,061 cards
-  pictures 2,400, all cards right in 98.79%
-  visible cards 13,050: right 13,011, missed 33, misread 6; phantoms 11; right but in the wrong zone 0
-  would ask about 0.131% of the right readings and about 6 of 17 mistakes
-  partly covered cards 349, of which 121 were read rightly
-  time per picture: median 65 ms, 99% within 230 ms
-  mix-ups: 3 as J (4), Q as 9 (1), 10 as K (1), 3 as Q (1)
-    seed 6000003, 16.76 s: Q at 797,268 missed
-    seed 6000039, 6.38 s: 8 at 93,97 missed
-    seed 6000039, 6.38 s: K at 111,341 missed
-    seed 6000039, 6.38 s: 9 at 653,23 missed
-    seed 6000039, 9.37 s: 8 at 93,97 missed
-    seed 6000039, 9.37 s: K at 111,341 missed
-    seed 6000070, 14.65 s: Q at 949,349 read as 9 (0.98), 92% visible
-    seed 6000145, 8.70 s: 9 (1.00) seen at Rect(x=172, y=343, w=12, h=15)
-    seed 6000145, 8.70 s: 3 (1.00) seen at Rect(x=582, y=424, w=11, h=15)
-    seed 6000258, 29.61 s: 10 at 695,317 read as K (1.00), 100% visible
-    seed 6000259, 17.30 s: 7 (0.61) seen at Rect(x=125, y=405, w=13, h=11)
-    seed 6000321, 8.97 s: 7 (0.90) seen at Rect(x=363, y=419, w=6, h=18)
-    seed 6000321, 8.97 s: 7 (0.92) seen at Rect(x=433, y=437, w=5, h=15)
-    seed 6000321, 15.59 s: 7 (0.92) seen at Rect(x=380, y=424, w=5, h=15)
-    seed 6000339, 11.02 s: 4 at 555,122 missed
-    seed 6000339, 11.02 s: 10 at 861,348 missed
-    seed 6000367, 12.69 s: 6 at 21,316 missed
-    seed 6000367, 20.38 s: 9 at 21,316 missed
-    seed 6000456, 6.78 s: 3 at 506,114 read as Q (0.54), 100% visible, turning
-    seed 6000485, 4.30 s: 8 (0.90) seen at Rect(x=554, y=114, w=6, h=13)
-    seed 6000491, 10.13 s: 7 (0.67) seen at Rect(x=400, y=451, w=7, h=9)
-    seed 6000491, 16.91 s: 7 (0.65) seen at Rect(x=369, y=451, w=7, h=9)
-    seed 6000491, 24.56 s: 7 (0.65) seen at Rect(x=337, y=451, w=7, h=9)
-    seed 6000509, 7.24 s: Q at 888,109 missed
-    seed 6000509, 7.24 s: 5 at 910,109 missed
-    seed 6000509, 7.24 s: 5 at 393,429 missed
-    seed 6000509, 7.24 s: J at 454,429 missed
-    seed 6000509, 15.55 s: 2 at 119,429 missed
-    seed 6000509, 15.55 s: 2 at 487,429 missed
-    seed 6000509, 15.55 s: Q at 922,109 missed
-    seed 6000509, 23.67 s: J at 899,109 missed
-    seed 6000509, 23.67 s: 10 at 922,109 missed
-    seed 6000524, 13.46 s: 8 at 556,121 missed
-    seed 6000539, 6.87 s: Q at 103,113 missed
-    seed 6000539, 6.87 s: Q at 958,351 missed
-    seed 6000539, 6.87 s: J at 122,113 missed
-    seed 6000539, 9.22 s: Q at 103,113 missed
-    seed 6000539, 9.22 s: Q at 958,351 missed
-    seed 6000539, 9.22 s: J at 122,113 missed
-    seed 6000539, 14.93 s: Q at 103,113 missed
-    seed 6000539, 14.93 s: Q at 546,116 missed
-    seed 6000539, 14.93 s: J at 122,113 missed
-    seed 6000539, 23.46 s: 9 at 103,351 missed
-    seed 6000539, 23.46 s: 10 at 949,351 missed
-    seed 6000539, 23.46 s: 10 at 554,116 missed
-    seed 6000539, 23.46 s: 9 at 122,351 missed
-    seed 6000582, 8.43 s: 3 at 529,431 read as J (0.60), 100% visible
-    seed 6000582, 10.47 s: 3 at 529,431 read as J (0.98), 100% visible
-    seed 6000582, 14.39 s: 3 at 529,431 read as J (0.98), 100% visible
-    seed 6000582, 19.35 s: 3 at 503,438 read as J (0.98), 100% visible
+$ python -m blackjack_coach.vision.evaluate --seed 7000000 --processes 2 --notes 80
+commit f500e76, started 2026-12-25 10:06:53 UTC
+known fonts and layouts: 99.787% of 13,157 cards
+  pictures 2,400, all cards right in 99.08%
+  visible cards 13,155: right 13,129, missed 26, misread 0; phantoms 2; right but in the wrong zone 0
+  would ask about 0.107% of the right readings and about 1 of 2 mistakes
+  partly covered cards 400, of which 158 were read rightly
+  time per picture: median 52 ms, 99% within 150 ms
+  mix-ups: 5 as 3 (1)
+    seed 7000153, 8.37 s: 5 at 961,-4 read as 3 (0.89), 67% visible
+    seed 7000182, 4.38 s: 8 at 22,356 missed
+    seed 7000182, 4.38 s: 8 at 879,356 missed
+    seed 7000182, 14.67 s: 4 at 22,356 missed
+    seed 7000182, 14.67 s: 9 at 858,356 missed
+    seed 7000182, 14.67 s: 9 at 43,356 missed
+    seed 7000182, 17.40 s: 4 at 22,356 missed
+    seed 7000182, 17.40 s: 9 at 858,356 missed
+    seed 7000182, 17.40 s: 9 at 43,356 missed
+    seed 7000198, 5.16 s: 7 at 797,70 missed
+    seed 7000198, 5.16 s: 7 at 797,268 missed
+    seed 7000198, 8.22 s: Q at 797,290 missed
+    seed 7000206, 8.07 s: J at 943,459 missed
+    seed 7000206, 21.49 s: 10 at 914,444 missed
+    seed 7000232, 26.52 s: 8 at 350,67 missed
+    seed 7000243, 7.68 s: J at 352,137 missed
+    seed 7000274, 6.72 s: 10 at 844,397 missed
+    seed 7000295, 8.76 s: A at 136,352 missed
+    seed 7000310, 16.22 s: 10 at 959,342 missed
+    seed 7000371, 2.86 s: 10 at 109,445 missed
+    seed 7000371, 5.85 s: 10 at 101,447 missed
+    seed 7000371, 8.50 s: 10 at 101,447 missed
+    seed 7000371, 14.90 s: 6 at 555,446 missed
+    seed 7000386, 23.00 s: Q at 632,447 missed
+    seed 7000412, 4.16 s: 6 at 144,408 missed
+    seed 7000451, 7.62 s: J at 953,343 missed
+    seed 7000531, 7.03 s: 10 (0.96) seen at Rect(x=32, y=202, w=28, h=22)
+    seed 7000561, 16.01 s: Q at 129,351 missed
 
-fonts never seen in training: 99.525% of 3,160 cards
-  pictures 600, all cards right in 98.50%
-  visible cards 3,159: right 3,145, missed 14, misread 0; phantoms 1; right but in the wrong zone 0
-  would ask about 0.986% of the right readings and about 1 of 1 mistakes
-  partly covered cards 92, of which 30 were read rightly
-  time per picture: median 54 ms, 99% within 166 ms
-  mix-ups: 6 as Q (1)
-    seed 6000627, 24.21 s: 6 at 379,115 read as Q (0.51), 100% visible, turning
-    seed 6000646, 4.93 s: 9 at 947,351 missed
-    seed 6000654, 7.04 s: 3 at 100,425 missed
-    seed 6000661, 19.26 s: 2 at 541,106 missed
-    seed 6000671, 2.97 s: 10 at 39,431 missed
-    seed 6000671, 2.97 s: 2 at 799,314 missed
-    seed 6000671, 8.38 s: 10 at 39,431 missed
-    seed 6000671, 8.38 s: 2 at 799,314 missed
-    seed 6000671, 8.38 s: 10 at 39,129 missed
-    seed 6000671, 11.18 s: 10 at 39,431 missed
-    seed 6000671, 11.18 s: 2 at 799,314 missed
-    seed 6000671, 11.18 s: 10 at 39,129 missed
-    seed 6000671, 17.89 s: 2 at 41,431 missed
-    seed 6000671, 17.89 s: 8 at 799,314 missed
-    seed 6000745, 23.23 s: 4 at 501,117 missed
+fonts never seen in training: 99.666% of 3,293 cards
+  pictures 600, all cards right in 98.33%
+  visible cards 3,291: right 3,282, missed 8, misread 1; phantoms 2; right but in the wrong zone 0
+  would ask about 0.061% of the right readings and about 2 of 3 mistakes
+  partly covered cards 144, of which 73 were read rightly
+  time per picture: median 49 ms, 99% within 171 ms
+  mix-ups: 2 as 9 (1), 3 as J (1)
+    seed 7000650, 7.71 s: K at 643,444 missed
+    seed 7000656, 20.38 s: 2 at 202,395 read as 9 (0.57), 100% visible
+    seed 7000676, 23.17 s: 2 at 45,474 missed
+    seed 7000690, 8.09 s: A at 134,351 missed
+    seed 7000690, 8.09 s: 9 at 557,438 missed
+    seed 7000691, 7.14 s: 2 at 120,345 missed
+    seed 7000691, 15.95 s: 2 at 1026,197 missed
+    seed 7000691, 20.35 s: 2 at 937,350 missed
+    seed 7000706, 2.99 s: Q at 855,350 missed
+    seed 7000734, 3.61 s: 2 (1.00) seen at Rect(x=686, y=144, w=9, h=15)
+    seed 7000744, 13.88 s: 3 at 959,-12 read as J (0.55), 58% visible
 
-layouts never seen in training: 99.908% of 3,266 cards
-  pictures 600, all cards right in 99.50%
-  visible cards 3,265: right 3,263, missed 1, misread 1; phantoms 1; right but in the wrong zone 0
-  would ask about 0.031% of the right readings and about 1 of 2 mistakes
-  partly covered cards 123, of which 23 were read rightly
-  time per picture: median 72 ms, 99% within 312 ms
-  mix-ups: 6 as Q (1), Q as 6 (1)
-    seed 6000768, 6.83 s: 6 at 571,295 read as Q (0.48), 0% visible
-    seed 6000775, 2.33 s: 2 at 573,297 missed
-    seed 6000833, 4.52 s: Q at 646,297 read as 6 (1.00), 100% visible
+layouts never seen in training: 99.237% of 3,408 cards
+  pictures 600, all cards right in 98.17%
+  visible cards 3,407: right 3,382, missed 24, misread 1; phantoms 1; right but in the wrong zone 0
+  would ask about 0.296% of the right readings and about 1 of 2 mistakes
+  partly covered cards 168, of which 42 were read rightly
+  time per picture: median 56 ms, 99% within 181 ms
+  mix-ups: 9 as Q (1)
+    seed 7000759, 21.74 s: 8 at 710,437 missed
+    seed 7000782, 5.05 s: A at 650,293 missed
+    seed 7000807, 20.79 s: 3 (0.72) seen at Rect(x=489, y=684, w=4, h=9)
+    seed 7000822, 4.94 s: 6 at 34,433 missed
+    seed 7000822, 4.94 s: 10 at 298,433 missed
+    seed 7000822, 4.94 s: 9 at 644,289 missed
+    seed 7000822, 8.96 s: 6 at 34,433 missed
+    seed 7000822, 8.96 s: 10 at 298,433 missed
+    seed 7000822, 8.96 s: 6 at 45,179 missed
+    seed 7000822, 8.96 s: Q at 84,179 missed
+    seed 7000822, 8.96 s: 9 at 157,433 missed
+    seed 7000822, 8.96 s: 8 at 124,179 missed
+    seed 7000822, 16.25 s: 7 at 562,289 missed
+    seed 7000822, 16.25 s: 8 at 298,433 missed
+    seed 7000822, 16.25 s: 5 at 644,289 missed
+    seed 7000822, 16.25 s: 7 at 95,433 missed
+    seed 7000822, 16.25 s: Q at 359,433 missed
+    seed 7000822, 16.25 s: 2 at 726,289 missed
+    seed 7000822, 20.65 s: 5 at 284,116 missed
+    seed 7000822, 20.65 s: 7 at 71,172 missed
+    seed 7000822, 20.65 s: Q at 173,172 missed
+    seed 7000822, 20.65 s: 6 at 82,73 missed
+    seed 7000843, 12.36 s: 5 at 184,174 missed
+    seed 7000848, 19.67 s: Q at 125,181 missed
+    seed 7000848, 27.07 s: Q at 125,181 missed
+    seed 7000879, 18.21 s: 9 at 301,432 read as Q (1.00), 100% visible
 
-large windows: 99.615% of 1,300 cards
-  pictures 240, all cards right in 98.75%
-  visible cards 1,296: right 1,295, missed 1, misread 0; phantoms 4; right but in the wrong zone 0
-  would ask about 0.000% of the right readings and about 2 of 4 mistakes
-  partly covered cards 33, of which 10 were read rightly
-  time per picture: median 74 ms, 99% within 209 ms
-  mix-ups: 9 as Q (1), 10 as K (1), 6 as 5 (1), 3 as J (1)
-    seed 6000903, 13.16 s: K at 1467,898 missed
-    seed 6000914, 15.45 s: 9 at 1415,175 read as Q (0.72), 88% visible
-    seed 6000934, 15.98 s: 10 at 234,668 read as K (1.00), 75% visible
-    seed 6000934, 15.98 s: 6 at 1868,668 read as 5 (0.83), 75% visible
-    seed 6000934, 15.98 s: 3 at 1943,668 read as J (1.00), 75% visible
+large windows: 99.850% of 1,330 cards
+  pictures 240, all cards right in 99.17%
+  visible cards 1,329: right 1,328, missed 1, misread 0; phantoms 1; right but in the wrong zone 0
+  would ask about 0.000% of the right readings and about 1 of 1 mistakes
+  partly covered cards 15, of which 1 were read rightly
+  time per picture: median 70 ms, 99% within 325 ms
+    seed 7000904, 7.13 s: 4 (0.89) seen at Rect(x=1791, y=978, w=24, h=48)
+    seed 7000937, 19.07 s: 5 at 1547,1262 missed
 
-PASS: 99.525% or more in every set, required are 99%
-exit code 0, finished 2026-12-25 09:29:53 UTC
+PASS: 99.237% or more in every set, required are 99%
+exit code 0, finished 2026-12-25 10:10:01 UTC

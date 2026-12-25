@@ -1,0 +1,102 @@
+"""The program itself: its options, its settings file, and one real start and stop."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import pytest
+
+from blackjack_coach import __version__
+from blackjack_coach.__main__ import load_settings, main
+from blackjack_coach.config import AppConfig, save
+from blackjack_coach.interfaces import Rules
+
+
+def test_version_and_help(capsys):
+    for option, text in (("--version", __version__), ("--help", "never clicks")):
+        with pytest.raises(SystemExit) as end:
+            main([option])
+        assert end.value.code == 0 and text in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("wrong", [["--manual", "--screen"], ["--autoplay"], ["table"]])
+def test_wrong_options_are_refused(wrong, capsys):
+    with pytest.raises(SystemExit) as end:
+        main(wrong)
+    assert end.value.code == 2 and "usage" in capsys.readouterr().err
+
+
+def test_settings_are_read(tmp_path):
+    assert load_settings(tmp_path / "none.json") == (AppConfig(), "")
+    config = AppConfig(rules=Rules(decks=6))
+    save(config, tmp_path / "settings.json")
+    assert load_settings(tmp_path / "settings.json") == (config, "")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{",
+        b"",
+        b"\xff\xfe\x00",
+        b"[]",
+        b'{"version": 1, "rules": {"decks": 99}}',
+        b'{"version": 1, "ui": 5}',
+    ],
+)
+def test_a_settings_file_that_cannot_be_used_is_kept_and_said(tmp_path, content):
+    file = tmp_path / "settings.json"
+    file.write_bytes(content)
+    config, message = load_settings(file)
+    assert config == AppConfig()
+    assert "settings.broken.json" in message
+    assert not file.exists() and (tmp_path / "settings.broken.json").read_bytes() == content
+
+
+def children(pid: int) -> list[int]:
+    listed = subprocess.run(
+        ["ps", "-o", "pid=", "--ppid", str(pid)], capture_output=True, text=True, check=False
+    )
+    return [int(line) for line in listed.stdout.split()]
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send Ctrl+C to one other process")
+def test_a_real_start_and_ctrl_c(tmp_path):
+    environment = {**os.environ, "BLACKJACK_COACH_HOME": str(tmp_path), "QT_QPA_PLATFORM": "offscreen"}
+    app = subprocess.Popen(
+        [sys.executable, "-m", "blackjack_coach", "--manual"],
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        log = tmp_path / "logs" / "app.log"
+        deadline = time.monotonic() + 60
+        while not (log.exists() and "The maths is ready" in log.read_text()):
+            assert app.poll() is None and time.monotonic() < deadline, app.communicate()[0]
+            time.sleep(0.05)
+        started = children(app.pid)
+        assert len(started) >= 2  # one process for hands, one for the next round
+        app.send_signal(signal.SIGINT)
+        output, _ = app.communicate(timeout=10)
+        assert (app.returncode, output) == (0, "")
+        assert "ERROR" not in log.read_text() and "CRITICAL" not in log.read_text()
+        until = time.monotonic() + 5
+        while any(map(alive, started)) and time.monotonic() < until:
+            time.sleep(0.05)
+        assert not any(map(alive, started))
+        assert (tmp_path / "settings.json").exists()
+    finally:
+        if app.poll() is None:
+            app.kill()

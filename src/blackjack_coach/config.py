@@ -91,7 +91,9 @@ def from_dict(raw: dict[str, Any]) -> AppConfig:
         raise ConfigError(f"unknown section(s) in the settings file: {', '.join(sorted(unknown))}")
     built: dict[str, Any] = {}
     for name, cls in sections.items():
-        values = dict(raw.get(name) or {})
+        if not isinstance(raw.get(name, {}), dict):
+            raise ConfigError(f"{name!r} must be a group of settings")
+        values = dict(raw.get(name, {}))
         known = {f.name: f for f in dataclasses.fields(cls)}
         extra = set(values) - set(known)
         if extra:

@@ -159,6 +159,11 @@ class Coach(QObject):
         """Stop everything and write down what is still open."""
         if self._closed:
             return
+        # The windows report a move only when they have come to rest, and that may be too late now.
+        self._remember(
+            panel_pos=(self.panel.x(), self.panel.y()),
+            pad_pos=(self.pad.x(), self.pad.y()),
+        )
         self._closed = True
         self._clock.stop()
         for window in (self.panel, self.pad):
@@ -256,6 +261,8 @@ class Coach(QObject):
             chosen = self._choose_table(self.panel)
         finally:
             self._in_dialog = False
+        if self._closed:  # in the meantime
+            return
         if chosen is not None:
             self.config = replace(self.config, vision=replace(self.config.vision, calibration=chosen))
             self._save_settings()
@@ -268,7 +275,7 @@ class Coach(QObject):
             new = SettingsDialog(self.config, self.panel).result_config()
         finally:
             self._in_dialog = False
-        if new is not None:
+        if new is not None and not self._closed:
             # The windows may have been moved while the dialog was open.
             now = self.config.ui
             self.apply(replace(new, ui=replace(new.ui, panel_pos=now.panel_pos, pad_pos=now.pad_pos)))
@@ -336,10 +343,9 @@ class Coach(QObject):
         if not self.config.learning.save_corrections:
             return
         asked = any(isinstance(q, CardQuestion) and q.card_id == card_id for q in self.session.questions())
-        image = self.session.card_image(card_id)
-        if image is None or image[0] is None:
+        patch, predicted, confidence = self.session.card_image(card_id)
+        if patch is None:
             return
-        patch, predicted, confidence = image
         kind = "asked" if asked else "fixed"
         self._write(
             "The correction could not be saved",
@@ -395,6 +401,8 @@ class Coach(QObject):
 
     def _remember(self, **places: Any) -> None:
         """Keep something about the windows for the next start."""
+        if self._closed:
+            return
         ui = replace(self.config.ui, **places)
         if ui != self.config.ui:
             self.config = replace(self.config, ui=ui)

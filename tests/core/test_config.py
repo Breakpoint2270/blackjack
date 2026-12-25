@@ -2,6 +2,8 @@ import json
 from dataclasses import replace
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from blackjack_coach import config, paths
 from blackjack_coach.config import AppConfig, ConfigError, UiConfig, VisionConfig
@@ -78,3 +80,31 @@ def test_broken_settings_are_explained(raw, message):
     paths.config_file().write_text(raw)
     with pytest.raises(ConfigError, match=message):
         config.load()
+
+
+ANYTHING = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=5),
+    lambda inner: st.lists(inner, max_size=5) | st.dictionaries(st.text(max_size=5), inner, max_size=3),
+    max_leaves=8,
+)
+
+
+@given(data=st.data())
+def test_no_settings_file_whatsoever_is_worse_than_a_config_error(data):
+    """Whatever stands in the file, the app starts: either with it, or with the usual settings and a message."""
+    table = Calibration(Rect(1, 2, 300, 200), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
+    raw = config.to_dict(AppConfig(vision=VisionConfig(calibration=table), ui=UiConfig(panel_pos=(1, 2))))
+    raw = json.loads(json.dumps(raw))
+    part = raw
+    while True:  # change something somewhere, at any depth
+        key = data.draw(st.sampled_from(sorted(part)))
+        if not isinstance(part[key], dict) or data.draw(st.booleans()):
+            part[key] = data.draw(ANYTHING)
+            break
+        part = part[key]
+    text = json.dumps(raw)
+    try:
+        read = config.from_dict(json.loads(text))
+    except ConfigError:
+        return
+    assert config.from_dict(json.loads(json.dumps(config.to_dict(read), allow_nan=False))) == read

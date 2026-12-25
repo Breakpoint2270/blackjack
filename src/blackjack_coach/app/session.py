@@ -696,7 +696,12 @@ class GameSession:
         return (*([self._shuffle_question] if self._shuffle_question else []), *cards)
 
     def card_image(self, card_id: int) -> tuple[np.ndarray | None, str, float]:
-        """(patch, label the recogniser gave, its confidence), for saving a correction."""
+        """(patch, label the recogniser gave, its confidence), for saving a correction.
+
+        There is no patch for a typed card, nor for one that has been taken back in the meantime.
+        """
+        if card_id not in self._state.cards:
+            return None, "", 0.0
         event = self._state.cards[card_id].event
         return event.patch, event.label, event.confidence
 

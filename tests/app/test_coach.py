@@ -1,0 +1,644 @@
+"""The coach: commands, sightings and answers in, complete panel states and files out.
+
+The eyes are a stand-in that writes down what it is told. The brain is the real one with the real engine, but its
+questions are answered on this thread, so that a test does not have to wait for processes to start.
+"""
+
+import json
+import sqlite3
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QApplication
+
+from blackjack_coach import engine, paths
+from blackjack_coach.app import brain as brain_module
+from blackjack_coach.app import coach as coach_module
+from blackjack_coach.app.coach import Coach, Retrain
+from blackjack_coach.app.eyes import Sighting
+from blackjack_coach.app.workers import Refusal
+from blackjack_coach.config import AppConfig, LearningConfig, UiConfig, VisionConfig, load
+from blackjack_coach.interfaces import (
+    Action,
+    AddCard,
+    AnswerShuffle,
+    AppCommand,
+    Calibration,
+    CardQuestion,
+    CardSeen,
+    CorrectCard,
+    HandQuery,
+    Level,
+    Mode,
+    NewRound,
+    PanelState,
+    Rect,
+    ReportAction,
+    Rules,
+    Shuffle,
+    ShuffleSeen,
+    StartNewRound,
+    Undo,
+    Zone,
+    full_shoe,
+)
+from blackjack_coach.learning import CorrectionStore
+
+TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
+ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
+
+
+class SameThread(QObject):
+    """A ``Worker`` that answers in this process, a moment later."""
+
+    answered = Signal(object, object)
+    #: What it says instead of answering certain kinds of question.
+    instead: dict = {}
+
+    def __init__(self, name, parent=None):
+        super().__init__(parent)
+        self._waiting = []
+
+    def ask(self, question):
+        if question not in self._waiting:
+            self._waiting.append(question)
+            QTimer.singleShot(0, self, self._answer)
+
+    ask_instead = ask
+
+    def _answer(self):
+        question = self._waiting.pop(0)
+        try:
+            answer = self.instead.get(type(question)) or question.answer()
+        except ValueError as problem:
+            answer = Refusal(str(problem))
+        self.answered.emit(question, answer)
+
+    def close(self):
+        self._waiting.clear()
+
+
+class ToldEyes(QObject):
+    """Sees what a test says and writes down what it is told."""
+
+    saw = Signal(object)
+    trouble = Signal(str)
+    in_view = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.told, self.places = [], []
+
+    def start(self, calibration, vision):
+        self.told.append(("start", calibration))
+
+    def stop(self, wait=0.0):
+        self.told.append(("stop",))
+
+    def pause(self, paused):
+        self.told.append(("pause", paused))
+
+    def teach_shuffle(self, t):
+        self.told.append(("shuffle",))
+
+    def reload_model(self):
+        self.told.append(("reload",))
+
+    def cover(self, places):
+        self.places = list(places)
+
+    def words(self):
+        """What it was told since the last time."""
+        told, self.told = [entry[0] for entry in self.told], []
+        return told
+
+
+class Player:
+    """Drives a coach and keeps the panel states it shows."""
+
+    def __init__(self, qtbot, coach: Coach) -> None:
+        self.qtbot, self.coach, self.eyes = qtbot, coach, coach.eyes
+        self.states: list[PanelState] = []
+        coach.shown.connect(self.states.append)
+
+    def do(self, *commands) -> PanelState:
+        """All of these at once, then what the panel shows when everything has settled."""
+        for command in commands:
+            self.coach.handle(command)
+        return self.settled()
+
+    def sees(self, *events, first_look=False) -> PanelState:
+        self.eyes.saw.emit(Sighting(tuple(events), first_look))
+        return self.settled()
+
+    def settled(self) -> PanelState:
+        self.coach.refresh_soon()
+        self.qtbot.waitUntil(self._complete, timeout=10_000)
+        return self.states[-1]
+
+    def _complete(self) -> bool:
+        if not self.states or self.coach._due:
+            return False
+        last = self.states[-1]
+        return self.coach.brain.ready and not last.edge_pending and not any(h.pending for h in last.hands)
+
+    def files_written(self) -> None:
+        self.coach._files.submit(lambda: None).result(5)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def play(qtbot, home, monkeypatch):
+    """Starts a coach: ``play(config, mode, choose_table=...)`` gives a Player."""
+    monkeypatch.setattr(brain_module, "Worker", SameThread)
+    monkeypatch.setattr(coach_module, "Worker", SameThread)
+    monkeypatch.setattr(SameThread, "instead", {})
+    coaches = []
+
+    def start(config=AppConfig(), mode=None, choose_table=lambda panel: None):  # noqa: B008
+        coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table)
+        coaches.append(coach)
+        player = Player(qtbot, coach)
+        coach.start(mode)
+        player.settled()
+        player.eyes.words()
+        return player
+
+    yield start
+    for coach in coaches:
+        coach.close()
+
+
+@pytest.fixture
+def watching(play):
+    return play(AppConfig(vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
+
+
+def seen(card_id, label, zone=Zone.PLAYER, **more) -> CardSeen:
+    return CardSeen(card_id, label, zone, float(card_id), **more)
+
+
+def without(*values: int, decks: int = 8) -> tuple[int, ...]:
+    counts = list(full_shoe(decks))
+    for value in values:
+        counts[value - 1] -= 1
+    return tuple(counts)
+
+
+# -- typing cards in ---------------------------------------------------------------------------------
+
+
+def test_typed_cards_get_the_engines_advice(play):
+    player = play()
+    assert player.coach.panel.isVisible() and player.coach.pad.isVisible()
+    state = player.do(AddCard(10), AddCard(7), AddCard(6))
+    (hand,) = state.hands
+    assert [c.label for c in hand.cards] == ["10", "6"] and [c.label for c in state.dealer] == ["7"]
+    expected = engine.advise(HandQuery((10, 6), 7, without(10, 7, 6)), Rules())
+    assert hand.advice.evs == expected.evs and hand.advice.best is Action.HIT
+    assert state.next_card == pytest.approx(expected.next_card, abs=1e-12)
+    assert (state.cards_seen, state.cards_left, state.running_count) == (3, 413, 0)
+    assert state.edge == replace(
+        engine.next_round_edge(without(10, 7, 6), Rules()), compute_ms=state.edge.compute_ms
+    )
+    assert state.bet.sit_out and state.bet.stake == 0
+
+
+def test_several_things_at_once_make_one_new_state_and_versions_only_grow(play):
+    player = play()
+    before = len(player.states)
+    for value in (10, 7, 6):
+        player.coach.handle(AddCard(value))
+    assert len(player.states) == before
+    QApplication.processEvents()
+    first = player.states[before]
+    assert first.cards_seen == 3
+    player.do(AddCard(2), Undo())
+    versions = [s.version for s in player.states]
+    assert versions == sorted(set(versions))
+
+
+def test_the_window_shows_a_hand_before_its_advice_is_there(play):
+    player = play()
+    player.do(AddCard(10), AddCard(7))
+    before = len(player.states)
+    player.do(AddCard(6))
+    first, last = player.states[before], player.states[-1]
+    assert first.hands[0].pending and first.hands[0].advice is None and first.edge_pending
+    assert last.hands[0].advice is not None and not last.edge_pending
+    assert first.edge is not None  # the old one, marked as pending, rather than nothing
+
+
+def test_undo_goes_back_to_the_very_same_numbers(play):
+    player = play()
+    before = player.do(AddCard(10), AddCard(7), AddCard(6))
+    player.do(AddCard(5))
+    after = player.do(Undo())
+    assert after.hands == before.hands and after.next_card == before.next_card
+    assert after.cards_seen == before.cards_seen and after.edge.edge == before.edge.edge
+
+
+# -- decisions ---------------------------------------------------------------------------------------
+
+
+def decisions(home) -> list[sqlite3.Row]:
+    connection = sqlite3.connect(paths.decision_log())
+    connection.row_factory = sqlite3.Row
+    try:
+        return connection.execute("SELECT * FROM decisions ORDER BY id").fetchall()
+    finally:
+        connection.close()
+
+
+def test_a_finished_round_is_priced_and_written_down(play, home):
+    player = play()
+    # 16 against a 6, and hitting it, which is a mistake.
+    state = player.do(AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.HIT), AddCard(4))
+    assert state.decisions_logged == 0
+    state = player.do(ReportAction(Action.STAND), StartNewRound())
+    evs = engine.advise(HandQuery((10, 6), 6, without(10, 6, 6)), Rules()).evs
+    loss = evs[Action.STAND] - evs[Action.HIT]
+    assert state.decisions_logged == 2 and state.ev_lost == pytest.approx(loss)
+    player.coach.close()
+    hit, stand = decisions(home)
+    assert (hit["situation"], hit["best"], hit["chosen"]) == ("hard 16", "stand", "hit")
+    assert hit["ev_loss"] == pytest.approx(loss) and stand["ev_loss"] == 0
+
+
+def test_decisions_are_not_kept_if_the_user_does_not_want_it(play, home):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    state = player.do(
+        AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.HIT), AddCard(4), StartNewRound()
+    )
+    assert state.decisions_logged == 0
+    player.coach.close()
+    assert not paths.decision_log().exists()
+
+
+def test_undoing_the_end_of_a_round_does_not_log_it_twice(play):
+    player = play()
+    player.do(AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.STAND), StartNewRound())
+    state = player.do(Undo(), StartNewRound())
+    assert state.decisions_logged == 1
+
+
+# -- changing between typing and watching ------------------------------------------------------------
+
+
+def test_watching_starts_with_the_table_chosen_last_time(play):
+    player = play(AppConfig(vision=VisionConfig(calibration=TABLE)))
+    state = player.do(AppCommand.MODE_SCREEN)
+    assert ("start", TABLE) in player.eyes.told
+    assert state.mode is Mode.SCREEN and not player.coach.pad.isVisible()
+    state = player.do(AppCommand.MODE_MANUAL)
+    assert player.eyes.told[-1] == ("stop",)
+    assert state.mode is Mode.MANUAL and player.coach.pad.isVisible()
+    player.files_written()
+    assert load(paths.config_file()).ui.start_mode is Mode.MANUAL
+
+
+def test_the_mode_used_last_is_the_mode_at_the_next_start(play):
+    player = play(AppConfig(vision=VisionConfig(calibration=TABLE)))
+    player.do(AppCommand.MODE_SCREEN)
+    player.files_written()
+    again = play(load(paths.config_file()))
+    assert again.states[-1].mode is Mode.SCREEN
+
+
+def test_without_a_table_the_user_chooses_one(play):
+    asked = []
+    player = play(choose_table=lambda panel: asked.append(panel) or TABLE)
+    state = player.do(AppCommand.MODE_SCREEN)
+    assert asked == [player.coach.panel]
+    assert state.mode is Mode.SCREEN and player.eyes.words() == ["stop", "start"]
+    player.files_written()
+    assert load(paths.config_file()).vision.calibration == TABLE
+
+
+def test_choosing_no_table_changes_nothing(play):
+    player = play()
+    state = player.do(AppCommand.MODE_SCREEN)
+    assert state.mode is Mode.MANUAL and player.eyes.words() == ["stop"]
+    watching = play(AppConfig(vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
+    state = watching.do(AppCommand.CALIBRATE)
+    assert state.mode is Mode.SCREEN and watching.eyes.told == [("stop",), ("start", TABLE)]
+
+
+def test_commands_wait_while_a_table_is_being_chosen(play):
+    def impatient(panel):
+        player.coach.handle(AppCommand.CALIBRATE)
+        player.coach.handle(AppCommand.MODE_SCREEN)
+        return TABLE
+
+    player = play(choose_table=impatient)
+    player.do(AppCommand.CALIBRATE)
+    assert player.eyes.words() == ["stop", "start"]
+
+
+def test_cards_typed_before_watching_are_not_counted_again(play):
+    player = play(AppConfig(vision=VisionConfig(calibration=TABLE)))
+    player.do(AddCard(5), AddCard(5), StartNewRound(), AddCard(10), AddCard(7), AddCard(6))
+    player.do(AppCommand.MODE_SCREEN)
+    state = player.sees(seen(1, "K"), seen(2, "6", joins=1), seen(3, "7", Zone.DEALER), first_look=True)
+    assert state.cards_seen == 5
+    assert [c.label for c in state.hands[0].cards] == ["K", "6"]
+    state = player.sees(NewRound(9.0), seen(4, "2"))
+    assert state.cards_seen == 6 and [c.label for c in state.hands[0].cards] == ["2"]
+
+
+def test_late_sightings_do_not_reach_typed_cards(play, watching):
+    state = watching.do(AppCommand.MODE_MANUAL)
+    assert watching.sees(seen(1, "K")).cards_seen == state.cards_seen == 0
+
+
+def test_a_pause(watching):
+    assert watching.do(AppCommand.TOGGLE_PAUSE).paused
+    assert not watching.do(AppCommand.TOGGLE_PAUSE).paused
+    assert watching.eyes.told == [("pause", True), ("pause", False)]
+    watching.do(AppCommand.TOGGLE_PAUSE)
+    assert not watching.do(AppCommand.MODE_SCREEN).paused
+    watching.do(AppCommand.TOGGLE_PAUSE)
+    assert not watching.do(AppCommand.MODE_MANUAL).paused
+
+
+# -- corrections -------------------------------------------------------------------------------------
+
+PATCH = np.zeros((32, 24), np.uint8)
+PATCH[4:28, 10:14] = 255
+
+
+def corrections() -> list[dict]:
+    file = paths.corrections_dir() / "index.jsonl"
+    return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+
+def test_an_answer_to_a_question_is_kept_with_the_picture(watching):
+    unsure = seen(
+        1, "7", needs_confirmation=True, confidence=0.6, candidates=(("7", 0.6), ("A", 0.4)), patch=PATCH
+    )
+    state = watching.sees(unsure)
+    assert isinstance(state.question, CardQuestion) and state.question.guess == "7"
+    state = watching.do(CorrectCard(1, "A"))
+    assert state.question is None and state.hands[0].cards[0].label == "A"
+    watching.files_written()
+    patches, labels = CorrectionStore(paths.corrections_dir()).load()
+    assert len(patches) == len(labels) == 1
+    assert '"asked"' in str([json.dumps(c) for c in corrections()])
+
+
+def test_a_card_corrected_without_being_asked_is_kept_as_such(watching):
+    watching.sees(seen(1, "7", patch=PATCH))
+    watching.do(CorrectCard(1, None))
+    watching.files_written()
+    text = str([json.dumps(c) for c in corrections()])
+    assert '"fixed"' in text and '"junk"' in text
+
+
+def test_typed_cards_and_unwanted_corrections_are_not_kept(play):
+    player = play()
+    state = player.do(AddCard(7))
+    player.do(CorrectCard(state.hands[0].cards[0].card_id, "8"))
+    config = AppConfig(
+        vision=VisionConfig(calibration=TABLE), learning=LearningConfig(save_corrections=False)
+    )
+    other = play(config, Mode.SCREEN)
+    other.sees(seen(1, "7", patch=PATCH))
+    other.do(CorrectCard(1, "8"))
+    for each in (player, other):
+        each.files_written()
+    assert corrections() == []
+
+
+def test_a_correction_of_a_card_that_is_gone_is_harmless(watching):
+    """A click can arrive just after the card was taken back."""
+    before = watching.sees(seen(1, "7", patch=PATCH))
+    after = watching.do(CorrectCard(99, "8"))
+    assert after.hands == before.hands
+
+
+def test_a_full_disk_is_reported_and_the_game_goes_on(watching, monkeypatch):
+    def full(*_):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(CorrectionStore, "add", full)
+    watching.sees(seen(1, "7", patch=PATCH))
+    watching.do(CorrectCard(1, "8"))
+    watching.files_written()
+    watching.qtbot.waitUntil(lambda: watching.states[-1].level is Level.WARN, timeout=3000)
+    assert "No space left" in watching.states[-1].status
+    assert watching.sees(seen(2, "9", joins=1)).cards_seen == 2
+
+
+# -- shuffles ----------------------------------------------------------------------------------------
+
+
+def test_the_shuffle_button_teaches_what_a_shuffle_looks_like(watching):
+    watching.sees(seen(1, "K"))
+    state = watching.do(Shuffle())
+    assert watching.eyes.words() == ["shuffle"] and state.cards_seen == 0
+
+
+def test_only_a_shuffle_that_was_seen_teaches_what_one_looks_like(watching):
+    watching.sees(seen(1, "K"), ShuffleSeen(2.0, needs_confirmation=True, reason="Something moves."))
+    assert watching.settled().question.reason == "Something moves."
+    state = watching.do(AnswerShuffle(True))
+    assert watching.eyes.words() == ["shuffle"] and state.question is None
+
+    watching.sees(ShuffleSeen(3.0, needs_confirmation=True))
+    watching.do(AnswerShuffle(False))
+    assert watching.eyes.words() == []
+
+
+def test_a_shuffle_that_only_the_count_tells_of_does_not_teach_what_one_looks_like(watching):
+    for n in range(33):  # one more seven than there is in the shoe
+        watching.eyes.saw.emit(Sighting((NewRound(0.0), seen(1 + n, "7"))))
+    assert "7s" in watching.settled().question.reason
+    state = watching.do(AnswerShuffle(True))
+    assert watching.eyes.words() == [] and state.cards_seen == 1
+
+
+# -- settings ----------------------------------------------------------------------------------------
+
+
+def test_new_rules_count_at_once_and_the_cards_stay(play):
+    player = play()
+    before = player.do(AddCard(10), AddCard(7), AddCard(10))
+    player.coach.apply(replace(player.coach.config, rules=Rules(decks=2, hit_soft_17=True)))
+    after = player.settled()
+    assert after.cards_seen == 3 and after.cards_left == 101
+    expected = engine.advise(
+        HandQuery((10, 10), 7, without(10, 7, 10, decks=2)), Rules(decks=2, hit_soft_17=True)
+    )
+    assert after.hands[0].advice.evs == expected.evs != before.hands[0].advice.evs
+    assert after.edge.edge != before.edge.edge
+    player.files_written()
+    assert load(paths.config_file()).rules.decks == 2
+
+
+def test_other_ways_of_watching_start_it_anew(watching):
+    config = watching.coach.config
+    watching.coach.apply(replace(config, vision=replace(config.vision, fps=10.0)))
+    assert watching.eyes.words() == ["start"]
+    watching.coach.apply(replace(watching.coach.config, ui=UiConfig(opacity=0.5, start_mode=Mode.SCREEN)))
+    assert watching.eyes.words() == []
+    assert watching.coach.panel.windowOpacity() == pytest.approx(0.5, abs=0.01)
+
+
+def test_the_settings_dialog(play, monkeypatch):
+    class Dialog:
+        def __init__(self, config, parent):
+            self.config = config
+
+        def result_config(self):
+            player.coach.handle(AppCommand.SETTINGS)  # not a second one on top
+            opened.append(self.config)
+            return (
+                replace(self.config, betting=replace(self.config.betting, bankroll=500.0)) if wanted else None
+            )
+
+    opened, wanted = [], False
+    monkeypatch.setattr(coach_module, "SettingsDialog", Dialog)
+    player = play()
+    player.do(AppCommand.SETTINGS)
+    assert len(opened) == 1 and player.coach.config.betting.bankroll == 10_000
+    wanted = True
+    player.do(AppCommand.SETTINGS)
+    assert player.coach.config.betting.bankroll == 500
+
+
+def test_the_windows_remember_their_places(play):
+    player = play()
+    player.coach.panel.moved.emit(120, 80)
+    player.coach.pad.moved.emit(300, 90)
+    player.files_written()
+    ui = load(paths.config_file()).ui
+    assert (ui.panel_pos, ui.pad_pos) == ((120, 80), (300, 90))
+
+
+# -- retraining --------------------------------------------------------------------------------------
+
+
+class Report:
+    def __init__(self, installed, reason):
+        self.installed, self.reason = installed, reason
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_retraining_takes_the_new_model_only_if_it_was_installed(watching, installed):
+    SameThread.instead = {Retrain: Report(installed, "This is what came of it.")}
+    watching.do(AppCommand.RETRAIN)
+    watching.qtbot.waitUntil(lambda: watching.states[-1].status == "This is what came of it.", timeout=3000)
+    assert watching.eyes.words() == (["reload"] if installed else [])
+    assert watching.states[-1].level is Level.OK
+
+
+def test_failed_retraining_is_said_and_can_be_tried_again(watching):
+    SameThread.instead = {Retrain: Refusal("It did not work.")}
+    for _ in range(2):
+        watching.do(AppCommand.RETRAIN)
+        watching.qtbot.waitUntil(lambda: watching.states[-1].status == "It did not work.", timeout=3000)
+        assert watching.states[-1].level is Level.WARN
+        watching.coach._notice = None
+        assert watching.settled().status == ""
+
+
+# -- messages ----------------------------------------------------------------------------------------
+
+
+def test_too_few_cards_are_explained(play):
+    player = play(AppConfig(rules=Rules(decks=1)))
+    for value in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+        player.do(*[AddCard(value)] * 4)
+    player.do(StartNewRound(), *[AddCard(10)] * 12)
+    state = player.do(StartNewRound(), AddCard(10), AddCard(10), AddCard(10))
+    assert state.cards_left == 1
+    assert state.level is Level.WARN and state.status
+
+
+def test_the_worst_trouble_is_shown(watching):
+    watching.coach.notice("Something small.")
+    assert watching.settled().status == "Something small."
+    watching.eyes.trouble.emit("The screen cannot be captured.")
+    state = watching.settled()
+    assert (state.level, state.status) == (Level.ERROR, "The screen cannot be captured.")
+    watching.do(AppCommand.TOGGLE_PAUSE)
+    assert watching.settled().status == "Something small."
+    watching.do(AppCommand.TOGGLE_PAUSE)
+    watching.eyes.trouble.emit("")
+    assert watching.settled().level is Level.OK
+
+
+def test_a_message_goes_away_by_itself(play, monkeypatch):
+    monkeypatch.setattr(coach_module, "_NOTICE", 0.1)
+    monkeypatch.setattr(coach_module, "_NOTICE_PER_LETTER", 0.0)
+    player = play()
+    player.coach.notice("Hello.")
+    assert player.settled().status == "Hello."
+    player.qtbot.waitUntil(lambda: player.states[-1].status == "", timeout=3000)
+
+
+def test_a_table_without_cards_for_long_is_mentioned(watching, monkeypatch):
+    assert watching.settled().status == ""
+    monkeypatch.setattr(coach_module, "_LONG_EMPTY", 0.0)
+    watching.qtbot.waitUntil(lambda: "No cards for a while" in watching.states[-1].status, timeout=3000)
+    watching.eyes.in_view.emit(2)
+    watching.qtbot.waitUntil(lambda: watching.states[-1].status == "", timeout=3000)
+
+
+def test_our_windows_on_the_table_are_reported_and_painted_over(play):
+    panel = (40, 40)
+    region = Rect(0, 0, 700, 500)
+    player = play(AppConfig(vision=VisionConfig(calibration=replace(TABLE, region=region))), Mode.SCREEN)
+    player.coach.panel.move(*panel)
+    state = player.settled()
+    (place,) = player.eyes.places
+    frame = player.coach.panel.frameGeometry()
+    assert (place.x, place.y) == (frame.x(), frame.y())
+    assert place.w >= frame.width() and place.h >= frame.height()
+    assert state.level is Level.WARN and "covers part of the table" in state.status
+    player.coach.panel.move(900, 40)
+    assert player.settled().status == ""
+    player.do(AppCommand.SHOW_PAD)
+    assert len(player.eyes.places) == 2
+
+
+# -- the end -----------------------------------------------------------------------------------------
+
+
+def test_a_window_moved_just_before_the_end_stays_where_it_was_put(play):
+    player = play()
+    player.coach.panel.move(33, 44)
+    player.coach.close()
+    assert load(paths.config_file()).ui.panel_pos == (33, 44)
+    player.qtbot.wait(400)  # the window reports its new place only now, and nobody minds
+
+
+def test_closing_while_the_table_is_being_chosen(play):
+    def interrupted(panel):
+        player.coach.close()
+        return TABLE
+
+    player = play(choose_table=interrupted)
+    player.coach.handle(AppCommand.CALIBRATE)
+    assert player.eyes.words() == ["stop", "stop"]
+
+
+def test_quitting(play, monkeypatch):
+    quits = []
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: quits.append(True)))
+    player = play()
+    player.coach.handle(AppCommand.QUIT)
+    assert quits and not player.coach.panel.isVisible() and not player.coach.pad.isVisible()
+    states = len(player.states)
+    player.coach.close()
+    player.coach.handle(AddCard(5))
+    player.eyes.saw.emit(Sighting((seen(1, "K"),)))
+    player.qtbot.wait(50)
+    assert len(player.states) == states

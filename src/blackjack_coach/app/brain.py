@@ -10,6 +10,8 @@ the next round, which takes a hundred times as long and must not get in the way.
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +20,8 @@ from PySide6.QtCore import QObject, Signal
 
 from ..interfaces import Advice, Counts, EdgeEstimate, HandQuery, Rules, StrategyEngine
 from .workers import Question, Refusal, Worker
+
+log = logging.getLogger(__name__)
 
 #: So many answers are remembered. A shoe has a few hundred cards, and each asks a few questions.
 _MEMORY = 3000
@@ -90,6 +94,7 @@ class Brain(QObject):
         self.ready = False
         self._models = models
         self._rules = Rules()
+        self._began = 0.0
         self._known: dict[Question, object] = {}
         self._hands = Worker("advice", self)
         self._rounds = Worker("next round", self)
@@ -98,6 +103,7 @@ class Brain(QObject):
             worker.answered.connect(self._learn)
 
     def start(self, rules: Rules) -> None:
+        self._began = time.monotonic()
         self.use_rules(rules)
         self._hands.ask(WarmUp(rules, self._models))
         self._rounds.ask(WarmUp(rules))
@@ -135,7 +141,9 @@ class Brain(QObject):
         return self._known.get(question)
 
     def _hands_awake(self) -> None:
-        self.ready = True
+        if not self.ready:
+            self.ready = True
+            log.info("The maths is ready after %.1f seconds", time.monotonic() - self._began)
 
     def _learn(self, question: Question, answer: object) -> None:
         if not isinstance(question, WarmUp):

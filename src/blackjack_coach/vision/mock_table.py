@@ -242,12 +242,17 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--pos", type=_pair, metavar="X,Y", help="where the window goes")
     parser.add_argument("--size", type=_pair, metavar="W,H", default=(1100, 720), help="pixels of the table")
+    parser.add_argument(
+        "--times", type=float, default=1.0, help="so many times larger, as on a high-resolution screen"
+    )
     parser.add_argument("--truth", type=Path, metavar="FILE", help="write what really happens as JSON lines")
     options = parser.parse_args(argv)
     if options.speed <= 0 or min(options.decision_delay, options.start_after) < 0:
         parser.error("--speed must be above 0, --decision-delay and --start-after not below it")
     if min(options.size) < 480:
         parser.error("--size must be at least 480,480")
+    if options.times < 1:
+        parser.error("--times must be at least 1")
     return options
 
 
@@ -287,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         decision_delay=options.decision_delay * options.speed,
         interactive=not options.autoplay,
         animated=options.animation,
+        times=options.times,
     )
     about = {"theme": look.name, "seed": options.seed, "seats": options.seats, "decks": options.decks}
     window = TableWindow(scene, TruthFile(options.truth), about, start_after=options.start_after)

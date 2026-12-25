@@ -208,7 +208,7 @@ def test_the_defaults_of_the_program():
 @pytest.mark.parametrize(
     "wrong",
     [["--speed", "0"], ["--size", "100,100"], ["--pos", "4"], ["--seats", "7"], ["--theme", "none"],
-     ["--decision-delay", "-1"], ["--start-after", "-1"]],
+     ["--decision-delay", "-1"], ["--start-after", "-1"], ["--times", "0.5"]],
     ids=" ".join,
 )  # fmt: skip
 def test_options_that_make_no_sense_are_refused(wrong, capsys):
@@ -308,6 +308,16 @@ def test_the_window_shows_the_same_game_as_the_virtual_clock(facts):
         return [(f["type"], f["round"], f.get("label"), f.get("zone")) for f in items if "round" in f]
 
     assert order(facts) == order(expected)
+
+
+def test_the_window_can_be_as_large_as_on_a_high_resolution_screen(tmp_path):
+    usual, large = (
+        run(tmp_path / f"{times}.jsonl", "--rounds", "1", "--speed", "16", "--decision-delay", "0", "--times", times)
+        for times in ("1", "2.5")
+    )  # fmt: skip
+    assert (usual[0]["w"], usual[0]["h"]) == (1100, 720)
+    assert (large[0]["w"], large[0]["h"]) == (2750, 1800)
+    assert usual[1:] == large[1:]
 
 
 def test_it_stops_after_the_given_number_of_rounds(tmp_path):

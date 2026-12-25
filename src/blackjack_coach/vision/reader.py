@@ -3,12 +3,13 @@
 On a high-resolution screen a window can be so large that its ranks are higher than those that the recogniser
 looks for. Such a picture is read in a smaller copy, which is also done much sooner. But a large window can
 hold small cards as well, and those cannot be read in the copy. So as long as nobody knows how large the cards of
-this table are, a large picture is read both ways.
+this table are, a large picture is read both ways. Then only one look is needed, in the smallest copy that is good
+enough for these cards.
 """
 
 from __future__ import annotations
 
-import math
+from collections.abc import Sequence
 from dataclasses import replace
 
 import cv2
@@ -17,10 +18,10 @@ import numpy as np
 from ..interfaces import Calibration, DetectedCard, FrameObservation, RankModel, Rect
 from .recogniser import ReadCard, Recogniser
 
-#: Of a picture that is higher there is a smaller copy, which is not.
-_HIGHEST = 1100
+#: The copy is at least so high. In a lower one the cards would be smaller than the recogniser expects.
+_USUAL = 720
 #: Ranks that are at least so high in the copy are read there just as well as in the picture itself.
-_LARGE = 14
+_LARGE = 11
 #: So many cards must have been read beyond doubt in one picture to say how large the cards of the table are.
 _ENOUGH, _CERTAIN = 3, 0.97
 
@@ -30,8 +31,10 @@ class CardReader:
 
     def __init__(self, calibration: Calibration, model: RankModel) -> None:
         self._full, self._small = Recogniser(calibration, model), Recogniser(calibration, model)
-        #: Can they be read in the copy? None as long as nobody knows.
-        self._large: bool | None = None
+        #: The usual height of a rank in the pictures, as soon as it is known.
+        self._height: int | None = None
+        #: The size of the copies from which ``_small`` knows the cards.
+        self._learned = 0
         #: The last picture, so many times smaller that everything on it has about the usual size.
         self.copy = np.zeros((0, 0, 3), np.uint8)
         self.times = 1
@@ -48,7 +51,7 @@ class CardReader:
         """Another table may come now."""
         self._full.forget()
         self._small.forget()
-        self._large = None
+        self._height = None
 
     def in_copy(self, place: Rect) -> Rect:
         """Where this part of the last picture is in the copy."""
@@ -57,32 +60,32 @@ class CardReader:
 
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
-        self.times = 1 if self._large is False else math.ceil(frame.shape[0] / _HIGHEST)
+        self.times = max(1, frame.shape[0] // _USUAL)
+        if self._height is not None:
+            self.times = max(1, min(self.times, self._height // _LARGE))
         self.copy = _smaller(frame, self.times)
         if self.times == 1:
             return self._full.observe(frame, t)
+        if self.times != self._learned:
+            self._small.forget()
+            self._learned = self.times
         from_afar = _enlarged(self._small.observe(self.copy, t), frame, self.times)
-        self._compare_sizes(from_afar)
-        if self._large:
+        large = [card for card in from_afar.cards if card.box.h >= _LARGE * self.times]
+        if self._height is not None or self._measure(large):
             return from_afar
-        high = _LARGE * self.times
-        large = [card for card in from_afar.cards if card.box.h >= high]
         closer = self._full.observe(frame, t)
-        # What is so large must have been seen in the copy, too. Otherwise it may be the number on a large chip.
-        cards = tuple(c for c in closer.cards if c.box.h < high or any(_same_place(c, d) for d in large))
-        if len(cards) <= len(large):
+        if len(closer.cards) <= len(large):
             return from_afar
-        closer = replace(closer, cards=cards)
-        self._compare_sizes(closer)
-        if self._large is False:
-            self.copy, self.times = frame, 1
+        self._measure(closer.cards)
         return closer
 
-    def _compare_sizes(self, seen: FrameObservation) -> None:
-        """Are there enough cards to say how large they are?"""
-        heights = sorted(card.box.h for card in seen.cards if card.confidence >= _CERTAIN)
-        if self._large is None and len(heights) >= _ENOUGH:
-            self._large = heights[len(heights) // 2] >= _LARGE * self.times
+    def _measure(self, cards: Sequence[DetectedCard]) -> bool:
+        """Do these cards say how high the ranks are?"""
+        heights = sorted(card.box.h for card in cards if card.confidence >= _CERTAIN)
+        if len(heights) < _ENOUGH:
+            return False
+        self._height = heights[len(heights) // 2]
+        return True
 
 
 def _smaller(frame: np.ndarray, times: int) -> np.ndarray:
@@ -90,10 +93,6 @@ def _smaller(frame: np.ndarray, times: int) -> np.ndarray:
         return frame
     height, width = (side // times for side in frame.shape[:2])
     return cv2.resize(frame[: height * times, : width * times], (width, height), interpolation=cv2.INTER_AREA)
-
-
-def _same_place(a: DetectedCard, b: DetectedCard) -> bool:
-    return all(abs(p - q) <= 0.3 * b.box.h for p, q in zip(a.box.center, b.box.center, strict=True))
 
 
 def _enlarged(seen: FrameObservation, frame: np.ndarray, times: int) -> FrameObservation:

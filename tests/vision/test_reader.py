@@ -112,28 +112,49 @@ def test_one_look_is_enough_once_the_size_of_the_cards_is_known(looks):
         looks.clear()
 
 
-def test_the_number_on_a_large_chip_is_no_card():
-    """In the picture itself it is so large that it does not look like one on a chip. In the copy it does."""
-    scene, moment = mock_scene(1_940_122, seats=2, animated=False, times=3), 6.9
-    eyes, plain = (kind(calibration_of(scene), built_in()) for kind in (CardReader, Recogniser))
+@pytest.mark.parametrize(
+    ("seed", "seats", "moment"), [(1_940_122, 2, 6.9), (1_943_008, 0, 3.96), (1_943_078, 2, 4.33)]
+)
+def test_the_numbers_on_large_chips_are_no_cards(seed, seats, moment):
+    """In the picture itself they are as large as ranks. Next to the foot of a 2 there is hardly any white left."""
+    scene = mock_scene(seed, seats=seats, animated=False, times=3)
     scene.timeline.advance(moment)
     picture, cards = scene.frame(moment), scene.cards_at(moment)
-    assert compare(plain.observe(picture, moment), cards, 0.9).phantoms == 1
-    assert compare(eyes.observe(picture, moment), cards, 0.9).perfect
+    for kind in (CardReader, Recogniser):
+        assert compare(kind(calibration_of(scene), built_in()).observe(picture, moment), cards, 0.9).perfect
 
 
 def test_the_copy_is_offered_to_others_who_look_at_the_table():
     """Words are as large as the cards. Until it is known how large those are, the copy is what is looked at."""
-    eyes, picture = reader(), Felt(2700, 1800).picture()
-    eyes.observe(picture, 1.0)
+    eyes, empty, small = reader(), Felt(2700, 1800).picture(), table(3, 80).picture()
+    eyes.observe(empty, 1.0)
     assert eyes.times == 2 and eyes.copy.shape == (900, 1350, 3)
-    picture = table(3, 80).picture()
-    eyes.observe(picture, 2.0)
-    assert eyes.times == 1 and eyes.copy is picture
-    eyes.observe(Felt(2700, 1800).picture(), 3.0)
+    for t in (2.0, 3.0):
+        eyes.observe(small, t)
+    assert eyes.times == 1 and eyes.copy is small
+    eyes.observe(empty, 4.0)
     assert eyes.times == 1, "the cards are small, even when there are none on the table"
-    eyes.observe(Felt(900, 600).picture(), 4.0)
+    eyes.observe(Felt(900, 600).picture(), 5.0)
     assert eyes.times == 1 and eyes.copy.shape == (600, 900, 3)
+
+
+@pytest.mark.parametrize(("card", "times"), [(130, 1), (170, 2), (240, 3), (330, 4), (600, 4)])
+def test_the_copy_is_as_small_as_the_cards_allow(card, times):
+    """At four times the usual size: ranks of 20, 26, 36, 50 and 90 pixels, in the copy never of fewer than 11."""
+    eyes, picture = reader(), Felt(4320, 2880).picture()
+    eyes.observe(picture, 1.0)
+    assert eyes.times == 4
+    felt = Felt(4320, 2880)
+    for text, (x, y) in CARDS.items():
+        felt.card(text, 4 * x, 4 * y, card)
+    for t in range(2, 5):
+        seen = eyes.observe(felt.picture(), t).cards
+        assert sorted(c.label for c in seen) == ["10", "7", "A", "K", "Q"]
+        assert all(
+            abs(c.box.x - 4 * CARDS[text][0]) < 0.2 * card
+            for c, text in zip(seen, ("10h", "Ks", "7c", "As", "Qd"), strict=True)
+        )
+    assert eyes.times == times and eyes.copy.shape[0] == 2880 // times
 
 
 def test_another_model_is_used_for_both_looks():

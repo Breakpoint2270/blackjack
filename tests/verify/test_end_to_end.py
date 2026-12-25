@@ -7,9 +7,9 @@ from dataclasses import replace
 
 import pytest
 
-from blackjack_coach.interfaces import Action, Rules
+from blackjack_coach.interfaces import Action, HandQuery, Rules, full_shoe
 from blackjack_coach.verify import end_to_end
-from blackjack_coach.verify.judge import Painted, judge, moments, read_log
+from blackjack_coach.verify.judge import Painted, in_any_order, judge, moments, read_log
 from blackjack_coach.vision.mock import game as g
 
 
@@ -132,6 +132,25 @@ def test_moves_that_look_the_same_on_the_screen_are_told_apart_only_there(sessio
     happened = moments(changed, config.rules.decks)
     typed, seen = (judge(happened, painted, log, config, typed=typed)[-1] for typed in (True, False))
     assert not typed.passed and seen.passed and "1 could be a hit or a double" in seen.says
+
+
+def test_the_cards_of_a_hand_may_be_seen_in_another_order(session):
+    """A card that makes room for the next one comes to rest after it. Only the card that was split must be first."""
+    facts, *rest = session
+    turned, split, changed = [], False, 0
+    for fact in facts:
+        split = fact["type"] == "split" or (split and fact["type"] not in ("round_end", "shuffle"))
+        if fact["type"] == "decision" and not split:
+            changed += len(set(fact["cards"])) > 1
+            fact = fact | {"cards": fact["cards"][::-1]}
+        turned.append(fact)
+    assert changed >= 10 and not failed(turned, *rest)
+    one, other = (
+        HandQuery(cards, 6, full_shoe(8), from_split=True, hands_in_play=2) for cards in ((8, 1), (1, 8))
+    )
+    assert in_any_order(one) != in_any_order(other) and in_any_order(
+        replace(one, from_split=False)
+    ) == in_any_order(replace(other, from_split=False))
 
 
 @pytest.mark.display

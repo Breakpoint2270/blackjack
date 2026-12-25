@@ -12,7 +12,7 @@ import statistics
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -226,16 +226,16 @@ def _advice(happened: Sequence[Moment], painted: Sequence[Painted], config: AppC
     for p in painted:
         for hand in p.state.hands:
             if hand.advice is not None:
-                first_shown.setdefault((p.shoe, hand.advice.query), (p.mono, hand.advice))
+                first_shown.setdefault((p.shoe, in_any_order(hand.advice.query)), (p.mono, hand.advice))
     notes, late, waits = [], [], []
     for m in decisions:
         assert m.query is not None
         what = f"{_hand(m.query)}, shoe {m.shoe}, round {m.round}"
-        if (m.shoe, m.query) not in first_shown:
+        if (m.shoe, in_any_order(m.query)) not in first_shown:
             notes.append(f"{what}: no advice for exactly these cards")
             continue
-        mono, advice = first_shown[m.shoe, m.query]
-        if advice.evs != engine.advise(m.query, config.rules).evs:
+        mono, advice = first_shown[m.shoe, in_any_order(m.query)]
+        if advice.evs != engine.advise(advice.query, config.rules).evs:
             notes.append(f"{what}: the numbers are not the engine's")
         waits.append(mono - m.last_card)
         if waits[-1] >= ADVICE_LIMIT:
@@ -247,6 +247,16 @@ def _advice(happened: Sequence[Moment], painted: Sequence[Painted], config: AppC
             "time to advice", bool(waits) and not late, f"{_spread(waits)} (limit {ADVICE_LIMIT:.0f} s)", late
         ),
     ]
+
+
+def in_any_order(query: HandQuery) -> HandQuery:
+    """The same for the same cards in any order. Only of a split hand it matters which card was there first.
+
+    On the table the first card may have to make room for the second one, and is still on its way when that has
+    come to rest.
+    """
+    first = 1 if query.from_split else 0
+    return replace(query, cards=(*query.cards[:first], *sorted(query.cards[first:])))
 
 
 def _next_bet(happened: Sequence[Moment], painted: Sequence[Painted], config: AppConfig) -> Check:

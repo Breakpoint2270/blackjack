@@ -5,11 +5,12 @@ The cards are those of the mock table's "classic" look, or a variation of it.
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPolygonF
 
 from blackjack_coach.interfaces import Calibration, FrameObservation, Rect
 from blackjack_coach.vision.mock.cards import CardArt
@@ -90,6 +91,30 @@ class Felt:
         inner = 0.64 * radius
         size = round((0.95 if len(text) < 3 else 0.6) * radius)
         return self.panel(text, x - inner, y - inner, 2 * inner, 2 * inner, size=size, corner=inner)
+
+    def full_chip(
+        self, text: str, x: float, y: float, radius: float, family: str, *, bold=True, rim=1
+    ) -> Felt:
+        """A chip with a number as large as its white middle allows. ``rim`` is the line around that."""
+        inner = 0.64 * radius
+        font = QFont(family)
+        font.setBold(bold)
+        font.setPixelSize(200)
+        size = QFontMetricsF(font).tightBoundingRect(text).size()
+        font.setPixelSize(round(200 * 0.97 * (2 * inner - rim) / math.hypot(size.width(), size.height())))
+        place = QFontMetricsF(font).tightBoundingRect(text).center()
+        p = self._painter()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(20, 130, 70))
+        p.drawEllipse(QPointF(x, y), radius, radius)
+        p.setPen(QPen(QColor(90, 90, 90), rim) if rim else Qt.PenStyle.NoPen)
+        p.setBrush(QColor(*WHITE))
+        p.drawEllipse(QPointF(x, y), inner, inner)
+        p.setFont(font)
+        p.setPen(QColor(*BLACK))
+        p.drawText(QPointF(x, y) - place, text)
+        p.end()
+        return self
 
     def pointer(self, x: float, y: float, size: float = 1.0, *, black: bool = False) -> Felt:
         p = self._painter()

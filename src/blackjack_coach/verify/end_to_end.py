@@ -52,9 +52,8 @@ from ..vision.mock.looks import THEMES
 from .judge import FREEZE_LIMIT, Check, Witness, judge, moments, read_log
 
 LEFT = Qt.MouseButton.LeftButton
-#: Room for the table with the panel beside it.
-SCREEN = (1480, 800)
-TABLE_AT, PANEL_AT, PAD_AT = (20, 20), (1160, 20), (1200, 560)
+#: Where the table stands, and its usual size.
+TABLE_AT, TABLE = (20, 20), (1100, 720)
 #: Seconds between the table's appearance and its first card. In this time it is chosen.
 TO_CHOOSE = 4.0
 #: A person needs so long to read a question.
@@ -83,13 +82,20 @@ def wait_until(true: Callable[[], object], what: str, seconds: float = 20.0) -> 
         rest(0.01)
 
 
+def beside_the_table(times: float) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
+    """Room for a table that is so many times larger than usual: size of the screen, places of panel and pad."""
+    right, bottom = (round(at + times * side) for at, side in zip(TABLE_AT, TABLE, strict=True))
+    return (right + 360, bottom + 60), (right + 40, 20), (right + 80, 560)
+
+
 @contextmanager
-def running_app(rules: Rules) -> Iterator[tuple[Coach, Witness, Path]]:
+def running_app(rules: Rules, times: float = 1.0) -> Iterator[tuple[Coach, Witness, Path]]:
     """The real app with fresh settings in a folder of its own, ready to advise."""
     before = os.environ.get("BLACKJACK_COACH_HOME")
     home = Path(tempfile.mkdtemp(prefix="bjc-end-to-end-"))
     os.environ["BLACKJACK_COACH_HOME"] = str(home)
-    coach = Coach(AppConfig(rules=rules, ui=UiConfig(panel_pos=PANEL_AT, pad_pos=PAD_AT)))
+    _, panel, pad = beside_the_table(times)
+    coach = Coach(AppConfig(rules=rules, ui=UiConfig(panel_pos=panel, pad_pos=pad)))
     witness = Witness(coach)
     try:
         coach.start(Mode.MANUAL)
@@ -138,7 +144,7 @@ class Table:
             "--seed", options.seed, "--theme", options.theme, "--seats", options.seats, *more,
             "--speed", options.speed, "--decision-delay", options.decision_delay, "--decks", options.decks,
             "--start-after", TO_CHOOSE, "--pos", ",".join(map(str, TABLE_AT)), "--truth", self._truth,
-            "--animation" if options.animation else "--no-animation",
+            "--animation" if options.animation else "--no-animation", "--times", options.times,
         ]  # fmt: skip
         command = [sys.executable, "-m", "blackjack_coach.vision.mock_table", *map(str, arguments)]
         self._process = subprocess.Popen(command)
@@ -253,7 +259,7 @@ class Watcher(QObject):
 
 
 def on_the_screen(options: argparse.Namespace) -> list[Check]:
-    with running_app(Rules(decks=options.decks)) as (coach, witness, home):
+    with running_app(Rules(decks=options.decks), options.times) as (coach, witness, home):
         table = Table(options, home)
         try:
             wait_until(table.look, "the mock table")
@@ -419,7 +425,7 @@ def with_the_pad(options: argparse.Namespace) -> list[Check]:
 
 
 @contextmanager
-def a_screen(wanted: bool) -> Iterator[None]:
+def a_screen(wanted: bool, times: float) -> Iterator[None]:
     """A virtual screen, if there is none or if one is asked for."""
     linux = sys.platform.startswith("linux")
     if not linux or (os.environ.get("DISPLAY") and not wanted):
@@ -428,7 +434,7 @@ def a_screen(wanted: bool) -> Iterator[None]:
     if not shutil.which("Xvfb"):
         raise EndToEndError("there is no screen, and Xvfb, which makes a virtual one, is not installed")
     read, write = os.pipe()
-    size = f"{SCREEN[0]}x{SCREEN[1]}x24"
+    size = "{}x{}x24".format(*beside_the_table(times)[0])
     server = subprocess.Popen(
         ["Xvfb", "-displayfd", str(write), "-screen", "0", size, "-nolisten", "tcp", "-noreset"],
         pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -462,6 +468,7 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
     screen = parser.add_argument_group("screen mode")
     screen.add_argument("--theme", choices=(*THEMES, "random"), default="classic")
     screen.add_argument("--animation", action=argparse.BooleanOptionalAction, default=True)
+    screen.add_argument("--times", type=float, default=1.0, help="a table so many times larger than usual")
     screen.add_argument("--speed", type=float, default=1.0, help="1.0 deals a card about every 0.6 s")
     screen.add_argument("--decision-delay", type=float, default=1.2, help="seconds the player thinks")
     manual = parser.add_argument_group("manual mode")
@@ -472,7 +479,7 @@ def _options(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     options = _options(argv)
     results = {}
-    with a_screen(options.own_screen):
+    with a_screen(options.own_screen, options.times):
         app = QApplication.instance() or QApplication(sys.argv[:1])
         app.setQuitOnLastWindowClosed(False)
         from ..ui import apply_theme
@@ -502,7 +509,9 @@ def _describe(options: argparse.Namespace, mode: str) -> str:
     length = f"{options.rounds} rounds" if options.rounds else f"{options.shoes} shoe(s)"
     about = f"seed {options.seed}, {length}, {options.seats} other players"
     if mode == "screen":
-        about += f", {options.theme} table{'' if options.animation else ' without animation'}, speed {options.speed:g}"
+        size = "" if options.times == 1 else f" of {options.times:g} times the usual size"
+        moves = "" if options.animation else " without animation"
+        about += f", {options.theme} table{size}{moves}, speed {options.speed:g}"
     return about
 
 

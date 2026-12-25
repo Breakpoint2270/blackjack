@@ -142,7 +142,7 @@ class Recogniser:
             for s in symbols
             if s.beside is not None
             and s.beside.h >= _LEAST_SUIT
-            and s.face.right >= s.beside.right + 0.5 * s.beside.w
+            and s.face.right >= s.beside.right + 0.2 * s.beside.w
             and _same_symbol(s.box, symbols[n].box)
         ]
         if not beside:

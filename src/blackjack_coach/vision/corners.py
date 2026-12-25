@@ -41,8 +41,10 @@ _WHITE = 1.5
 #: same colour without a border there is only a trace of a shadow. It is looked for if nothing else helps.
 _EDGE, _FAINT_EDGE = 0.045, 0.02
 _JUMP = 3
-#: How far walks go: up and left to a near edge, down and right along the card. ``FAR`` stands for no end.
+#: How far walks go: up and left to a near edge, down and right along the card. ``FAR`` stands for no end. In a high
+#: picture cards can be larger, so that the last one is at least this share of its height.
 _SHORT_REACH, _NEAR_REACH, _FAR_REACH, FAR = 40, 160, 260, 10_000
+_FAR_SHARE = 0.36
 
 #: Widest blurred rim of a symbol, in pixels.
 _HALO = 3
@@ -131,7 +133,7 @@ def _corners_in(
         _whole(y[:, None] + h[:, None] * np.array([0.1, 0.5, 0.8])),
         (1, 0),
         paper,
-        reach=_FAR_REACH,
+        reach=canvas.far,
         halo=_HALO,
     ).max(axis=1)
     right = np.maximum(right, w + beside)
@@ -167,13 +169,14 @@ def _corners_in(
     edge_goes_on = _left_edge_goes_on(canvas, boxes, paper, left_gap, below)
     for n in np.flatnonzero(~suit_below & (boxes[:, 3] >= _JUMBO)):
         suit_below[n] = _broad_suit_below(canvas.picture, boxes[n], paper[n], left_gap[n])
+    foot = _foot_below(boxes, symbols)
     out = []
     for n, box in _wholes_and_parts(canvas.picture, boxes, paper, right, suit_below, symbols):
         left, top = int(left_gap[n]), int(top_gap[n])
         x0, y0, _, high = boxes[n].tolist()
         face = Rect(x0 - left, y0 - top, int(left + right[n]), int(top + high + below[n]))
         # In a badge the digit stands in the middle, on a card near the top. A chip is round.
-        under = face.bottom - box.bottom
+        under = face.bottom - box.bottom - foot[n]
         far = under >= max(1.0 * box.h, 1.5 * above[n]) and face.h >= 2.1 * box.h
         fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
         aside = face.right - box.right >= 2 * left + 0.5 * box.h
@@ -232,7 +235,8 @@ class _Canvas:
     def __init__(self, picture: np.ndarray, edge: float = _EDGE) -> None:
         self.picture = picture
         self._edge = edge
-        rim = _FAR_REACH + 4
+        self.far = max(_FAR_REACH, round(_FAR_SHARE * picture.shape[0]))
+        rim = self.far + 4
         padded = cv2.copyMakeBorder(picture, rim, rim, rim, rim, cv2.BORDER_CONSTANT, value=0)
         self._pixels = padded.ravel()
         self._stride = padded.shape[1]
@@ -387,7 +391,7 @@ def _strip_above(canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, top_gap:
     side on. The walk starts some way in, because of rounded corners."""
     x, y, w, _ = (v[:, None] for v in boxes.T)
     lines = _whole(y - np.maximum(1.0, top_gap)[:, None] * np.array([0.3, 0.5, 0.75, 1.0]))
-    return canvas.walk(x + w // 4, lines, (1, 0), paper, reach=_FAR_REACH).max(axis=1) + boxes[:, 2] // 4
+    return canvas.walk(x + w // 4, lines, (1, 0), paper, reach=canvas.far).max(axis=1) + boxes[:, 2] // 4
 
 
 def _without_holes(
@@ -489,9 +493,10 @@ def _paper_above_and_below(
     def lengths(columns: np.ndarray, start: np.ndarray, step: int, calm: float) -> np.ndarray:
         """-1 for columns that do not begin on paper."""
         rows = np.where(_beside(columns, x, w), y + h // 2, start)
-        length = canvas.walk(columns, rows, (0, step), paper, reach=_FAR_REACH, calm=calm, halo=_HALO)
+        length = canvas.walk(columns, rows, (0, step), paper, reach=canvas.far, calm=calm, halo=_HALO)
         # Without an end it is a white page, unless the cards are very large.
-        length = np.where(length == FAR, np.where(h >= 30, _FAR_REACH, 0), length - np.abs(rows - start))
+        without_end = np.where(h >= 0.115 * canvas.far, canvas.far, 0)
+        length = np.where(length == FAR, without_end, length) - np.abs(rows - start)
         begins_on_paper = canvas.is_paper(columns, rows + 2 * step, paper)
         return np.where(begins_on_paper, np.maximum(length, 0), -1)
 
@@ -533,7 +538,12 @@ def _left_edge_goes_on(
     rows = _whole((y + h)[:, None] + np.minimum(below, 2 * h)[:, None] * np.array([0.2, 0.4, 0.6, 0.8]))
     start = x - left_gap + inside
     gap = canvas.walk(_whole(start)[:, None], rows, (-1, 0), paper)
-    return (np.abs(gap - inside[:, None]) <= 2).sum(axis=1) >= 3
+    fits = np.abs(gap - inside[:, None]) <= 2
+    # A walk of no steps at all began in ink. It may be a broad suit, but then the edge can be seen again below it.
+    # In a chip it bends inwards for good.
+    seen = fits & (gap > 0)
+    again = np.maximum.accumulate(seen[:, ::-1], axis=1)[:, ::-1]
+    return (fits & again).sum(axis=1) >= 3
 
 
 # --------------------------------------------------------------------------------------------------
@@ -595,12 +605,24 @@ def _has_suit_below(canvas: _Canvas, boxes: np.ndarray, paper: np.ndarray, symbo
     return (_suits_below(boxes, symbols) & (symbols.boxes[None, :, 1] - (y + h) <= free + 2)).any(axis=1)
 
 
+def _foot_below(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """How much farther down does each symbol go when it is found with another brightness limit?
+
+    With one of them the foot of a 2 can be missing, because it touches the rim of a chip. A suit is higher.
+    """
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    more = high - h
+    same = (np.abs(left - x) <= 2) & (np.abs(top - y) <= 2) & (np.abs(wide - w) <= 0.2 * w)
+    return np.where(same & (more <= 0.35 * h), more, 0).max(axis=1, initial=0)
+
+
 def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_gap: float) -> bool:
     """Does a suit begin under a jumbo rank that touches the pips next to it or the side of the card?
 
     Then it is no symbol of its own. But it has the brightness of the rank, and it is nearer to the rank than
     the ink beside it. Under a digit in a badge comes the end of the badge, and that is farthest in the middle.
-    And a suit ends, and paper follows, unlike a dark table under a badge.
+    And a suit ends, and paper follows, unlike a dark table under a badge. It is deeper than the foot of a 2.
     """
     x, y, w, h = box.tolist()
     ink = _quantiles(picture[y : y + h, x : x + w].reshape(1, -1), 0.1)[0]
@@ -618,8 +640,9 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
     solid = is_ink[nearest : nearest + h // 2, 2:-2].mean() >= 0.5
     if not solid or abs(np.median(seen[is_ink]) - ink) > 0.1 * paper:
         return False
-    after = np.arange(len(under))[:, None] > starts
-    return bool((after & (under >= 0.75 * paper)).any(axis=0).mean() >= 0.5)
+    follows = (np.arange(len(under))[:, None] > starts) & (under >= 0.75 * paper)
+    ends = np.where(follows.any(axis=0), follows.argmax(axis=0), len(under))
+    return bool(follows.any(axis=0).mean() >= 0.5 and np.median(ends - starts) >= 0.25 * h)
 
 
 def _something_below(picture: np.ndarray, box: Rect, paper: float, left_gap: int) -> bool:

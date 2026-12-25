@@ -53,6 +53,15 @@ def test_cards_of_any_size(height):
     assert table.labels() == ["10", "6", "9", "Q"]
 
 
+@pytest.mark.parametrize("height", [48, 49, 51])
+def test_tiny_cards_whose_suit_almost_fills_the_line(height):
+    """Beside a broad rank such as K it ends near the right edge. So does half a digit at the edge of a chip."""
+    table = Felt(1000, 160, suit_place="beside", rank_height=0.25)
+    for n, rank in enumerate(RANKS):
+        table.card(rank + "shdc"[n % 4], 10 + 74 * n, 40, height)
+    assert table.labels() == RANKS
+
+
 def test_a_six_is_not_read_again_as_a_nine_at_its_lower_right_corner():
     cards = Felt().card("6h", 300, 200, 160).seen().cards
     assert [c.label for c in cards] == ["6"]
@@ -192,6 +201,17 @@ def test_chips():
     table = Felt()
     for n, value in enumerate(("1", "5", "10", "25", "50", "100", "500")):
         table.chip(value, 60 + 60 * n, 100).chip(value, 60 + 60 * n, 200, 24, (32, 84, 180))
+    assert table.labels() == []
+
+
+@pytest.mark.parametrize("family", ["Liberation Sans", "DejaVu Serif"])
+@pytest.mark.parametrize("bold", [False, True])
+def test_chips_whose_number_fills_their_middle(family, bold):
+    """It almost touches the rim. The thin place above the foot of a 2 is not where a suit begins."""
+    table = Felt(1000, 720)
+    for row, radius in enumerate((18, 24, 30, 40, 50, 60)):
+        for n, value in enumerate(("2", "25", "20", "5", "1", "50", "100", "200")):
+            table.full_chip(value, 60 + 120 * n, 50 + 116 * row, radius, family, bold=bold, rim=n % 3)
     assert table.labels() == []
 
 

@@ -14,6 +14,11 @@ os.environ["BLACKJACK_COACH_HOME"] = tempfile.mkdtemp(prefix="bjc-test-")
 if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Windows need this kind of application. Tests that only draw would start a smaller one, and there can be only one.
+from PySide6.QtWidgets import QApplication  # noqa: E402  (it reads the settings above)
+
+application = QApplication.instance() or QApplication(sys.argv[:1])
+
 if os.environ.get("PYTEST_XDIST_WORKER"):
     # Several test processes share the cores already. If each of them had one thread per core as well, the tests
     # that measure time would measure that crowd.

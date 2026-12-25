@@ -43,8 +43,9 @@ _LOOSELY = 0.85
 #: on this one can hide some of that.
 _LENGTH, _LEAST_LENGTH = 2.2, 1.4
 
-#: Ranks on the cards of one table are at least so high, compared with the lowest one of a known size.
-_LOWEST = 0.75
+#: Ranks on the cards of one table are at least so high, compared with the lowest one of a known size, and at most so
+#: high, compared with the highest one. What is still higher is as likely as this height divided by its own.
+_LOWEST, _HIGHEST, _USUAL = 0.75, 1.9, 1.4
 #: Ink is darker than the first of these shares of the paper, and what is lighter than the other one is paper.
 _INK, _PAPER = 0.82, 0.85
 #: The ink of a rank has at least so much of the contrast that the others have.
@@ -196,11 +197,14 @@ class Familiar:
         """How plausible is it, from 0 to 1, that a rank of this height stands on one of these cards?
 
         What is much smaller than all the others is a printed word on the table, or only the visible part of a
-        rank. Other players can have smaller cards. Such a size counts as soon as it was seen in two places.
+        rank. What is much larger is a part of something else, too. Other players can have cards of another size.
+        It counts as soon as it was seen in two places.
         """
         heights = sorted(self._heights.values())
         known = [a for a, b in pairwise(heights) if b - a <= 1]
-        return 1.0 if not known or height >= _LOWEST * known[0] else height / known[0]
+        if not known or _LOWEST * known[0] <= height <= _HIGHEST * known[-1]:
+            return 1.0
+        return height / known[0] if height < known[0] else _USUAL * known[-1] / height
 
     # .. looking for cards ..
 

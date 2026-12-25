@@ -56,9 +56,19 @@ class TestHeights:
 
     def test_small_print_is_doubtful(self):
         familiar = taught(read("5", 100, 100), read("9", 200, 100))
-        assert familiar.plausible(20) == familiar.plausible(16) == familiar.plausible(40) == 1
+        assert familiar.plausible(20) == familiar.plausible(16) == familiar.plausible(38) == 1
         assert familiar.plausible(12) == pytest.approx(0.6)
         assert familiar.plausible(6) == pytest.approx(0.3)
+
+    def test_what_is_twice_as_high_as_any_rank_is_doubtful(self):
+        """Such as half of a round badge on a pale table, which is a little like a 6."""
+        familiar = taught(read("5", 100, 100), read("6", 200, 100), read("7", 300, 100))
+        assert familiar.plausible(40) == pytest.approx(0.7)
+        assert familiar.plausible(80) == pytest.approx(0.35)
+        for x in (400, 500):  # until there are two such cards
+            assert familiar.plausible(40) < 1
+            familiar.learn(PAPER, read("K", x, 100, high=40))
+        assert familiar.plausible(40) == familiar.plausible(60) == familiar.plausible(20) == 1
 
     def test_other_players_can_have_smaller_cards(self):
         familiar = taught(read("5", 100, 100), read("9", 200, 100), read("K", 700, 100, high=11))

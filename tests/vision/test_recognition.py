@@ -158,6 +158,12 @@ def test_stripes_on_the_back_of_a_card_are_no_eight(seed, moment):
     assert mistakes_at(seed, moment, crowded=None, among=4, seen_before=True) == []
 
 
+@pytest.mark.parametrize("moment", [6.94, 22.76])
+def test_the_ranks_in_the_lower_corners_are_no_cards(moment):
+    """They are upside down. An 8 is still an 8 then, and a 6 is a 9."""
+    assert mistakes_at(1950759, moment, crowded=None, among=4) == []
+
+
 def test_a_rank_that_is_not_clear_stays_so():
     """This 3 is much like a J. Without its right side it would be a J beyond doubt."""
     (mistake,) = mistakes_at(6000582, 10.47, crowded=None, among=4, seen_before=True)

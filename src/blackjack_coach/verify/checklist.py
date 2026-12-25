@@ -68,9 +68,9 @@ CHECKS = {
         _ENGINE,
     ),
     "recognition-single-pictures": Check(
-        "blackjack_coach.vision.evaluate --seed 6000000 --processes 2 --notes 80", _VISION
+        "blackjack_coach.vision.evaluate --seed 7000000 --processes 2 --notes 80", _VISION
     ),
-    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 6500000 --processes 2", _VISION),
+    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 7500000 --processes 2", _VISION),
     "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1", ("src",)),
     "screen-mode-no-animation": Check(
         f"{_END_TO_END} --mode screen --theme random --seats 3 --no-animation --seed 4000001", ("src",)

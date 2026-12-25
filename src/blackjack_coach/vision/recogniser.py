@@ -40,6 +40,8 @@ _NARROWEST, _NARROWEST_DIGIT = {"J": 0.0}, 0.18
 _GUESSES = 3
 #: The edges of two cards that lie flush are found so many pixels apart at most.
 _FLUSH = 3
+#: What ranks look like when they are upside down, if not like themselves.
+_TURNED = {"6": "9", "9": "6"}
 #: A card that is read with this chance shows how the others are printed. Below the other one it is worth to look for
 #: something at the same place that suits this table better.
 _CERTAIN, _DOUBTFUL = 0.97, 0.9
@@ -245,7 +247,7 @@ def _is_left_part(part: Rect, symbol: Rect) -> bool:
 
 
 def _without_repeats(finds: list[Find]) -> list[Find]:
-    """The cards without what only repeats the rank of one, in its other upper corner or further down.
+    """The cards without what only repeats the rank of one, in one of its other corners or further down.
 
     Next to a line in the picture of a court card, or at the card's left edge, that can look like another card.
     But another card would hide a part of the first one.
@@ -253,11 +255,16 @@ def _without_repeats(finds: list[Find]) -> list[Find]:
 
     def repeats(find: Find, card: Find) -> bool:
         (a, face), (b, other) = ((f.symbol.box, f.symbol.face) for f in (card, find))
-        if find.label != card.label or b.x <= a.x or not (b.right <= face.right and b.bottom <= face.bottom):
+        same, turned = find.label == card.label, find.label == _TURNED.get(card.label, card.label)
+        if not (same or turned) or not (b.right <= face.right and b.bottom <= face.bottom):
             return False
         in_the_corner = abs(other.y - face.y) <= _FLUSH and face.right - b.right <= a.x - face.x + 4
         further_down = b.y >= a.bottom and abs(other.x - face.x) <= 1 and other.bottom <= face.bottom + 1
-        return in_the_corner or further_down
+        # The lower corner is the upper one turned upside down.
+        at_the_end = abs((face.bottom - b.bottom) - (a.y - face.y)) <= 2 + 0.1 * a.h
+        return (same and b.x > a.x and (in_the_corner or further_down)) or (
+            turned and further_down and at_the_end
+        )
 
     return [find for find in finds if not any(repeats(find, card) for card in finds if card is not find)]
 

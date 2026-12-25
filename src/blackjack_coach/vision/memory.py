@@ -6,7 +6,8 @@ from it, least of all that the round is over. So it is remembered what the table
 
 * its *print*: all fine details that are there apart from the cards. It is learned once, when the watching begins.
   What was under a card then is added when it comes to light. Nothing else is, because a window that lies over the
-  table for a while is no part of it.
+  table for a while is no part of it. But if a card lies where something else was, that was no part of the table
+  either, and the place around the card is learned anew.
 * its colours, roughly. On a table with hardly any print, they have to do.
 * the cards that lie there now.
 
@@ -62,6 +63,8 @@ _SCALE, _SQUARES, _SIDE = 4, 10, 32
 _ALIKE, _PLACES, _BEST = 0.7, 8, 5
 #: That is done with only so many details.
 _ROUGHLY = 1000
+#: What was learned about the place around a card is wrong if so much of it looks different.
+_WRONG = 0.7
 #: How often it is noted what the table looks like, in seconds.
 _EVERY = 1.0
 
@@ -264,23 +267,50 @@ class TableMemory:
             self._since = t
             visible = ~(_mask(table, covered) | _mask(table, map(_with_shadow, cards)))
             if known is None:
-                self._print = _Print.of(table.copy(), visible)
-            elif np.count_nonzero(new := visible & ~known.known) > _CELL * _CELL:
-                self._print = _Print.of(np.where(new[:, :, None], table, known.table), known.known | new)
+                known = self._print = _Print.of(table.copy(), visible)
+            wrong = _mask(table, self._wrong_places(known, table, visible, cards))
+            new = visible & (wrong | ~known.known)
+            if np.count_nonzero(new) > _CELL * _CELL or np.any(wrong & known.known):
+                now = np.where(new[:, :, None], table, known.table)
+                self._print = _Print.of(now, known.known & ~wrong | new)
         if cards != self._places:
             self._places, self._latest = cards, _grey(table)
             hidden = _mask(table, covered)
             looks = [_details_of(self._latest, hidden, card) for card in cards]
             self._cards = [look for look in looks if len(look.y) >= _LEAST]
 
-    def laid_over(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> Callable[[Rect], bool]:
-        """Tells of a place, where a card was, whether something else lies there now. If not, or if nobody knows what
-        the table looks like there, it is bare."""
+    def _wrong_places(
+        self, known: _Print, table: np.ndarray, visible: np.ndarray, cards: Iterable[Rect]
+    ) -> Iterator[Rect]:
+        """The places around cards where the table looks different from what was learned. The cards do lie on the
+        table, so that was something else, such as a window that lay there at first."""
+        colours, plain = _colours(table, visible)
+        both = plain & known.plain
+        strange = both & (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
+        rows, columns = strange.shape
+        high, wide = table.shape[0] / rows, table.shape[1] / columns
+        for card in cards:
+            place = _with_shadow(card)
+            # All squares that it touches, and one more on each side.
+            top, bottom = max(0, int(place.y / high) - 1), int(place.bottom / high) + 2
+            left, right = max(0, int(place.x / wide) - 1), int(place.right / wide) + 2
+            around = np.s_[top:bottom, left:right]
+            number = np.count_nonzero(both[around])
+            if number >= _LEAST_CELLS and np.count_nonzero(strange[around]) >= _WRONG * number:
+                x, y = round(left * wide), round(top * high)
+                yield Rect(x, y, round(right * wide) - x, round(bottom * high) - y)
+
+    def laid_over(
+        self, table: np.ndarray, covered: Iterable[Rect] = (), cards: Iterable[Rect] = ()
+    ) -> Callable[[Rect], bool]:
+        """Tells of a place, where a card was, whether something else lies there now, apart from the ``cards`` that
+        are seen now. If not, or if nobody knows what the table looks like there, it is bare."""
         known = self._print
         if known is None or known.table.shape != table.shape or self._dark:
             return lambda place: False
         colours, seen = _colours(table, ~_mask(table, covered))
         strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
+        strange &= _colours(table, ~_mask(table, map(_with_shadow, cards)))[1]
         rows, columns = strange.shape
         high, wide = table.shape[0] / rows, table.shape[1] / columns
 
@@ -374,7 +404,7 @@ class TableMemory:
         if not (by_print or by_all or by_little):
             return False
         left_parts, _, left_cards = count(was)
-        if place != was and left_parts + left_cards > _LEFT * (parts + cards):
+        if place != was and (left_parts + left_cards > _LEFT * (parts + cards) or left_cards > max(1, cards)):
             return False
         # Finally the colours. A part of the table may lie beyond the edge of the picture.
         (x, y), (high, wide) = place, known.table.shape[:2]

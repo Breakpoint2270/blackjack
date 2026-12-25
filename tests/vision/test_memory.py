@@ -215,6 +215,65 @@ def test_the_place_of_a_card_is_bare_or_something_else_lies_there(moment):
     assert known.laid_over(felt, [Rect(200, 200, 500, 500)])(card), "our own windows lie there, too"
 
 
+def test_a_card_that_lies_there_now_is_nothing_strange():
+    """The next card may be a little further to the left, on the place where the last one was."""
+    known = TableMemory()
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    known.remember(felt, 0.0)
+    was, now = Rect(300, 300, 70, 100), Rect(260, 300, 70, 100)
+    dealt = felt.copy()
+    put(dealt, np.full((now.h, now.w, 3), 250, np.uint8), now.x, now.y)
+    assert known.laid_over(dealt)(was)
+    assert not known.laid_over(dealt, cards=[now])(was)
+
+
+@pytest.mark.parametrize("paper", [245, 40])
+def test_what_lay_there_at_first_was_no_part_of_the_table_if_a_card_lies_there(moment, paper):
+    """The watching began while another window lay over the table."""
+    known, card = TableMemory(), moment.cards[-1]
+    window = np.full((400, 500, 3), paper, np.uint8)
+    x, y = card.x - 200, card.y - 150
+    covered = moment.picture.copy()
+    put(covered, window, x, y)
+    known.remember(covered, 0.0)
+    bare = moment.picture.copy()
+    put(
+        bare, np.full((card.h, card.w, 3), moment.picture[card.y - 12, card.x - 12], np.uint8), card.x, card.y
+    )
+    assert known.laid_over(bare)(card), "that is what was learned"
+    for n in range(1, 4):
+        known.remember(moment.picture, float(n), moment.cards)
+    known.remember(bare, 4.0)
+    assert not known.laid_over(bare)(card)
+    assert known.laid_over(covered)(card)
+
+
+def test_what_lies_beside_a_card_does_not_become_a_part_of_the_table(moment):
+    """Its edge may be right beside the card. That is not all around it."""
+    known, card = memory_of(moment), moment.cards[-1]
+    covered = moment.picture.copy()
+    put(covered, letter(500, 400), card.right + 2, card.y - 150)
+    for n in range(1, 4):
+        known.remember(covered, moment.t + n, [card])
+    assert known.laid_over(covered)(Rect(card.right + 40, card.y, card.w, card.h))
+
+
+def test_a_window_is_not_followed_while_the_cards_still_lie_there(moment):
+    """What was learned is the look of a window that lay over the table, except for three cards beside it."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    cards = [Rect(60 + 90 * n, 560, 70, 100) for n in range(3)]
+    for n, card in enumerate(cards):
+        put(felt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+        cv2.putText(felt, "AK7"[n] * 2, (card.x + 6, card.y + 60), 0, 1.5, (20, 20, 20), 3)
+    covered = felt.copy()
+    put(covered, letter(WIDTH, 500), 0, 0)
+    known = TableMemory()
+    known.remember(covered, 0.0, cards)
+    dragged = desk(felt)
+    put(dragged, letter(WIDTH, 500), WAS[0] + 700, WAS[1] - 300)
+    assert known.find(dragged, WAS) in (None, WAS)
+
+
 # -- A table that looks different --
 
 

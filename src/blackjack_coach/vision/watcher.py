@@ -95,7 +95,8 @@ class TableWatcher:
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
             observation = self._reader.observe(self._frame, t)
 
-        is_over = self.table.laid_over(picture, covered)
+        cards = [_extent(card) for card in observation.cards]
+        is_over = self.table.laid_over(picture, covered, cards)
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
@@ -110,7 +111,7 @@ class TableWatcher:
                 observation, self._still_there, self._unchanged, alike, lambda card: is_over(_extent(card))
             ),
         )
-        self.table.remember(picture, t, map(_extent, observation.cards), covered)
+        self.table.remember(picture, t, cards, covered)
         for event in events:
             if isinstance(event, ShuffleSeen):
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))

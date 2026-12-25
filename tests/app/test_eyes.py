@@ -2,6 +2,7 @@
 
 import threading
 import time
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -502,3 +503,99 @@ def test_what_was_there_before_the_table_is_silently_forgotten(qtbot, desk, monk
     eyes.stop(wait=2.0)
     assert heard == [Sighting((), first_look=True), Sighting(tuple(cards), first_look=True)]
     assert troubles == []
+
+
+@pytest.fixture
+def begin(qtbot, desk, monkeypatch):
+    """Starts eyes that watch the place where the table is by then."""
+    monkeypatch.setattr(eyes_module, "FIRST_LOOK", 0.15)
+    monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 0.3)
+    all_eyes = []
+
+    def start(**how) -> Eyes:
+        eyes = Eyes(camera=lambda: desk, watcher=desk.watcher)
+        all_eyes.append(eyes)
+        eyes.heard, eyes.moves, eyes.troubles = [], [], []
+        eyes.saw.connect(eyes.heard.append)
+        eyes.moved.connect(eyes.moves.append)
+        eyes.trouble.connect(eyes.troubles.append)
+        eyes.start(
+            Calibration(desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone), VISION, **how
+        )
+        qtbot.waitUntil(lambda: bool(eyes.heard), timeout=3000)
+        return eyes
+
+    yield start
+    for eyes in all_eyes:
+        eyes.stop(wait=2.0)
+
+
+def test_what_lies_at_the_remembered_place_at_first_is_not_followed(qtbot, desk, begin):
+    """The app was started before the simulator, and another window lies there. It is dragged aside."""
+    table, cards = desk.window, desk.cards
+    desk.window, desk.cards = Desk.drawn(2, BLUE), []
+    eyes, place = begin(), desk.place
+    for step in range(1, 21):
+        desk.place = place[0] + 25 * step, place[1] + 10 * step
+        qtbot.wait(20)
+    qtbot.wait(500)
+    assert eyes.moves == []
+    desk.window, desk.cards, desk.place = table, cards, place
+    qtbot.waitUntil(lambda: len(eyes.heard) == 2, timeout=5000)
+    assert eyes.heard[1] == Sighting(tuple(cards), first_look=True)
+    desk.place = (300, 200)  # by now it is known what the table looks like
+    qtbot.waitUntil(lambda: eyes.moves == [desk.region()], timeout=5000)
+
+
+def test_the_table_that_was_just_chosen_is_followed_before_a_card_was_seen(qtbot, desk, begin):
+    desk.cards = []
+    eyes = begin(just_chosen=True)
+    desk.place = (300, 200)
+    qtbot.waitUntil(lambda: eyes.moves == [desk.region()], timeout=5000)
+
+
+@pytest.mark.parametrize("zone", [Zone.PLAYER, Zone.DEALER])
+def test_cards_on_one_side_do_not_make_it_the_table(qtbot, desk, begin, zone):
+    """A single rank may be read in anything."""
+    desk.cards = [card for card in desk.cards if card.zone is zone]
+    eyes = begin()
+    desk.place = (300, 200)
+    qtbot.wait(800)
+    assert eyes.moves == [] and eyes.troubles == []
+
+
+def test_what_was_learned_before_the_cards_were_seen_is_forgotten_once(qtbot, desk, begin):
+    """A window may have been lying over a part of the table until then."""
+    cards, desk.cards = desk.cards, []
+    begin()
+    memory = desk.watchers[0].table
+    qtbot.wait(200)
+    before = memory._print
+    assert before is not None
+    desk.cards = cards
+    qtbot.waitUntil(lambda: memory._print is not before and memory._print is not None, timeout=3000)
+    after = memory._print
+    qtbot.wait(300)
+    assert memory._print is after
+
+
+def test_a_table_that_comes_back_beside_its_place_is_found_there(qtbot, looking, desk, monkeypatch):
+    """Its cards can be read before it is found, and the last search was in vain. That one says nothing: the table was
+    not back yet."""
+    desk.place = None
+    qtbot.waitUntil(lambda: len(desk.watchers) == 2, timeout=5000)
+    monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 3.0)
+    qtbot.wait(700)
+    stranger = desk.watchers[1]
+    qtbot.wait(200)
+    desk.place = (90, 70)
+    # Its cards can be read there, too, as the zones are large.
+    process, late = stranger.process, [replace(card) for card in desk.cards]
+
+    def reads_them(*of) -> list:
+        events = process(*of)
+        return [*events, late.pop()] if late else events
+
+    stranger.process = reads_them
+    qtbot.waitUntil(lambda: looking.moves == [desk.region()], timeout=6000)
+    assert len(looking.heard) == 1, "no card is counted again"

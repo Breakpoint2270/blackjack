@@ -248,14 +248,14 @@ class Coach(QObject):
         self.pad.show()
         self._remember(start_mode=Mode.MANUAL)
 
-    def _watch(self) -> None:
+    def _watch(self, *, just_chosen: bool = False) -> None:
         """Follow the table on the screen. The first look comes in a moment."""
         self._paused, self._trouble = False, ""
         self._empty_since = time.monotonic()
         self.session.set_manual(False)
         self.pad.hide()
         self._cover_windows()
-        self.eyes.start(self.config.vision.calibration, self.config.vision)
+        self.eyes.start(self.config.vision.calibration, self.config.vision, just_chosen=just_chosen)
         self._remember(start_mode=Mode.SCREEN)
 
     def _pause(self, paused: bool) -> None:
@@ -278,7 +278,7 @@ class Coach(QObject):
             return
         self.config = replace(self.config, vision=replace(self.config.vision, calibration=chosen))
         self._save_settings()
-        self._watch()
+        self._watch(just_chosen=True)
 
     def _change_settings(self) -> None:
         self._in_dialog = True

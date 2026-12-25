@@ -94,8 +94,8 @@ class ToldEyes(QObject):
         super().__init__()
         self.told, self.places = [], []
 
-    def start(self, calibration, vision):
-        self.told.append(("start", calibration))
+    def start(self, calibration, vision, *, just_chosen=False):
+        self.told.append(("start", calibration, just_chosen))
 
     def stop(self, wait=0.0):
         self.told.append(("stop",))
@@ -323,7 +323,7 @@ def test_undoing_the_end_of_a_round_does_not_log_it_twice(play):
 def test_watching_starts_with_the_table_chosen_last_time(play):
     player = play(AppConfig(vision=VisionConfig(calibration=TABLE)))
     state = player.do(AppCommand.MODE_SCREEN)
-    assert ("start", TABLE) in player.eyes.told
+    assert ("start", TABLE, False) in player.eyes.told, "something else may lie there today"
     assert state.mode is Mode.SCREEN and not player.coach.pad.isVisible()
     state = player.do(AppCommand.MODE_MANUAL)
     assert player.eyes.told[-1] == ("stop",)
@@ -345,7 +345,7 @@ def test_without_a_table_the_user_chooses_one(play):
     player = play(choose_table=lambda panel: asked.append(panel) or TABLE)
     state = player.do(AppCommand.MODE_SCREEN)
     assert asked == [player.coach.panel]
-    assert state.mode is Mode.SCREEN and player.eyes.words() == ["pause", "start"]
+    assert state.mode is Mode.SCREEN and player.eyes.told == [("pause", True), ("start", TABLE, True)]
     player.files_written()
     assert load(paths.config_file()).vision.calibration == TABLE
 
@@ -372,7 +372,7 @@ def test_the_table_is_remembered_where_it_was_moved_to(watching):
     assert load(paths.config_file()).vision.calibration == table
     assert "start" not in watching.eyes.words(), "the eyes have followed it already"
     watching.do(AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)
-    assert ("start", table) in watching.eyes.told
+    assert ("start", table, False) in watching.eyes.told
 
 
 def test_a_damaged_file_is_named(watching):

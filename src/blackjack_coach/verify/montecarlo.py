@@ -133,13 +133,14 @@ def _dealer_plays(up, hole, cards, left, hits_soft_17):
 def _run(
     unseen, up, hits_soft_17, peeks, natural, payout,
     total, move, after,
-    pair, max_hands, resplit_ok, one_card_only,
+    pair, others, max_hands, resplit_ok, one_card_only,
     n, seed,
 ):  # fmt: skip
     """Play ``n`` rounds; return the sum and the sum of squares of the results.
 
     ``pair`` is 0 for an ordinary hand. For a split it is the pair's value and hand 0 of the table is a
-    single card of that value.
+    single card of that value. ``others`` is how many hands an earlier split has put beside this one: they
+    are not played here, but they count towards ``max_hands``.
     """
     np.random.seed(seed)
     n_unseen = unseen.sum()
@@ -168,7 +169,7 @@ def _run(
             if pair:
                 v = _draw(cards, left)
                 left -= 1
-                if v == pair and hands < max_hands and resplit_ok[hands]:
+                if v == pair and hands + others < max_hands and resplit_ok[hands + others]:
                     hands += 1
                     continue  # this hand is one card again and gets a new second card
                 node = after[0, v - 1]
@@ -263,8 +264,8 @@ def estimate_ev(
     def job(i: int) -> tuple[float, float]:
         return _run(
             np.array(q.unseen, np.int64), q.dealer_up, rules.hit_soft_17, rules.dealer_peeks, natural,
-            rules.blackjack_payout, table.total, table.move, table.after, pair, rules.max_split_hands,
-            resplit_ok, one_card_only, shares[i], int(seeds[i]),
+            rules.blackjack_payout, table.total, table.move, table.after, pair, q.hands_in_play - 1,
+            rules.max_split_hands, resplit_ok, one_card_only, shares[i], int(seeds[i]),
         )  # fmt: skip
 
     if workers == 1:

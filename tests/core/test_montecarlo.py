@@ -74,6 +74,24 @@ def test_a_forced_outcome_is_exact():
     assert (lose.mean, win.mean, double.mean) == (-1.0, 1.0, 2.0)
 
 
+@pytest.mark.parametrize(
+    ("hands_in_play", "most", "won"),
+    [(1, 4, 4), (1, 3, 3), (1, 2, 2), (2, 4, 3), (2, 3, 2), (3, 4, 2)],
+)
+def test_split_hands_already_on_the_table_count_towards_the_limit(hands_in_play, most, won):
+    # Only eights unseen: every new hand is a pair again, 16 always stands and the dealer (6, 14, 22) always
+    # busts. So the result is simply the number of hands that this pair may still become.
+    eights = (0,) * 7 + (60, 0, 0)
+    pair = HandQuery((8, 8), 6, eights, from_split=hands_in_play > 1, hands_in_play=hands_in_play)
+
+    def split_while_allowed(q):
+        return P if P in legal_actions(q, rules) else S
+
+    rules = Rules(max_split_hands=most)
+    got = estimate_ev(pair, rules, P, split_while_allowed, 100, seed=1)
+    assert (got.mean, got.sem) == (won, 0.0)
+
+
 def test_natural_pays_the_bonus_and_pushes_against_blackjack():
     peek = estimate_ev(query((1, 10), 10), Rules(), S, simple_policy, 10_000, seed=1)
     assert (peek.mean, peek.sem) == (1.5, 0.0)

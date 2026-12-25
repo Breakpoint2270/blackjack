@@ -16,7 +16,7 @@ import numpy as np
 
 from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect
 from .corners import Corner, find_corners
-from .patches import cut_patch
+from .patches import cut_patches
 from .symbols import darkness_image
 
 #: Finds that are less likely a rank than this are left out.
@@ -24,9 +24,12 @@ LEAST_CHANCE = 0.45
 #: How much less clear the index may be than another symbol of the same card and still be the one that counts.
 _INDEX_BONUS = 0.3
 #: The same for a whole symbol, compared with a part of it that looks like a rank, too.
-_WHOLE_BONUS = 0.05
+_WHOLE_BONUS = 0.02
 #: Of smaller symbols, in pixels, nobody can say whether they are suits.
 _LEAST_SUIT = 8
+#: How wide a rank can be, compared with its height. What is wider is a rank together with something else.
+_WIDEST = {"10": 1.9, "A": 1.4, "K": 1.4, "Q": 1.25, "J": 1.25}
+_WIDEST_DIGIT = 1.1
 #: How many guesses a card keeps for the question to the user.
 _GUESSES = 3
 #: The edges of two cards that lie flush are found so many pixels apart at most.
@@ -65,6 +68,8 @@ class Recogniser:
         patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
+        chosen = _without_suits(symbols, chosen)
+        chosen = _without_pictures(symbols, chosen)
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
         faces = [symbols[n].face for n in chosen]
         cards = [self._card(frame, symbols[n], patches[n], chances[n], faces) for n in chosen]
@@ -76,9 +81,12 @@ class Recogniser:
         A symbol is given by its place and the brightness of its paper. The same one often comes several times.
         """
         different = {symbol: n for n, symbol in enumerate(dict.fromkeys(symbols))}
-        patches = np.stack([cut_patch(dark, box, paper) for box, paper in different])
+        patches = cut_patches(dark, list(different))
         labels = tuple(self.model.labels)
         chances = self.model.predict_proba(patches)[:, [labels.index(label) for label in FACE_LABELS]]
+        shapes = np.array([(box.w - 1) / box.h for box, _ in different])
+        widest = np.array([_WIDEST.get(label, _WIDEST_DIGIT) for label in FACE_LABELS])
+        chances = np.where(shapes[:, None] <= widest, chances, 0.0)
         numbers = [different[symbol] for symbol in symbols]
         return patches[numbers], chances[numbers]
 
@@ -158,14 +166,14 @@ def _bonus(symbol: Corner, rival: Corner) -> float:
         # Two symbols. Court cards often show their letter a second time in the middle.
         return _INDEX_BONUS if a.x + a.y < b.x + b.y else 0.0
     # One is a part of the other. The upper half of a 3 can look like a Q.
-    return _WHOLE_BONUS if a.h > 1.2 * b.h else 0.0
+    return _WHOLE_BONUS if 1.2 * b.h < a.h <= 3 * b.h else 0.0
 
 
 def _frames(outer: Corner, inner: Corner) -> bool:
     """Does the larger symbol contain the card's corner with the smaller one? Then it is the card's border."""
-    a, b = outer.box, inner.box
-    around = a.x < inner.face.x and a.y < inner.face.y and a.right >= b.right and a.bottom >= b.bottom
-    return inner.sure and around
+    a, b, face = outer.box, inner.box, inner.face
+    starts_there = a.x <= face.x + 1 and a.y <= face.y + 1 and a.x + 2 <= b.x and a.y + 2 <= b.y
+    return inner.sure and starts_there and a.right >= b.right and a.bottom >= b.bottom
 
 
 def _same_card(a: Corner, b: Corner) -> bool:
@@ -195,6 +203,61 @@ def _without_second_index(symbols: list[Corner], chosen: list[int], labels: np.n
         )
 
     return [n for n in chosen if not any(is_second(n, k) for k in chosen if k != n)]
+
+
+def _without_suits(symbols: list[Corner], chosen: list[int]) -> list[int]:
+    """A club without its stem looks like an ace, and the lower end of the rank above it like the edge of a card.
+
+    In a cascade the next card can begin there, too. But then the card above ends there, and the ranks are of
+    about the same size.
+    """
+
+    def is_suit(n: int, k: int) -> bool:
+        rank, suit = symbols[k], symbols[n]
+        return (
+            abs(rank.box.bottom - suit.face.y) <= 3
+            and rank.box.x < suit.box.right
+            and suit.box.x < rank.box.right
+            and suit.box.h < 0.8 * rank.box.h
+            and abs(rank.face.x - suit.face.x) <= _FLUSH
+            and rank.face.bottom > suit.face.y + _FLUSH
+        )
+
+    return [n for n in chosen if not any(is_suit(n, k) for k in chosen if k != n)]
+
+
+def _without_pictures(symbols: list[Corner], chosen: list[int]) -> list[int]:
+    """Lines and flowers in the picture of a court card can look like a rank, too.
+
+    A card that lies on another one has a rank of about the same size, and it is moved a little to the right or
+    downwards. If it is far down on the right side, there are cards in between, or else it can be seen as a whole.
+    """
+    if not chosen:
+        return []
+    # How large the cards are is seen best where there is the least print.
+    wide, high = (
+        max(size) for size in zip(*((symbols[n].face.w, symbols[n].face.h) for n in chosen), strict=True)
+    )
+
+    def fits(n: int, k: int) -> bool:
+        a, b, face = symbols[k], symbols[n], symbols[n].face
+        across, down = (face.x - a.face.x) / wide, (face.y - a.face.y) / high
+        as_a_whole = face.w >= 0.6 * wide or face.h >= 0.6 * high
+        return 0.6 <= b.box.h / a.box.h <= 1.65 and (as_a_whole or across <= 0.4 or down <= 0.3)
+
+    cards: list[int] = []
+    # What is printed on a card comes after the card itself in this order.
+    for n in sorted(chosen, key=lambda n: symbols[n].face.x + symbols[n].face.y):
+        face = symbols[n].face
+        under = [
+            k
+            for k in cards
+            if _FLUSH < face.x - symbols[k].face.x <= wide - face.w + _FLUSH
+            and _FLUSH < face.y - symbols[k].face.y <= high - face.h + _FLUSH
+        ]
+        if not under or any(fits(n, k) for k in under):
+            cards.append(n)
+    return [n for n in chosen if n in cards]
 
 
 def _with_neighbours(symbols: list[Corner], chosen: list[int], with_suit: set[int]) -> list[int]:

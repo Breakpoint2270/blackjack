@@ -11,7 +11,9 @@ symbol look solid, as suits do, and does it belong to a number in the middle of 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -28,10 +30,16 @@ WIDEST_SYMBOL, _WIDEST_BLOB = 1.9, 3.0
 MIN_PAPER = 105
 #: The brightness of the paper is found in blocks with sides of so many pixels.
 _BLOCK = 4
-#: Smaller pieces of paper are not looked at more closely.
-_LEAST_PIECE = 12
+#: For each brightness of the paper, what is darker is ink. Where there is no paper, everything is.
+_LIMITS = [
+    np.array([255 if v < MIN_PAPER else round(level * v) for v in range(256)], np.uint8) for level in LEVELS
+]
+#: Smaller pieces of paper are not looked at more closely, unless they are long: the strips of cards in a fan.
+_LEAST_PIECE, _LEAST_STRIP = 12, (9, 30)
 #: The outline of a symbol that touches the edge has at most about this many corners.
 _NOTCH_POINTS = 120
+#: At least so much of the height of a court card's picture is visible.
+_LEAST_PICTURE = 20
 #: An edge of this length, in pixels, is hardly part of a letter.
 _LONG_EDGE = 24
 
@@ -58,68 +66,98 @@ class Symbols:
 def darkness_image(frame: np.ndarray) -> np.ndarray:
     """The darkest colour channel of each pixel. Paper is bright in it, every ink dark, red included."""
     b, g, r = cv2.split(frame)
-    return cv2.min(cv2.min(b, g), r)
+    return cv2.min(cv2.min(b, g, dst=b), r, dst=b)
 
 
 def symbols_on_paper(dark: np.ndarray) -> Symbols:
     """All symbols surrounded by paper, from a picture made by ``darkness_image``."""
     paper = _paper_brightness(dark)
     # On most tables many rows show nothing but cloth. The picture is searched without them.
-    rows = _rows_with_paper(paper)
-    dark, paper = dark[rows], paper[rows]
-    no_paper = cv2.compare(paper, MIN_PAPER, cv2.CMP_LT) if len(rows) else None
+    rows, start, end = _where_paper_is(paper)
+    dark, paper = dark[rows, start:end], paper[rows, start:end]
     found_boxes, solid, centred = [np.empty((0, 4), int)], [np.empty(0, bool)], [np.empty(0, bool)]
-    for level in LEVELS if len(rows) else ():
-        limit = cv2.max(cv2.convertScaleAbs(paper, alpha=level), no_paper)
-        ink = cv2.bitwise_and(cv2.compare(dark, limit, cv2.CMP_LT), 1)
+    for limits in _LIMITS if len(rows) else ():
+        ink = cv2.compare(dark, cv2.LUT(paper, limits), cv2.CMP_LT) & 1
         spots, pieces, ink = _spots_and_paper(ink)
         if len(spots) == 0:
             continue
         total = cv2.integral(ink)
+        beside = _beside_pictures(ink, spots)
+        spots = _letters(spots)
         spots = spots[_ink_around(total, spots) < 0.45]
+        spots = np.concatenate([spots, _letters(beside)])
         found = np.concatenate([spots, _tens(spots), _tens_that_touch(dark, spots)])
-        found = found[_ink_around(total, found) < 0.33]
-        found_boxes.append(found)
-        solid.append(_is_solid(total, found))
-        centred.append(_in_the_middle(found, spots[~_is_solid(total, spots)], pieces))
+        is_solid, is_free = _is_solid(total, found), _ink_around(total, found) < 0.55
+        in_the_middle = _in_the_middle(found, spots[~is_solid[: len(spots)]], pieces)
+        found_boxes.append(found[is_free])
+        solid.append(is_solid[is_free])
+        centred.append(in_the_middle[is_free])
+    # Of a small "10" the two shapes may be found at different limits only.
+    letters = np.concatenate(found_boxes)[~np.concatenate(solid)]
+    found_boxes.append(_tens(letters[np.unique(_rounded(letters), return_index=True)[1]]))
+    solid.append(np.zeros(len(found_boxes[-1]), bool))
+    centred.append(solid[-1])
     everything = np.concatenate(found_boxes)
+    everything[:, 0] += start
     everything[:, 1] = rows[everything[:, 1]]
     # The same symbol at different limits differs by a pixel or so. Keep the first, from the highest limit.
-    ends = everything[:, :2] + everything[:, 2:]
-    keys = np.round(np.column_stack([everything[:, :2] * 0.5 + 0.25, ends * 0.5])).astype(int)
     _, first, same, times = np.unique(
-        keys, axis=0, return_index=True, return_inverse=True, return_counts=True
+        _rounded(everything), return_index=True, return_inverse=True, return_counts=True
     )
     solid_times, centred_times = (
-        np.bincount(same.ravel(), np.concatenate(hints), len(first)) for hints in (solid, centred)
+        np.bincount(same, np.concatenate(hints), len(first)) for hints in (solid, centred)
     )
     boxes = everything[first]
-    alike = _alike(boxes)
+    maybe_solid = boxes[solid_times > 0]
     symbols = Symbols(
         boxes,
         solid=solid_times == times,
-        hollow=~(alike & (solid_times > 0)).any(axis=1),
-        centred=(alike & (centred_times > 0)).any(axis=1),
+        hollow=~(_like_any(boxes, maybe_solid) | _inside_any(boxes, maybe_solid)),
+        centred=_like_any(boxes, boxes[centred_times > 0]),
     )
     return symbols[np.argsort(first)]
 
 
-def _alike(boxes: np.ndarray) -> np.ndarray:
-    """Matrix: which symbols are the same thing or a part of it, of about the same height?"""
-    start, end = boxes[:, :2], boxes[:, :2] + boxes[:, 2:]
-    common = np.minimum(end[:, None], end[None]) - np.maximum(start[:, None], start[None])
-    area = boxes[:, 2] * boxes[:, 3]
-    shared = common.clip(0).prod(axis=2) >= 0.5 * np.minimum(area[:, None], area[None])
-    height = boxes[:, 3]
-    return shared & (np.abs(height[:, None] - height[None]) <= 0.25 * height)
+def _rounded(boxes: np.ndarray) -> np.ndarray:
+    """A number for each box, the same for boxes that differ by a pixel or so."""
+    ends = boxes[:, :2] + boxes[:, 2:]
+    return _keys(np.round(np.column_stack([boxes[:, :2] * 0.5 + 0.25, ends * 0.5])).astype(int))
 
 
-def _rows_with_paper(paper: np.ndarray) -> np.ndarray:
-    """Numbers of the rows with paper in them. A few more on both sides keep apart what is not together."""
-    blocks = (paper[::_BLOCK, ::_BLOCK] >= MIN_PAPER).any(axis=1)
+def _keys(boxes: np.ndarray) -> np.ndarray:
+    """A number for each row. Rows with larger first values have larger numbers."""
+    a, b, c, d = boxes.T
+    return ((a << 45) | (b << 30)) | ((c << 15) | d)
+
+
+def _like_any(boxes: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Is each symbol the same thing as one of the others or a part of it, of about the same height?"""
+    x, y, w, h = (v[:, None] for v in boxes.astype(np.int32).T)
+    left, top, wide, high = (v[None, :] for v in others.astype(np.int32).T)
+    across = np.minimum(x + w, left + wide) - np.maximum(x, left)
+    down = np.minimum(y + h, top + high) - np.maximum(y, top)
+    shared = across.clip(0) * down.clip(0) >= 0.5 * np.minimum(w * h, wide * high)
+    return (shared & (np.abs(h - high) <= 0.25 * high)).any(axis=1)
+
+
+def _inside_any(boxes: np.ndarray, others: np.ndarray) -> np.ndarray:
+    """Does each symbol lie within one of the others? A lobe of a club can look like a digit."""
+    start, end = boxes[:, None, :2], (boxes[:, :2] + boxes[:, 2:])[:, None]
+    first, last = others[None, :, :2], (others[:, :2] + others[:, 2:])[None]
+    return ((start >= first - 1) & (end <= last + 1)).all(axis=2).any(axis=1)
+
+
+def _where_paper_is(paper: np.ndarray) -> tuple[np.ndarray, int, int]:
+    """Numbers of the rows with paper in them, and the first and the last column. A few more on both sides keep
+    apart what is not together."""
+    is_paper = paper[::_BLOCK, ::_BLOCK] >= MIN_PAPER
+    blocks, columns = is_paper.any(axis=1), np.flatnonzero(is_paper.any(axis=0))
+    if len(columns) == 0:
+        return columns, 0, 0
     blocks[1:] |= blocks[:-1].copy()
     blocks[:-1] |= blocks[1:].copy()
-    return np.flatnonzero(np.repeat(blocks, _BLOCK)[: len(paper)])
+    rows = np.flatnonzero(np.repeat(blocks, _BLOCK)[: len(paper)])
+    return rows, max(0, int(columns[0]) - 2) * _BLOCK, (int(columns[-1]) + 3) * _BLOCK
 
 
 def _paper_brightness(dark: np.ndarray) -> np.ndarray:
@@ -140,69 +178,192 @@ def _paper_brightness(dark: np.ndarray) -> np.ndarray:
 
 
 def _spots_and_paper(ink: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Boxes of connected ink with the size of a letter, or of a "10" and a suit that touch; boxes of the pieces
-    of paper; and the ink with symbols cut off from the paper's edge."""
-    # Twice, because it depends on what counts as connected. Seen as holes in the paper, two symbols that touch
-    # at a corner are two, but a thin slanted stroke may fall apart. Seen as spots of ink it is the other way.
-    pieces, holes = _outlines(1 - ink)
-    boxes = _boxes(pieces)
-    large = boxes[:, 2:].min(axis=1) >= _LEAST_PIECE
-    ink = _cut_from_edges(ink, [outline for outline, fits in zip(pieces, large, strict=True) if fits])
-    spots, _ = _outlines(ink)
-    in_holes = _boxes([hole for hole in holes if len(hole) > 3])
-    in_holes += np.array([1, 1, -2, -2])  # the outline is the rim of the paper around the symbol
-    found = np.concatenate([in_holes, _boxes([spot for spot in spots if len(spot) > 3])])
-    x, y, w, h = found.T
-    inside = (x > 0) & (y > 0)  # what touches the border of the picture is cut off
-    letters = inside & (h >= MIN_HEIGHT) & (h <= MAX_HEIGHT) & (w >= 2) & (w <= _WIDEST_BLOB * h)
-    return np.unique(found[letters], axis=0), boxes[large], ink
+    """Boxes of connected ink, boxes of the pieces of paper, and the ink. Symbols that touch the edge of the paper
+    are separated from it in the ink."""
+    # The outside of the picture counts as ink, so that each piece of paper is a hole in the ink.
+    ink = cv2.copyMakeBorder(ink, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1)
+    outlines, boxes, length, is_hole = _outlines(ink)
+    pieces = boxes[is_hole] + (0, 0, -2, -2)  # their outlines run on the ink around them
+    narrow, long = pieces[:, 2:].min(axis=1), pieces[:, 2:].max(axis=1)
+    large = (narrow >= _LEAST_PIECE) | ((narrow >= _LEAST_STRIP[0]) & (long >= _LEAST_STRIP[1]))
+    sheets = [outlines[n] for n in np.flatnonzero(is_hole)[large]]
+    if sheets:
+        _cut_from_edges(ink, sheets)
+        _, boxes, length, is_hole = _outlines(ink)
+    spots = boxes[~is_hole & (length > 3)] - (1, 1, 0, 0)
+    height, width = ink.shape
+    x, y, w, h = spots.T  # what touches the border of the picture is cut off
+    spots = spots[(x >= 0) & (y >= 0) & (x + w <= width - 2) & (y + h <= height - 2)]
+    return spots, pieces[narrow >= _LEAST_PIECE], ink[1:-1, 1:-1]
 
 
-def _outlines(spots: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
-    """The outlines of all connected spots in a black and white picture, and those of the holes in them."""
-    found, tree = cv2.findContours(spots, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    outer, inner = [], []
-    for outline, within in zip(found, tree[0, :, 3].tolist() if found else (), strict=True):
-        (outer if within < 0 else inner).append(outline)
-    return outer, inner
+def _letters(boxes: np.ndarray) -> np.ndarray:
+    """Those with the size of a letter, or of a "10" and a suit that touch."""
+    _, _, w, h = boxes.T
+    return boxes[(h >= MIN_HEIGHT) & (h <= MAX_HEIGHT) & (w >= 2) & (w <= _WIDEST_BLOB * h)]
 
 
-def _boxes(outlines: list[np.ndarray]) -> np.ndarray:
-    """The box around each outline: x, y, width, height."""
-    if not outlines:
-        return np.empty((0, 4), int)
-    points = np.concatenate(outlines).reshape(-1, 2).astype(int)
-    first = np.cumsum([0, *(len(outline) for outline in outlines[:-1])])
-    least, most = np.minimum.reduceat(points, first), np.maximum.reduceat(points, first)
-    return np.column_stack([least, most - least + 1])
+def _beside_pictures(ink: np.ndarray, spots: np.ndarray) -> np.ndarray:
+    """The parts of ranks that touch the picture of a court card, up to the picture.
 
-
-def _cut_from_edges(ink: np.ndarray, outlines: list[np.ndarray]) -> np.ndarray:
-    """Separates symbols from the edge of the paper if they touch it.
-
-    A jumbo index may stand right at the edge of its card, and in a tight fan the next card may cover a part of
-    a rank. Such a symbol is a notch in the outline of the paper. A line of paper is drawn across.
+    Both together are one large spot. The frame of the picture, or the robe if there is no frame, is like a wall
+    in it, and the rank stands to the left of that, near the upper end. In a fan there may be nothing more to see
+    of the picture than its frame.
     """
-    ink = ink.copy()
-    for start, end in _notches_in_straight_edges(outlines):
-        cv2.line(ink, start, end, 0, 1)
-    for start, end in _notches_in_round_corners(outlines):
-        cv2.line(ink, start, end, 0, 1)
-    return ink
+    found = [np.empty((0, 4), int)]
+    _, _, w, h = spots.T
+    pictures = (h >= _LEAST_PICTURE) & (h <= 4 * MAX_HEIGHT) & (w >= 0.1 * h) & (w <= 4 * h)
+    for left, top, wide, high in spots[pictures].tolist():
+        part = wide // 2 if wide >= 0.4 * high else wide
+        columns = cv2.reduce(ink[top : top + high, left : left + part], 0, cv2.REDUCE_SUM, dtype=cv2.CV_32S)
+        wall = int((columns[0] >= 0.45 * high).argmax())
+        if wall < 3 or _longest_run(ink[top : top + high, left + wall]) < 0.4 * high:
+            continue  # there is none, or nothing to the left of it
+        beside = ink[top : top + round(0.45 * high), left : left + wall]
+        _, _, parts, _ = cv2.connectedComponentsWithStats(beside, connectivity=8)
+        touching = (parts[1:, 0] + parts[1:, 2] == wall) & (parts[1:, 1] + parts[1:, 3] < len(beside))
+        found.append(parts[1:][touching, :4] + np.array([left, top, 0, 0]))
+    return np.concatenate(found)
 
 
-def _notches_in_straight_edges(outlines: list[np.ndarray]) -> list[tuple[list[int], list[int]]]:
+def _longest_run(line: np.ndarray) -> int:
+    """The largest number of ones in a row."""
+    ends = np.flatnonzero(np.diff(line, prepend=0, append=0))
+    return int(np.diff(ends)[::2].max(initial=0))
+
+
+def _outlines(spots: np.ndarray) -> tuple[Sequence[np.ndarray], np.ndarray, np.ndarray, np.ndarray]:
+    """The outlines of all connected spots in a black and white picture and of the holes in them. For each: its
+    points, the box around it, the number of points, and whether it is a hole."""
+    found, tree = cv2.findContours(spots, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if not found:
+        return (), np.empty((0, 4), int), np.empty(0, int), np.empty(0, bool)
+    points = np.concatenate(found)[:, 0]
+    length = np.fromiter(map(len, found), int, len(found))
+    first = np.cumsum(length) - length
+    least, most = np.minimum.reduceat(points, first), np.maximum.reduceat(points, first)
+    return found, np.column_stack([least, most - least + 1]).astype(int), length, tree[0, :, 3] >= 0
+
+
+def _cut_from_edges(ink: np.ndarray, sheets: list[np.ndarray]) -> None:
+    """Separates symbols from the edges of the paper if they touch them. ``sheets`` are the outlines of the paper.
+
+    An index may stand right at the edge of its card, and in a tight fan the next card may cover a part of a
+    rank. Such a symbol is a notch in the outline of the paper. A line of paper is drawn across.
+    """
+    # Reversed, all the outlines run the other way round, with the paper on the left.
+    points = np.concatenate(sheets[::-1]).reshape(-1, 2)[::-1].astype(int)
+    length = np.array([len(sheet) for sheet in sheets])
+    corners = _filled_corners(points, length, ink)
+    lines = [line for corner in corners for line in pairwise(corner)]
+    lines += _notches_in_straight_edges(points, length)
+    ink.reshape(-1)[_gaps_in_outermost_edges(points, length, ink)] = 0
+    for start, end in lines:
+        cv2.line(ink, start, end, 0, 1)
+    for start, end in _notches_in_round_corners(sheets):
+        if not any(_near(start, a) and _near(end, b) for c in corners for a, b in (c[::2], c[::-2])):
+            cv2.line(ink, start, end, 0, 1, cv2.LINE_4)  # nothing slips through between two of its pixels
+
+
+def _near(a: list[int], b: list[int]) -> bool:
+    return abs(a[0] - b[0]) <= 2 and abs(a[1] - b[1]) <= 2
+
+
+#: The ends of a line.
+_Line = tuple[list[int], list[int]]
+
+
+def _gaps_in_outermost_edges(points: np.ndarray, length: np.ndarray, ink: np.ndarray) -> np.ndarray:
+    """The places where nothing but ink interrupts one of the four sides of a piece of paper, as numbers of pixels.
+
+    ``points`` are the outlines of all pieces, one after the other, and ``length`` tells how many belong to each.
+    """
+    x, y = points.T
+    which, first = np.repeat(np.arange(len(length)), length), np.cumsum(length) - length
+    pixels, width = ink.reshape(-1), ink.shape[1]
+    found = [np.empty(0, int)]
+    for across, along, side in ((y, x, 1), (y, x, -1), (x, y, 1), (x, y, -1)):
+        edge = side * np.minimum.reduceat(side * across, first)
+        on_edge = np.flatnonzero(np.abs(across - edge[which]) <= 1)
+        on_edge = on_edge[np.argsort(which[on_edge] * 100_000 + along[on_edge])]
+        a, b = on_edge[:-1], on_edge[1:]
+        gap = along[b] - along[a]
+        near = (which[a] == which[b]) & (gap >= 1) & (gap <= WIDEST_SYMBOL * MAX_HEIGHT)
+        if not near.any():
+            continue
+        a, count = a[near], gap[near] + 1
+        # The outline runs on the ink around the paper, the edge itself is one further in.
+        line, (row, column) = edge[which[a]] + side, (width, 1) if across is y else (1, width)
+        ends = np.cumsum(count)
+        steps = np.arange(ends[-1]) - np.repeat(ends - count, count)
+        places = np.repeat(line * row + along[a] * column, count) + steps * column
+        is_ink = pixels[places]
+        inked = np.add.reduceat(is_ink, ends - count, dtype=int)
+        between = inked - is_ink[ends - count] - is_ink[ends - 1]
+        found.append(places[np.repeat((between == count - 2) & (inked > 0), count)])
+    return np.concatenate(found)
+
+
+def _filled_corners(points: np.ndarray, length: np.ndarray, ink: np.ndarray) -> list[tuple[list[int], ...]]:
+    """The edges in the upper corners of each piece of paper if a symbol fills the corner, as three points: where
+    the symbol ends on the upper edge, the corner, and where it ends on the other edge.
+
+    The outline comes along the upper edge from the right, turns down at the left edge, and comes up again at the
+    right one. What it leaves out in a corner is little if the corner is just round, and a full rectangle if the
+    next card begins higher up.
+    """
+    x, y = points.T
+    first = np.cumsum(length) - length
+    which, place = np.repeat(np.arange(len(length)), length), np.arange(len(points))
+    left, right = np.minimum.reduceat(x, first), np.maximum.reduceat(x, first)
+    upper, lower = np.minimum.reduceat(y, first), np.maximum.reduceat(y, first)
+    on_top = y <= upper[which] + 1
+    found = []
+    for side, limit in ((1, left), (-1, right)):
+        far = 1_000_000
+        # Where the upper edge ends, and from there on the way round the corner the first point of the side.
+        top = np.minimum.reduceat(np.where(on_top, side * x * far + place, far**2), first) % far
+        steps = side * (place - top[which]) % length[which]
+        near = np.abs(x - limit[which]) <= 1
+        down = np.minimum.reduceat(np.where(near, steps * far + place, far**2), first) % far
+        wide, high = np.abs(x[top] - limit), y[down] - upper
+        good = (np.minimum(wide, high) >= 3) & (wide <= WIDEST_SYMBOL * MAX_HEIGHT) & (high <= MAX_HEIGHT)
+        # How far down the outline goes on that way. For a tall piece it is the upper half at most.
+        on_way = steps <= steps[down][which]
+        deep, tall = np.maximum.reduceat(np.where(on_way, y, 0), first) - upper + 1, lower - upper
+        good &= (deep > MIN_HEIGHT) & (deep <= np.where(right - left > tall, 0.95, 0.5) * tall)
+        for n in np.flatnonzero(good).tolist():
+            corner = [int(limit[n]) + side, int(upper[n]) + 1]
+            upper_end, side_end = [int(x[top[n]]), corner[1]], [corner[0], int(y[down[n]])]
+            way = first[n] + (top[n] - first[n] + side * np.arange(steps[down[n]] + 1)) % length[n]
+            ring = np.vstack([points[way], [[limit[n], upper[n]]]]).astype(np.int32)
+            x0, y0, across, _ = cv2.boundingRect(ring)
+            # The outline runs on the ink around the paper: the upper side of the ring and the one at the side of
+            # the card do not belong to the symbol.
+            x0, y0 = x0 + (side > 0), y0 + 1
+            here = ink[y0 : y0 + deep[n] - 1, x0 : x0 + across - 1]
+            inside = np.zeros_like(here)
+            cv2.fillPoly(inside, [ring - (x0, y0)], 1)
+            size = np.count_nonzero(inside)
+            if not 0.6 * wide[n] * high[n] <= size <= 0.92 * inside.size:
+                continue
+            if np.count_nonzero(here > inside) > 0.1 * size:
+                continue  # it is the next card and its shadow that enclose another symbol
+            start, end = sorted((int(limit[n]), upper_end[0]))
+            above, beside = ink[upper[n], start : end + 1], ink[upper[n] : side_end[1] + 1, limit[n]]
+            if above.all() and beside.all():  # paper in there is enclosed by the symbol
+                found.append((upper_end, corner, side_end))
+    return found
+
+
+def _notches_in_straight_edges(points: np.ndarray, length: np.ndarray) -> list[_Line]:
     """Places where a horizontal or vertical edge is interrupted and goes on in the same line.
 
     The arms of a K interrupt the edge of its stem, too. But an edge of the paper is much longer than what
     interrupts it, or it is the outermost one.
     """
-    if not outlines:
-        return []
-    points = np.concatenate([outline.reshape(-1, 2) for outline in outlines]).astype(int)
-    length = np.array([len(outline) for outline in outlines])
-    first = np.repeat(np.cumsum(length) - length, length)
-    length = np.repeat(length, length)
+    which, starts = np.repeat(np.arange(len(length)), length), np.cumsum(length) - length
+    first, length = starts[which], length[which]
     place = np.arange(len(points)) - first  # number of the point in its outline
     ahead = points[first + (place + 1) % length] - points  # OpenCV gives only the ends of straight lines
     found = []
@@ -211,59 +372,52 @@ def _notches_in_straight_edges(outlines: list[np.ndarray]) -> list[tuple[list[in
         line = points[:, across]
         # All the parts of an edge that lie in one line, give or take a pixel, count together.
         run = np.where(ahead[:, across] == 0, ahead[:, along], 0)
-        key = 2 * (first * 10_000 + line) + (run > 0)
-        lines, number = np.unique(key, return_inverse=True)
-        total = np.bincount(number, np.abs(run))
-        support = sum(np.append(total, 0)[_find(lines, key + 2 * by)] for by in (-1, 0, 1))
-        lowest, highest = (
-            np.minimum.reduceat(line, first[place == 0]),
-            np.maximum.reduceat(line, first[place == 0]),
-        )
-        which = np.repeat(np.arange(len(lowest)), length[place == 0])
+        key = 2 * (which * (int(line.max()) + 3) + line + 1) + (run > 0)
+        total = np.bincount(key, np.abs(run), int(key.max()) + 3)
+        support = total[key - 2] + total[key] + total[key + 2]
+        lowest, highest = np.minimum.reduceat(line, starts), np.maximum.reduceat(line, starts)
         outermost = (line <= lowest[which] + 1) | (line >= highest[which] - 1)
-        all_edges = np.flatnonzero((np.abs(run) >= 3) & (outermost | (support >= _LONG_EDGE)))
-        for step in (1, -1):  # what follows on the end of the edge, and what comes before its start
-            origin = first[all_edges] + (place[all_edges] + (step > 0)) % length[all_edges]
-            after = first[all_edges] + (place[origin] + step) % length[all_edges]
-            # The paper lies on the left of its outline, seen in the direction of the outline.
-            inwards = np.sign(run[all_edges]) * (-1 if along == 0 else 1)
-            turns_in = (line[after] - line[origin]) * inwards >= -1
-            edges, origin, inwards = all_edges[turns_in], origin[turns_in], inwards[turns_in, None]
-            way = np.sign(run[edges])
-            steps = np.arange(1, _NOTCH_POINTS)
-            others = first[edges, None] + (place[origin][:, None] + step * steps) % length[edges, None]
-            depth = (line[others] - line[origin][:, None]) * inwards
-            # The notch ends where the outline comes back to the line or crosses it, for instance because the
-            # corner of the next card is round.
-            back = (np.maximum.accumulate(depth, axis=1) >= MIN_HEIGHT - 2) & (depth <= 1)
-            end = back.argmax(axis=1)
-            each = np.arange(len(edges))
-            goal = points[others[each, end], along]
-            gone = (goal - points[origin, along]) * way * step
-            good = (
-                back.any(axis=1)
-                & (steps[end] < length[edges])
-                & (gone >= 2)
-                & (gone <= WIDEST_SYMBOL * MAX_HEIGHT)
-                & (outermost[edges] | (support[edges] >= 1.5 * gone))
-            )
-            for n in np.flatnonzero(good):
-                there = points[origin[n]].copy()
-                there[along] = goal[n]
-                found.append((points[origin[n]].tolist(), there.tolist()))
+        edges = np.flatnonzero((np.abs(run) >= 3) & (outermost | (support >= _LONG_EDGE)))
+        # What follows on the end of the edge, and what comes before its start.
+        edges, step = np.tile(edges, 2), np.repeat([1, -1], len(edges))
+        origin = first[edges] + (place[edges] + (step > 0)) % length[edges]
+        after = first[edges] + (place[origin] + step) % length[edges]
+        # The paper lies on the left of its outline, seen in the direction of the outline.
+        inwards = np.sign(run[edges]) * (-1 if along == 0 else 1)
+        turns_in = (line[after] - line[origin]) * inwards >= -1
+        edges, step, origin, inwards = (v[turns_in] for v in (edges, step, origin, inwards))
+        steps = np.arange(1, _NOTCH_POINTS)
+        others = first[edges, None] + (place[origin, None] + step[:, None] * steps) % length[edges, None]
+        depth = (line[others] - line[origin, None]) * inwards[:, None]
+        # The notch ends where the outline comes back to the line or crosses it, for instance because the
+        # corner of the next card is round.
+        back = (np.maximum.accumulate(depth, axis=1) >= MIN_HEIGHT - 2) & (depth <= 1)
+        back &= np.minimum.accumulate(depth, axis=1) >= -2
+        end = back.argmax(axis=1)
+        goal = points[others[np.arange(len(edges)), end], along]
+        gone = (goal - points[origin, along]) * np.sign(run[edges]) * step
+        good = (
+            back.any(axis=1)
+            & (steps[end] < length[edges])
+            & (gone >= 2)
+            & (gone <= WIDEST_SYMBOL * MAX_HEIGHT)
+            & (outermost[edges] | (support[edges] >= 1.5 * gone))
+        )
+        here = points[origin[good]]
+        here[:, across] += inwards[good]  # the outline runs on the ink around the paper
+        there = here.copy()
+        there[:, along] = goal[good]
+        found += zip(here.tolist(), there.tolist(), strict=True)
     return found
 
 
-def _find(sorted_keys: np.ndarray, keys: np.ndarray) -> np.ndarray:
-    """Where each key stands among the sorted ones, or their number if it is not there."""
-    place = np.searchsorted(sorted_keys, keys)
-    there = np.append(sorted_keys, -1)[place] == keys
-    return np.where(there, place, len(sorted_keys))
+def _notches_in_round_corners(outlines: list[np.ndarray]) -> list[_Line]:
+    """Places where something small interrupts the outline in the upper left corner, which is where a rank stands.
 
-
-def _notches_in_round_corners(outlines: list[np.ndarray]) -> list[tuple[list[int], list[int]]]:
-    """Places where something small interrupts the outline in its outermost parts."""
-    found = []
+    Elsewhere it is hardly ever the edge of a card that is interrupted. The paper between a K and the pip beside it
+    has the arms of the K in its outline.
+    """
+    reach, found = 2 * MIN_HEIGHT, []
     for outline in outlines:
         try:
             notches = cv2.convexityDefects(outline, cv2.convexHull(outline, returnPoints=False))
@@ -271,10 +425,17 @@ def _notches_in_round_corners(outlines: list[np.ndarray]) -> list[tuple[list[int
             continue
         if notches is None:
             continue
+        left, top, _, _ = cv2.boundingRect(outline)
         points = outline.reshape(-1, 2).tolist()
         for start, end, _, depth in notches.reshape(-1, 4).tolist():
             (x0, y0), (x1, y1) = points[start], points[end]
-            if depth >= 256 * (MIN_HEIGHT - 2) and max(abs(x1 - x0), abs(y1 - y0)) <= 2 * MIN_HEIGHT:
+            if (
+                depth >= 256 * (MIN_HEIGHT - 2)
+                and max(abs(x1 - x0), abs(y1 - y0)) <= reach
+                and (x1 - x0) * (y1 - y0) <= 0
+                and min(x0, x1) <= left + reach
+                and min(y0, y1) <= top + reach
+            ):
                 found.append((points[start], points[end]))
     return found
 
@@ -309,7 +470,7 @@ def _tens(boxes: np.ndarray) -> np.ndarray:
     level = (np.abs(y[:, None] - y[None, :]) <= 0.16 * tall + 1) & (
         np.abs((y + h)[:, None] - (y + h)[None, :]) <= 0.16 * tall + 1
     )
-    shaped = (w <= 0.78 * h)[:, None] & (w <= WIDEST_SYMBOL * h)[None, :] & (w >= 0.28 * h)[None, :]
+    shaped = (w <= 0.78 * h)[:, None] & (w <= WIDEST_SYMBOL * h)[None, :] & (w >= 0.18 * h)[None, :]
     one, zero = np.nonzero(_follows(boxes, tall) & level & shaped)
     left, top = x[one], np.minimum(y[one], y[zero])
     right, bottom = (x + w)[zero], np.maximum((y + h)[one], (y + h)[zero])
@@ -400,24 +561,25 @@ def _in_the_middle(boxes: np.ndarray, letters: np.ndarray, pieces: np.ndarray) -
     if len(boxes) == 0 or len(letters) == 0 or len(pieces) == 0:
         return np.zeros(len(boxes), bool)
     x, y, w, h = (v[:, None] for v in boxes.T)
+    paper_x, paper_y, paper_w, paper_h = (v[None, :] for v in pieces.T)
+    around = (paper_x < x) & (paper_y < y) & (paper_x + paper_w > x + w) & (paper_y + paper_h > y + h)
+    across, down, wide, high = pieces[np.where(around, paper_w * paper_h, np.inf).argmin(axis=1)].T[..., None]
+    slack = 1.5 + 0.06 * h
+    fits = (
+        around.any(axis=1, keepdims=True)
+        & (w <= WIDEST_SYMBOL * h)
+        & (high >= 1.35 * h)
+        & (high <= 4.5 * h)
+        & (np.abs(y + h / 2 - down - high / 2) <= slack)
+    )[:, 0]
+    x, y, w, h = (v[fits] for v in (x, y, w, h))
     next_x, next_y, next_w, next_h = (v[None, :] for v in letters.T)
     in_line = (np.abs(next_y + next_h - y - h) <= 0.25 * h) & (next_h >= 0.5 * h) & (next_h <= 1.5 * h)
     left, right = x.astype(float), (x + w).astype(float)
     for _ in range(4):  # one letter more at each end every time
         near = in_line & (next_x <= right + 0.4 * h) & (next_x + next_w >= left - 0.4 * h)
-        left = np.minimum(left, np.where(near, next_x, np.inf).min(axis=1, keepdims=True, initial=np.inf))
-        right = np.maximum(right, np.where(near, next_x + next_w, 0).max(axis=1, keepdims=True, initial=0))
-    paper_x, paper_y, paper_w, paper_h = (v[None, :] for v in pieces.T)
-    around = (paper_x < x) & (paper_y < y) & (paper_x + paper_w > x + w) & (paper_y + paper_h > y + h)
-    nearest = np.where(around, paper_w * paper_h, np.inf).argmin(axis=1)
-    across, down, wide, high = pieces[nearest].T
-    slack = 1.5 + 0.06 * h[:, 0]
-    return (
-        around.any(axis=1)
-        & near.any(axis=1)
-        & (w <= WIDEST_SYMBOL * h)[:, 0]
-        & (high >= 1.35 * h[:, 0])
-        & (high <= 4.5 * h[:, 0])
-        & (np.abs((left + right)[:, 0] / 2 - across - wide / 2) <= slack)
-        & (np.abs((y + h / 2)[:, 0] - down - high / 2) <= slack)
-    )
+        left = np.minimum(left, np.where(near, next_x, np.inf).min(axis=1, keepdims=True))
+        right = np.maximum(right, np.where(near, next_x + next_w, 0).max(axis=1, keepdims=True))
+    middle = np.abs((left + right) / 2 - (across + wide / 2)[fits]) <= slack[fits]
+    fits[fits] = middle[:, 0] & near.any(axis=1)
+    return fits

@@ -684,8 +684,21 @@ class Tracker:
 
         A new deal can have an equal card at the same place, too. But then more of the others are strange.
         """
+
+        def makes_room(card: _Card) -> bool:
+            """It has just begun to move and is only lost for this picture."""
+            return any(
+                (r.latest.label, r.latest.zone) == (card.label, card.zone)
+                and _distance(card.box, r.latest.box) <= _SMALL_SHIFT * self._width(card.box)
+                for r in self._readings
+            )
+
         if not seen.cards and not self._vanished:
-            hands = [h for h in self._hands if all(seen.t - c.seen_at <= _ONE_BY_ONE for c in h.cards)]
+            hands = [
+                h
+                for h in self._hands
+                if all(seen.t - c.seen_at <= _ONE_BY_ONE and not makes_room(c) for c in h.cards)
+            ]
             if {Zone.DEALER, Zone.PLAYER} <= {h.zone for h in hands}:
                 self._vanished = [list(h.cards) for h in hands]
         known = sum(not c.hidden for h in (*self._hands, *self._leftovers) for c in h.cards)

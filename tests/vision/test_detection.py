@@ -63,6 +63,42 @@ def test_an_upside_down_eight_in_the_lower_left_corner(height):
     assert table.labels() == ["8"] * 4
 
 
+#: As in several free decks: a narrow index in the very corner, and pips and pictures that begin right behind it.
+CROWDED = {
+    "crowded": True, "margin": (0.01, 0.012), "rank_height": 0.13, "suit_size": 0.5, "corner": 0.04,
+    "border": 1.0, "face": "pips", "court": "picture", "lower_index": "rotated", "centred_index": True,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("framed", [True, False], ids=["framed", "open"])
+@pytest.mark.parametrize("height", [110, 150, 200])
+@pytest.mark.parametrize(
+    "letters",
+    [
+        {"font": "Liberation Serif", "weight": 700, "squeeze": 0.75},
+        {"font": "Liberation Sans", "weight": 400, "squeeze": 0.7},
+        {"font": "DejaVu Sans", "weight": 700, "squeeze": 0.6},
+    ],
+    ids=lambda style: style["font"],
+)
+def test_crowded_print(letters, height, framed):
+    wide = round(0.75 * height) + 12
+    table = Felt(13 * wide + 20, 2 * height + 40, framed=framed, **CROWDED, **letters)
+    for row, suit in enumerate("sh"):
+        for column, rank in enumerate(RANKS):
+            table.card(rank + suit, 10 + wide * column, 10 + (height + 12) * row, height)
+    cards = sorted(table.seen().cards, key=lambda c: (c.box.y // (height + 12), c.box.x))
+    assert [c.label for c in cards] == RANKS * 2
+
+
+@pytest.mark.parametrize("ranks", ["A 10 4 K", "9 Q 7 2", "J 3 10 6", "5 K 8 Q"])
+def test_a_fan_with_crowded_print(ranks):
+    table = Felt(font="Liberation Serif", weight=700, squeeze=0.75, **CROWDED)
+    for n, rank in enumerate(ranks.split()):
+        table.card(rank + "hs"[n % 2], 200 + 36 * n, 200, 150)
+    assert table.labels() == ranks.split()
+
+
 # -- Cards that cover each other. --
 
 

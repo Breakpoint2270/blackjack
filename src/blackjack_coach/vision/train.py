@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import random
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -71,9 +71,9 @@ _TRIAL_FONTS = (
     "FreeSerif",
     "Inter",
 )
-#: Pictures with numbers, and with mouse pointers, per look. They have seeds of their own: those of the looks,
-#: turned negative.
-_NUMBERS_PER_LOOK, _POINTERS_PER_LOOK = 12, 4
+#: Pictures with numbers, with mouse pointers, and with covered suits, per look. They have seeds of their own:
+#: those of the looks, turned negative.
+_NUMBERS_PER_LOOK, _POINTERS_PER_LOOK, _SUITS_PER_LOOK = 12, 4, 1
 #: Patches of each rank, and of junk, that come with the app.
 _BASE_OF_RANK, _BASE_OF_JUNK = 700, 2900
 
@@ -89,7 +89,11 @@ def _look(seed: int) -> tuple[list[np.ndarray], list[str], list[int], bool]:
         for t in random_moments(scene, _MOMENTS, seed, _SPACING)
         for pair in labelled_patches(scene.frame(t), scene.cards_at(t))
     ]
-    for work, count in ((_numbers, _NUMBERS_PER_LOOK), (_pointers, _POINTERS_PER_LOOK)):
+    for work, count in (
+        (_numbers, _NUMBERS_PER_LOOK),
+        (_pointers, _POINTERS_PER_LOOK),
+        (_covered_suits, _SUITS_PER_LOOK),
+    ):
         found += [(patch, JUNK) for k in range(count) for patch in work(-count * seed - k)]
     font = scene.look.card.drawn is None and scene.look.card.font in _TRIAL_FONTS
     return [p for p, _ in found], [label for _, label in found], [seed] * len(found), font
@@ -123,11 +127,23 @@ def _numbers(seed: int) -> list[np.ndarray]:
 
 def _pointers(seed: int) -> list[np.ndarray]:
     """What is found where a mouse pointer lies on a white button. A black arrow looks much like a K."""
-    from .mock.play import ensure_qt
     from .mock.samples import pointed
 
+    return _all_corners(pointed, seed)
+
+
+def _covered_suits(seed: int) -> list[np.ndarray]:
+    """What is found where a card hides a part of a suit. Half a diamond looks much like an A."""
+    from .mock.samples import covered
+
+    return _all_corners(covered, seed)
+
+
+def _all_corners(draw: Callable[[int], np.ndarray], seed: int) -> list[np.ndarray]:
+    from .mock.play import ensure_qt
+
     ensure_qt()
-    picture = pointed(seed)
+    picture = draw(seed)
     dark = darkness_image(picture)
     return [cut_patch(dark, found.box, found.paper) for found in find_corners(picture, dark)]
 

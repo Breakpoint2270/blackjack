@@ -4,13 +4,13 @@ import numpy as np
 import pytest
 
 from blackjack_coach import paths
-from blackjack_coach.interfaces import FACE_LABELS
+from blackjack_coach.interfaces import FACE_LABELS, Rect
 from blackjack_coach.vision import load_rank_model, network
 from blackjack_coach.vision.corners import find_corners
 from blackjack_coach.vision.mock.play import ensure_qt
 from blackjack_coach.vision.mock.samples import pointed
 from blackjack_coach.vision.network import softmax, strokes, untrained, with_best_temperature
-from blackjack_coach.vision.patches import PATCH_HEIGHT, PATCH_WIDTH, cut_patch
+from blackjack_coach.vision.patches import PATCH_HEIGHT, PATCH_WIDTH, cut_patch, cut_patches
 from blackjack_coach.vision.ranks import BUILT_IN, JUNK, LABELS, SIZE
 from blackjack_coach.vision.recogniser import LEAST_CHANCE
 from blackjack_coach.vision.symbols import darkness_image
@@ -75,6 +75,17 @@ def test_a_mouse_pointer_is_no_rank():
         found += [cut_patch(dark, place.box, place.paper) for place in find_corners(picture, dark)]
     ranks = 1 - load_rank_model().predict_proba(np.stack(found))[:, LABELS.index(JUNK)]
     assert len(found) > 300 and np.mean(ranks > LEAST_CHANCE) < 0.01
+
+
+def test_many_patches_are_cut_at_once():
+    picture = np.random.default_rng(3).integers(100, 200, (90, 120), np.uint8)
+    picture[30:50, 20:34] = 40
+    symbols = [(Rect(20, 30, 14, 20), 250.0), (Rect(0, 0, 40, 25), 180.0), (Rect(95, 60, 25, 30), 220.0)]
+    together = cut_patches(picture, symbols)
+    assert together.dtype == np.uint8 and together.shape == (3, *SIZE)
+    assert (together[0, 6:26, 6:18] == 255).all()  # a black block, each patch has its own scale
+    assert all(np.array_equal(together[n], cut_patch(picture, *symbol)) for n, symbol in enumerate(symbols))
+    assert cut_patches(picture, []).shape == (0, *SIZE)
 
 
 def test_no_patches_give_no_chances():

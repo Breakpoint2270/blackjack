@@ -166,9 +166,9 @@ class CardArt:
         boxes = [p.boundingRect() for p in self._ranks.values()]
         self._column = max(box.width() for box in boxes) * em
         self._descent = max(0.0, *(box.bottom() for box in boxes)) * em  # the tail of a Q
-        # The margin starts inside the border line, and nobody prints right up to the edge.
+        # The margin starts inside the border line, and hardly anybody prints right up to the edge.
         rim = style.border + (0.03 * height if style.inner_frame else 0.0)
-        least = max(3.0 / zoom, 0.13 * em)
+        least = 1.0 / zoom if style.crowded else max(3.0 / zoom, 0.13 * em)
         self._left, self._top = (rim + max(least, m * height) for m in style.margin)
 
     @property
@@ -347,6 +347,8 @@ class CardArt:
             return False
         left = max(0.30 * w, self.index_width + size * 0.55)
         top, bottom = 0.19 * h, 0.81 * h
+        if self.style.crowded:
+            left, top, bottom = self.index_width + 0.01 * w + 0.5 * size, 0.14 * h, 0.86 * h
         for column, rows in _PIPS[card.value]:
             x = (left, w / 2, w - left)[column]
             for row in rows:
@@ -357,8 +359,11 @@ class CardArt:
     def _draw_court(self, p: QPainter, card: Card, ink: QColor) -> None:
         w, h = self.width, self.height
         inset = max(0.2 * w, self.index_width + max(0.03 * w, 2.5 / self._zoom))
+        if self.style.crowded:
+            inset = self.index_width + 0.01 * w
         if self.style.court == "picture" and inset < 0.34 * w:
-            self._picture(p, QRectF(inset, 0.075 * h, w - 2 * inset, 0.85 * h), card, ink)
+            above = 0.075 * h if self.style.framed else 0.03 * h
+            self._picture(p, QRectF(inset, above, w - 2 * inset, h - 2 * above), card, ink)
             return
         free = self._free_box()
         x, y, side = free.center().x(), free.center().y(), min(free.width(), free.height())
@@ -456,11 +461,14 @@ class CardArt:
             p.drawRect(QRectF(staff - 0.012 * self.height, f.top() + 0.3 * tall, 0.024 * self.height, tall))
             p.drawEllipse(QPointF(staff, f.top() + 0.28 * tall), 0.035 * self.height, 0.035 * self.height)
             small = 0.13 * self.height
-            self._suit(p, card.suit, ink, f.left() + 0.62 * small, f.top() + 0.65 * small, small)
+            aside = 0.5 if self.style.crowded else 0.62
+            self._suit(p, card.suit, ink, f.left() + aside * small, f.top() + 0.65 * small, small)
             p.restore()
 
         half()
         self._half_turn(p, half)
+        if not self.style.framed:
+            return
         p.setPen(QPen(ink if rng.random() < 0.5 else _BLUE, max(0.8, 0.008 * self.height)))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(frame)

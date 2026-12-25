@@ -65,6 +65,7 @@ def mock_scene(
     rules: Rules | None = None,
     look: Look | None = None,
     held_out: Sequence[str] = (),
+    crowded: bool | None = None,
     speed: float = 1.0,
     shoes: int = 0,
     rounds: int = 0,
@@ -77,7 +78,9 @@ def mock_scene(
     for somebody to press its buttons."""
     ensure_qt()
     rules = rules or Rules()
-    look = look or random_look(seed, seats=seats, max_hands=rules.max_split_hands, held_out=held_out)
+    look = look or random_look(
+        seed, seats=seats, max_hands=rules.max_split_hands, held_out=held_out, crowded=crowded
+    )
     game = Game(
         rules,
         house_style(seed),

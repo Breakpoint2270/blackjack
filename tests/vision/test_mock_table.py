@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -73,6 +74,25 @@ def test_what_is_held_out_never_turns_up_by_itself():
     # Some of the usual looks have ranks from no font at all. An unknown font must be a font.
     assert 5 <= sum(look.card.drawn is not None for look in usual) <= 30
     assert all(look.card.drawn is None for look in strange)
+
+
+def test_crowded_print():
+    """One deck in five prints the index in the very corner of the card. Nothing else depends on that."""
+    ensure_qt()
+    usual, plain, crowded = (
+        [random_look(seed, seats=seed % 4, crowded=choice) for seed in range(200)]
+        for choice in (None, False, True)
+    )
+    assert 25 <= sum(look.card.crowded for look in usual) <= 55
+    for by_seed, roomy, tight in zip(usual, plain, crowded, strict=True):
+        assert by_seed == (tight if by_seed.card.crowded else roomy)
+        assert tight.card.crowded and not roomy.card.crowded
+        assert replace(tight, card=roomy.card) == roomy
+    for choice in (False, True):
+        scene = mock_scene(3, seats=3, crowded=choice)
+        scene.timeline.advance(6.0)
+        margins = {(c.rank[0] - c.face[0]) / c.face[3] for c in scene.cards_at(6.0)}
+        assert margins and (max(margins) < 0.06) == choice
 
 
 def test_made_up_alphabets():

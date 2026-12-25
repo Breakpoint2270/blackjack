@@ -49,6 +49,8 @@ _HALO = 3
 #: Number of rows or columns in which an edge is checked for holes.
 _EDGE_SAMPLES = 20
 _TENTHS = np.linspace(0, 1, 10)
+#: Places all over a symbol, as shares of its width and height.
+_GRID = np.stack(np.meshgrid(np.linspace(0, 1, 7), np.linspace(0, 1, 9))).reshape(2, -1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +85,8 @@ def find_corners(
     # The edge of a cream card on a pale grey table shows in a single colour channel only, that of a white card on
     # another one hardly at all. To look for them takes time and could find edges where there are none, so it is
     # done only for symbols that have what looks like their suit.
-    left_over = possible & ~symbols.solid & _has_suit_near(symbols)
+    left_over = possible & ~symbols.solid
+    left_over[left_over] = _has_suit_near(symbols.boxes[left_over], symbols[symbols.solid])
     for turn, (channel, edge) in enumerate(((0, _EDGE), (1, _EDGE), (2, _EDGE), (None, _FAINT_EDGE))):
         for n in np.flatnonzero(left_over):
             box = Rect(*symbols.boxes[n].tolist())
@@ -140,12 +143,16 @@ def _corners_in(
     centre = (y + h // 2)[:, None]
     up = np.median(canvas.walk(columns, centre, (0, -1), paper), axis=1) - h // 2
 
-    above, below, farthest_above = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
+    good = ((up <= top_gap + 3) | faint) & has_strip & ~_starts_a_line(boxes, x + right, symbols.boxes)
+    chosen, boxes, paper, left_gap, top_gap, right = (
+        v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right)
+    )
+    if len(boxes) == 0:
+        return []
 
-    edge_above = (up <= top_gap + 3) | faint
+    above, below, farthest_above = _paper_above_and_below(canvas, boxes, paper, left_gap, right)
     passes = (farthest_above > top_gap + 3) | _margin_goes_on(canvas, boxes, paper, left_gap, top_gap)
-    edge_above &= ~(passes & _suit_ends_at(boxes, boxes[:, 1] - top_gap, symbols))
-    good = np.flatnonzero(edge_above & has_strip & ~_starts_a_line(boxes, x + right, symbols.boxes))
+    good = ~(passes & _suit_ends_at(boxes, boxes[:, 1] - top_gap, symbols))
     chosen, boxes, paper, left_gap, top_gap, right, above, below = (
         v[good] for v in (chosen, boxes, paper, left_gap, top_gap, right, above, below)
     )
@@ -172,6 +179,9 @@ def _corners_in(
         aside = face.right - box.right >= 2 * left + 0.5 * box.h
         large = face.h >= (_NARROW_CARD if face.w < _LEAST_CARD else _LOW_CARD if aside else _LEAST_CARD)
         sure = suit_below[n] or (large and (far or fairly_far))
+        # In a chip the digit is in the middle, too. The gaps in small white letters can look like digits.
+        leaning = face.right - box.right >= left + max(2, 0.2 * box.h) and (box.h >= 9 or face.h >= 17)
+        sure = sure or (leaning and _something_below(canvas.picture, box, paper[n], left))
         out.append(Corner(box, face, float(darkness[chosen[n]]), bool(sure), beside[n]))
     return out
 
@@ -229,8 +239,15 @@ class _Canvas:
         self._origin = rim * self._stride + rim
 
     def paper_level(self, boxes: np.ndarray) -> np.ndarray:
-        """Typical brightness of the paper around each symbol."""
-        return _quantiles(self._pixels[self._place(*_rim(boxes))], 0.7)
+        """Typical brightness of the paper around each symbol.
+
+        On a small card the rim of a rank can lie almost entirely on the edges around it. But the gaps in the rank
+        show the same paper.
+        """
+        rim = _quantiles(self._pixels[self._place(*_rim(boxes))], 0.8)
+        x, y, w, h = (v[:, None] for v in boxes.T)
+        across, down = x + _whole(_GRID[0] * (w - 1)), y + _whole(_GRID[1] * (h - 1))
+        return np.maximum(rim, _quantiles(self._pixels[self._place(across, down)], 0.9))
 
     def brightness(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._pixels[self._place(x, y)].astype(np.int16)
@@ -355,9 +372,7 @@ def _corner(
     top_gap = np.zeros(len(boxes))
     top_gap[n] = np.where(covered, free, np.median(above, axis=1))
     good[n] = covered | ((np.abs(above - top_gap[n, None]) <= 2).sum(axis=1) >= 3)
-    # A jumbo rank may touch the card's upper edge. With its suit below, it cannot be the end of something else.
-    least = np.where(_suits_below(boxes, symbols).any(axis=1), 0, 1)
-    good &= (top_gap <= near) & (top_gap >= least)
+    good &= top_gap <= near  # a rank may touch the upper edge
 
     n = np.flatnonzero(good)
     faint = np.zeros(len(boxes), bool)
@@ -430,7 +445,8 @@ def _without_holes(
     # Where a white card lies on a white card, its upper edge can be invisible except for that bow.
     height = boxes[:, 1] - heights[every, start]
     hidden = bow & ~top_whole & (columns[:, :2] <= height[:, None] + 2).all(axis=1)
-    good = (good | hidden) & ~_edge_is_ink(others, boxes, left_gap, heights, rows)
+    n = np.flatnonzero(good | hidden)
+    good[n] = ~_edge_is_ink(others, boxes[n], left_gap[n], heights[n], rows[n])
     return np.where(hidden, height, top_gap), good, faint
 
 
@@ -535,9 +551,9 @@ def _suits_below(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
         & (gap >= -1)
         & (gap <= 0.9 * h)
         & (np.minimum(left + wide, x + w) - np.maximum(left, x) >= 0.6 * np.minimum(w, wide))
-        & (high >= 0.35 * h)
+        & (high >= 0.3 * h)
         & (high <= 1.8 * h)
-        & (wide >= 0.35 * h)
+        & (wide >= 0.3 * h)
         & (wide <= 2.0 * h)
     )
 
@@ -565,8 +581,7 @@ def _suit_ends_at(boxes: np.ndarray, line: np.ndarray, symbols: Symbols) -> np.n
     return (symbols.solid & ends_there & in_line & (high >= 0.35 * h) & (high <= 1.8 * h)).any(axis=1)
 
 
-def _has_suit_near(symbols: Symbols) -> np.ndarray:
-    boxes = symbols.boxes
+def _has_suit_near(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
     return (_suits_below(boxes, symbols) | _suits_beside(boxes, symbols)).any(axis=1)
 
 
@@ -605,6 +620,37 @@ def _broad_suit_below(picture: np.ndarray, box: np.ndarray, paper: float, left_g
         return False
     after = np.arange(len(under))[:, None] > starts
     return bool((after & (under >= 0.75 * paper)).any(axis=0).mean() >= 0.5)
+
+
+def _something_below(picture: np.ndarray, box: Rect, paper: float, left_gap: int) -> bool:
+    """Is there something small right under a rank, in line with it and on the same piece of paper?
+
+    That may be a suit of so few pixels that it is no symbol of its own, or one that touches a picture below. The
+    number on a badge that covers the lower part of a chip has paper around it, too, but that is another piece.
+    """
+    first, last = max(0, box.x - left_gap), box.right + round(0.4 * box.h)
+    ink = (picture[box.y : box.bottom + round(1.4 * box.h), first:last] < 0.65 * paper).astype(np.uint8)
+    if len(ink) <= box.h:
+        return False
+    _, sheets = cv2.connectedComponents(1 - ink, connectivity=4)
+    count, spots = cv2.connectedComponents(ink[box.h :], connectivity=8)
+    deep = max(3, round(0.25 * box.h))
+    for n in range(1, count):
+        spot = spots == n
+        top = int(spot.any(axis=1).argmax())
+        columns = np.flatnonzero(spot[top : top + deep].any(axis=0))
+        wide, middle = columns[-1] - columns[0] + 1, first + (columns[0] + columns[-1] + 1) / 2
+        if (
+            1 <= top <= 0.9 * box.h
+            and spot[top + deep - 1 :].any()
+            and 0.25 * box.h <= wide <= 1.2 * box.h
+            and columns[0] > 0
+            and columns[-1] < spots.shape[1] - 1
+            and abs(middle - box.center[0]) <= 0.35 * box.h
+            and sheets[box.h + top - 1, spot[top].argmax()] in sheets[: box.h // 2]
+        ):
+            return True
+    return False
 
 
 def _suit_beside(boxes: np.ndarray, right: np.ndarray, symbols: Symbols) -> list[Rect | None]:
@@ -695,12 +741,22 @@ def _wholes_and_parts(
     wholes = [(n, Rect(*box)) for n, box in enumerate(boxes.tolist()) if box[2] <= WIDEST_SYMBOL * box[3]]
     parts = [(n, part) for n, box in enumerate(boxes) for part in _parts(picture, box, paper[n])]
     if parts:
-        # The rest of the symbol may be the next letter of a word.
+        # The rest of the symbol may be the next letter of a word. And no cut goes through another symbol.
         owner = np.array([n for n, _ in parts])
         places = np.array([(p.x, p.y, p.w, p.h) for _, p in parts])
         fits = suit_below[owner] | ~_in_a_number(places, right[owner], symbols)
+        fits &= ~_cuts_through(places, symbols)
         parts = [part for part, good in zip(parts, fits, strict=True) if good]
     return wholes + parts
+
+
+def _cuts_through(boxes: np.ndarray, symbols: Symbols) -> np.ndarray:
+    """Does the right side of each box go through the middle of another letter? In "10x" the x is thinnest there."""
+    x, y, w, h = (v[:, None] for v in boxes.T)
+    left, top, wide, high = (v[None, :] for v in symbols.boxes.T)
+    in_line = np.minimum(top + high, y + h) - np.maximum(top, y) >= 0.5 * h
+    letter = (high <= 1.5 * h) & (wide <= 1.2 * high)
+    return (in_line & letter & (left >= x + 3) & (left <= x + w - 3) & (left + wide >= x + w + 3)).any(axis=1)
 
 
 def _parts(picture: np.ndarray, box: np.ndarray, paper: float) -> list[Rect]:
@@ -709,7 +765,13 @@ def _parts(picture: np.ndarray, box: np.ndarray, paper: float) -> list[Rect]:
     parts = []
     ink = paper - np.minimum(picture[y : y + h, x : x + w], paper)
     if w > 0.9 * h:  # suit beside the rank, which may be a "10"
-        parts += [Rect(x, y, cut, h) for cut in thin_places(ink, h // 4, 2 if w < 1.3 * h else 4)]
+        for cut in thin_places(ink, h // 4, 2 if w < 1.3 * h else 4):
+            parts.append(Rect(x, y, cut, h))
+            # That suit may reach farther down than the rank, to where the one below the rank begins.
+            empty = np.flatnonzero(ink[:, :cut].max(axis=1) <= 0.35 * ink[:, :cut].max())
+            empty = empty[(empty >= 0.5 * h) & (empty < h - 1)]
+            if len(empty):
+                parts.append(Rect(x, y, cut, int(empty[0])))
     if h > 1.5 * w:  # suit below the rank
         parts += [Rect(x, y, w, cut) for cut in thin_places(ink.T, w // 2, 2)]
     return [_shrink(ink, x, y, part) for part in parts]

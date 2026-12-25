@@ -42,11 +42,14 @@ def test_cards_on_tables_never_seen_before():
         (1001875, 45.97),
         (1001154, 33.47),  # hardly any paper above the ranks
         (1001154, 47.76),
+        (1001041, 6.44),  # a suit beside the rank that touches a large letter
+        (1001842, 39.95),  # cloth and the shadow of the next card made a 7
+        (1001726, 7.66),  # gaps in white letters
     ],
 )
 def test_moments_that_once_went_wrong(seed, moment):
     """From the seeds that are for tuning."""
-    scene = mock_scene(seed, seats=seed % 4)
+    scene = mock_scene(seed, seats=seed % 4, crowded=False)
     t = next(t for t in random_moments(scene, 12, seed) if abs(t - moment) < 0.006)
     seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(t), t)
     assert compare(seen, scene.cards_at(t), 0.9).notes == []

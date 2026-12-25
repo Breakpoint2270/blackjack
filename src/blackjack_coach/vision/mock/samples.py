@@ -1,4 +1,5 @@
-"""Small pictures to train with: lettering of every kind, and mouse pointers on something white.
+"""Small pictures to train with: lettering of every kind, mouse pointers on something white, and suits that are
+partly covered.
 
 They show more variety than the mock tables do, and more of what is rare there. A number instead of a look decides
 what is in a picture, so the same number always gives the same one.
@@ -23,6 +24,8 @@ from PySide6.QtGui import (
     QPolygonF,
     QTransform,
 )  # fmt: skip
+
+from .cards import suit_path
 
 #: Outlines of mouse pointers in pixels: arrows with and without a tail, and the hand that points at links.
 _POINTERS = (
@@ -172,6 +175,48 @@ def pointed(seed: int) -> np.ndarray:
     p.setBrush(fill)
     outline = rng.choice(_POINTERS)
     p.drawPolygon(QPolygonF([QPointF(left + size * a, top + size * b) for a, b in outline]))
+    p.end()
+    return _worn(_pixels(image), [], rng)[0]
+
+
+def covered(seed: int) -> np.ndarray:
+    """Large suits in the corners of white boxes, as in the pictures of court cards, each half under another card.
+
+    The upper half of a diamond or a spade is a filled triangle, and the round corner of the card that covers the
+    rest leaves something like a leg at its side. That looks much like a small ace.
+    """
+    rng = random.Random(f"covered suits {seed}")
+    image = QImage(360, 250, QImage.Format.Format_RGB32)
+    image.fill(QColor.fromHsv(rng.randrange(360), rng.randint(0, 220), rng.randint(20, 150)))
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    usual = rng.uniform(9, 46)
+    for place in range(6):
+        x, y = 12 + 116 * (place % 3), 12 + 118 * (place // 3)
+        p.setClipRect(QRectF(x - 2, y - 2, 108, 110))
+        size = usual * rng.uniform(0.8, 1.25)
+        wide = size * rng.uniform(0.8, 1.2)  # hardly any suit is wider than high
+        white = rng.randint(235, 255)
+        p.setPen(QPen(rng.choice([QColor(20, 20, 20), QColor(30, 60, 140), QColor(170, 170, 170)]), 1.2))
+        p.setBrush(QColor(white, white, white))
+        p.drawRect(QRectF(x, y, 100, 100))
+        left, top = x + 1 + rng.uniform(0.02, 0.4) * size, y + 1 + rng.uniform(0.02, 0.4) * size
+        turned = QTransform().translate(left + wide / 2, top + size / 2)
+        turned.scale(wide, size if rng.random() < 0.75 else -size)
+        ink = rng.choice([QColor(15, 15, 20), QColor(205, 20, 30), QColor(20, 60, 190), QColor(0, 120, 60)])
+        p.fillPath(turned.map(suit_path(rng.choice("shdc"))), ink)
+        # The next card covers the lower part, or the right one, or both.
+        way = rng.choice(["below", "right", "corner", "corner", "corner"])
+        cut_x = x - 20 if way == "below" else left + rng.choice([rng.uniform(-0.1, 0.4), rng.random()]) * wide
+        cut_y = y - 20 if way == "right" else top + rng.choice([rng.uniform(0.4, 0.7), rng.random()]) * size
+        corner = rng.uniform(0.0, 0.5) * size
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 22))
+        for k in range(rng.choice([0, 0, 4])):  # its shadow
+            p.drawRoundedRect(QRectF(cut_x - k, cut_y - k, 200, 200), corner, corner)
+        p.setPen(QPen(QColor(*[rng.choice([20, 120, 190])] * 3), rng.uniform(0.8, 1.6)))
+        p.setBrush(QColor(white, white, white))
+        p.drawRoundedRect(QRectF(cut_x, cut_y, 200, 200), corner, corner)
     p.end()
     return _worn(_pixels(image), [], rng)[0]
 

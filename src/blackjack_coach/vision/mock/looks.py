@@ -37,6 +37,8 @@ _FAMILIES = (
 
 #: So many of the looks have an alphabet of their own for the ranks instead of a font.
 _DRAWN = 0.2
+#: So many have cards with crowded print, like several decks that anybody may use on a web page.
+_CROWDED = 0.2
 
 #: Never used for training or tuning.
 HELD_OUT_FAMILIES = (
@@ -106,6 +108,10 @@ class CardStyle:
     raster: float = 1.0
     #: Not a font, but the made-up alphabet with this seed, see ``drawn``.
     drawn: int | None = None
+    #: The index nearly touches the edge of the card, and pips and pictures begin right behind it.
+    crowded: bool = False
+    #: A line runs around the pictures of the court cards. Without it, they are a little higher.
+    framed: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,6 +374,28 @@ def _random_card(rng: random.Random, font: str, *, seats: int, small_table: bool
     )
 
 
+def _with_crowded_print(card: CardStyle, rng: random.Random) -> CardStyle:
+    """Narrow ranks in the very corner, a small suit below, and pips and pictures right behind them.
+
+    The numbers go a little beyond those of two free decks that web pages use."""
+    return replace(
+        card,
+        crowded=True,
+        corner=min(card.corner, rng.uniform(0.02, 0.06)),
+        margin=(rng.uniform(0.006, 0.04), rng.uniform(0.01, 0.03)),
+        rank_height=max(rng.uniform(0.1, 0.17), 9.0 / card.height),
+        squeeze=rng.choice([1.0, rng.uniform(0.55, 0.9), rng.uniform(0.55, 0.9)]),
+        ten_gap=rng.choice([0.0, rng.uniform(-0.08, 0.0)]),
+        suit_place="below",
+        suit_size=rng.uniform(0.4, 0.85),
+        face="pips",
+        court="picture",
+        framed=rng.random() < 0.6,
+        lower_index="rotated",
+        four_corners=False,
+    )
+
+
 def _random_table(rng: random.Random, fonts: Sequence[str]) -> TableStyle:
     light = rng.random() < 0.08
     felt, edge = rng.choice(_LIGHT_PAGES if light else _FELTS)
@@ -433,11 +461,19 @@ def _fan(kind: str, rng: random.Random, *, centred: bool) -> Fan:
     return Fan("cascade", rng.uniform(0.0, 0.08), rng.uniform(0.3, 0.36), False)
 
 
-def random_look(seed: int, *, seats: int = 0, max_hands: int = 2, held_out: Sequence[str] = ()) -> Look:
+def random_look(
+    seed: int,
+    *,
+    seats: int = 0,
+    max_hands: int = 2,
+    held_out: Sequence[str] = (),
+    crowded: bool | None = None,
+) -> Look:
     """The look that belongs to ``seed``.
 
     ``held_out`` may name "font" and "layout": the look then uses a font family or a layout that training
-    never sees. By default it only uses the ones training may see.
+    never sees. By default it only uses the ones training may see. Whether the print on the cards is crowded
+    depends on the seed, too, unless ``crowded`` says so.
     """
     rng = random.Random(f"mock look {seed}")
     seen = families()
@@ -446,6 +482,10 @@ def random_look(seed: int, *, seats: int = 0, max_hands: int = 2, held_out: Sequ
     card = _random_card(rng, index_font, seats=seats, small_table=max_hands > 2)
     if "font" not in held_out and random.Random(f"drawn looks {seed}").random() < _DRAWN:
         card = replace(card, drawn=seed)
+    print_rng = random.Random(f"crowded looks {seed}")
+    by_seed = print_rng.random() < _CROWDED
+    if by_seed if crowded is None else crowded:
+        card = _with_crowded_print(card, print_rng)
     centred = rng.random() < 0.65
     if "layout" in held_out:
         board = _board(HELD_OUT_BOARD, seats, rng)

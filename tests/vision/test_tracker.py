@@ -448,6 +448,20 @@ def test_the_dealers_card_is_lost_for_a_picture_just_before_he_turns_over_the_ot
     assert sorted(labels(table.events)) == ["3", "6", "9", "K", "K"]
 
 
+def test_the_dealers_card_is_lost_for_a_picture_while_it_makes_room():
+    """Something covers my hand just then. That picture without a single card is no cleared table."""
+    table = Table()
+    table.show("Kp@745,384 Kp@823,384 Kd@248,182", pictures=8)
+    for x in (233, 219):
+        table.show(f"Kd@{x},182")
+    table.show("")
+    table.show("Kd@211,182")
+    table.show("Kd@209,182", pictures=15)
+    table.show("Kp@745,384 Kp@823,384 Kd@209,182", pictures=5)
+    assert rounds(table.events) == 0
+    assert labels(table.events) == ["K", "K", "K"]
+
+
 def test_hands_that_were_covered_one_after_the_other():
     """As by a banner that passes over the table."""
     table = gone_one_by_one()

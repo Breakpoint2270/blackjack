@@ -25,6 +25,7 @@ from ..interfaces import (
     Rect,
     ShuffleSeen,
     TableEvent,
+    Zone,
 )
 from .memory import TableMemory
 from .ranks import load_rank_model
@@ -32,7 +33,7 @@ from .reader import CardReader
 from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
 from .suits import alike
-from .tracker import Tracker
+from .tracker import Tracker, _touch
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,11 @@ class TableWatcher:
         """Where each counted card is now: its id, and the place of its rank in the picture."""
         return self._tracker.places
 
+    @property
+    def known_cards(self) -> list[tuple[str, Rect]]:
+        """The rank and the place of each counted card, also of those that cannot be seen right now."""
+        return self._tracker.known
+
     def process(self, frame: np.ndarray, t: float, covered: Sequence[Rect] = ()) -> list[TableEvent]:
         """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region. Our own
         windows have ``covered`` these places."""
@@ -95,7 +101,16 @@ class TableWatcher:
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
             observation = self._reader.observe(self._frame, t)
 
-        is_over = self.table.laid_over(picture, covered)
+        cards = [_extent(card) for card in observation.cards]
+        is_over = self.table.laid_over(picture, covered, cards)
+
+        def under(card: DetectedCard) -> bool:
+            # One of our own windows is known for certain, whatever is known about the table under it.
+            return any(_touch(card.box, window) for window in covered) or is_over(_extent(card))
+
+        # In the dark no card of mine or of the dealer may be readable. That says nothing about where they are.
+        in_the_dark = self.table.dark and all(c.zone is Zone.OTHER for c in observation.cards)
+
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
@@ -105,12 +120,16 @@ class TableWatcher:
                 self._reader.in_copy(c.face or c.box) for c in observation.cards if isinstance(c, ReadCard)
             ],
             stage=stage,
-            covered=any(is_over(_extent(card)) for card in hidden),
+            covered=any(under(card) for card in hidden),
             events=self._tracker.update(
-                observation, self._still_there, self._unchanged, alike, lambda card: is_over(_extent(card))
+                observation,
+                self._still_there,
+                self._unchanged,
+                alike,
+                (lambda card: True) if in_the_dark else under,
             ),
         )
-        self.table.remember(picture, t, map(_extent, observation.cards), covered)
+        self.table.remember(picture, t, cards, covered)
         for event in events:
             if isinstance(event, ShuffleSeen):
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))

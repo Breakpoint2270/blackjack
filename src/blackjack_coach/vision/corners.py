@@ -36,6 +36,9 @@ _LEAST_CARD, _LOW_CARD, _NARROW_CARD = 36, 26, 50
 _JUMBO = 14
 #: The paper of a card is nearly white. The darkest colour channel may be this much darker than the brightest.
 _WHITE = 1.5
+#: No card goes on for so many times the height of its number, unless its lower end cannot be told from the table.
+#: Then its left edge, at least, must be seen to go on below the number.
+_ENDLESS = 16
 
 #: The paper ends where the brightness changes by this share within ``_JUMP`` pixels. Between two cards of the
 #: same colour without a border there is only a trace of a shadow. It is looked for if nothing else helps.
@@ -183,10 +186,14 @@ def _corners_in(
         fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
         aside = face.right - box.right >= 2 * left + 0.5 * box.h
         large = face.h >= (_NARROW_CARD if face.w < _LEAST_CARD else _LOW_CARD if aside else _LEAST_CARD)
-        sure = suit_below[n] or (large and (far or fairly_far))
+        # Something that lies on a printed line, and taller letters beside, can wall in a stretch of the table.
+        walled_in = not (suit_below[n] or edge_goes_on[n]) and face.h >= _ENDLESS * box.h
+        sure = suit_below[n] or (large and (far or fairly_far) and not walled_in)
         # In a chip the digit is in the middle, too. The gaps in small white letters can look like digits.
         leaning = face.right - box.right >= left + max(2, 0.2 * box.h) and (box.h >= 9 or face.h >= 17)
-        leaning = not sure and leaning and _something_below(canvas.picture, box, paper[n], left)
+        leaning = (
+            not (sure or walled_in) and leaning and _something_below(canvas.picture, box, paper[n], left)
+        )
         paper_there = float(darkness[chosen[n]])
         out.append(Corner(box, face, paper_there, bool(sure or leaning), beside[n], bool(leaning)))
     return out
@@ -735,6 +742,26 @@ def _starts_a_line(boxes: np.ndarray, paper_end: np.ndarray, everything: np.ndar
     cards stand in line, too, but an edge lies between them.
     """
     return (_line_length(boxes, paper_end, boxes) >= 2) | (_line_length(boxes, paper_end, everything) >= 4)
+
+
+def starts_a_word(dark: np.ndarray, box: Rect, level: float) -> bool:
+    """Is this the first letter of a word? Like ``_starts_a_line``, for a place where a rank is merely supposed.
+
+    What is darker than ``level`` is ink. The supposed rank can reach down past a letter into the next line, so
+    the letter is taken to end at the first row without ink. It can also touch the letters behind it.
+    """
+    rows = (dark[box.y : box.bottom, box.x : box.right] < level).any(axis=1)
+    if not rows.any():
+        return False
+    top = box.y + int(rows.argmax())
+    high = int(np.argmin(rows[top - box.y :])) or box.bottom - top
+    above, end = max(0, top - high // 2), min(dark.shape[1], box.right + 8 * high)
+    around = (dark[above : top + high + high // 2, box.x : end] < level).astype(np.uint8)
+    found = cv2.connectedComponentsWithStats(around)[2][1:, :4] + [box.x, above, 0, 0]
+    x, y, w, h = found.T
+    joined = (x < box.right) & (y < top + high) & (y + h > top) & (h <= 1.45 * high)
+    wide = max(box.w, int((x + w)[joined].max(initial=0)) - box.x)
+    return bool(_line_length(np.array([[box.x, top, wide, high]]), np.array([end]), found)[0] >= 4)
 
 
 def _line_length(boxes: np.ndarray, paper_end: np.ndarray, others: np.ndarray) -> np.ndarray:

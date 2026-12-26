@@ -315,6 +315,108 @@ def test_a_table_under_another_window_is_not_a_cleared_one(seconds):
     assert rounds(table.events) == 0
 
 
+def under(place: Rect):
+    """Another window lies there."""
+    return lambda c: (
+        c.face.x < place.right
+        and place.x < c.face.right
+        and c.face.y < place.bottom
+        and place.y < c.face.bottom
+    )
+
+
+def test_others_get_cards_while_mine_are_under_a_window():
+    """Such as our own settings. The new cards seemed to be a new deal, and then mine came to light once more."""
+    table = Table()
+    table.show(ROUND, pictures=5)
+    table.covered = under(Rect(450, 50, 200, 500))
+    table.seconds(1)
+    others = "8o@100,300 4o@120,300"
+    assert labels(table.seconds(2, others)) == ["8", "4"]
+    assert table.seconds(2, f"{others} Ko@140,300 3o@900,300") != []
+    table.covered = under(Rect(0, 0, 0, 0))
+    assert table.seconds(2, f"{ROUND} {others} Ko@140,300 3o@900,300") == []
+    assert rounds(table.events) == 0
+
+
+def test_a_window_is_dragged_off_the_table():
+    """The cards come to light one after the other, from the end of my hand on."""
+    table = Table()
+    hand = [f"{label}p@{500 + 90 * n},400" for n, label in enumerate(("2", "6", "3", "K"))]
+    whole = " ".join(["8d@500,100", *hand])
+    for n in range(2, 5):
+        table.show(" ".join(["8d@500,100", *hand[:n]]), pictures=5)
+    table.covered = under(Rect(300, 0, 900, 700))
+    table.seconds(3)
+    for n in range(3, 0, -1):
+        table.covered = under(Rect(300, 0, 200 + 90 * n - 10, 700))
+        assert table.show(" ".join(hand[n:]), pictures=6) == []
+    table.covered = under(Rect(0, 0, 0, 0))
+    assert table.seconds(2, whole) == []
+
+
+def test_my_hand_makes_room_for_a_card_while_all_but_its_end_is_under_a_window():
+    table = Table()
+    table.show("2p@400,400 6p@510,400 8d@450,100", pictures=5)
+    table.show("2p@345,400 6p@455,400 3p@565,400 8d@450,100", pictures=5)
+    table.covered = under(Rect(200, 0, 330, 700))
+    table.seconds(1, "3p@565,400")
+    assert labels(table.seconds(1, "3p@510,400 9p@620,400")) == ["9"]
+    table.covered = under(Rect(0, 0, 0, 0))
+    assert table.seconds(2, "2p@290,400 6p@400,400 3p@510,400 9p@620,400 8d@450,100") == []
+    assert rounds(table.events) == 0
+
+
+def count(events) -> list[str]:
+    """What is counted in the end."""
+    cards = {}
+    for event in events:
+        if isinstance(event, CardSeen):
+            cards[event.card_id] = event.label
+        elif isinstance(event, CardRetracted):
+            del cards[event.card_id]
+    return sorted(cards.values())
+
+
+@pytest.mark.parametrize("since", [0, 1])
+def test_a_whole_round_that_turns_up_once_more_is_the_same_one(since):
+    """Nobody noticed that something lay on my hand and the dealer's, so others seemed to get the first cards of a new
+    round. The cards of mine and the dealer's come to light at once or one after the other."""
+    table = Table()
+    mine = "10hp@500,400 6sp@520,400 9cd@500,100"
+    others = "8ho@100,300 4so@120,300"
+    table.show(mine, pictures=5)
+    table.seconds(4, others)
+    for n in range(1, 4) if since else ():
+        table.show(f"{others} {' '.join(mine.split()[:n])}", pictures=5)
+    table.seconds(2, f"{others} {mine}")
+    assert count(table.events) == sorted(["10", "6", "9", "8", "4"])
+    assert table.seconds(2, f"{others} {mine} 5hp@540,400")[0].label == "5"
+
+
+def test_two_cards_seen_at_the_same_time_are_not_one_that_has_moved():
+    """The mouse pointer on my king makes it read as a ten. Then our own window covers the ten beside it, which did not
+    move to the king's place."""
+    table = Table()
+    table.show("Kp@400,400 10p@430,412 9d@500,100", pictures=5)
+    table.seconds(0.5, "10p@400,400 10p@430,412 9d@500,100")
+    table.covered = under(Rect(428, 380, 100, 80))
+    table.seconds(2, "10p@400,400 9d@500,100")
+    table.covered = under(Rect(0, 0, 0, 0))
+    table.seconds(2, "10p@400,400 10p@430,412 9d@500,100")
+    assert len(count(table.events)) == 3
+
+
+def test_the_next_deal_with_the_same_ranks_is_another_round():
+    """All of them at the same places. But one has another suit, so these are not the same cards."""
+    table = Table()
+    table.show("10hp@500,400 6sp@520,400 9cd@500,100", pictures=5)
+    table.seconds(2)
+    table.seconds(1, "10hp@500,400")
+    table.seconds(2, "10hp@500,400 6hp@520,400 9cd@500,100")
+    assert count(table.events) == ["10", "10", "6", "6", "9", "9"]
+
+
 def test_the_round_is_over_when_nothing_lies_there_any_more():
     table = Table()
     table.show(ROUND, pictures=3)

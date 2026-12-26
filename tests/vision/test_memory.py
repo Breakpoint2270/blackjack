@@ -215,6 +215,124 @@ def test_the_place_of_a_card_is_bare_or_something_else_lies_there(moment):
     assert known.laid_over(felt, [Rect(200, 200, 500, 500)])(card), "our own windows lie there, too"
 
 
+def test_a_card_that_lies_there_now_is_nothing_strange():
+    """The next cards may be a little further to the left, on the place where the last one was."""
+    known = TableMemory()
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    known.remember(felt, 0.0)
+    was, now, next_ = Rect(300, 300, 70, 100), Rect(260, 300, 70, 100), Rect(340, 300, 70, 100)
+    dealt = felt.copy()
+    for card in (now, next_):
+        put(dealt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+    assert known.laid_over(dealt)(was)
+    assert not known.laid_over(dealt, cards=[now, next_])(was)
+
+
+@pytest.mark.parametrize("x, y", [(300, 300), (275, 296), (330, 305)])
+def test_a_card_lying_face_down_covers_nothing(x, y):
+    """The dealer's hole card is dealt onto, or half onto, the place of a card of the round before. It was taken to
+    be lying on that card, so the old round seemed to be there still, and the new cards were not counted."""
+    known = TableMemory()
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    known.remember(felt, 0.0)
+    was, up_card = Rect(300, 300, 70, 100), Rect(150, 300, 70, 100)
+    dealt = felt.copy()
+    put(dealt, np.full((100, 70, 3), (150, 60, 20), np.uint8), x, y)
+    put(dealt, np.full((100, 70, 3), 250, np.uint8), up_card.x, up_card.y)
+    assert not known.laid_over(dealt, cards=[up_card])(was)
+    put(dealt, letter(220, 160), 240, 270)
+    assert known.laid_over(dealt, cards=[up_card])(was), "a window is larger than a card"
+
+
+@pytest.mark.parametrize("paper", [245, 40])
+def test_what_lay_there_at_first_was_no_part_of_the_table_if_a_card_lies_there(moment, paper):
+    """The watching began while another window lay over the table."""
+    known, card = TableMemory(), moment.cards[-1]
+    window = np.full((400, 500, 3), paper, np.uint8)
+    x, y = card.x - 200, card.y - 150
+    covered = moment.picture.copy()
+    put(covered, window, x, y)
+    known.remember(covered, 0.0)
+    bare = moment.picture.copy()
+    put(
+        bare, np.full((card.h, card.w, 3), moment.picture[card.y - 12, card.x - 12], np.uint8), card.x, card.y
+    )
+    assert known.laid_over(bare)(card), "that is what was learned"
+    for n in range(1, 4):
+        known.remember(moment.picture, float(n), moment.cards)
+    known.remember(bare, 4.0)
+    assert not known.laid_over(bare)(card)
+    assert known.laid_over(covered)(card)
+
+
+def test_what_lies_beside_a_card_does_not_become_a_part_of_the_table(moment):
+    """Its edge may be right beside the card. That is not all around it."""
+    known, card = memory_of(moment), moment.cards[-1]
+    covered = moment.picture.copy()
+    put(covered, letter(500, 400), card.right + 2, card.y - 150)
+    for n in range(1, 4):
+        known.remember(covered, moment.t + n, [card])
+    assert known.laid_over(covered)(Rect(card.right + 40, card.y, card.w, card.h))
+
+
+def test_a_message_above_the_cards_does_not_become_a_part_of_the_table():
+    """A result comes up above the cards of a round, and of each card only the upper part is told. Neither the message
+    nor the rest of the cards was there before them, and both will be gone again: the window can still be found."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    for x, y, text in ((420, 200, "BLACKJACK PAYS 3 TO 2"), (900, 30, "Shoe 1"), (40, 690, "HIT")):
+        cv2.putText(felt, text, (x, y), 0, 0.8, (60, 190, 230), 2)
+    cards = [Rect(455 + 100 * n, 360, 95, 98) for n in range(2)]  # they are 132 high
+    message = felt.copy()
+    for card in cards:
+        put(message, np.full((132, card.w, 3), 250, np.uint8), card.x, card.y)
+    put(message, np.full((90, 420, 3), (25, 22, 20), np.uint8), 340, 255)
+    cv2.putText(message, "DEALER WINS", (395, 315), 0, 1.5, (110, 220, 255), 3)
+    known = TableMemory()
+    known.remember(felt, 0.0)
+    for n in range(1, 4):
+        known.remember(message, float(n), cards)
+    known.remember(felt, 4.0)
+    assert known.find(desk(felt, 150, 60), WAS) == (WAS[0] + 150, WAS[1] + 60)
+
+
+@pytest.mark.parametrize("corner", [(330, 250), (420, 330), (150, 120)])
+def test_what_comes_to_light_under_a_window_is_not_learned(corner):
+    """The cards that lay there when the watching began have hidden a part of the table ever since. If a window then
+    lies over them and around, what is seen at their places is that window. It must not be taken for the table, or
+    that window, and others like it, would not be seen to lie there."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    for x, y, text in ((420, 200, "BLACKJACK PAYS 3 TO 2"), (900, 30, "Shoe 1"), (40, 690, "HIT")):
+        cv2.putText(felt, text, (x, y), 0, 0.8, (60, 190, 230), 2)
+    cards = [Rect(455 + 100 * n, 360, 95, 132) for n in range(2)]
+    dealt = felt.copy()
+    for card in cards:
+        put(dealt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+    covered = dealt.copy()
+    put(covered, letter(600, 360), *corner)
+    known = TableMemory()
+    known.remember(dealt, 0.0, cards)
+    known.remember(covered, 1.0)
+    known.remember(felt, 2.0)
+    assert known.laid_over(covered)(cards[0])
+    assert not known.laid_over(felt)(cards[0])
+
+
+def test_a_window_is_not_followed_while_the_cards_still_lie_there(moment):
+    """What was learned is the look of a window that lay over the table, except for three cards beside it."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    cards = [Rect(60 + 90 * n, 560, 70, 100) for n in range(3)]
+    for n, card in enumerate(cards):
+        put(felt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+        cv2.putText(felt, "AK7"[n] * 2, (card.x + 6, card.y + 60), 0, 1.5, (20, 20, 20), 3)
+    covered = felt.copy()
+    put(covered, letter(WIDTH, 500), 0, 0)
+    known = TableMemory()
+    known.remember(covered, 0.0, cards)
+    dragged = desk(felt)
+    put(dragged, letter(WIDTH, 500), WAS[0] + 700, WAS[1] - 300)
+    assert known.find(dragged, WAS) in (None, WAS)
+
+
 def test_a_card_that_lay_face_down_when_the_watching_began_is_no_cover_once_it_is_gone():
     """The watching began in the middle of a round. Nothing is reported about the dealer's card that lies face down,
     so it was taken for a part of the table. The felt is lighter on one side, as on many tables."""

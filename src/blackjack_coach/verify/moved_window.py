@@ -1,15 +1,17 @@
 """Does the count stay right when something happens to the simulator's window?
 
 ``python -m blackjack_coach.verify.moved_window`` plays at mock tables on a made-up desktop. Every few seconds the
-table's window is moved, dragged, minimised or darkened, or another program's window comes to lie over it and is
-dragged aside. The code that follows the table, recognises the cards and keeps the count is that of the app. Only the
+table's window is moved, dragged, minimised or darkened, or another program's window or our own comes to lie over it
+and is dragged aside. Sometimes that is so already when the watching begins, or the simulator has not been started
+yet. The code that follows the table, recognises the cards and keeps the count is that of the app. Only the
 time is made up, so the result does not depend on how fast this computer is.
 
 Whenever the table has been in sight and at rest for a moment, the count is compared with the cards that were dealt.
 The game goes on while its window is moved. While the table is hidden it waits, as it does when it is the user's turn,
 and so it does until the user has had a look at it again.
 
-Ends with exit code 1 if the count of a single table is wrong at the end.
+Ends with exit code 1 if the count of a single table is wrong at the end, or if the count or the place of the window
+was wrong in between.
 """
 
 from __future__ import annotations
@@ -57,6 +59,8 @@ class Desktop:
         self.at = (rng.randint(200, 700), rng.randint(120, 300))
         self.shown, self.brightness = True, 1.0
         self.note: tuple[np.ndarray, int, int] | None = None
+        #: Is that window our own? The app knows where those are.
+        self.note_is_ours = False
         self._rng = rng
         self._wallpaper = np.full((SCREEN[1], SCREEN[0], 3), _colour(rng), np.uint8)
         if rng.random() < 0.7:  # otherwise there is nothing but one colour
@@ -86,6 +90,14 @@ class Desktop:
         picture[: max(0, -region.y)] = 0
         picture[:, : max(0, -region.x)] = 0
         return picture
+
+    @property
+    def ours(self) -> tuple[Rect, ...]:
+        """Where our own window is."""
+        if self.note is None or not self.note_is_ours:
+            return ()
+        window, x, y = self.note
+        return (Rect(x, y, window.shape[1], window.shape[0]),)
 
 
 def _colour(rng: random.Random) -> tuple[int, int, int]:
@@ -147,6 +159,21 @@ def _covered(desktop: Desktop, rng: random.Random) -> Iterator[None]:
     window = np.full((height, width, 3), paper, np.uint8)
     for y in range(24, height, 24):
         _write(window, "Dear all, please find the minutes of the last meeting attached. " * 3, 12, y, ink)
+    yield from _lie_over_it(desktop, rng, window)
+
+
+def _covered_by_us(desktop: Desktop, rng: random.Random) -> Iterator[None]:
+    width, height = rng.choice(((340, 560), (240, 300), (620, 520)))
+    window = np.full((height, width, 3), 30, np.uint8)
+    for y in range(24, height, 24):
+        _write(window, "Best action: Stand +0.123", 12, y, (220, 220, 220))
+    desktop.note_is_ours = True
+    yield from _lie_over_it(desktop, rng, window)
+
+
+def _lie_over_it(desktop: Desktop, rng: random.Random, window: np.ndarray) -> Iterator[None]:
+    """For a while. Then the window is dragged aside."""
+    height, width = window.shape[:2]
     x = desktop.at[0] + rng.randint(*sorted((0, TABLE[0] - width)))
     y = desktop.at[1] + rng.randint(*sorted((0, TABLE[1] - height)))
     desktop.note = window, x, y
@@ -175,15 +202,26 @@ def _wait(seconds: float) -> Iterator[None]:
         yield
 
 
-#: The name of each mishap, what it does, and whether the game waits meanwhile.
-MISHAPS: dict[str, tuple[Mishap, bool]] = {
-    "moved": (_moved, False),
-    "moved a little": (_nudged, False),
-    "dragged": (_dragged, False),
-    "minimised": (_minimised, True),
-    "minimised, then elsewhere": (_restored_elsewhere, True),
-    "darkened": (_darkened, True),
-    "another window over it": (_covered, True),
+@dataclass(frozen=True, slots=True)
+class _Kind:
+    happens: Mishap
+    #: Does the game wait meanwhile?
+    waits: bool = True
+    #: Is it so when the watching begins? Then the place of the table is known from another day.
+    at_once: bool = False
+
+
+MISHAPS: dict[str, _Kind] = {
+    "moved": _Kind(_moved, waits=False),
+    "moved a little": _Kind(_nudged, waits=False),
+    "dragged": _Kind(_dragged, waits=False),
+    "minimised": _Kind(_minimised),
+    "minimised, then elsewhere": _Kind(_restored_elsewhere),
+    "darkened": _Kind(_darkened),
+    "another window over it": _Kind(_covered),
+    "our own window over it": _Kind(_covered_by_us),
+    "another window over it at first": _Kind(_covered, at_once=True),
+    "the simulator started later": _Kind(_minimised, at_once=True),
 }
 
 
@@ -228,7 +266,7 @@ class _Game:
             decision_delay=2.5,
         )
         line = self._line = self._scene.timeline
-        self._mishap, self._waits = MISHAPS[table.mishap]
+        self._mishap = MISHAPS[table.mishap]
         self._going_on: Iterator[None] | None = None
         self.desktop = Desktop(rng)
         self.session = GameSession(Rules(), manual=False)
@@ -238,10 +276,22 @@ class _Game:
         self._pictures = 0
         self._played = 0.0  # seconds of the game, which may stand still
         self._rest = self._waits_until = 0.0
-        self._next = rng.uniform(4, 7)
-        self._frame = self._scene.frame(0.0).copy()
+        self._next = 0.0 if self._mishap.at_once else rng.uniform(4, 7)
+        if self._mishap.at_once and rng.random() < 0.7:  # a round has begun
+            while len(self.dealt) < 3 or not self._my_turn():
+                self._play_on()
+            # Nobody can know which cards have gone by then.
+            self.dealt = [card.label for card in self._scene.cards_at(self._played)]
+        self._frame = self._scene.frame(self._played).copy()
         calibration = Calibration(Rect(*self.desktop.at, *TABLE), line.dealer_zone, line.player_zone)
-        self.watch = eyes._Watch(calibration, VisionConfig(fps=FPS), _no_camera, self._watcher, self._hear)
+        self.watch = eyes._Watch(
+            calibration,
+            VisionConfig(fps=FPS),
+            not self._mishap.at_once,
+            _no_camera,
+            self._watcher,
+            self._hear,
+        )
         self._watchers: list[TableWatcher] = []
         self.watch._pictures = self  # type: ignore[assignment]
 
@@ -265,29 +315,36 @@ class _Game:
         if self.watch._look_around.is_set():
             self.watch._look_around.clear()
             region = eyes._around(region)
-        return eyes._Taken(self.desktop.picture(self._frame, region), region, now, ())
+        self.watch.covered = self.desktop.ours
+        return eyes._Taken(self.desktop.picture(self._frame, region), region, now, self.desktop.ours)
 
     def _go_on(self, now: float) -> None:
-        if self._going_on is None and now >= self._next and (not self._waits or self._my_turn()):
-            self._going_on = self._mishap(self.desktop, self._rng)
+        waits = self._mishap.waits
+        if self._going_on is None and now >= self._next and (not waits or self._my_turn()):
+            self._going_on = self._mishap.happens(self.desktop, self._rng)
             self.happened += 1
         if self._going_on is not None and next(self._going_on, StopIteration) is StopIteration:
             self._going_on, self._next = None, now + self._rng.uniform(3, 8)
-            self._waits_until = now + TO_LOOK if self._waits else 0.0
-        if self._waits and (self._going_on is not None or now < self._waits_until):
+            self._waits_until = now + TO_LOOK if waits else 0.0
+        if waits and (self._going_on is not None or now < self._waits_until):
             self._rest = 0.0
             return
-        before, self._played = self._played, self._played + 1 / FPS
-        self._line.advance(self._played)
-        for line in self._line.truth(self._played):
-            if line.data["type"] == "card":
-                self.dealt.append(line.data["label"])
+        before = self._played
+        self._play_on()
         if self._line.moved(before, self._played):
             self._frame = self._scene.frame(self._played).copy()
             self._rest = 0.0
         self._rest = 0.0 if self._going_on is not None else self._rest + 1 / FPS
         if AT_REST <= self._rest < AT_REST + 1 / FPS:
             self._compare()
+
+    def _play_on(self) -> None:
+        """Until the next picture."""
+        self._played += 1 / FPS
+        self._line.advance(self._played)
+        for line in self._line.truth(self._played):
+            if line.data["type"] == "card":
+                self.dealt.append(line.data["label"])
 
     def _my_turn(self) -> bool:
         """Nothing moves, and nothing is about to."""
@@ -360,7 +417,7 @@ def play(table: Table) -> Result:
 
 
 def report(results: Iterable[Result]) -> bool:
-    """Print a line for each kind of mishap. Returns whether every count was right."""
+    """Print a line for each kind of mishap. Returns whether every count was right all the time."""
     kinds: dict[str, Counter[str]] = {}
     for r in results:
         sums = kinds.setdefault(r.table.mishap, Counter())
@@ -381,7 +438,7 @@ def report(results: Iterable[Result]) -> bool:
             f"{s['dealt']:,} cards, {s['missing']} missing, {s['extra']} too many; count and place wrong "
             f"{s['wrong']} of {s['compared']} times in between; {s['questions']} questions"
         )
-    return all(s["right"] == s["tables"] for s in kinds.values())
+    return all(s["right"] == s["tables"] and not s["wrong"] for s in kinds.values())
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -407,7 +464,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not result.right or result.wrong:
                 print(f"  not right all the time: {result}", flush=True)
     right = report(results)
-    print("PASS" if right else "FAIL: the count of a table is wrong")
+    print("PASS" if right else "FAIL: the count or the place of a table was wrong")
     return 0 if right else 1
 
 

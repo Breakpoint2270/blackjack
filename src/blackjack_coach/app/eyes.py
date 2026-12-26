@@ -124,10 +124,14 @@ class Eyes(QObject):
     def open(self) -> bool:
         return self._watch is not None
 
-    def start(self, calibration: Calibration, vision: VisionConfig) -> None:
-        """Watch this region from now on. What was known about the table is forgotten."""
+    def start(self, calibration: Calibration, vision: VisionConfig, *, just_chosen: bool = False) -> None:
+        """Watch this region from now on. What was known about the table is forgotten.
+
+        Has the user ``just_chosen`` it? Then it is the table that is seen there now. Otherwise it may be something
+        else, for example because the simulator has not been started yet.
+        """
         self.stop()
-        self._watch = _Watch(calibration, vision, self._camera, self._watcher, self._said.emit)
+        self._watch = _Watch(calibration, vision, just_chosen, self._camera, self._watcher, self._said.emit)
         self._watch.covered = self._covered
         self._watch.begin()
 
@@ -194,13 +198,14 @@ class _Watch:
         self,
         calibration: Calibration,
         vision: VisionConfig,
+        just_chosen: bool,
         camera: CameraMaker,
         watcher: WatcherMaker,
         say: Callable[[_Watch, str, Any], None],
     ) -> None:
         #: Our own windows. Replaced as a whole, so both threads may read it at any time.
         self.covered: tuple[Rect, ...] = ()
-        self._calibration, self._vision = calibration, vision
+        self._calibration, self._vision, self._just_chosen = calibration, vision, just_chosen
         #: Where the table is now. Also replaced as a whole, by the thread that recognises.
         self._region = calibration.region
         self._look_around = threading.Event()  # the next picture should show more than that
@@ -299,7 +304,7 @@ class _Watch:
             self._say("note", complaint)
         #: Looks at what can be seen while the table cannot.
         stranger: _Looker | None = None
-        table = _MovingTable(self, looker.watcher.table)
+        table = _MovingTable(self, looker.watcher.table, self._just_chosen)
         cards = -1
         boxes = _BoxCheck()
         while not self._over.is_set():
@@ -329,10 +334,15 @@ class _Watch:
                 if sighting is None or not (sighting.first_look and sighting.cards):
                     self._doubtful_shuffles(sighting)
                     continue
+                if _partly_there(looker.watcher.known_cards, stranger.watcher.known_cards):
+                    self._doubtful_shuffles(sighting)
+                    stranger = None  # it is the same table: look afresh until something else shows
+                    continue
                 looker, stranger = stranger, None
                 table.is_another(looker.watcher.table)
                 boxes = _BoxCheck()
-            table.has_cards |= looker.has_seen_cards
+            if looker.is_at_a_table:
+                table.is_certain()
             if looker.in_view != cards:
                 cards = looker.in_view
                 self._say("in_view", cards)
@@ -407,7 +417,11 @@ class _Looker:
         self.watcher = watcher
         #: The first look takes so many pictures.
         self._enough = pictures
-        self._may_be_it, self._complete_since = may_be_it, 0.0
+        self._may_be_it = may_be_it
+        #: Since when there have been cards of mine and of the dealer.
+        self._complete_since: float | None = None
+        #: Where cards have been seen.
+        self._zones: set[Zone] = set()
         #: What was seen at first, unless that is over. Since when, and when the latest card came.
         self._first: list[TableEvent] | None = []
         self._began: float | None = None
@@ -415,9 +429,16 @@ class _Looker:
         self._pictures = 0
         #: Nothing lay there at first, so the first cards are still to come. Or they came later.
         self._empty = self._late = False
-        self.has_seen_cards = False
-        #: Has a card of mine been seen?
-        self.has_had_mine = False
+
+    @property
+    def is_at_a_table(self) -> bool:
+        """Cards of mine and of the dealer have been seen. Nothing but the table shows those."""
+        return {Zone.PLAYER, Zone.DEALER} <= self._zones
+
+    @property
+    def has_had_mine(self) -> bool:
+        """Has a card of mine been seen?"""
+        return Zone.PLAYER in self._zones
 
     @property
     def in_view(self) -> int:
@@ -427,11 +448,12 @@ class _Looker:
 
     def look(self, picture: np.ndarray, t: float, covered: Sequence[Rect]) -> Sighting | None:
         events = self.watcher.process(picture, t, covered)
-        cards = any(isinstance(e, CardSeen) for e in events)
-        self.has_seen_cards |= cards
-        self.has_had_mine |= any(isinstance(e, CardSeen) and e.zone is Zone.PLAYER for e in events)
+        zones = {e.zone for e in events if isinstance(e, CardSeen)}
+        cards = bool(zones)
+        self._zones |= zones
         if self._first is None and self._empty and cards:
             self._first, self._began, self._empty, self._late = [], t, False, True
+            self._complete_since = None
         if self._first is None:
             return Sighting(tuple(events)) if events else None
         self._began = t if self._began is None else self._began
@@ -450,11 +472,11 @@ class _Looker:
         cards = [e for e in self._first if isinstance(e, CardSeen)]
         if self._may_be_it is not None and cards:
             if any(isinstance(e, NewRound) for e in self._first):  # they are gone again
-                self._first, self._began = [], t
+                self._first, self._began, self._complete_since = [], t, None
                 return False
             if not {Zone.PLAYER, Zone.DEALER} <= {card.zone for card in cards}:
-                self._complete_since = t
                 return False
+            self._complete_since = t if self._complete_since is None else self._complete_since
             if not self._may_be_it(self._complete_since):
                 return False
         if self._pictures < self._enough:
@@ -492,14 +514,14 @@ class _BoxCheck:
 class _MovingTable:
     """Lets the pictures through that show the table at its place. Otherwise it looks where the table is."""
 
-    def __init__(self, watch: _Watch, memory: TableMemory) -> None:
+    def __init__(self, watch: _Watch, memory: TableMemory, just_chosen: bool) -> None:
         self._watch, self._memory = watch, memory
         #: The table is out of sight. The pictures show something else.
         self.lost = False
-        #: Cards were seen there, so it is the table for certain. Until then only what is seen at first is followed to
-        #: another place, because the user has chosen it.
-        self.has_cards = False
-        self._chosen = True
+        #: This is the table for certain, because its cards were seen. Until then, something else may lie there, such as
+        #: a window that is about to be dragged aside. So it is not followed to another place, unless the user has just
+        #: chosen it.
+        self._certain, self._chosen = False, just_chosen
         #: Since when the table is not at its place, when to search again, when that was in vain the last time, and
         #: when a wider picture was asked for that is not there yet.
         self._missing: float | None = None
@@ -522,7 +544,7 @@ class _MovingTable:
             return taken
         self._missing = taken.t if self._missing is None else self._missing
         late = taken.t - self._missing > _LONGEST_SEARCH
-        if not self.has_cards and (late or not self._chosen):
+        if not self._certain and (late or not self._chosen):
             self._is_found()  # perhaps the table was not there before
             self._chosen = False
             self._memory.forget()
@@ -562,13 +584,32 @@ class _MovingTable:
     def is_another(self, memory: TableMemory) -> None:
         """What is seen now is the table from now on, and this is how it looks."""
         self._is_found()
-        self._memory = memory
+        self._memory, self._certain = memory, True
+
+    def is_certain(self) -> None:
+        """Its cards were seen."""
+        if not (self._certain or self._chosen):
+            self._memory.forget()  # what was learned before may be the look of something else
+        self._certain = True
 
     def _is_found(self) -> None:
         self._missing = self._asked = None
         if self.lost:
             self.lost = False
             self._watch.out_of_sight(False)
+
+
+def _partly_there(known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, Rect]]) -> bool:
+    """Are some of the ``known`` cards among those ``shown``, where they were, but not all of them? Then the same
+    table is seen, such as beside another window, and the other cards are still on it."""
+    there = 0
+    for label, place in known:
+        (x, y), near = place.center, place.h
+        there += any(
+            other == label and abs(box.center[0] - x) <= near and abs(box.center[1] - y) <= near
+            for other, box in shown
+        )
+    return min(2, len(shown)) <= there < len(known)
 
 
 def _around(region: Rect) -> Rect:

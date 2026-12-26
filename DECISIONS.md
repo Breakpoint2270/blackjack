@@ -71,8 +71,8 @@ Choices made without asking, why, and what would change them. Newest section las
   what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
   this is still the same round. Above 90% it does not ask. Otherwise the panel asks, and the likelier answer counts
   meanwhile. In 4,000 random cases of each kind, the same round was always recognised, and another round was taken for
-  the old one without a question in 3.3%, or in 0.5% if the user had pressed **New round** before (after typed cards
-  5.5% and 0.7%). A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
+  the old one without a question in 3.1%, or in 0.6% if the user had pressed **New round** before (after typed cards
+  5.7% and 0.7%). `python -m blackjack_coach.verify.look_again` measures this; its output is in `evidence/look-again.txt`. A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
 ## Reading the screen
 
@@ -90,7 +90,19 @@ Choices made without asking, why, and what would change them. Newest section las
   otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
-  overlooked. That takes about 0.1 seconds for each picture in which something changed.
+  overlooked. That takes about 0.1 seconds for each picture in which something changed. Below every letter the white
+  of a card begins again, like another card lying there, and the large letter in the middle of a king or jack was
+  counted as an extra 10. So the second look takes a corner only if something shows around it: the table, or a line or
+  shadow on the card below. A window over the table has
+  straight edges like a card, so the second look leaves out what starts a word. The size of a card is taken only from
+  cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
+  on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
+  no longer known to be covered, and were counted again.
+* **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
+  reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
+  "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
+  below its number. So what goes on for 16 times the height of its number and shows no such edge and no suit is not
+  taken for a card. On 1,400 made-up tables this would have dropped no real card.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
@@ -101,12 +113,25 @@ Choices made without asking, why, and what would change them. Newest section las
   across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
   Such a table is not always found again.
 * **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
-  round, and a table that is cleared meanwhile is not yet the end of it. What the app cannot know is what is dealt
-  under there.
+  round, and a table that is cleared meanwhile is not yet the end of it. The app's own windows are known for certain,
+  so a card under one of them counts as hidden even where the app does not know the table, such as where the cards of
+  the round lay when the watching began. Anything else has to be larger than a card: the dealer's face-down card of
+  the next round lies where one of his cards was, and taken for a cover it made the app miss the new cards. What the
+  app cannot know is what is dealt under there. So a message that appears where the cards were delays the end of the
+  round until the first card of the next one, 2 to 3 seconds later. The count and the bet stay right.
+* **A darkened table keeps its cards.** Some simulators darken the table for a message. If it got so dark that no
+  card could be read, the round was taken to be over, and the whole hand was counted again when the light came back.
+  While it is dark and no card of mine or of the dealer can be read, the cards now count as hidden. A round that ends
+  meanwhile is noticed when the light is back.
+* **A few cards seen beside a window are not a new table.** While the table is out of sight, some of its cards may
+  still be read beside whatever hides it. If they are known cards where they were, but not all of them, it is the
+  same table. Before, they were taken for another table with those cards on it, and counted again.
+* **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
+  bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
+  the table, and later windows like it were not seen to lie there.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
-  a badge, cut off by the edge of another window, was found out. On practice tables all of 3,498 cards were between
-  these limits.
+  a badge, cut off by the edge of another window, was found out.
 * **None of the app's own windows is read.** Not only the panel and the pad: the word "reshuffle" in the settings
   window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
@@ -122,6 +147,9 @@ Choices made without asking, why, and what would change them. Newest section las
 * **What it cannot read well**, found in tests with made-up tables: letters only three pixels wide, very small
   slanted ones, white cards without an edge on a white table, and ranks that are more than half covered. If it is
   unsure it asks. If it is wrong you can correct the card with a click. Ranks lower than 9 pixels were not tested.
+* **A result banner across the cards can still add a card.** On 14 practice shoes (seed 1972530, 3,453 cards) it
+  happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
+  "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
 ## Technology
 
@@ -161,8 +189,6 @@ Choices made without asking, why, and what would change them. Newest section las
   far that one of his old cards was taken for a new one. And a banner "You win 25", half on top of a card, was read
   as "shuffle". A simulation of many thousand further rounds then also showed the new deals that look like the last
   one. The reader of shuffle words was trained afresh with more banners, above all with those that it had got wrong.
-  Of 16,620 banners that say something else, it now takes 2 for a shuffle and asks about 7. With the old one it was 2 and
-  17 of only 4,260.
 * **Why there was a fifth one, although the fourth had passed.** Its pictures showed a few cards that were not there: a
   card's border taken for a 7, stripes on a card's back for an 8, an upside-down 6 for a 9. After the repair the code was
   no longer the one that had been checked. Pictures of the fourth check were used for that repair, so the fifth got

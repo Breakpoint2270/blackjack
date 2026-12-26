@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blackjack-coach"
-version = "1.0.4"
+version = "1.0.5"
 description = "Live advice for your own play-money blackjack simulator. Watches, counts and advises. Never clicks, never bets."
 readme = "README.md"
 requires-python = ">=3.12,<3.16"

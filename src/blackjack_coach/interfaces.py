@@ -155,6 +155,8 @@ class BettingConfig:
             raise ValueError("bet limits must satisfy 0 < min bet <= max bet")
         if self.bet_step <= 0:
             raise ValueError("bet step must be positive")
+        if self.bet_step < 0.01:
+            raise ValueError("bet step must be at least 0.01")
         if self.bet_step > self.max_bet:
             raise ValueError("bet step cannot be larger than the max bet")
         if not 0 < self.kelly_fraction <= 1:

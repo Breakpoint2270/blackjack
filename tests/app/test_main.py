@@ -81,6 +81,48 @@ def test_a_data_folder_that_cannot_be_written_is_said(tmp_path):
     assert "cannot write" in app.stderr and str(home) in app.stderr
 
 
+def test_a_terminal_that_takes_no_output_does_not_hold_up_the_app(tmp_path):
+    """A Windows console takes nothing while text in it is selected. The panel stopped responding."""
+    done = tmp_path / "done"
+    script = (
+        "import logging, sys\n"
+        "from pathlib import Path\n"
+        "from blackjack_coach.__main__ import _write_log\n"
+        "_write_log(Path(sys.argv[1]))\n"
+        "for _ in range(3000): logging.getLogger('blackjack_coach').error('x' * 200)\n"
+        "Path(sys.argv[2]).touch()\n"
+    )
+    log = tmp_path / "app.log"
+    app = subprocess.Popen(  # nobody reads its stderr: the pipe fills up, and writing to it waits
+        [sys.executable, "-c", script, str(log), str(done)], stderr=subprocess.PIPE
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not done.exists():
+            assert app.poll() is None and time.monotonic() < deadline, "the log waited for the terminal"
+            time.sleep(0.05)
+        assert log.read_text().count("x" * 200) == 3000
+    finally:
+        app.kill()
+        app.communicate()
+
+
+def test_the_last_warning_before_the_end_still_reaches_the_terminal(tmp_path):
+    script = (
+        "import logging, sys\n"
+        "from pathlib import Path\n"
+        "from blackjack_coach.__main__ import _write_log\n"
+        "_write_log(Path(sys.argv[1]))\n"
+        "logging.getLogger('blackjack_coach').info('only for the file')\n"
+        "logging.getLogger('blackjack_coach').warning('the last words')\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path / "app.log")], capture_output=True, text=True, timeout=30
+    )
+    assert done.stderr == "WARNING:blackjack_coach:the last words\n"
+    assert "only for the file" in (tmp_path / "app.log").read_text()
+
+
 def children(pid: int) -> list[int]:
     listed = subprocess.run(
         ["ps", "-o", "pid=", "--ppid", str(pid)], capture_output=True, text=True, check=False
@@ -118,6 +160,7 @@ def test_a_real_start_and_ctrl_c(tmp_path):
         output, _ = app.communicate(timeout=10)
         assert (app.returncode, output) == (0, "")
         assert "ERROR" not in log.read_text() and "CRITICAL" not in log.read_text()
+        assert f"Blackjack Coach {__version__} on Python " in log.read_text()  # for reports of problems
         until = time.monotonic() + 5
         while any(map(alive, started)) and time.monotonic() < until:
             time.sleep(0.05)
@@ -126,3 +169,52 @@ def test_a_real_start_and_ctrl_c(tmp_path):
     finally:
         if app.poll() is None:
             app.kill()
+
+
+# Ctrl+C is noticed wherever Python happens to be, also in the middle of painting a window.
+_CTRL_C_WHILE_PAINTING = """
+import signal, sys
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication, QWidget
+from blackjack_coach.__main__ import quit_on_ctrl_c
+
+class Window(QWidget):
+    painted = 0
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), 0)
+        painter.end()
+        self.painted += 1
+        if self.painted == 3:
+            signal.raise_signal(signal.SIGINT)
+            sum(range(10_000))  # the handler runs here at the latest
+        else:
+            QTimer.singleShot(20, self.update)
+
+app = QApplication([])
+quit_on_ctrl_c(app)
+window = Window()
+window.resize(200, 100)
+window.show()
+QTimer.singleShot(20_000, lambda: app.exit(3))  # it did not quit
+code = app.exec()
+window.hide()
+sys.exit(code)
+"""
+
+
+def test_ctrl_c_in_the_middle_of_a_repaint_quits_without_a_complaint(tmp_path):
+    script = tmp_path / "painting.py"
+    script.write_text(_CTRL_C_WHILE_PAINTING, encoding="utf-8")
+    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")

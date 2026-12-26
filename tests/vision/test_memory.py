@@ -274,6 +274,24 @@ def test_a_window_is_not_followed_while_the_cards_still_lie_there(moment):
     assert known.find(dragged, WAS) in (None, WAS)
 
 
+def test_a_card_that_lay_face_down_when_the_watching_began_is_no_cover_once_it_is_gone():
+    """The watching began in the middle of a round. Nothing is reported about the dealer's card that lies face down,
+    so it was taken for a part of the table. The felt is lighter on one side, as on many tables."""
+    known = TableMemory()
+    felt = (
+        np.full((HEIGHT, WIDTH, 3), FELT, np.float32) * np.linspace(0.7, 1.3, WIDTH)[None, :, None]
+    ).astype(np.uint8)
+    back = Rect(300, 300, 70, 100)
+    dealt = felt.copy()
+    put(dealt, np.full((back.h, back.w, 3), (150, 60, 40), np.uint8), back.x, back.y)
+    known.remember(dealt, 0.0)
+    assert not known.laid_over(felt)(back), "there is bare felt now"
+    over = felt.copy()
+    put(over, letter(200, 200), 240, 250)
+    assert known.laid_over(over)(back), "another window is still seen"
+    assert known.laid_over(felt, [Rect(200, 200, 300, 300)])(back), "so are our own windows"
+
+
 # -- A table that looks different --
 
 

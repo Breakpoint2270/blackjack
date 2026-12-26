@@ -17,6 +17,7 @@ print is at one other place, and none is left at the old one.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
@@ -308,9 +309,11 @@ class TableMemory:
         known = self._print
         if known is None or known.table.shape != table.shape or self._dark:
             return lambda place: False
-        colours, seen = _colours(table, ~_mask(table, covered))
+        # This is done for every picture, so no masks of its size are made.
+        colours = _mean_colours(table)
+        seen = _untouched(table, covered)
         strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
-        strange &= _colours(table, ~_mask(table, map(_with_shadow, cards)))[1]
+        strange &= _untouched(table, map(_with_shadow, cards))
         rows, columns = strange.shape
         high, wide = table.shape[0] / rows, table.shape[1] / columns
 
@@ -319,9 +322,16 @@ class TableMemory:
             top, bottom = (max(0, round(y / high)) for y in (place.y, place.bottom))
             left, right = (max(0, round(x / wide)) for x in (place.x, place.right))
             plain = known.plain[top:bottom, left:right]
-            return np.count_nonzero(plain) >= _LEAST_CELLS and bool(
-                strange[top:bottom, left:right][plain].mean() >= _LAID_OVER
-            )
+            if np.count_nonzero(plain) < _LEAST_CELLS:
+                return False
+            over = strange[top:bottom, left:right]
+            # What looks like the table around it is not covered, whatever was learned there: a card that lay face down
+            # when the watching began was taken for a part of the table.
+            usual = _colour_around(known, top, bottom, left, right)
+            if usual is not None:
+                alike = np.abs(colours[top:bottom, left:right] - usual).max(axis=2) <= _SAME_COLOUR
+                over = over & ~(seen[top:bottom, left:right] & alike)
+            return bool(over[plain].mean() >= _LAID_OVER)
 
         return is_over
 
@@ -432,17 +442,45 @@ def _mask(picture: np.ndarray, places: Iterable[Rect]) -> np.ndarray:
     return inside
 
 
+def _colour_around(known: _Print, top: int, bottom: int, left: int, right: int) -> np.ndarray | None:
+    """The usual colour of the squares right around these, as it was learned."""
+    above, before = max(0, top - 1), max(0, left - 1)
+    outer = np.s_[above : bottom + 1, before : right + 1]
+    ring = known.plain[outer].copy()
+    ring[top - above : bottom - above, left - before : right - before] = False
+    return np.median(known.colours[outer][ring], axis=0) if ring.any() else None
+
+
 def _with_shadow(card: Rect) -> Rect:
     more = max(4, round(_SHADOW * card.h))
     return Rect(card.x - more, card.y - more, card.w + 2 * more, card.h + 2 * more)
 
 
+def _cells(picture: np.ndarray) -> tuple[int, int]:
+    """The number of small squares across and down."""
+    return max(1, picture.shape[1] // _CELL), max(1, picture.shape[0] // _CELL)
+
+
+def _mean_colours(picture: np.ndarray) -> np.ndarray:
+    return cv2.resize(picture, _cells(picture), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def _untouched(picture: np.ndarray, places: Iterable[Rect]) -> np.ndarray:
+    """Which of the small squares none of these places reaches into."""
+    columns, rows = _cells(picture)
+    high, wide = picture.shape[0] / rows, picture.shape[1] / columns
+    untouched = np.ones((rows, columns), bool)
+    for place in places:
+        top, left = max(0, int(place.y / high)), max(0, int(place.x / wide))
+        bottom, right = max(0, math.ceil(place.bottom / high)), max(0, math.ceil(place.right / wide))
+        untouched[top:bottom, left:right] = False
+    return untouched
+
+
 def _colours(picture: np.ndarray, known: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The mean colour of each small square, and whether all of it is known."""
-    size = [max(1, side // _CELL) for side in reversed(known.shape)]
-    colours = cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
-    plain = cv2.resize(known.astype(np.float32), size, interpolation=cv2.INTER_AREA) > 0.999
-    return colours.astype(np.float32), plain
+    plain = cv2.resize(known.astype(np.float32), _cells(picture), interpolation=cv2.INTER_AREA) > 0.999
+    return _mean_colours(picture), plain
 
 
 def _details(grey: np.ndarray, hidden: np.ndarray) -> _Details:

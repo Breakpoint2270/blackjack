@@ -89,3 +89,32 @@ def test_the_window_does_not_wait_for_the_heavy_libraries():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_only_training_a_challenger_needs_scikit_learn(tmp_path):
+    """Windows may refuse to load it. Nothing that the app does while you play may depend on it."""
+    (tmp_path / "sklearn").mkdir()
+    (tmp_path / "sklearn" / "__init__.py").write_text("raise ImportError('blocked')\n")
+    everything = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "from blackjack_coach import learning\n"
+        "for name in learning.__all__: getattr(learning, name)\n"
+        "from blackjack_coach.learning import challenger\n"
+        "print(challenger.main(['status', '--folder', sys.argv[1]]))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", everything, str(tmp_path)], capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.rstrip().endswith("0"), done.stdout + done.stderr
+
+
+def test_training_without_scikit_learn_says_so_before_anything_is_played(tmp_path, monkeypatch, capsys):
+    from blackjack_coach.learning import challenger, training
+
+    monkeypatch.setitem(sys.modules, "sklearn", None)  # importing it now raises ImportError
+    monkeypatch.setitem(sys.modules, "sklearn.neural_network", None)
+    monkeypatch.setattr(training, "play_shoe", lambda *_: pytest.fail("shoes were played"))
+    assert challenger.main(["train", "--folder", str(tmp_path), "--workers", "1", "--shoes", "20"]) == 1
+    assert "cannot be loaded" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

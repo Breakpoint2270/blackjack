@@ -35,6 +35,7 @@ from ..config import VisionConfig
 from ..interfaces import (
     Calibration,
     CardSeen,
+    DetectedCard,
     NewRound,
     Rect,
     ShuffleSeen,
@@ -43,6 +44,7 @@ from ..interfaces import (
 )
 from ..vision import NotOnScreen, ScreenGrabber, TableWatcher, load_rank_model
 from ..vision.memory import TableMemory
+from ..vision.rows import misplaced
 
 log = logging.getLogger(__name__)
 
@@ -61,6 +63,12 @@ _RETRY = 2.0
 _COVER = (64, 64, 64)
 _FAILED = "Card recognition failed. Details are in the log file."
 _OUT_OF_SIGHT = "The table is out of sight. If it looks different now, choose it again in the menu."
+#: The boxes are said not to fit when cards have lain for so many seconds where they cannot. Cards that are being
+#: dealt pass through other boxes on their way.
+_WRONG_FOR = 2.0
+_WRONG_BOXES = (
+    "The dealer's box and yours do not fit this table. Choose it again in the menu, with a round on it."
+)
 
 
 class Camera(Protocol):
@@ -298,6 +306,7 @@ class _Watch:
         stranger: _Looker | None = None
         table = _MovingTable(self, looker.watcher.table, self._just_chosen)
         cards = -1
+        boxes = _BoxCheck()
         while not self._over.is_set():
             taken = self._pictures.take(0.1)
             while not self._orders.empty():
@@ -327,6 +336,7 @@ class _Watch:
                     continue
                 looker, stranger = stranger, None
                 table.is_another(looker.watcher.table)
+                boxes = _BoxCheck()
             if looker.is_at_a_table:
                 table.is_certain()
             if looker.in_view != cards:
@@ -334,6 +344,12 @@ class _Watch:
                 self._say("in_view", cards)
             if sighting is not None:
                 self._say("saw", sighting)
+            seen = looker.watcher.last_observation
+            if seen is not None:
+                width = taken.picture.shape[1]
+                said = boxes.says(seen.cards, width, looker.has_had_mine, taken.t)
+                if said is not None:
+                    self._trouble("boxes", said)
 
     def _new_looker(self, may_be_it: Callable[[float], bool] | None = None) -> _Looker:
         watcher = self._watcher(self._calibration, self._vision)
@@ -357,6 +373,8 @@ class _Watch:
         return self._region
 
     def out_of_sight(self, out: bool) -> None:
+        if out:  # what was last seen of its cards says nothing any more
+            self._trouble("boxes", "")
         self._trouble("table", _OUT_OF_SIGHT if out else "")
 
     def move_to(self, region: Rect) -> None:
@@ -414,6 +432,11 @@ class _Looker:
         return {Zone.PLAYER, Zone.DEALER} <= self._zones
 
     @property
+    def has_had_mine(self) -> bool:
+        """Has a card of mine been seen?"""
+        return Zone.PLAYER in self._zones
+
+    @property
     def in_view(self) -> int:
         """The number of cards in the latest picture."""
         seen = self.watcher.last_observation
@@ -458,6 +481,30 @@ class _Looker:
             return True
         clear = bool(self._first) or not self.in_view or t - self._began >= _LONGEST_FIRST_LOOK
         return clear and t - self._began >= FIRST_LOOK
+
+
+class _BoxCheck:
+    """Notices when cards lie for a while where the boxes cannot have them."""
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+        self._warned = False
+
+    def says(self, cards: Sequence[DetectedCard], width: int, had_mine: bool, t: float) -> str | None:
+        """The warning, "" to take it back, or None to leave things as they are."""
+        wrong = misplaced(cards, width, had_mine)
+        if wrong is None:  # the cards do not tell
+            if not self._warned:
+                self._since = None
+            return None
+        if not wrong:
+            self._since, self._warned = None, False
+            return ""
+        self._since = t if self._since is None else self._since
+        if t - self._since < _WRONG_FOR:
+            return None
+        self._warned = True
+        return _WRONG_BOXES
 
 
 class _MovingTable:

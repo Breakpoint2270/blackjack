@@ -6,13 +6,16 @@ Worker processes import this file, too, so it loads nothing until ``main`` is ca
 from __future__ import annotations
 
 import argparse
+import atexit
 import logging
 import multiprocessing
+import platform
+import queue
 import signal
 import sys
 import threading
 from collections.abc import Sequence
-from logging.handlers import RotatingFileHandler
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -48,6 +51,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1
         _write_log(paths.log_file())
+        log.info(
+            "Blackjack Coach %s on Python %s, %s", __version__, platform.python_version(), platform.platform()
+        )
     except OSError as problem:
         print(f"Blackjack Coach cannot write to its data folder: {problem}", file=sys.stderr)
         return 1
@@ -62,8 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     apply_theme(app)
     config, problem = load_settings(paths.config_file())
     coach = Coach(config)
-    # Python looks for Ctrl+C only between its own instructions; the app's clock sees to it that there are some.
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    quit_on_ctrl_c(app)
     coach.start(Mode.MANUAL if options.manual else Mode.SCREEN if options.screen else None)
     if problem:
         coach.notice(problem, Level.WARN)
@@ -71,6 +76,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return app.exec()
     finally:
         coach.close()
+
+
+def quit_on_ctrl_c(app) -> None:
+    """Make Ctrl+C in the terminal end the app. The app's clock keeps Python awake to notice it.
+
+    Python runs the handler between two of its own instructions, which may be in the middle of painting a window.
+    Quitting closes every window, so it waits until the app has finished what it was doing.
+    """
+    from PySide6.QtCore import QTimer
+
+    signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, app.quit))
 
 
 def load_settings(path: Path) -> tuple:
@@ -93,11 +109,19 @@ def load_settings(path: Path) -> tuple:
 
 
 def _write_log(path: Path) -> None:
-    """Warnings go to the terminal and everything to a file that cannot grow without limit."""
+    """Warnings go to the terminal and everything to a file that cannot grow without limit.
+
+    The terminal is written to by a thread of its own. A console window on Windows takes nothing while text in it
+    is selected, and whoever writes to it then waits. That must never be the thread that draws the panel.
+    """
     file = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    terminal = logging.StreamHandler()
+    waiting: queue.SimpleQueue = queue.SimpleQueue()
+    terminal = QueueHandler(waiting)
     terminal.setLevel(logging.WARNING)
+    writer = QueueListener(waiting, logging.StreamHandler())
+    writer.start()
+    atexit.register(writer.stop)  # the last warnings still come out
     logging.basicConfig(level=logging.INFO, handlers=[file, terminal])
 
     def unexpected(kind, error, trace) -> None:

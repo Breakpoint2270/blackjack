@@ -2,7 +2,6 @@
 
 import threading
 import time
-from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -43,6 +42,8 @@ class Table:
         self.threads: set[str] = set()
         self.told: list = []
         self.cards = 0
+        #: If set, these cards are seen lying there.
+        self.lying: tuple[DetectedCard, ...] | None = None
         self.watchers = 0
         self.complaints: tuple[str, ...] = ()
         self.table = TableMemory()  # which is told nothing, so every picture is taken for the table
@@ -80,6 +81,8 @@ class Table:
 
     @property
     def last_observation(self) -> FrameObservation:
+        if self.lying is not None:
+            return FrameObservation(0.0, self.lying)
         card = DetectedCard(Rect(0, 0, 5, 8), "7", 1.0, Zone.PLAYER)
         return FrameObservation(0.0, (card,) * self.cards)
 
@@ -579,23 +582,80 @@ def test_what_was_learned_before_the_cards_were_seen_is_forgotten_once(qtbot, de
     assert memory._print is after
 
 
-def test_a_table_that_comes_back_beside_its_place_is_found_there(qtbot, looking, desk, monkeypatch):
-    """Its cards can be read before it is found, and the last search was in vain. That one says nothing: the table was
-    not back yet."""
+@pytest.mark.parametrize("one_by_one", [False, True])
+def test_the_search_for_the_table_must_be_newer_than_the_cards_at_its_old_place(desk, one_by_one):
+    """While the table is out of sight, its cards may be read at its old place: its window has come back a little to
+    one side. The search that was in vain while it was away says nothing about that."""
+    asked: list[float] = []
+
+    def searched_in_vain(since: float) -> bool:
+        asked.append(since)
+        return True
+
+    coming = [[card] for card in desk.cards] if one_by_one else [desk.cards]
+
+    class Reads:
+        last_observation = FrameObservation(0.0, ())
+
+        def process(self, picture, t, covered) -> list:
+            return list(coming.pop(0)) if coming and t >= 20.0 else []
+
+    looker = eyes_module._Looker(Reads(), 3, searched_in_vain)
+    picture = np.zeros((4, 4, 3), np.uint8)
+    looker.look(picture, 10.0, [])  # nothing to be seen for a long time
+    for n in range(60):
+        if (sighting := looker.look(picture, 20.0 + n / 15, [])) and sighting.cards:
+            break
+    assert sighting.first_look and len(sighting.cards) == 2
+    assert asked and min(asked) >= 20.0
+
+
+WRONG_BOXES = (
+    "The dealer's box and yours do not fit this table. Choose it again in the menu, with a round on it."
+)
+
+
+def lying(dealer: Zone, mine: Zone, x: int = 18) -> tuple[DetectedCard, ...]:
+    """The dealer's card at the top and mine further down, with these zones."""
+    return (DetectedCard(Rect(x, 2, 4, 3), "2", 1.0, dealer), DetectedCard(Rect(x, 20, 4, 3), "9", 1.0, mine))
+
+
+def test_boxes_that_do_not_fit_the_cards_are_said_and_taken_back(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.3)
+    table.lying = lying(Zone.DEALER, Zone.DEALER)
+    began = time.monotonic()
+    eyes.start(CALIBRATION, VISION)
+    qtbot.waitUntil(lambda: eyes.troubles == [WRONG_BOXES], timeout=3000)
+    assert time.monotonic() - began >= 0.3, "not for a card that is only passing"
+    table.lying = lying(Zone.DEALER, Zone.PLAYER)
+    qtbot.waitUntil(lambda: eyes.troubles == [WRONG_BOXES, ""], timeout=3000)
+
+
+def test_a_card_that_only_passes_a_box_is_not_taken_for_wrong_boxes(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.5)
+
+    def passing(number, *_):
+        table.lying = lying(Zone.DEALER, Zone.DEALER if number % 40 < 10 else Zone.PLAYER)
+        return []
+
+    table.happens = passing
+    eyes.start(CALIBRATION, VISION)
+    qtbot.wait(1500)
+    assert len(table.looked) > 40 and eyes.troubles == []
+
+
+def test_my_box_may_be_empty_once_it_has_held_cards(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.2)
+    table.happens = lambda number, *_: [seen(1)] if number == 3 else []
+    table.lying = lying(Zone.DEALER, Zone.OTHER)
+    eyes.start(CALIBRATION, VISION)
+    qtbot.wait(800)
+    assert eyes.troubles == []
+
+
+def test_a_table_out_of_sight_matters_more_than_its_boxes(qtbot, looking, desk, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.2)
+    desk.watchers[0].last_observation = FrameObservation(0.0, lying(Zone.DEALER, Zone.DEALER, x=208))
+    qtbot.waitUntil(lambda: looking.troubles == [WRONG_BOXES], timeout=3000)
     desk.place = None
-    qtbot.waitUntil(lambda: len(desk.watchers) == 2, timeout=5000)
-    monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 3.0)
-    qtbot.wait(700)
-    stranger = desk.watchers[1]
-    qtbot.wait(200)
-    desk.place = (90, 70)
-    # Its cards can be read there, too, as the zones are large.
-    process, late = stranger.process, [replace(card) for card in desk.cards]
-
-    def reads_them(*of) -> list:
-        events = process(*of)
-        return [*events, late.pop()] if late else events
-
-    stranger.process = reads_them
-    qtbot.waitUntil(lambda: looking.moves == [desk.region()], timeout=6000)
-    assert len(looking.heard) == 1, "no card is counted again"
+    qtbot.waitUntil(lambda: looking.troubles[-1] == OUT_OF_SIGHT, timeout=5000)

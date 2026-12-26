@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from blackjack_coach.interfaces import Calibration, Rect, Zone
+from blackjack_coach.interfaces import Calibration, DetectedCard, Rect, Zone
 from blackjack_coach.ui import region
 from blackjack_coach.ui.pad import ManualPad
 from blackjack_coach.ui.panel import SidePanel
@@ -22,6 +22,30 @@ KEY = Qt.Key
 CTRL, SHIFT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier
 
 
+TABLE = (100, 100, 700, 580)  # drawn around 600 x 480 pixels of the made-up monitor
+OFFERED = ((0.05, 0.0, 0.95, 0.4), (0.2, 0.4, 0.8, 1.0))
+
+
+def card(label, x, y):
+    """A card whose rank lies at (x, y) of the chosen table."""
+    return DetectedCard(Rect(x - 5, y - 10, 10, 20), label, 1.0, Zone.OTHER)
+
+
+SEEN = (card("2", 300, 60), card("9", 250, 360), card("A", 320, 360))
+
+
+class Look:
+    """Stands in for the recogniser: what it sees on the chosen table and which boxes it offers."""
+
+    def __init__(self, cards=SEEN, zones=OFFERED):
+        self.cards, self.zones = cards, zones
+        self.seen = []
+
+    def __call__(self, picture, dealer, mine):
+        self.seen.append(picture.shape)
+        return self.cards, self.zones
+
+
 def shot(left=0, top=0, width=800, height=600, scale=1):
     """A monitor at (left, top) whose picture has ``scale`` pixels per unit."""
     return MonitorShot(left, top, width, height, table_picture(width * scale, height * scale))
@@ -32,8 +56,8 @@ def select(qapp):
     """Open the selector on made-up monitors. Each window is as large as its monitor."""
     opened = []
 
-    def select(*shots, start_on=0):
-        selector = RegionSelector(shots, start_on)
+    def select(*shots, start_on=0, look=None):
+        selector = RegionSelector(shots, start_on, look=look)
         selector.results = []
         selector.finished.connect(selector.results.append)
         for sheet, monitor in zip(selector.sheets, shots, strict=True):
@@ -144,6 +168,77 @@ class TestTheThreeSteps:
             held = QKeyEvent(QEvent.Type.KeyPress, KEY.Key_Return, Qt.KeyboardModifier.NoModifier, "\r", True)
             qapp.sendEvent(selector.current, held)
         assert selector.selection.step is Step.DEALER
+
+
+class TestBoxesFromTheCards:
+    """The boxes for the dealer's cards and mine are offered where the cards are, and say what they would make of
+    them."""
+
+    def chosen(self, select, look):
+        selector = select(shot(), look=look)
+        drag(selector.sheets[0], TABLE[:2], TABLE[2:])
+        press(selector, KEY.Key_Return)
+        return selector
+
+    def test_they_are_offered_where_the_cards_are(self, select):
+        look = Look()
+        selector = self.chosen(select, look)
+        assert fractions(_edges(box_of(selector)), TABLE) == pytest.approx(OFFERED[0])
+        press(selector, KEY.Key_Return)
+        assert fractions(_edges(box_of(selector)), TABLE) == pytest.approx(OFFERED[1])
+        press(selector, KEY.Key_Return)
+        (got,) = selector.results
+        assert (got.dealer_zone, got.player_zone) == (pytest.approx(OFFERED[0]), pytest.approx(OFFERED[1]))
+        assert look.seen == [(480, 600, 3)], "only the chosen table, and only once"
+
+    def test_what_the_boxes_read_is_said_and_follows_them(self, select):
+        selector = self.chosen(select, Look())
+        assert "Now read as: dealer 2 · yours 9 A" in texts(selector.sheets[0])
+        press(selector, KEY.Key_Return)
+        assert "Now read as: dealer 2 · yours 9 A" in texts(selector.sheets[0])
+        drag(selector.sheets[0], (600, 400), (690, 560))  # my box, away from the cards
+        assert "Now read as: dealer 2 · yours none · others 9 A" in texts(selector.sheets[0])
+        assert overflow(selector.sheets[0].banner) == []
+
+    def test_without_cards_the_usual_boxes_are_offered(self, select):
+        plain = select(shot())
+        drag(plain.sheets[0], TABLE[:2], TABLE[2:])
+        press(plain, KEY.Key_Return)
+        for look in (Look(cards=(), zones=None), Look(zones=None)):
+            selector = self.chosen(select, look)
+            assert box_of(selector) == pytest.approx(box_of(plain))
+        assert any(line.startswith("Now read as:") for line in texts(selector.sheets[0])), (
+            "cards, but no boxes"
+        )
+        selector = self.chosen(select, Look(cards=(), zones=None))
+        assert set(WORDS[Step.DEALER]) <= set(texts(selector.sheets[0]))
+
+    def test_a_box_drawn_by_hand_stays_and_a_new_table_is_looked_at_again(self, select):
+        look = Look()
+        selector = self.chosen(select, look)
+        drag(selector.sheets[0], (250, 120), (550, 220))
+        press(selector, KEY.Key_Backspace)
+        press(selector, KEY.Key_Return)
+        assert box_of(selector) == pytest.approx((250, 120, 300, 100))
+        assert len(look.seen) == 1
+        press(selector, KEY.Key_Backspace)
+        drag(selector.sheets[0], (60, 60), (760, 590))
+        press(selector, KEY.Key_Return, KEY.Key_Return)
+        assert look.seen == [(480, 600, 3), (530, 700, 3)]
+
+    def test_a_recogniser_that_fails_leaves_the_usual_boxes(self, select, caplog):
+        def broken(picture, dealer, mine):
+            raise ValueError("the model file is damaged")
+
+        selector = self.chosen(select, broken)
+        press(selector, KEY.Key_Return, KEY.Key_Return)
+        assert isinstance(selector.results[0], Calibration)
+        assert "damaged" in caplog.text
+
+
+def _edges(box):
+    x, y, w, h = box
+    return (x, y, x + w, y + h)
 
 
 class TestCancel:
@@ -445,6 +540,12 @@ class TestCalibrate:
     def test_returns_none_when_cancelled(self, seen):
         self.later(KEY.Key_Escape)
         assert calibrate() is None
+
+    def test_the_boxes_come_from_what_it_is_given_to_look_with(self, seen):
+        look = Look(zones=((0.0, 0.0, 1.0, 0.3), (0.0, 0.3, 1.0, 1.0)))
+        self.later(KEY.Key_Return, KEY.Key_Return, KEY.Key_Return)
+        got = calibrate(look=look)
+        assert got.dealer_zone == pytest.approx((0.0, 0.0, 1.0, 0.3), abs=0.002) and len(look.seen) == 1
 
     def test_our_own_windows_are_not_in_the_picture_and_come_back(self, seen, shown):
         panel, pad = shown(SidePanel()), shown(ManualPad())

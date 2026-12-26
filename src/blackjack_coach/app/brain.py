@@ -81,10 +81,17 @@ class AboutNextRound:
 
 @lru_cache(maxsize=8)
 def _challenger(models: Path, rules: Rules) -> StrategyEngine | None:
-    """Looked up once per process and set of rules. A new verdict counts from the next start of the app."""
-    from ..learning import load_advisor
+    """Looked up once per process and set of rules. A new verdict counts from the next start of the app.
 
-    return load_advisor(models, rules)
+    The challenger is an extra. If anything about it cannot be loaded, the maths engine advises.
+    """
+    try:
+        from ..learning import load_advisor
+
+        return load_advisor(models, rules)
+    except Exception:
+        log.warning("Not using the challenger, because it cannot be loaded", exc_info=True)
+        return None
 
 
 class Brain(QObject):

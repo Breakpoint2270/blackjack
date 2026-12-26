@@ -30,6 +30,7 @@ from ..interfaces import (
     AnswerShuffle,
     AppCommand,
     BetAdvice,
+    Calibration,
     CardQuestion,
     CorrectCard,
     EdgeEstimate,
@@ -44,6 +45,7 @@ from ..interfaces import (
     UserCommand,
 )
 from ..ui import GlobalHotkeys, ManualPad, SettingsDialog, SidePanel, calibrate
+from ..vision.rows import look_at
 from .brain import Brain
 from .eyes import Eyes, Sighting
 from .session import Draft, GameSession, price_decisions
@@ -61,6 +63,11 @@ _COVERS = 0.05
 _GEOMETRY = {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide}
 #: So many seconds after one of our windows has been moved or closed, a picture may still show it at its old place.
 _FADES = 0.3
+
+
+def choose_table(parent: QWidget) -> Calibration | None:
+    """Let the user choose the table, with the boxes for cards placed around the cards that lie on it."""
+    return calibrate(parent, look=look_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +98,7 @@ class Coach(QObject):
         *,
         brain: Brain | None = None,
         eyes: Eyes | None = None,
-        choose_table: Callable[[QWidget], Any] = calibrate,
+        choose_table: Callable[[QWidget], Any] = choose_table,
     ) -> None:
         super().__init__()
         self.config = config

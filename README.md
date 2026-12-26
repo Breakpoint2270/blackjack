@@ -77,6 +77,11 @@ python3 -m venv .venv
 .venv/bin/python -m pip install .
 ```
 
+### Update to a newer version
+
+Close the app and its terminal window. Download the ZIP again, unpack it into a **new** folder, and do steps 3 and 4
+there. Your settings, the log and what you have taught the app are kept, because they are in the data folder, not here.
+
 ## Start
 
 Open a terminal in the folder again (step 3 above) and type:
@@ -109,8 +114,9 @@ You now have 60 seconds to choose that table, as described next. Then watch how 
 ## Choose the table on the screen
 
 You do this once for your simulator. Put its window where you want to have it, and move the panel and the pad to a
-place where they cover no cards. Then press **Screen** in the panel. (If you want to choose again later, press
-**···** and then **Choose the table on the screen**.)
+place where they cover no cards. Have a round dealt on the table, so that there are cards to go by. Then press
+**Screen** in the panel. (If you want to choose again later, press **···** and then **Choose the table on the
+screen**.)
 
 The screen freezes, and you draw three boxes with the mouse. After each one press **Use this box** or Enter.
 
@@ -119,7 +125,9 @@ The screen freezes, and you draw three boxes with the mouse. After each one pres
 
    <img src="docs/images/choose-1-table.png" width="560" alt="A box around the whole table">
 
-2. **The dealer's cards.** Leave room to the right for a hand of six cards.
+2. **The dealer's cards.** If cards lie on the table, this box and the next are already placed around them, and the
+   line at the top says whose card each one is taken for, for example **Now read as: dealer 2 · yours 9 A**. Check
+   that line and change a box if it is wrong. Leave room to the right for a hand of six cards.
 
    <img src="docs/images/choose-2-dealer.png" width="560" alt="A box around the place of the dealer's cards">
 
@@ -291,11 +299,12 @@ compare the panel with the table for a round or two, and correct what is wrong.
 | The panel says that it covers the table | Move the panel or the pad aside. What it covers cannot be read. |
 | No cards appear | Is **Screen** chosen, and not paused? Choose the table again. On a Mac, allow the terminal to record the screen. |
 | A card is missing or wrong | Click it in the panel and pick the right one, or add it with the pad. If it happens often, make the simulator's window larger and choose the table again. |
-| My cards show up as those of others, or the other way round | Choose the table again, with a larger box around your own cards. |
+| My cards show up as the dealer's or as those of others, or the panel says the boxes do not fit | Choose the table again while a round is dealt. Before you press **Use this box**, check the line **Now read as**, and drag a box if a card is in the wrong one. |
 | The count is wrong | Press **Shuffle** on the pad when the next shoe begins. Until then the count includes the mistake. |
 | "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |
 | "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
 | Linux: the table cannot be read at all | With Wayland no program may look at the screen. Choose "Ubuntu on Xorg" when you sign in, or use manual mode. |
+| Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, send the file `logs/app.log` from the data folder with your report. |
 | Something else | The file `logs/app.log` in the data folder says what happened. |
 
 **The data folder** holds the settings, your corrections, the log of your decisions and the trained models. Delete it to
@@ -305,8 +314,10 @@ start from scratch:
 * Mac: `~/Library/Application Support/BlackjackCoach`
 * Linux: `~/.local/share/BlackjackCoach`
 
-**Tested on** Linux only (Ubuntu 24.04 with X11). Windows and Mac should work, because all parts exist for them, but
-nobody has tried it yet.
+**Tested on** Linux (Ubuntu 24.04 with X11). On Windows 11 it has been tried once: that run showed that no advice came
+when Windows refused to load a file of one library, and that the boxes drawn for the dealer's cards and the player's
+did not fit the table. Versions 1.0.1 and 1.0.2 fix these, but no version has been run on Windows since. Mac should
+work, because all parts exist for it, but nobody has tried it yet.
 
 ## Check it yourself
 

@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QObject, Signal
 
-from blackjack_coach import engine
+from blackjack_coach import engine, learning
 from blackjack_coach.app import brain as brain_module
 from blackjack_coach.app.brain import AboutHand, AboutNextRound, Brain, WarmUp
 from blackjack_coach.app.workers import Refusal
@@ -161,3 +161,48 @@ def test_the_real_processes_say_what_the_engine_says(qtbot, tmp_path):
         assert brain.about_next_round(without(5, 5, 6)).edge == pytest.approx(expected.edge, abs=1e-12)
     finally:
         brain.close()
+
+
+#: What Windows says when Smart App Control does not let a library's file be loaded.
+BLOCKED = (
+    "DLL load failed while importing _datasets_pair: An Application Control policy has blocked this file."
+)
+
+
+def test_the_advice_does_not_need_the_library_that_trains_the_challenger(qtbot, tmp_path, monkeypatch):
+    """Every hand failed on a Windows PC that blocks scikit-learn, though there was no challenger to ask."""
+    (tmp_path / "blocked" / "sklearn").mkdir(parents=True)
+    (tmp_path / "blocked" / "sklearn" / "__init__.py").write_text(f"raise ImportError({BLOCKED!r})\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "blocked"))  # the processes get the same list of places
+    brain = Brain(tmp_path / "models")
+    try:
+        brain.start(Rules())
+        qtbot.waitUntil(lambda: brain.ready, timeout=60_000)
+        qtbot.waitUntil(lambda: brain.about_hand(SIXTEEN) is not None, timeout=10_000)
+        assert isinstance(brain.about_hand(SIXTEEN), Advice), brain.about_hand(SIXTEEN).details
+    finally:
+        brain.close()
+
+
+@pytest.fixture
+def no_memory_of_challengers():
+    brain_module._challenger.cache_clear()
+    yield
+    brain_module._challenger.cache_clear()
+
+
+def test_a_challenger_that_cannot_be_loaded_leaves_the_advice_to_the_engine(
+    tmp_path, monkeypatch, caplog, no_memory_of_challengers
+):
+    tried = []
+
+    def cannot(folder, rules):
+        tried.append(folder)
+        raise ImportError(BLOCKED)
+
+    monkeypatch.setattr(learning, "load_advisor", cannot)
+    assert WarmUp(Rules(), tmp_path).answer()
+    for query in (SIXTEEN, TWELVE):
+        assert AboutHand(query, Rules(), tmp_path).answer().evs == engine.advise(query, Rules()).evs
+    assert tried == [tmp_path], "once is enough"
+    assert "challenger" in caplog.text and BLOCKED in caplog.text

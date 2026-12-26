@@ -355,6 +355,19 @@ def test_a_whole_round_that_turns_up_once_more_is_the_same_one(since):
     assert table.seconds(2, f"{others} {mine} 5hp@540,400")[0].label == "5"
 
 
+def test_two_cards_seen_at_the_same_time_are_not_one_that_has_moved():
+    """The mouse pointer on my king makes it read as a ten. Then our own window covers the ten beside it, which did not
+    move to the king's place."""
+    table = Table()
+    table.show("Kp@400,400 10p@430,412 9d@500,100", pictures=5)
+    table.seconds(0.5, "10p@400,400 10p@430,412 9d@500,100")
+    table.covered = under(Rect(428, 380, 100, 80))
+    table.seconds(2, "10p@400,400 9d@500,100")
+    table.covered = under(Rect(0, 0, 0, 0))
+    table.seconds(2, "10p@400,400 10p@430,412 9d@500,100")
+    assert len(count(table.events)) == 3
+
+
 def test_the_next_deal_with_the_same_ranks_is_another_round():
     """All of them at the same places. But one has another suit, so these are not the same cards."""
     table = Table()

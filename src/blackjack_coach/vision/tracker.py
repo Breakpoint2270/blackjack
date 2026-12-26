@@ -76,6 +76,9 @@ _SECOND_THOUGHTS = 1.0
 _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
 #: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
 _PATIENCE = 5
+#: A card and a reading that were both there for longer than this, at the same time, are two things. One or two
+#: pictures with both may be a blur.
+_AT_ONCE = 0.1
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
@@ -680,7 +683,8 @@ class Tracker:
         for n, card in enumerate(cards):
             taken = self._is_taken(card)
             for m, reading in enumerate(readings):
-                if self._reads_like(reading, card):
+                # What lay elsewhere while the card was still at its place is not the card that has moved there.
+                if self._reads_like(reading, card) and card.seen_at - reading.since <= _AT_ONCE:
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
                     if moved and (taken is None or self._is_nearer(card, reading)):

@@ -131,7 +131,9 @@ def test_our_own_window_hides_cards_even_where_the_table_is_not_known():
     show = Show()
     assert count(show.show(first_deal(), 1)) == ["6", "9", "K"]
     window = Rect(270, 30, 200, 450)
-    hidden = first_deal().panel("Best action", window.x, window.y, window.w, window.h, fill=(30, 30, 34), ink=WHITE)
+    hidden = first_deal().panel(
+        "Best action", window.x, window.y, window.w, window.h, fill=(30, 30, 34), ink=WHITE
+    )
     assert told(show.show(hidden.card("4c", 700, 380), 3, (window,))) == ["4 other"]
     assert show.show(first_deal().card("4c", 700, 380), 1) == []
 

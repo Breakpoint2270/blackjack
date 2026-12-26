@@ -98,6 +98,11 @@ Choices made without asking, why, and what would change them. Newest section las
   cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
   on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
   no longer known to be covered, and were counted again.
+* **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
+  reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
+  "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
+  below its number. So what goes on for 16 times the height of its number and shows no such edge and no suit is not
+  taken for a card. On 1,400 made-up tables this would have dropped no real card.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,

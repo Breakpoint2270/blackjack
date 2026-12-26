@@ -36,6 +36,9 @@ _LEAST_CARD, _LOW_CARD, _NARROW_CARD = 36, 26, 50
 _JUMBO = 14
 #: The paper of a card is nearly white. The darkest colour channel may be this much darker than the brightest.
 _WHITE = 1.5
+#: No card goes on for so many times the height of its number, unless its lower end cannot be told from the table.
+#: Then its left edge, at least, must be seen to go on below the number.
+_ENDLESS = 16
 
 #: The paper ends where the brightness changes by this share within ``_JUMP`` pixels. Between two cards of the
 #: same colour without a border there is only a trace of a shadow. It is looked for if nothing else helps.
@@ -183,10 +186,14 @@ def _corners_in(
         fairly_far = under >= max(0.33 * box.h, 1.7 * above[n] + 2) and edge_goes_on[n]
         aside = face.right - box.right >= 2 * left + 0.5 * box.h
         large = face.h >= (_NARROW_CARD if face.w < _LEAST_CARD else _LOW_CARD if aside else _LEAST_CARD)
-        sure = suit_below[n] or (large and (far or fairly_far))
+        # Something that lies on a printed line, and taller letters beside, can wall in a stretch of the table.
+        walled_in = not (suit_below[n] or edge_goes_on[n]) and face.h >= _ENDLESS * box.h
+        sure = suit_below[n] or (large and (far or fairly_far) and not walled_in)
         # In a chip the digit is in the middle, too. The gaps in small white letters can look like digits.
         leaning = face.right - box.right >= left + max(2, 0.2 * box.h) and (box.h >= 9 or face.h >= 17)
-        leaning = not sure and leaning and _something_below(canvas.picture, box, paper[n], left)
+        leaning = (
+            not (sure or walled_in) and leaning and _something_below(canvas.picture, box, paper[n], left)
+        )
         paper_there = float(darkness[chosen[n]])
         out.append(Corner(box, face, paper_there, bool(sure or leaning), beside[n], bool(leaning)))
     return out

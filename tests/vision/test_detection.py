@@ -249,6 +249,19 @@ def test_texts_on_the_felt_and_on_buttons():
     assert table.labels() == []
 
 
+@pytest.mark.parametrize("cut", [5, 6], ids=["2 px of paper above", "1 px of paper above"])
+def test_print_that_a_banner_and_taller_letters_wall_in_is_no_card(cut):
+    """A banner lies on a printed line. Its edge and the letters that reach up to it frame a stretch of the table
+    like the corner of a card, and the "s" of "stand" reads as a 5. But no card goes on so far with no left edge."""
+    table = Felt(600, 400, (222, 233, 225))
+    table.panel(
+        "Dealer must stand on all 17s", 0, 200, 600, 20,
+        size=13, fill=None, ink=(40, 44, 52), bold=False, family="Noto Sans Mono",
+    )  # fmt: skip
+    table.panel("", 204, 150, 193, 50 + cut, corner=8, fill=(44, 46, 50))
+    assert table.labels() == []
+
+
 def test_a_page_of_text_and_a_table_of_numbers():
     page = Felt(1100, 720, WHITE)
     lines = [

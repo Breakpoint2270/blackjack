@@ -131,6 +131,9 @@ Choices made without asking, why, and what would change them. Newest section las
 * **What it cannot read well**, found in tests with made-up tables: letters only three pixels wide, very small
   slanted ones, white cards without an edge on a white table, and ranks that are more than half covered. If it is
   unsure it asks. If it is wrong you can correct the card with a click. Ranks lower than 9 pixels were not tested.
+* **A result banner across the cards can still add a card.** On 14 practice shoes (seed 1972530, 3,453 cards) it
+  happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
+  "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
 ## Technology
 

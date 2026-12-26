@@ -150,6 +150,9 @@ printed on it, a moved window cannot always be found. Then choose the table agai
 of the window. You can do that at any time, even in the middle of a round: cards that were counted before are not
 counted again.
 
+**Next time,** the app looks at the same place on the screen as before. It does not search for a simulator window that
+has opened somewhere else, so put it where it was, or choose the table again.
+
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
 round. If it is not sure it asks, but in about 1 of 30 cases the new cards are so much like the old ones that it takes

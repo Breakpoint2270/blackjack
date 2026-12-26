@@ -203,7 +203,8 @@ picture reaches the `TableWatcher`, `app/eyes.py` asks its `TableMemory` whether
 not, it is searched for in a wider picture. If it is found, the app follows it, and the round goes on. If it is not,
 the panel says that the table is out of sight, and nothing changes until it is back. A card under something that lies
 on the table stays where it was (`laid_over`), and a table that is cleared while cards are hidden is not taken for the
-end of the round. A look at the table's place, taken while it is out of sight, that shows some of the known cards where
+end of the round. While the table is darkened for a message and no card of mine or of the dealer can be read, the cards count as hidden.
+A look at the table's place, taken while it is out of sight, that shows some of the known cards where
 they were, but not all of them, is the same table partly covered. It is not taken for another one. What a card has
 hidden since the watching began is learned only when the bare table around it looks as it was learned, so that a
 window over it is not taken for a part of the table. All windows of the app itself, dialogs and menus too, are left out of the picture (`covered`), and

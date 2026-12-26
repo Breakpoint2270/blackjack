@@ -25,6 +25,7 @@ from ..interfaces import (
     Rect,
     ShuffleSeen,
     TableEvent,
+    Zone,
 )
 from .memory import TableMemory
 from .ranks import load_rank_model
@@ -107,6 +108,9 @@ class TableWatcher:
             # One of our own windows is known for certain, whatever is known about the table under it.
             return any(_touch(card.box, window) for window in covered) or is_over(_extent(card))
 
+        # In the dark no card of mine or of the dealer may be readable. That says nothing about where they are.
+        in_the_dark = self.table.dark and all(c.zone is Zone.OTHER for c in observation.cards)
+
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
@@ -117,7 +121,13 @@ class TableWatcher:
             ],
             stage=stage,
             covered=any(under(card) for card in hidden),
-            events=self._tracker.update(observation, self._still_there, self._unchanged, alike, under),
+            events=self._tracker.update(
+                observation,
+                self._still_there,
+                self._unchanged,
+                alike,
+                (lambda card: True) if in_the_dark else under,
+            ),
         )
         self.table.remember(picture, t, cards, covered)
         for event in events:

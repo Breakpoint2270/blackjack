@@ -230,6 +230,11 @@ class TableMemory:
         #: There was only a little print, it is gone now, and it is nowhere else.
         self._little_is_gone = False
 
+    @property
+    def dark(self) -> bool:
+        """Is the table darkened, as some simulators do while they show a message?"""
+        return self._dark
+
     # .. at its place ..
 
     def in_place(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
@@ -248,6 +253,7 @@ class TableMemory:
             if self._dark and known.details.compare(grey, hidden, faint=True).share >= _FAINT:
                 return True
         if any(card.compare(grey, hidden).share >= _FITS for card in self._cards):
+            self._dark = False  # as bright as it was
             return True
         if known.enough or (self._cards and not self._dark):
             return False

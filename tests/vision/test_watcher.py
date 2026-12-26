@@ -150,6 +150,53 @@ def test_a_window_that_covers_the_table_for_a_while_does_not_change_the_count():
     assert told(show.show(first_deal().card("2c", 368, 380))) == ["2 player"]
 
 
+def seen_as_the_app_does(show: Show, picture: np.ndarray, seconds: float = 0.4) -> list:
+    """Each picture is first compared with what the table looks like, and looked for around its place if it differs."""
+    events = []
+    wide = np.zeros((1800, 2700, 3), np.uint8)
+    wide[600:1200, 900:1800] = picture
+    for _ in range(round(15 * seconds)):
+        if show.watcher.table.in_place(picture) or show.watcher.table.find(wide, (900, 600)) == (900, 600):
+            events += show.show(picture, 1 / 15)
+        else:
+            show.t += 1 / 15
+    return events
+
+
+def printed(*cards: tuple[str, int, int]) -> np.ndarray:
+    felt = Felt().panel("BLACKJACK PAYS 3 TO 2", 500, 250, 380, 40, size=26, fill=None)
+    felt = felt.panel("Dealer must stand on all 17s", 500, 290, 380, 30, size=18, fill=None)
+    for card in cards:
+        felt.card(*card)
+    return felt.picture()
+
+
+@pytest.mark.parametrize("light", [0.36, 0.55, 0.75])
+@pytest.mark.parametrize(
+    "table", [printed, lambda *cards: Felt().picture() if not cards else first_deal().picture()]
+)
+def test_the_cards_of_a_darkened_table_are_still_there(light, table):
+    """Some simulators darken the table for a message, and the cards cannot be read then. They were taken to be gone,
+    the round to be over, and counted again when the light came back."""
+    show = Show()
+    deal = table(("Kh", 300, 380), ("9s", 400, 60), ("6d", 334, 380))
+    seen_as_the_app_does(show, table(), 1)
+    assert count(seen_as_the_app_does(show, deal, 1.5)) == ["6", "9", "K"]
+    assert seen_as_the_app_does(show, (deal * light).astype(np.uint8), 4) == []
+    assert seen_as_the_app_does(show, deal, 1.5) == []
+    assert told(seen_as_the_app_does(show, table(), 1.5)) == ["NewRound"], "the light is back"
+
+
+def test_a_round_that_ends_while_the_table_is_dark_is_over_when_the_light_is_back():
+    show = Show()
+    deal = printed(("Kh", 300, 380), ("9s", 400, 60), ("6d", 334, 380))
+    seen_as_the_app_does(show, printed(), 1)
+    assert count(seen_as_the_app_does(show, deal, 1.5)) == ["6", "9", "K"]
+    assert seen_as_the_app_does(show, (deal * 0.4).astype(np.uint8), 3) == []
+    assert told(seen_as_the_app_does(show, printed(), 2)) == ["NewRound"]
+    assert told(seen_as_the_app_does(show, printed(("2c", 300, 380)), 1)) == ["2 player"]
+
+
 @pytest.mark.parametrize("style", [{}, {"court": "letter"}, {"court": "letter", "font": "DejaVu Sans"}])
 def test_an_equal_card_on_one_whose_rank_is_covered_is_new(style):
     for second in range(320, 385, 5):  # its rank may lie where the first one has its letter in the middle

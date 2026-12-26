@@ -32,7 +32,7 @@ from .reader import CardReader
 from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
 from .suits import alike
-from .tracker import Tracker
+from .tracker import Tracker, _touch
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +97,11 @@ class TableWatcher:
 
         cards = [_extent(card) for card in observation.cards]
         is_over = self.table.laid_over(picture, covered, cards)
+
+        def under(card: DetectedCard) -> bool:
+            # One of our own windows is known for certain, whatever is known about the table under it.
+            return any(_touch(card.box, window) for window in covered) or is_over(_extent(card))
+
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
@@ -106,10 +111,8 @@ class TableWatcher:
                 self._reader.in_copy(c.face or c.box) for c in observation.cards if isinstance(c, ReadCard)
             ],
             stage=stage,
-            covered=any(is_over(_extent(card)) for card in hidden),
-            events=self._tracker.update(
-                observation, self._still_there, self._unchanged, alike, lambda card: is_over(_extent(card))
-            ),
+            covered=any(under(card) for card in hidden),
+            events=self._tracker.update(observation, self._still_there, self._unchanged, alike, under),
         )
         self.table.remember(picture, t, cards, covered)
         for event in events:

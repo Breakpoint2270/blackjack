@@ -108,11 +108,12 @@ Choices made without asking, why, and what would change them. Newest section las
   across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
   Such a table is not always found again.
 * **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
-  round, and a table that is cleared meanwhile is not yet the end of it. What lies there counts as such only if it is
-  one of the app's own windows or larger than a card: the dealer's face-down card of the next round lies where one of
-  his cards was, and taken for a cover it made the app miss the new cards. What the app cannot know is what is dealt
-  under there. So a message that appears where the cards were delays the end of the round until the first card of
-  the next one, 2 to 3 seconds later. The count and the bet stay right.
+  round, and a table that is cleared meanwhile is not yet the end of it. The app's own windows are known for certain,
+  so a card under one of them counts as hidden even where the app does not know the table, such as where the cards of
+  the round lay when the watching began. Anything else has to be larger than a card: the dealer's face-down card of
+  the next round lies where one of his cards was, and taken for a cover it made the app miss the new cards. What the
+  app cannot know is what is dealt under there. So a message that appears where the cards were delays the end of the
+  round until the first card of the next one, 2 to 3 seconds later. The count and the bet stay right.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
   a badge, cut off by the edge of another window, was found out.

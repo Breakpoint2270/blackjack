@@ -33,12 +33,13 @@ class Show:
         self.watcher = TableWatcher(TABLE, VisionConfig(), **options)
         self.t = 50.0
 
-    def show(self, what: Felt | np.ndarray, seconds: float = 0.4) -> list:
+    def show(self, what: Felt | np.ndarray, seconds: float = 0.4, covered: tuple[Rect, ...] = ()) -> list:
+        """``covered`` are the places of the app's own windows."""
         picture = what.picture() if isinstance(what, Felt) else what
         events = []
         for _ in range(round(15 * seconds)):
             self.t += 1 / 15
-            events += self.watcher.process(picture, self.t)
+            events += self.watcher.process(picture, self.t, covered)
         return events
 
 
@@ -122,6 +123,17 @@ def test_a_banner_over_the_dealers_second_card_is_no_new_deal(veil):
     over = over.card("8c", 434, 60, dim=dim).panel("Dealer wins", 432, 40, 300, 60, size=30)
     assert show.show(over, 3) == []
     assert show.show(first_deal().card("8c", 434, 60), 1) == []
+
+
+def test_our_own_window_hides_cards_even_where_the_table_is_not_known():
+    """The watching began with the cards on the table, so nobody knows what lies under them. Then one of the app's
+    windows covered them while another player got a card. The round was taken to be over, and the card retracted."""
+    show = Show()
+    assert count(show.show(first_deal(), 1)) == ["6", "9", "K"]
+    window = Rect(270, 30, 200, 450)
+    hidden = first_deal().panel("Best action", window.x, window.y, window.w, window.h, fill=(30, 30, 34), ink=WHITE)
+    assert told(show.show(hidden.card("4c", 700, 380), 3, (window,))) == ["4 other"]
+    assert show.show(first_deal().card("4c", 700, 380), 1) == []
 
 
 def test_a_window_that_covers_the_table_for_a_while_does_not_change_the_count():

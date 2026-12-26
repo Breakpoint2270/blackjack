@@ -119,6 +119,16 @@ Choices made without asking, why, and what would change them. Newest section las
   the next round lies where one of his cards was, and taken for a cover it made the app miss the new cards. What the
   app cannot know is what is dealt under there. So a message that appears where the cards were delays the end of the
   round until the first card of the next one, 2 to 3 seconds later. The count and the bet stay right.
+* **A darkened table keeps its cards.** Some simulators darken the table for a message. If it got so dark that no
+  card could be read, the round was taken to be over, and the whole hand was counted again when the light came back.
+  While it is dark and no card of mine or of the dealer can be read, the cards now count as hidden. A round that ends
+  meanwhile is noticed when the light is back.
+* **A few cards seen beside a window are not a new table.** While the table is out of sight, some of its cards may
+  still be read beside whatever hides it. If they are known cards where they were, but not all of them, it is the
+  same table. Before, they were taken for another table with those cards on it, and counted again.
+* **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
+  bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
+  the table, and later windows like it were not seen to lie there.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
   a badge, cut off by the edge of another window, was found out.

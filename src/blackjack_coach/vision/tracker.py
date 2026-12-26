@@ -53,7 +53,7 @@ type Covered = Callable[[DetectedCard], bool]
 
 #: On one side of the table all ranks are about equally high. A "card" whose rank is so much lower or higher than those
 #: of the last so many cards there, and at least so many, may be something else, such as a number under the edge of
-#: another window. Of 3,498 cards at practice tables not one was so different.
+#: another window.
 _LOWEST, _HIGHEST = 0.7, 1.45
 _LATEST_SIZES, _LEAST_SIZES = 15, 3
 #: What is less wide than this share of a whole card is only a strip of one.

@@ -71,8 +71,8 @@ Choices made without asking, why, and what would change them. Newest section las
   what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
   this is still the same round. Above 90% it does not ask. Otherwise the panel asks, and the likelier answer counts
   meanwhile. In 4,000 random cases of each kind, the same round was always recognised, and another round was taken for
-  the old one without a question in 3.3%, or in 0.5% if the user had pressed **New round** before (after typed cards
-  5.5% and 0.7%). A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
+  the old one without a question in 3.1%, or in 0.6% if the user had pressed **New round** before (after typed cards
+  5.7% and 0.7%). `python -m blackjack_coach.verify.look_again` measures this; its output is in `evidence/look-again.txt`. A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
 ## Reading the screen
 
@@ -90,7 +90,11 @@ Choices made without asking, why, and what would change them. Newest section las
   otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
-  overlooked. That takes about 0.1 seconds for each picture in which something changed.
+  overlooked. That takes about 0.1 seconds for each picture in which something changed. A window over the table has
+  straight edges like a card, so the second look leaves out what starts a word. The size of a card is taken only from
+  cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
+  on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
+  no longer known to be covered, and were counted again.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
@@ -102,11 +106,11 @@ Choices made without asking, why, and what would change them. Newest section las
   Such a table is not always found again.
 * **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
   round, and a table that is cleared meanwhile is not yet the end of it. What the app cannot know is what is dealt
-  under there.
+  under there. So a message that appears where the cards were delays the end of the round until the first card of
+  the next one, 2 to 3 seconds later. The count and the bet stay right.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
-  a badge, cut off by the edge of another window, was found out. On practice tables all of 3,498 cards were between
-  these limits.
+  a badge, cut off by the edge of another window, was found out.
 * **None of the app's own windows is read.** Not only the panel and the pad: the word "reshuffle" in the settings
   window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
@@ -161,8 +165,6 @@ Choices made without asking, why, and what would change them. Newest section las
   far that one of his old cards was taken for a new one. And a banner "You win 25", half on top of a card, was read
   as "shuffle". A simulation of many thousand further rounds then also showed the new deals that look like the last
   one. The reader of shuffle words was trained afresh with more banners, above all with those that it had got wrong.
-  Of 16,620 banners that say something else, it now takes 2 for a shuffle and asks about 7. With the old one it was 2 and
-  17 of only 4,260.
 * **Why there was a fifth one, although the fourth had passed.** Its pictures showed a few cards that were not there: a
   card's border taken for a 7, stripes on a card's back for an 8, an upside-down 6 for a 9. After the repair the code was
   no longer the one that had been checked. Pictures of the fourth check were used for that repair, so the fifth got

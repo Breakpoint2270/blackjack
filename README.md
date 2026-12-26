@@ -153,10 +153,12 @@ counted again.
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
 round. If it is not sure it asks, but in about 1 of 30 cases the new cards are so much like the old ones that it takes
-them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 200.
+them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 175.
 
 **While you play, keep other windows off the table.** Cards that are dealt and cleared away under another window cannot
-be counted. And next to its edge, a letter or half a number can look like a card.
+be counted. And next to its edge, a letter or half a number can look like a card. If a message or a bet box appears
+where the cards were, the app notices the end of the round only with the first card of the next one, a few seconds
+later. Until then the panel still shows the old hand.
 
 ## Read the panel
 
@@ -287,8 +289,8 @@ So even with perfect counting the edge is tiny: less than 3 in play money for ev
 average. After 10,000 rounds, four out of ten players are still behind. Luck decides far more than skill, even over a
 long time.
 
-**How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, with other colours, fonts and
-layouts, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,376 cards it missed none and
+**How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts
+or layouts that it was not trained on, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,376 cards it missed none and
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
 

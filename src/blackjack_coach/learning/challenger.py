@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as problem:  # impossible numbers, a damaged model, a broken settings file
         print(problem, file=sys.stderr)
         return 1
+    except ImportError as problem:  # training needs scikit-learn, which a computer may refuse to load
+        print(f"Training needs a library that cannot be loaded here: {problem}", file=sys.stderr)
+        return 1
     return 0
 
 

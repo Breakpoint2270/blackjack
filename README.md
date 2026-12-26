@@ -77,6 +77,11 @@ python3 -m venv .venv
 .venv/bin/python -m pip install .
 ```
 
+### Update to a newer version
+
+Close the app and its terminal window. Download the ZIP again, unpack it into a **new** folder, and do steps 3 and 4
+there. Your settings, the log and what you have taught the app are kept, because they are in the data folder, not here.
+
 ## Start
 
 Open a terminal in the folder again (step 3 above) and type:
@@ -296,6 +301,7 @@ compare the panel with the table for a round or two, and correct what is wrong.
 | "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |
 | "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
 | Linux: the table cannot be read at all | With Wayland no program may look at the screen. Choose "Ubuntu on Xorg" when you sign in, or use manual mode. |
+| Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, send the file `logs/app.log` from the data folder with your report. |
 | Something else | The file `logs/app.log` in the data folder says what happened. |
 
 **The data folder** holds the settings, your corrections, the log of your decisions and the trained models. Delete it to
@@ -305,8 +311,9 @@ start from scratch:
 * Mac: `~/Library/Application Support/BlackjackCoach`
 * Linux: `~/.local/share/BlackjackCoach`
 
-**Tested on** Linux only (Ubuntu 24.04 with X11). Windows and Mac should work, because all parts exist for them, but
-nobody has tried it yet.
+**Tested on** Linux (Ubuntu 24.04 with X11). On Windows 11 it has been tried once: that run showed that no advice came
+when Windows refused to load a file of one library. Version 1.0.1 fixes that. Mac should work, because all parts exist
+for it, but nobody has tried it yet.
 
 ## Check it yourself
 

@@ -6,6 +6,9 @@ learn to predict.
 
 How a hand ended is not among the lessons and cannot be: ``fit`` takes nothing but ``Advice`` objects and
 refuses one that does not value every legal move. A played hand has a result for one move only.
+
+Only the fitting needs scikit-learn, and it is loaded there. The app judges a challenger, loads it and asks
+it without scikit-learn, which Windows may refuse to load.
 """
 
 from __future__ import annotations
@@ -18,8 +21,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from sklearn.exceptions import ConvergenceWarning
-from sklearn.neural_network import MLPRegressor
 
 from ..interfaces import Advice, Rules, StrategyEngine, legal_actions
 from . import parallel
@@ -62,6 +63,8 @@ def train_challenger(
     The new model replaces the old one. It is not used by the app before it has passed the gate.
     """
     check_seeds(seed, shoes, TRAINING_SEEDS, "Training")
+    import sklearn.neural_network  # noqa: F401  (if it cannot be loaded, say so before the long part)
+
     engine = engine or MathsEngine()
     log.info("Playing %s training shoes and valuing every decision with the engine ...", f"{shoes:,}")
     seeds = range(seed, seed + shoes)
@@ -134,6 +137,9 @@ def _play(task: tuple[range, Rules, StrategyEngine]) -> list[list[Advice]]:
 
 
 def _fit_network(task: tuple[np.ndarray, np.ndarray, int, Iterable[tuple[float, int]]]) -> Network:
+    from sklearn.exceptions import ConvergenceWarning
+    from sklearn.neural_network import MLPRegressor
+
     inputs, evs, seed, schedule = task
     batch = min(BATCH, len(inputs))
     regressor = MLPRegressor(

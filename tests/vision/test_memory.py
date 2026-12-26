@@ -216,15 +216,32 @@ def test_the_place_of_a_card_is_bare_or_something_else_lies_there(moment):
 
 
 def test_a_card_that_lies_there_now_is_nothing_strange():
-    """The next card may be a little further to the left, on the place where the last one was."""
+    """The next cards may be a little further to the left, on the place where the last one was."""
     known = TableMemory()
     felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
     known.remember(felt, 0.0)
-    was, now = Rect(300, 300, 70, 100), Rect(260, 300, 70, 100)
+    was, now, next_ = Rect(300, 300, 70, 100), Rect(260, 300, 70, 100), Rect(340, 300, 70, 100)
     dealt = felt.copy()
-    put(dealt, np.full((now.h, now.w, 3), 250, np.uint8), now.x, now.y)
+    for card in (now, next_):
+        put(dealt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
     assert known.laid_over(dealt)(was)
-    assert not known.laid_over(dealt, cards=[now])(was)
+    assert not known.laid_over(dealt, cards=[now, next_])(was)
+
+
+@pytest.mark.parametrize("x, y", [(300, 300), (275, 296), (330, 305)])
+def test_a_card_lying_face_down_covers_nothing(x, y):
+    """The dealer's hole card is dealt onto, or half onto, the place of a card of the round before. It was taken to
+    be lying on that card, so the old round seemed to be there still, and the new cards were not counted."""
+    known = TableMemory()
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    known.remember(felt, 0.0)
+    was, up_card = Rect(300, 300, 70, 100), Rect(150, 300, 70, 100)
+    dealt = felt.copy()
+    put(dealt, np.full((100, 70, 3), (150, 60, 20), np.uint8), x, y)
+    put(dealt, np.full((100, 70, 3), 250, np.uint8), up_card.x, up_card.y)
+    assert not known.laid_over(dealt, cards=[up_card])(was)
+    put(dealt, letter(220, 160), 240, 270)
+    assert known.laid_over(dealt, cards=[up_card])(was), "a window is larger than a card"
 
 
 @pytest.mark.parametrize("paper", [245, 40])

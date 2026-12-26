@@ -66,6 +66,8 @@ _ALIKE, _PLACES, _BEST = 0.7, 8, 5
 _ROUGHLY = 1000
 #: What was learned about the place around a card is wrong if so much of it looks different.
 _WRONG = 0.7
+#: A card throws a shadow, so it can seem to be so many times its size.
+_CARD_AND_SHADOW = 1.25
 #: How often it is noted what the table looks like, in seconds.
 _EVERY = 1.0
 
@@ -305,7 +307,10 @@ class TableMemory:
         self, table: np.ndarray, covered: Iterable[Rect] = (), cards: Iterable[Rect] = ()
     ) -> Callable[[Rect], bool]:
         """Tells of a place, where a card was, whether something else lies there now, apart from the ``cards`` that
-        are seen now. If not, or if nobody knows what the table looks like there, it is bare."""
+        are seen now. If not, or if nobody knows what the table looks like there, it is bare.
+
+        Only what is larger than a card counts as lying over it, besides our own windows (``covered``). What is no
+        larger can be a card that lies face down there, such as the dealer's in the next round."""
         known = self._print
         if known is None or known.table.shape != table.shape or self._dark:
             return lambda place: False
@@ -313,9 +318,12 @@ class TableMemory:
         colours = _mean_colours(table)
         seen = _untouched(table, covered)
         strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
+        cards = list(cards)
         strange &= _untouched(table, map(_with_shadow, cards))
         rows, columns = strange.shape
         high, wide = table.shape[0] / rows, table.shape[1] / columns
+        widest = max((c.w for c in cards), default=0)
+        tallest = max((c.h for c in cards), default=0)
 
         def is_over(place: Rect) -> bool:
             # The squares with their middle in this place.
@@ -331,7 +339,15 @@ class TableMemory:
             if usual is not None:
                 alike = np.abs(colours[top:bottom, left:right] - usual).max(axis=2) <= _SAME_COLOUR
                 over = over & ~(seen[top:bottom, left:right] & alike)
-            return bool(over[plain].mean() >= _LAID_OVER)
+            if over[plain].mean() < _LAID_OVER:
+                return False
+            if (~seen[top:bottom, left:right])[plain].mean() >= _LAID_OVER:
+                return True
+            # A card can reach into one square more than it is wide or high.
+            across = math.ceil(_CARD_AND_SHADOW * max(place.w, widest) / wide) + 1
+            down = math.ceil(_CARD_AND_SHADOW * max(place.h, tallest) / high) + 1
+            large = _in_a_stretch(strange, across + 1, down + 1)
+            return bool((large[top:bottom, left:right] & over & plain).any())
 
         return is_over
 
@@ -475,6 +491,17 @@ def _untouched(picture: np.ndarray, places: Iterable[Rect]) -> np.ndarray:
         bottom, right = max(0, math.ceil(place.bottom / high)), max(0, math.ceil(place.right / wide))
         untouched[top:bottom, left:right] = False
     return untouched
+
+
+def _in_a_stretch(squares: np.ndarray, across: int, down: int) -> np.ndarray:
+    """Which of the set squares lie in a solid stretch of them, so many across or down and two the other way."""
+    found = np.zeros(squares.shape, np.uint8)
+    for high, wide in ((2, across), (down, 2)):
+        stretch = np.ones((high, wide), np.uint8)
+        outside = {"borderType": cv2.BORDER_CONSTANT, "borderValue": 0}
+        starts = cv2.erode(squares.astype(np.uint8), stretch, anchor=(0, 0), **outside)
+        found |= cv2.dilate(starts, stretch, anchor=(wide - 1, high - 1), **outside)
+    return found.astype(bool)
 
 
 def _colours(picture: np.ndarray, known: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

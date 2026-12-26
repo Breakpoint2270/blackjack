@@ -320,6 +320,8 @@ class Desk:
     WINDOW = Rect(0, 0, 420, 300)
 
     def __init__(self) -> None:
+        #: Where the rank of each card is, by its id.
+        self.places = {n: Rect(60 * n, 200, 12, 20) for n in range(1, 6)}
         self.place: tuple[int, int] | None = (60, 50)
         self.window = self.drawn(1)
         self.cards = [CardSeen(1, "7", Zone.PLAYER, 0.0), CardSeen(2, "9", Zone.DEALER, 0.0)]
@@ -376,6 +378,8 @@ class Watcher:
         self.desk, self.table = desk, TableMemory()
         self.shown: list[np.ndarray] = []
         self.reported: list[CardSeen] = []
+        #: Where each of them was when it was reported.
+        self.known_cards: list[tuple[str, Rect]] = []
         self.word: ShuffleSeen | None = None
 
     def process(self, picture: np.ndarray, t: float, covered: list[Rect]) -> list:
@@ -385,6 +389,7 @@ class Watcher:
         if np.array_equal(picture, self.desk.window):
             new = [card for card in self.desk.cards if card not in self.reported]
             self.reported += new
+            self.known_cards += [(card.label, self.desk.places[card.card_id]) for card in new]
         word, self.word = self.word, None
         return new if word is None else [*new, word]
 
@@ -470,6 +475,34 @@ def test_another_table_at_its_place_is_looked_at_afresh(qtbot, looking, desk):
     assert looking.troubles == [OUT_OF_SIGHT, ""] and looking.moves == []
     qtbot.wait(300)
     assert len(looking.heard) == 2, "that is what it looks like now"
+
+
+def test_known_cards_seen_beside_another_window_are_no_other_table(qtbot, looking, desk):
+    """Another window lies over much of the table, and some of the cards can still be read beside it, where they were.
+    That is not a new table with those cards on it. They have been counted, and the rest are under the window."""
+    desk.cards.append(CardSeen(3, "5", Zone.PLAYER, 0.0))
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=3000)
+    table, cards = desk.window, list(desk.cards)
+    desk.window, desk.cards = Desk.drawn(2, BLUE), cards[:2]
+    qtbot.waitUntil(lambda: len(desk.watchers) > 2, timeout=8000)  # it has been looked at afresh, and again
+    assert len(looking.heard) == 2 and looking.troubles == [OUT_OF_SIGHT]
+    desk.window, desk.cards = table, cards
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT, ""], timeout=5000)
+    assert len(looking.heard) == 2
+
+
+@pytest.mark.parametrize("other", ["other ranks", "other places"])
+def test_another_table_with_fewer_cards_is_looked_at_afresh(qtbot, looking, desk, other):
+    desk.cards.append(CardSeen(3, "5", Zone.PLAYER, 0.0))
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=3000)
+    if other == "other ranks":
+        cards = [CardSeen(1, "K", Zone.PLAYER, 0.0), CardSeen(2, "3", Zone.DEALER, 0.0)]
+    else:
+        cards = list(desk.cards[:2])
+        desk.places = {n: Rect(60 * n, 90, 12, 20) for n in range(1, 6)}
+    desk.window, desk.cards = Desk.drawn(2, BLUE), cards
+    qtbot.waitUntil(lambda: len(looking.heard) == 3, timeout=8000)
+    assert looking.heard[2] == Sighting(tuple(cards), first_look=True)
 
 
 def test_other_words_on_the_same_felt_are_still_the_same_table(qtbot, looking, desk):

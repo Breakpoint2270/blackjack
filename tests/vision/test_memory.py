@@ -275,6 +275,48 @@ def test_what_lies_beside_a_card_does_not_become_a_part_of_the_table(moment):
     assert known.laid_over(covered)(Rect(card.right + 40, card.y, card.w, card.h))
 
 
+def test_a_message_above_the_cards_does_not_become_a_part_of_the_table():
+    """A result comes up above the cards of a round, and of each card only the upper part is told. Neither the message
+    nor the rest of the cards was there before them, and both will be gone again: the window can still be found."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    for x, y, text in ((420, 200, "BLACKJACK PAYS 3 TO 2"), (900, 30, "Shoe 1"), (40, 690, "HIT")):
+        cv2.putText(felt, text, (x, y), 0, 0.8, (60, 190, 230), 2)
+    cards = [Rect(455 + 100 * n, 360, 95, 98) for n in range(2)]  # they are 132 high
+    message = felt.copy()
+    for card in cards:
+        put(message, np.full((132, card.w, 3), 250, np.uint8), card.x, card.y)
+    put(message, np.full((90, 420, 3), (25, 22, 20), np.uint8), 340, 255)
+    cv2.putText(message, "DEALER WINS", (395, 315), 0, 1.5, (110, 220, 255), 3)
+    known = TableMemory()
+    known.remember(felt, 0.0)
+    for n in range(1, 4):
+        known.remember(message, float(n), cards)
+    known.remember(felt, 4.0)
+    assert known.find(desk(felt, 150, 60), WAS) == (WAS[0] + 150, WAS[1] + 60)
+
+
+@pytest.mark.parametrize("corner", [(330, 250), (420, 330), (150, 120)])
+def test_what_comes_to_light_under_a_window_is_not_learned(corner):
+    """The cards that lay there when the watching began have hidden a part of the table ever since. If a window then
+    lies over them and around, what is seen at their places is that window. It must not be taken for the table, or
+    that window, and others like it, would not be seen to lie there."""
+    felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)
+    for x, y, text in ((420, 200, "BLACKJACK PAYS 3 TO 2"), (900, 30, "Shoe 1"), (40, 690, "HIT")):
+        cv2.putText(felt, text, (x, y), 0, 0.8, (60, 190, 230), 2)
+    cards = [Rect(455 + 100 * n, 360, 95, 132) for n in range(2)]
+    dealt = felt.copy()
+    for card in cards:
+        put(dealt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+    covered = dealt.copy()
+    put(covered, letter(600, 360), *corner)
+    known = TableMemory()
+    known.remember(dealt, 0.0, cards)
+    known.remember(covered, 1.0)
+    known.remember(felt, 2.0)
+    assert known.laid_over(covered)(cards[0])
+    assert not known.laid_over(felt)(cards[0])
+
+
 def test_a_window_is_not_followed_while_the_cards_still_lie_there(moment):
     """What was learned is the look of a window that lay over the table, except for three cards beside it."""
     felt = np.full((HEIGHT, WIDTH, 3), FELT, np.uint8)

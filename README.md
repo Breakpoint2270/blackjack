@@ -151,7 +151,8 @@ of the window. You can do that at any time, even in the middle of a round: cards
 counted again.
 
 **Next time,** the app looks at the same place on the screen as before. It does not search for a simulator window that
-has opened somewhere else, so put it where it was, or choose the table again.
+has opened somewhere else, so put it where it was, or choose the table again. Open the simulator first: until it is
+there, print on your desktop or in another window at that place can be taken for a card.
 
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same

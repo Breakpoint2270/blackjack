@@ -168,7 +168,8 @@ TableMemory()                    # knows the table by its print, its colours and
     .remember(table, cards, t, covered)       # what it looks like now
     .in_place(table, covered) -> bool         # is it still at its place, at least for the most part?
     .find(wider_picture, was, covered) -> (x, y) | None       # where it is now
-    .laid_over(table, covered) -> Callable[[Rect], bool]      # does something else lie at this place?
+    .laid_over(table, covered, cards) -> Callable[[Rect], bool]
+                                 # does something else lie at this place, apart from the cards seen now?
     .forget()
 load_rank_model(path: Path | None = None) -> RankModel      # None: newest retrained model, else built-in
 train.train_rank_model(patches, labels, *, sample_weight=None, seed=0) -> RankModel
@@ -184,7 +185,7 @@ chip over a card, and digits that are not cards (chips, totals, bets, banners).
 
 Each picture gets two looks. The first knows nothing of the table (`corners.py`, `symbols.py`, `recogniser.py`).
 Cards that it reads beyond doubt show how the ranks of this table are printed, and the second look searches for more
-of the same print (`familiar.py`). `CardReader` (`reader.py`) lets both work on pictures of any size: a high one is
+of the same print (`familiar.py`), but only where something shows around the corner. `CardReader` (`reader.py`) lets both work on pictures of any size: a high one is
 read in a copy that is a whole number of times smaller, never lower than 720 pixels and never so small that ranks
 have fewer than 11.
 
@@ -202,7 +203,12 @@ picture reaches the `TableWatcher`, `app/eyes.py` asks its `TableMemory` whether
 not, it is searched for in a wider picture. If it is found, the app follows it, and the round goes on. If it is not,
 the panel says that the table is out of sight, and nothing changes until it is back. A card under something that lies
 on the table stays where it was (`laid_over`), and a table that is cleared while cards are hidden is not taken for the
-end of the round. All windows of the app itself, dialogs and menus too, are left out of the picture (`covered`).
+end of the round. A look at the table's place, taken while it is out of sight, that shows some of the known cards where
+they were, but not all of them, is the same table partly covered. It is not taken for another one. What a card has
+hidden since the watching began is learned only when the bare table around it looks as it was learned, so that a
+window over it is not taken for a part of the table. All windows of the app itself, dialogs and menus too, are left out of the picture (`covered`), and
+a card under one of them counts as hidden even where the table is not known. Anything else must be larger than a card
+to count as lying over one, because a card that lies face down where one of the last round lay is no cover.
 
 **Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
 the shoe...", "New shoe" in any common font; `words.py` reads it, `shuffles.py` watches for it), (2) a look

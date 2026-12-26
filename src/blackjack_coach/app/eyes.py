@@ -334,6 +334,10 @@ class _Watch:
                 if sighting is None or not (sighting.first_look and sighting.cards):
                     self._doubtful_shuffles(sighting)
                     continue
+                if _partly_there(looker.watcher.known_cards, stranger.watcher.known_cards):
+                    self._doubtful_shuffles(sighting)
+                    stranger = None  # it is the same table: look afresh until something else shows
+                    continue
                 looker, stranger = stranger, None
                 table.is_another(looker.watcher.table)
                 boxes = _BoxCheck()
@@ -593,6 +597,19 @@ class _MovingTable:
         if self.lost:
             self.lost = False
             self._watch.out_of_sight(False)
+
+
+def _partly_there(known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, Rect]]) -> bool:
+    """Are some of the ``known`` cards among those ``shown``, where they were, but not all of them? Then the same
+    table is seen, such as beside another window, and the other cards are still on it."""
+    there = 0
+    for label, place in known:
+        (x, y), near = place.center, place.h
+        there += any(
+            other == label and abs(box.center[0] - x) <= near and abs(box.center[1] - y) <= near
+            for other, box in shown
+        )
+    return min(2, len(shown)) <= there < len(known)
 
 
 def _around(region: Rect) -> Rect:

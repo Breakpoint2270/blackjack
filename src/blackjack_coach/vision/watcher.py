@@ -78,6 +78,11 @@ class TableWatcher:
         """Where each counted card is now: its id, and the place of its rank in the picture."""
         return self._tracker.places
 
+    @property
+    def known_cards(self) -> list[tuple[str, Rect]]:
+        """The rank and the place of each counted card, also of those that cannot be seen right now."""
+        return self._tracker.known
+
     def process(self, frame: np.ndarray, t: float, covered: Sequence[Rect] = ()) -> list[TableEvent]:
         """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region. Our own
         windows have ``covered`` these places."""

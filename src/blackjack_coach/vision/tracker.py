@@ -273,6 +273,11 @@ class Tracker:
         self._sizes = {zone: deque[float](maxlen=_LATEST_SIZES) for zone in Zone}
 
     @property
+    def known(self) -> list[tuple[str, Rect]]:
+        """What each counted card is taken for, and where its rank was last found, whether it can be seen or not."""
+        return [(c.label, c.box) for c in self._cards()]
+
+    @property
     def hidden_cards(self) -> list[DetectedCard]:
         """The counted cards of mine and the dealer's that were not found in the last picture, as they were read last."""
         return [c.latest for c in self._cards() if c.hidden and c.zone is not Zone.OTHER]

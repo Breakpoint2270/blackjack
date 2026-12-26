@@ -68,8 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     apply_theme(app)
     config, problem = load_settings(paths.config_file())
     coach = Coach(config)
-    # Python looks for Ctrl+C only between its own instructions; the app's clock sees to it that there are some.
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
+    quit_on_ctrl_c(app)
     coach.start(Mode.MANUAL if options.manual else Mode.SCREEN if options.screen else None)
     if problem:
         coach.notice(problem, Level.WARN)
@@ -77,6 +76,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return app.exec()
     finally:
         coach.close()
+
+
+def quit_on_ctrl_c(app) -> None:
+    """Make Ctrl+C in the terminal end the app. The app's clock keeps Python awake to notice it.
+
+    Python runs the handler between two of its own instructions, which may be in the middle of painting a window.
+    Quitting closes every window, so it waits until the app has finished what it was doing.
+    """
+    from PySide6.QtCore import QTimer
+
+    signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, app.quit))
 
 
 def load_settings(path: Path) -> tuple:

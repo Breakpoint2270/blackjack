@@ -289,9 +289,16 @@ class TableMemory:
             top, bottom = (max(0, round(y / high)) for y in (place.y, place.bottom))
             left, right = (max(0, round(x / wide)) for x in (place.x, place.right))
             plain = known.plain[top:bottom, left:right]
-            return np.count_nonzero(plain) >= _LEAST_CELLS and bool(
-                strange[top:bottom, left:right][plain].mean() >= _LAID_OVER
-            )
+            if np.count_nonzero(plain) < _LEAST_CELLS:
+                return False
+            over = strange[top:bottom, left:right]
+            # What looks like the table around it is not covered, whatever was learned there: a card that lay face down
+            # when the watching began was taken for a part of the table.
+            usual = _colour_around(known, top, bottom, left, right)
+            if usual is not None:
+                alike = np.abs(colours[top:bottom, left:right] - usual).max(axis=2) <= _SAME_COLOUR
+                over = over & ~(seen[top:bottom, left:right] & alike)
+            return bool(over[plain].mean() >= _LAID_OVER)
 
         return is_over
 
@@ -400,6 +407,15 @@ def _mask(picture: np.ndarray, places: Iterable[Rect]) -> np.ndarray:
     for place in places:
         inside[max(0, place.y) : max(0, place.bottom), max(0, place.x) : max(0, place.right)] = True
     return inside
+
+
+def _colour_around(known: _Print, top: int, bottom: int, left: int, right: int) -> np.ndarray | None:
+    """The usual colour of the squares right around these, as it was learned."""
+    above, before = max(0, top - 1), max(0, left - 1)
+    outer = np.s_[above : bottom + 1, before : right + 1]
+    ring = known.plain[outer].copy()
+    ring[top - above : bottom - above, left - before : right - before] = False
+    return np.median(known.colours[outer][ring], axis=0) if ring.any() else None
 
 
 def _with_shadow(card: Rect) -> Rect:

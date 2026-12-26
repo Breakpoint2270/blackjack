@@ -169,3 +169,52 @@ def test_a_real_start_and_ctrl_c(tmp_path):
     finally:
         if app.poll() is None:
             app.kill()
+
+
+# Ctrl+C is noticed wherever Python happens to be, also in the middle of painting a window.
+_CTRL_C_WHILE_PAINTING = """
+import signal, sys
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication, QWidget
+from blackjack_coach.__main__ import quit_on_ctrl_c
+
+class Window(QWidget):
+    painted = 0
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), 0)
+        painter.end()
+        self.painted += 1
+        if self.painted == 3:
+            signal.raise_signal(signal.SIGINT)
+            sum(range(10_000))  # the handler runs here at the latest
+        else:
+            QTimer.singleShot(20, self.update)
+
+app = QApplication([])
+quit_on_ctrl_c(app)
+window = Window()
+window.resize(200, 100)
+window.show()
+QTimer.singleShot(20_000, lambda: app.exit(3))  # it did not quit
+code = app.exec()
+window.hide()
+sys.exit(code)
+"""
+
+
+def test_ctrl_c_in_the_middle_of_a_repaint_quits_without_a_complaint(tmp_path):
+    script = tmp_path / "painting.py"
+    script.write_text(_CTRL_C_WHILE_PAINTING, encoding="utf-8")
+    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+    done = subprocess.run(
+        [sys.executable, str(script)],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert (done.returncode, done.stderr) == (0, "")

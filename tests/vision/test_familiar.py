@@ -189,6 +189,48 @@ def test_the_first_letter_of_a_text_in_a_window_is_no_card(height, left, scale, 
     assert [find.label for find in finds_on(recogniser, picture)] == []
 
 
+#: Court cards with nothing but a large letter in the middle, and the suit beside the rank in the corner.
+LETTERS = dict(face="blank", court="letter", suit_place="beside", margin=(0.085, 0.064), corner=0.02)
+
+
+@pytest.mark.parametrize("rank_height,height,blur", [(0.155, 83, 0), (0.155, 78, 0.62), (0.16, 80, 0.62)])
+def test_the_large_letter_of_a_court_card_is_no_second_card(rank_height, height, blur):
+    """Below the rank in the corner the paper begins again, as if another card lay there, and the left part of
+    the large letter stands where its rank would be. It was counted as a 10."""
+    style = dict(LETTERS, rank_height=rank_height, font="C059", weight=500)
+    recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())
+    known = Felt(**style)
+    for n, card in enumerate(("2h", "5s", "7d", "9c", "3h", "8s")):
+        known.card(card, 30 + 110 * n, 40, 106 if n < 3 else 77)
+    recogniser.observe(known.picture(), 0.0)
+    table = Felt(**style)
+    for n, card in enumerate(("Kd", "Jc", "Qh", "Ks")):
+        table.card(card, 30 + 110 * n, 300, height)
+    picture = table.picture()
+    if blur:
+        picture = cv2.GaussianBlur(picture, (0, 0), blur)
+    seen = sorted(recogniser.observe(picture, 1.0).cards, key=lambda card: (card.box.x, card.box.y))
+    assert [card.label for card in seen] == ["K", "J", "Q", "K"]
+
+
+@pytest.mark.parametrize(
+    "style",
+    [dict(), dict(corner=0.12, border_colour=(215, 215, 215))],
+    ids=["classic", "round corners and a faint line"],
+)
+def test_a_card_lying_on_the_lower_half_of_another_is_found(style):
+    """Their left edges are one line, and the upper card begins in the white margin of the lower one."""
+    recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())
+    known = Felt(**style)
+    for n, card in enumerate(("2h", "5s", "7d", "9c", "3h", "8s")):
+        known.card(card, 30 + 110 * n, 40, 110)
+    recogniser.observe(known.picture(), 0.0)
+    for down in (40, 55, 70):
+        picture = Felt(**style).card("6h", 100, 250, 110).card("4s", 100, 250 + down, 110).picture()
+        finds = sorted(finds_on(recogniser, picture), key=lambda find: find.symbol.box.y)
+        assert [find.label for find in finds] == ["6", "4"], down
+
+
 def test_another_table_can_have_other_cards():
     """What was learned is forgotten with ``forget``, and with another model, which may read them differently."""
     recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())

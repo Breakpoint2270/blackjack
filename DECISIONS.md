@@ -90,7 +90,10 @@ Choices made without asking, why, and what would change them. Newest section las
   otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
-  overlooked. That takes about 0.1 seconds for each picture in which something changed. A window over the table has
+  overlooked. That takes about 0.1 seconds for each picture in which something changed. Below every letter the white
+  of a card begins again, like another card lying there, and the large letter in the middle of a king or jack was
+  counted as an extra 10. So the second look takes a corner only if something shows around it: the table, or a line or
+  shadow on the card below. A window over the table has
   straight edges like a card, so the second look leaves out what starts a word. The size of a card is taken only from
   cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
   on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
@@ -105,7 +108,9 @@ Choices made without asking, why, and what would change them. Newest section las
   across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
   Such a table is not always found again.
 * **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
-  round, and a table that is cleared meanwhile is not yet the end of it. What the app cannot know is what is dealt
+  round, and a table that is cleared meanwhile is not yet the end of it. What lies there counts as such only if it is
+  one of the app's own windows or larger than a card: the dealer's face-down card of the next round lies where one of
+  his cards was, and taken for a cover it made the app miss the new cards. What the app cannot know is what is dealt
   under there. So a message that appears where the cards were delays the end of the round until the first card of
   the next one, 2 to 3 seconds later. The count and the bet stay right.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less

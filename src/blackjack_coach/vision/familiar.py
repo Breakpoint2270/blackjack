@@ -256,6 +256,8 @@ class Familiar:
         if not _is_corner(dark, x, y, _moved(size.beside_edge, x, y), self._paper, size.down, _LOOSELY):
             return None
         paper = float(np.quantile(dark[y : y + size.bottom, x : x + size.right], 0.95))
+        if _in_the_middle_of_paper(dark, x, y, size, paper):
+            return None
         asked: list[tuple[str | None, float, Rect]] = []
         for label, some in self._pictures.items():
             likeness, box = max((_find(dark, x, y, p) for p in some), key=lambda found: found[0])
@@ -445,6 +447,17 @@ def _is_corner(
     around = _Edge(columns, paper)
     good = around.there & around.alike
     return min((good | around.inked)[: box.w].mean(), good[box.w :].mean()) >= slack * _THERE_ABOVE
+
+
+def _in_the_middle_of_paper(dark: np.ndarray, x: int, y: int, size: _Print, paper: float) -> bool:
+    """Is there no corner of a card here, because the paper goes on upwards?
+
+    Below every letter paper begins, seen from above. But there the card's margin beside the letter is blank from
+    that place on upwards. Around the corner of a card something shows: the table, or the line or shadow on the
+    card that it lies on. With a round corner it shows further down, but above the lower end of a rank.
+    """
+    margin = dark[max(0, y - _JUMP) : y + size.top + size.low, x + 1 : x + size.left - 1]
+    return margin.size > 0 and bool((margin >= (1 - _EDGE) * paper).all())
 
 
 class _Edge:

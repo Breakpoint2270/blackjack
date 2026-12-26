@@ -737,6 +737,26 @@ def _starts_a_line(boxes: np.ndarray, paper_end: np.ndarray, everything: np.ndar
     return (_line_length(boxes, paper_end, boxes) >= 2) | (_line_length(boxes, paper_end, everything) >= 4)
 
 
+def starts_a_word(dark: np.ndarray, box: Rect, level: float) -> bool:
+    """Is this the first letter of a word? Like ``_starts_a_line``, for a place where a rank is merely supposed.
+
+    What is darker than ``level`` is ink. The supposed rank can reach down past a letter into the next line, so
+    the letter is taken to end at the first row without ink. It can also touch the letters behind it.
+    """
+    rows = (dark[box.y : box.bottom, box.x : box.right] < level).any(axis=1)
+    if not rows.any():
+        return False
+    top = box.y + int(rows.argmax())
+    high = int(np.argmin(rows[top - box.y :])) or box.bottom - top
+    above, end = max(0, top - high // 2), min(dark.shape[1], box.right + 8 * high)
+    around = (dark[above : top + high + high // 2, box.x : end] < level).astype(np.uint8)
+    found = cv2.connectedComponentsWithStats(around)[2][1:, :4] + [box.x, above, 0, 0]
+    x, y, w, h = found.T
+    joined = (x < box.right) & (y < top + high) & (y + h > top) & (h <= 1.45 * high)
+    wide = max(box.w, int((x + w)[joined].max(initial=0)) - box.x)
+    return bool(_line_length(np.array([[box.x, top, wide, high]]), np.array([end]), found)[0] >= 4)
+
+
 def _line_length(boxes: np.ndarray, paper_end: np.ndarray, others: np.ndarray) -> np.ndarray:
     """How many of the other symbols continue the line that begins with each box, without a wide gap."""
     x, y, w, h = (v[:, None] for v in boxes.T)

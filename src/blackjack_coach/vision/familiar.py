@@ -13,12 +13,13 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
+from statistics import median_low
 
 import cv2
 import numpy as np
 
 from ..interfaces import FACE_LABELS, Rect
-from .corners import Corner, on_white
+from .corners import Corner, on_white, starts_a_word
 from .symbols import thin_places
 
 #: Gives the standard patch of each symbol (box and brightness of the paper), and the chance of each rank.
@@ -70,6 +71,10 @@ _UNSEEN = 0.8
 _WIDTHS = (0.7, 0.85, 1.0, 1.2, 1.4, 1.65, 1.9, 2.1)
 #: What is found must be read with this chance, depending on whether it has been seen before.
 _CLEAR, _CLEAR_UNSEEN = 0.6, 0.9
+#: A whole card is at least and at most so wide, compared with its height. A covered one is narrower or lower.
+_SLENDER, _SQUAT = 0.5, 0.9
+#: So much larger than the typical card another one can be, such as the player's beside the dealer's.
+_LARGER = 1.3
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -150,8 +155,10 @@ class Familiar:
     _pictures: dict[str, list[_Picture]] = field(default_factory=dict)
     #: How high the rank was at each place where a card was read. One that just lies there counts only once.
     _heights: dict[tuple[str, int, int], int] = field(default_factory=dict)
-    #: The largest visible width and height of a card.
+    #: The width and height of a whole card, going by all those in ``_faces``.
     _card: tuple[int, int] = (0, 0)
+    #: The width and height of each card that could be seen as a whole.
+    _faces: list[tuple[int, int]] = field(default_factory=list)
     _paper: float = 0.0
     _print: _Print | None = None
     #: What was found at which corner last time, and what it looked like there.
@@ -170,8 +177,10 @@ class Familiar:
         if self.plausible(box.h) < 1:
             return
         self._paper = max(self._paper, card.symbol.paper)
-        if face.w <= 0.9 * face.h:
-            self._card = max(self._card[0], face.w), max(self._card[1], face.h)
+        if _SLENDER * face.h <= face.w <= _SQUAT * face.h:
+            self._faces.append((face.w, face.h))
+            wide, high = zip(*self._faces, strict=True)
+            self._card = _largest_usual(wide), _largest_usual(high)
         pixels = dark[box.y - 1 : box.bottom + 1, box.x - 1 : box.right + 1].copy()
         known = self._pictures.setdefault(label, [])
         if any(p.pixels.shape == pixels.shape and _likeness(p.pixels, pixels) >= _SAME for p in known):
@@ -290,6 +299,8 @@ class Familiar:
             down = _visible(x, box, known)
             if not _is_corner(dark, x, y, box, paper, down) or not _stands_free(dark, x, box, paper):
                 continue
+            if starts_a_word(dark, box, _INK * paper):  # a window has straight edges, too
+                continue
             if not on_white(frame, np.array([[box.x, box.y, box.w, box.h]]), np.array([paper]))[0]:
                 continue
             # What is likely is what was read, unless another rank fits about as well.
@@ -328,6 +339,15 @@ class Familiar:
             for h in {high, high + int(blank[0])} if len(blank) else {high}:
                 boxes |= {Rect(x + left, y + top, wide, h) for left, wide in starts}
         return boxes
+
+
+def _largest_usual(sizes: Sequence[int]) -> int:
+    """The largest of these sizes that is not far above the typical one.
+
+    A card can look much larger than it is: its white paper goes on into the white of a window that lies on it.
+    """
+    typical = median_low(sizes)
+    return max(size for size in sizes if size <= _LARGER * typical)
 
 
 def _corners(dark: np.ndarray, paper: float, size: _Print) -> list[tuple[int, int]]:

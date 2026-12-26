@@ -1,5 +1,6 @@
 """The second look: what is learned about the print of a table's cards, and what must not go wrong with it."""
 
+import cv2
 import numpy as np
 import pytest
 
@@ -143,6 +144,49 @@ def test_the_window_may_end_anywhere(seed):
             for card in recogniser.observe(picture[top:bottom, left:right].copy(), t).cards:
                 assert card.box.x >= 0 and card.box.right <= right - left
                 assert card.box.y >= 0 and card.box.bottom <= bottom - top
+
+
+def finds_on(recogniser: Recogniser, picture: np.ndarray) -> list[Find]:
+    """What the second look finds without any help, from left to right."""
+    dark = darkness_image(picture)
+    finds = recogniser._familiar.overlooked(picture, dark, [], lambda shapes: recogniser._read(dark, shapes))
+    return sorted(finds, key=lambda find: find.symbol.box.x)
+
+
+@pytest.mark.parametrize("bottom", [230, 290])
+def test_a_window_over_a_card_does_not_make_the_cards_larger(bottom):
+    """The white paper of the card goes on into the white of the window. Once learned, such a size stayed, and
+    whatever was found later was taken to cover everything around it: the other cards there counted again."""
+    recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())
+    table = Felt().card("5h", 50, 50).card("9s", 200, 50).card("Kd", 350, 50)
+    recogniser.observe(table.picture(), 0.0)
+    covered = table.card("4d", 600, 50).picture()
+    cv2.rectangle(covered, (630, 100), (700, bottom), (255, 255, 255), -1)
+    assert "4" in [card.label for card in recogniser.observe(covered, 1.0).cards]
+
+    finds = finds_on(recogniser, Felt().card("7h", 50, 300).card("Qs", 200, 300).picture())
+    assert [find.label for find in finds] == ["7", "Q"]
+    assert max(find.symbol.face.h for find in finds) <= 130  # the cards are 118 high
+
+
+@pytest.mark.parametrize(
+    "height,left,scale,step", [(90, 10, 0.5, 17), (110, 4, 0.5, 17), (110, 6, 0.55, 20), (110, 8, 0.5, 24)]
+)
+def test_the_first_letter_of_a_text_in_a_window_is_no_card(height, left, scale, step):
+    """The window has a straight upper and left edge, and its first letter stands where a rank would."""
+    recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())
+    table = Felt()
+    cards = ("2h", "5s", "7d", "9c", "3h", "8s", "Kd", "10c", "6h", "4s", "Ah", "Qd", "Jc")
+    for n, card in enumerate(cards):
+        table.card(card, 20 + 68 * n, 40, height)
+    recogniser.observe(table.picture(), 0.0)
+    window = np.full((300, 500, 3), 255, np.uint8)
+    for line in range(16, 300, step):
+        text = "Dear all, please find the minutes of the last meeting"
+        cv2.putText(window, text, (left, line), cv2.FONT_HERSHEY_SIMPLEX, scale, (30, 30, 30), 1)
+    picture = Felt().picture()
+    picture[150:450, 210:710] = window
+    assert [find.label for find in finds_on(recogniser, picture)] == []
 
 
 def test_another_table_can_have_other_cards():

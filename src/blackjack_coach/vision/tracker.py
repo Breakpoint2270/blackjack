@@ -74,6 +74,8 @@ _MAKING_ROOM = 0.6
 _SECOND_THOUGHTS = 1.0
 #: A lone card that was only seen this long and then is gone for that long was none.
 _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
+#: A card that read clearly while it slid to its place has to lie still for only so many pictures.
+_AT_REST = 2
 #: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
 _PATIENCE = 5
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
@@ -107,6 +109,8 @@ class _Reading:
     lately: list[dict[str, float]] = field(default_factory=list)
     earlier: list[dict[str, float]] = field(default_factory=list)
     clearest: DetectedCard | None = None
+    #: Pictures in which it read the same, and clearly, while it was still on its way here.
+    flown: int = 0
 
     @classmethod
     def of(cls, card: DetectedCard, t: float, appeared: float | None = None) -> _Reading:
@@ -118,6 +122,7 @@ class _Reading:
         if card.label != self.latest.label:
             self.earlier += self.lately
             self.lately = []
+            self.flown = 0
         self.lately.append(dict(card.candidates) or {card.label: card.confidence})
         self.pictures += 1
         self.missed = 0
@@ -444,8 +449,9 @@ class Tracker:
         if 0 < len(missing) < len(hand.cards):
             # By chance, some of its cards may lie where equal ones were. It has moved if that explains them all.
             places = {c: out.seen[c] for c in hand.cards if c in out.seen}
-            found, _ = self._best_move(hand, hand.cards, [*out.rest, *places.values()])
-            if len(found) == len(hand.cards):
+            seen = [*out.rest, *places.values()]
+            found, _ = self._best_move(hand, hand.cards, seen)
+            if len(found) == len(hand.cards) and not self._leaves_one_behind(hand, found, seen):
                 out.seen |= found
                 out.rest += places.values()
                 _take(out.rest, found.values())
@@ -458,10 +464,38 @@ class Tracker:
                 found, shift = whole, way
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
+        if self._leaves_one_behind(hand, found, out.rest):
+            return  # my pair was split; each of the two is judged by itself, when it has come to rest
         if len(missing) == len(hand.cards):
             out.shifted |= {c: shift for c in missing if c not in found}
         out.seen |= found
         _take(out.rest, found.values())
+
+    def _leaves_one_behind(
+        self, hand: _Hand, found: dict[_Card, DetectedCard], seen: Sequence[DetectedCard]
+    ) -> bool:
+        """Would moving my pair like that leave one of their rank lying far off, where it was a picture ago, too?
+
+        Then the pair was split: one of the two went there, and what lies beside the other one is the next card.
+        """
+        if len(hand.cards) != 2 or not hand.pair:
+            return False
+        far = _NEIGHBOURS * self._width(hand.cards[0].box)
+
+        def has_lain_there(place: DetectedCard) -> bool:
+            a_card = any(not c.hidden and _is_still(c.box, place.box) for c in hand.cards)
+            return a_card or any(
+                not r.missed and r.latest.label == place.label and _is_still(r.latest.box, place.box)
+                for r in self._readings
+            )
+
+        return any(
+            d.zone is hand.zone
+            and LABEL_TO_VALUE[d.label] == hand.cards[0].value
+            and all(_distance(d.box, f.box) > far for f in found.values())
+            and has_lain_there(d)
+            for d in seen
+        )
 
     def _best_move(
         self, hand: _Hand, cards: list[_Card], seen: list[DetectedCard], farthest: float = _FARTHEST
@@ -605,9 +639,13 @@ class Tracker:
                 card.box
             ):
                 before = None
+            reading = _Reading.of(card, t, before.appeared if before else None)
             if before is not None:
                 left.remove(before)
-            self._readings.append(_Reading.of(card, t, before.appeared if before else None))
+                # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
+                if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
+                    reading.flown = before.flown + 1
+            self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
 
     def _in_turn(self, new: list[_Reading]) -> list[_Reading]:
@@ -626,7 +664,10 @@ class Tracker:
     def _is_ready(self, reading: _Reading) -> bool:
         if reading.missed:
             return False
-        if len(reading.lately) >= self._confirm and self._best(reading)[1] >= self._ask_below:
+        sure = self._best(reading)[1] >= self._ask_below
+        # What was clear while the card slid to its place counts, too. At a quick table it may be taken away soon.
+        rest = max(min(_AT_REST, self._confirm), self._confirm - reading.flown)
+        if sure and len(reading.lately) >= rest:
             return True
         # Give an unclear one some more time. Perhaps something is just passing by.
         return reading.pictures >= 3 * self._confirm

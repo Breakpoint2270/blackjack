@@ -545,11 +545,11 @@ class _MovingTable:
         if place is None:
             self._searched = taken.t
             return None
-        self._is_found()
         x, y = place
         there = Rect(taken.region.x + x, taken.region.y + y, here.w, here.h)
         if there != here:
             self._watch.move_to(there)
+        self._is_found()  # only now: whoever hears that the table is back knows where it is
         if min(x, y) < 0 or x + here.w > taken.region.w or y + here.h > taken.region.h:
             return None
         return replace(taken, picture=taken.picture[y : y + here.h, x : x + here.w].copy(), region=there)

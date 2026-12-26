@@ -77,7 +77,17 @@ Choices made without asking, why, and what would change them. Newest section las
 ## Reading the screen
 
 * **A card counts after three equal pictures** (0.2 seconds at 15 pictures per second), never while it still
-  moves. That is what keeps sliding and turning cards from being counted twice.
+  moves. That is what keeps sliding and turning cards from being counted twice. If it already read clearly while it
+  slid to its place, two pictures at rest are enough: at a quick table on a slow computer, the third one often never
+  came, because the round was cleared first. In 12 practice shoes made to move like the trainer (quick overlapping
+  deals, tilted cards), this lost 8 cards where there had been 13 at 4 pictures a second, 25 instead of 32 at 5
+  pictures a second on a table twice as quick, and 6 instead of 7 at 15 pictures a second on a table three times as
+  quick. It counted nothing twice and nothing that was not there. A card that lies for less than two pictures is still
+  missed.
+* **A split is not mistaken for a hand that moved.** On a slow computer the two cards of a pair can be seen apart
+  only once or twice before the next card lands beside one of them. If that card has their rank, it looks as if both
+  old cards had moved the same way. A card of their rank that lies far off, and lay there a picture ago, says
+  otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
   overlooked. That takes about 0.1 seconds for each picture in which something changed.

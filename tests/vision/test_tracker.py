@@ -117,6 +117,45 @@ def test_a_card_that_slides_in_is_reported_when_it_has_come_to_rest():
     assert seen.t == pytest.approx(at_rest)
 
 
+# At a quick table the last card is taken away soon after it lands. What was read while it slid to its place counts.
+SLIDE = ((760, 300), (660, 340), (590, 380))
+
+
+def test_a_card_that_was_clear_while_it_slid_in_needs_less_time_at_rest():
+    table = Table()
+    table.show(ROUND, pictures=10)
+    for x, y in SLIDE:
+        assert table.show(f"{ROUND} 5p@{x},{y}") == []
+    assert labels(table.show(f"{ROUND} 5p@540,400", pictures=2)) == ["5"]
+    events = table.seconds(2)
+    assert labels(events) == []
+    assert rounds(events) == 1
+
+
+@pytest.mark.parametrize(
+    "way",
+    [
+        ("5p@760,300?", "5p@660,340?", "5p@590,380?"),  # it was not clear
+        ("Kp@760,300", "Kp@660,340", "Kp@590,380"),  # it read as something else
+        ("5p@590,380?",),
+    ],
+)
+def test_only_clear_pictures_of_the_same_card_shorten_the_wait(way):
+    table = Table()
+    table.show(ROUND, pictures=10)
+    for place in way:
+        table.show(f"{ROUND} {place}")
+    assert table.show(f"{ROUND} 5p@540,400", pictures=2) == []
+    assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
+
+
+def test_a_card_that_never_rests_is_not_judged_while_it_moves():
+    table = Table()
+    table.show(ROUND, pictures=10)
+    for x, y in ((900, 200), (820, 260), (760, 300), (660, 340), (590, 380), (540, 400)):
+        assert table.show(f"{ROUND} 5p@{x},{y}") == []
+
+
 def test_cards_dealt_together_are_all_reported_in_their_zones():
     seen = Table().show("8o@100,300 10p@500,400 6p@520,400 9d@500,100", pictures=3)
     assert {(e.label, e.zone) for e in seen} == {
@@ -1345,6 +1384,20 @@ def test_a_split_that_is_followed_by_a_card_of_the_same_rank():
     [third] = table.show("8p@255,400 8p@345,400 8p@620,400 9d@500,100", pictures=6)
     assert third.joins == first
     assert labels(table.show("8p@255,400 8p@345,400 8p@575,400 8p@665,400 9d@500,100", pictures=6)) == ["8"]
+    assert rounds(table.events) == 0
+
+
+@pytest.mark.parametrize("apart_for", [1, 2])
+def test_a_split_is_seen_though_a_card_of_that_rank_lands_beside_one_of_the_two_at_once(apart_for):
+    """A slow computer sees the pair apart only once or twice. Then both seem to have moved the same way."""
+    table = Table()
+    table.show("7p@500,400 7p@545,400 9d@500,100", pictures=8)
+    first, second = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.PLAYER]
+    events = table.show("7p@380,400 7p@665,400 9d@500,100", pictures=apart_for)
+    events += table.show("7p@355,400 7p@400,400 7p@665,400 9d@500,100", pictures=8)
+    assert [e for e in events if isinstance(e, HandsLayout)] == [HandsLayout(((first,), (second,)))]
+    [third] = [e for e in events if isinstance(e, CardSeen)]
+    assert third.joins == first
     assert rounds(table.events) == 0
 
 

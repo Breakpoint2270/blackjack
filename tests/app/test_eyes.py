@@ -433,6 +433,17 @@ def test_a_window_that_is_dragged_slowly_is_followed(qtbot, looking, desk):
     assert all(np.array_equal(picture, desk.window) for picture in desk.watchers[0].shown)
 
 
+def test_the_new_place_is_reported_before_the_table_is_said_to_be_back(qtbot, looking, desk):
+    said = []
+    looking.moved.connect(lambda _: said.append("moved"))
+    looking.trouble.connect(said.append)
+    desk.place = None
+    qtbot.waitUntil(lambda: said == [OUT_OF_SIGHT], timeout=5000)
+    desk.place = (400, 250)
+    qtbot.waitUntil(lambda: "" in said and "moved" in said, timeout=5000)
+    assert said == [OUT_OF_SIGHT, "moved", ""]
+
+
 @pytest.mark.parametrize("back_at", [(60, 50), (400, 250)])
 def test_when_the_window_is_back_the_game_goes_on_where_it_stopped(qtbot, looking, desk, back_at):
     """What is seen in the meantime says nothing about the table. No card is counted again, and no round is over."""

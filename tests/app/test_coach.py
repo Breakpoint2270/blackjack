@@ -4,6 +4,7 @@ The eyes are a stand-in that writes down what it is told. The brain is the real 
 questions are answered on this thread, so that a test does not have to wait for processes to start.
 """
 
+import inspect
 import json
 import sqlite3
 from dataclasses import replace
@@ -46,6 +47,7 @@ from blackjack_coach.interfaces import (
 )
 from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
+from blackjack_coach.vision.rows import look_at
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
 ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
@@ -719,3 +721,11 @@ def test_quitting(play, monkeypatch):
     player.eyes.saw.emit(Sighting((seen(1, "K"),)))
     player.qtbot.wait(50)
     assert len(player.states) == states
+
+
+def test_a_newly_chosen_table_gets_its_boxes_from_the_cards_on_it(monkeypatch):
+    calls = []
+    monkeypatch.setattr(coach_module, "calibrate", lambda parent, **how: calls.append((parent, how)))
+    coach_module.choose_table("panel")
+    assert calls == [("panel", {"look": look_at})]
+    assert inspect.signature(Coach).parameters["choose_table"].default is coach_module.choose_table

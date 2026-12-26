@@ -2,7 +2,8 @@
 
 Every monitor is covered by a frozen picture of itself, so nothing on it moves while boxes are drawn. Three
 steps follow each other: the table, the dealer's cards, my cards. A sensible box is there from the start,
-Enter accepts it.
+Enter accepts it. If cards lie on the chosen table, the two boxes for cards are placed around them, and a line
+says whose card each one is taken for.
 
 All boxes are kept in pixels of the screenshot. Only at the very end are they converted to the units that
 ``mss`` uses for a monitor, with that monitor's own width and height. Window coordinates never enter the
@@ -11,13 +12,15 @@ result, so display scaling cannot shift it.
 
 from __future__ import annotations
 
+import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 
 import mss
-from PySide6.QtCore import QEventLoop, QObject, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
+import numpy as np
+from PySide6.QtCore import QEventLoop, QObject, QPoint, QPointF, QRect, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -35,12 +38,18 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from ..interfaces import Calibration, Rect
+from ..interfaces import LABEL_TO_VALUE, Calibration, DetectedCard, Rect, Zone, value_label
 from . import theme
 from .parts import RIGHT, Key, Looks, Text
 from .windows import ToolWindow
 
+log = logging.getLogger(__name__)
+
 type Zone4 = tuple[float, float, float, float]  # left, top, right, bottom as fractions
+
+#: Looks at a BGR picture of the chosen table. Gives the cards on it, at their places in that picture, and boxes
+#: for the dealer's cards and mine that fit them, or None if they do not tell. It is given the usual two boxes.
+type Look = Callable[[np.ndarray, Zone4, Zone4], tuple[Sequence[DetectedCard], tuple[Zone4, Zone4] | None]]
 
 
 class Step(IntEnum):
@@ -56,7 +65,10 @@ SUGGESTED: dict[Step, Zone4] = {
     Step.MINE: (0.25, 0.50, 0.75, 0.98),
 }
 WORDS: dict[Step, tuple[str, str]] = {
-    Step.TABLE: ("Drag a box around the table", "Every place where a card can lie belongs inside."),
+    Step.TABLE: (
+        "Drag a box around the table",
+        "Every place a card can lie goes inside. Best with a round dealt.",
+    ),
     Step.DEALER: ("Drag a box around the dealer's cards", "Leave room for a hand of six cards."),
     Step.MINE: (
         "Drag a box around your own cards",
@@ -87,11 +99,16 @@ class MonitorShot:
 class Selection:
     """The three boxes and the step we are at. Plain arithmetic, no windows."""
 
-    def __init__(self, shots: Sequence[MonitorShot], monitor: int = 0) -> None:
+    def __init__(self, shots: Sequence[MonitorShot], monitor: int = 0, look: Look | None = None) -> None:
         self.shots = shots
         self.monitor = monitor
         self.step = Step.TABLE
         self._drawn: dict[Step, QRectF] = {}
+        self._look = look
+        #: What was seen on which table, so that each table is looked at once.
+        self._sighted: tuple[tuple[int, QRect], Sequence[DetectedCard], tuple[Zone4, Zone4] | None] | None = (
+            None
+        )
 
     def limits(self, step: Step) -> QRectF:
         """The dealer's cards and mine lie on the table, the table lies on the monitor."""
@@ -103,9 +120,42 @@ class Selection:
             kept = self._drawn[step].intersected(outer)
             if not kept.isEmpty():
                 return kept
-        left, top, right, bottom = SUGGESTED[step]
+        offered = None if step is Step.TABLE or self._look is None else self._sight()[1]
+        left, top, right, bottom = SUGGESTED[step] if offered is None else offered[step - Step.DEALER]
         corner = outer.topLeft() + QPointF(left * outer.width(), top * outer.height())
         return QRectF(corner.x(), corner.y(), (right - left) * outer.width(), (bottom - top) * outer.height())
+
+    def _sight(self) -> tuple[Sequence[DetectedCard], tuple[Zone4, Zone4] | None]:
+        """The cards on the chosen table, and the boxes that fit them."""
+        assert self._look is not None
+        table = self.box(Step.TABLE).toAlignedRect()
+        if self._sighted is None or self._sighted[0] != (self.monitor, table):
+            try:
+                picture = _pixels(self.shots[self.monitor].image.copy(table))
+                cards, offered = self._look(picture, SUGGESTED[Step.DEALER], SUGGESTED[Step.MINE])
+            except Exception:  # choosing the table must work even if the recogniser does not
+                log.warning("Cannot look for cards on the chosen table", exc_info=True)
+                cards, offered = (), None
+            self._sighted = ((self.monitor, table), cards, offered)
+        return self._sighted[1], self._sighted[2]
+
+    def reading(self) -> str | None:
+        """Whose cards the two boxes take the cards on the table for, in words. None: there are none to go by."""
+        if self._look is None or not (cards := self._sight()[0]):
+            return None
+        table, chosen = self.box(Step.TABLE).toAlignedRect(), self.calibration()
+        of: dict[Zone, list[str]] = {zone: [] for zone in Zone}
+        for card in cards:
+            x, y = card.box.center
+            of[chosen.zone_at(x / table.width(), y / table.height())].append(
+                value_label(LABEL_TO_VALUE[card.label])
+            )
+        parts = [
+            f"{name} {' '.join(of[zone]) or 'none'}"
+            for zone, name in ((Zone.DEALER, "dealer"), (Zone.PLAYER, "yours"), (Zone.OTHER, "others"))
+            if of[zone] or zone is not Zone.OTHER
+        ]
+        return f"Now read as: {' · '.join(parts)}"
 
     def draw(self, box: QRectF, monitor: int | None = None) -> None:
         """Set the box of the current step."""
@@ -139,10 +189,15 @@ class RegionSelector(QObject):
     finished = Signal(object)
 
     def __init__(
-        self, shots: Sequence[MonitorShot], start_on: int = 0, parent: QObject | None = None
+        self,
+        shots: Sequence[MonitorShot],
+        start_on: int = 0,
+        parent: QObject | None = None,
+        *,
+        look: Look | None = None,
     ) -> None:
         super().__init__(parent)
-        self.selection = Selection(shots, start_on)
+        self.selection = Selection(shots, start_on, look)
         self.sheets = [_Sheet(self, number, shot) for number, shot in enumerate(shots)]
         self._over = False
 
@@ -453,6 +508,8 @@ class _Banner(QWidget):
             part.setVisible(here)
         if here:
             title, detail = WORDS[step]
+            if step is not Step.TABLE:
+                detail = self._selector.selection.reading() or detail
             self.progress.setText(f"Step {step + 1} of {len(Step)}")
         elif step is Step.TABLE:
             title, detail = "Is the table on this screen?", "Then drag a box around it here."
@@ -508,8 +565,11 @@ def _area(box: QRectF) -> float:
 # -- Taking the pictures --
 
 
-def calibrate(parent: QWidget | None = None) -> Calibration | None:
-    """Let the user choose the table. Returns None if they cancel or the screen cannot be captured."""
+def calibrate(parent: QWidget | None = None, *, look: Look | None = None) -> Calibration | None:
+    """Let the user choose the table. Returns None if they cancel or the screen cannot be captured.
+
+    With ``look`` the boxes for cards are placed around the cards that lie on the table.
+    """
     ours = [w for w in QApplication.topLevelWidgets() if isinstance(w, ToolWindow) and w.isVisible()]
     for window in ours:  # or they would be in the picture, on top of the table
         window.hide()
@@ -521,7 +581,7 @@ def calibrate(parent: QWidget | None = None) -> Calibration | None:
             shots, reason = [], str(problem)
         if shots:
             start_on = _monitor_of(parent, shots) if parent else 0
-            return RegionSelector(shots, start_on).run()
+            return RegionSelector(shots, start_on, look=look).run()
     finally:
         for window in ours:
             window.show()
@@ -551,6 +611,13 @@ def _is_blank(image: QImage) -> bool:
     """One colour all over: what some systems deliver instead of an error."""
     small = image.scaled(64, 64)
     return len({small.pixel(x, y) for x in range(64) for y in range(64)}) == 1
+
+
+def _pixels(image: QImage) -> np.ndarray:
+    """A picture as the recogniser takes it: rows of blue, green and red."""
+    image = image.convertToFormat(QImage.Format.Format_RGB32)
+    data = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine() // 4, 4)
+    return data[:, : image.width(), :3].copy()
 
 
 def _screen_of(shot: MonitorShot, screens: Sequence[QScreen]) -> QScreen:

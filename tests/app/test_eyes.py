@@ -42,6 +42,8 @@ class Table:
         self.threads: set[str] = set()
         self.told: list = []
         self.cards = 0
+        #: If set, these cards are seen lying there.
+        self.lying: tuple[DetectedCard, ...] | None = None
         self.watchers = 0
         self.complaints: tuple[str, ...] = ()
         self.table = TableMemory()  # which is told nothing, so every picture is taken for the table
@@ -79,6 +81,8 @@ class Table:
 
     @property
     def last_observation(self) -> FrameObservation:
+        if self.lying is not None:
+            return FrameObservation(0.0, self.lying)
         card = DetectedCard(Rect(0, 0, 5, 8), "7", 1.0, Zone.PLAYER)
         return FrameObservation(0.0, (card,) * self.cards)
 
@@ -502,3 +506,54 @@ def test_what_was_there_before_the_table_is_silently_forgotten(qtbot, desk, monk
     eyes.stop(wait=2.0)
     assert heard == [Sighting((), first_look=True), Sighting(tuple(cards), first_look=True)]
     assert troubles == []
+
+
+WRONG_BOXES = (
+    "The dealer's box and yours do not fit this table. Choose it again in the menu, with a round on it."
+)
+
+
+def lying(dealer: Zone, mine: Zone, x: int = 18) -> tuple[DetectedCard, ...]:
+    """The dealer's card at the top and mine further down, with these zones."""
+    return (DetectedCard(Rect(x, 2, 4, 3), "2", 1.0, dealer), DetectedCard(Rect(x, 20, 4, 3), "9", 1.0, mine))
+
+
+def test_boxes_that_do_not_fit_the_cards_are_said_and_taken_back(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.3)
+    table.lying = lying(Zone.DEALER, Zone.DEALER)
+    began = time.monotonic()
+    eyes.start(CALIBRATION, VISION)
+    qtbot.waitUntil(lambda: eyes.troubles == [WRONG_BOXES], timeout=3000)
+    assert time.monotonic() - began >= 0.3, "not for a card that is only passing"
+    table.lying = lying(Zone.DEALER, Zone.PLAYER)
+    qtbot.waitUntil(lambda: eyes.troubles == [WRONG_BOXES, ""], timeout=3000)
+
+
+def test_a_card_that_only_passes_a_box_is_not_taken_for_wrong_boxes(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.5)
+
+    def passing(number, *_):
+        table.lying = lying(Zone.DEALER, Zone.DEALER if number % 40 < 10 else Zone.PLAYER)
+        return []
+
+    table.happens = passing
+    eyes.start(CALIBRATION, VISION)
+    qtbot.wait(1500)
+    assert len(table.looked) > 40 and eyes.troubles == []
+
+
+def test_my_box_may_be_empty_once_it_has_held_cards(qtbot, eyes, table, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.2)
+    table.happens = lambda number, *_: [seen(1)] if number == 3 else []
+    table.lying = lying(Zone.DEALER, Zone.OTHER)
+    eyes.start(CALIBRATION, VISION)
+    qtbot.wait(800)
+    assert eyes.troubles == []
+
+
+def test_a_table_out_of_sight_matters_more_than_its_boxes(qtbot, looking, desk, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_WRONG_FOR", 0.2)
+    desk.watchers[0].last_observation = FrameObservation(0.0, lying(Zone.DEALER, Zone.DEALER, x=208))
+    qtbot.waitUntil(lambda: looking.troubles == [WRONG_BOXES], timeout=3000)
+    desk.place = None
+    qtbot.waitUntil(lambda: looking.troubles[-1] == OUT_OF_SIGHT, timeout=5000)

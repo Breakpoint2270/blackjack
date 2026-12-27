@@ -34,6 +34,8 @@ from ..interfaces import (
     Mode,
     PanelState,
     RoundQuestion,
+    RoundView,
+    SameCardQuestion,
     ShuffleQuestion,
     Zone,
     full_shoe,
@@ -244,6 +246,18 @@ SAME_ROUND = (
 )
 
 
+def _finished_rounds() -> tuple[RoundView, ...]:
+    """The two rounds before the one of the "stand" sample, newest first."""
+
+    def lay(labels: str, first_id: int) -> tuple[CardView, ...]:
+        return tuple(CardView(first_id + n, label) for n, label in enumerate(labels.split()))
+
+    return (
+        RoundView(2, lay("9 8", 200), (lay("10 3 5", 210),), lay("4 J 7", 220)),
+        RoundView(1, lay("A K", 240), (lay("9 9", 250),), lay("2 Q", 260)),
+    )
+
+
 def panel_samples() -> dict[str, PanelState]:
     """Name to state, in the order of a round."""
     manual, screen = {"mode": Mode.MANUAL}, {"mode": Mode.SCREEN}
@@ -253,6 +267,7 @@ def panel_samples() -> dict[str, PanelState]:
     split_four = {"edge": 0.013332, "stake": 45, "kelly": 99.8}
 
     decision = _Table(RICH, dealer="K").hand("10 6", answer="sixteen").state(**screen, **sixteen)
+    decision = replace(decision, past=_finished_rounds())
     four = (
         _Table(RICH, dealer="7")
         .hand("8 K", answer="four_first", split=True)
@@ -316,6 +331,9 @@ def panel_samples() -> dict[str, PanelState]:
         ),
         "shuffle-question": replace(decision, question=ShuffleQuestion(MISSED_SHUFFLE), questions_waiting=0),
         "round-question": replace(decision, question=RoundQuestion(SAME_ROUND), questions_waiting=0),
+        "same-card-question": replace(
+            decision, question=SameCardQuestion(2, "6", Zone.PLAYER), questions_waiting=0
+        ),
         "paused": replace(decision, paused=True, status="Paused"),
         "warning": replace(decision, level=Level.WARN, status=LONG_WARNING),
         "error": _Table(RICH).state(

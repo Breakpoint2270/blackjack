@@ -74,6 +74,11 @@ IMPORTANT = {
     "question": ["Stand", "19 against 7, check the marked card", "Which card is this?", "2 more to ask"],
     "shuffle-question": ["Stand", "Was the shoe shuffled?", MISSED_SHUFFLE],
     "round-question": ["Stand", "Is it still the same round?", SAME_ROUND],
+    "same-card-question": [
+        "Stand",
+        "The card you added?",
+        "You added a 6 to your cards, and now the screen shows one there. It is counted once.",
+    ],
     "paused": ["Paused", "Cards on the table are not being followed"],
     "warning": ["Stand", LONG_WARNING],
     "error": ["Needs attention", "The screen could not be captured. Trying again."],

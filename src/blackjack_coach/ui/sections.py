@@ -506,6 +506,8 @@ class PastView(TableView):
         self.older_key = Key(self, "\u2039", size=17, weight=theme.STRONG, name="Older round")
         self.newer_key = Key(self, "\u203a", size=17, weight=theme.STRONG, name="Newer round")
         self.back_key = Key(self, "Back", name="Back to this round")
+        self.older_key.setToolTip("The round before this one")
+        self.newer_key.setToolTip("The round after this one")
         self.older_key.clicked.connect(self.older)
         self.newer_key.clicked.connect(self.newer)
         self.back_key.clicked.connect(self.back)
@@ -582,11 +584,9 @@ class OddsView(QWidget):
         self.past = Key(self, "Last round \u203a", size=12, look=Looks.QUIET, name="Show the last round")
         self.past.setToolTip("Fix a card of the last round, or add one that was missed")
         self.past.clicked.connect(self.past_wanted)
+        self.past.hide()
 
-    def show_odds(
-        self, odds: tuple[float, ...], hand: HandView | None, advice: Advice | None, *, past: bool = False
-    ) -> None:
-        self.past.setVisible(past)
+    def show_odds(self, odds: tuple[float, ...], hand: HandView | None, advice: Advice | None) -> None:
         busts_from = 11
         if hand is not None and hand.status == "playing":
             hard = sum(LABEL_TO_VALUE[c.label] for c in hand.cards)

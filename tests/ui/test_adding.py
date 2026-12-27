@@ -238,6 +238,7 @@ class TestTheRoundsThatAreOver:
         assert "Last round" in texts(panel)
         assert {"You: 8", "You: 4", "Dealer: 6", "Dealer: 5", "Others: 2"} <= button_names(panel)
         assert "You: 6" not in button_names(panel), "the cards of this round are put away"
+        assert "Show the last round" not in button_names(panel), "it is what is shown"
         assert panel.band.word.text() == "Hit" and panel.figures.isVisible(), "the call stays"
         assert not panel.options.isVisible()
         assert overflow(panel) == [] and hard_to_read(panel) == []

@@ -422,7 +422,7 @@ class AddPicker(_Paper):
             key.setGeometry(left, top, (n + 1) * room // len(wide) - n * room // len(wide), 22)
 
         ranks_top, note_top = top + 26, self.height() - 23
-        tall = min(40, max(18, (note_top - 3 - ranks_top - 2) // 2))
+        tall = min(48, max(18, (note_top - 3 - ranks_top - 2) // 2))
         for n, key in enumerate(self.ranks):
             row, column = divmod(n, 5)
             key.setGeometry(LEFT_EDGE + column * 55, ranks_top + row * (tall + 2), 52, tall)

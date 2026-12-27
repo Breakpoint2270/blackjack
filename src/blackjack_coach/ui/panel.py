@@ -110,7 +110,7 @@ class SidePanel(ToolWindow):
             source=state.advice_source,
             guidance=guidance(state),
         )
-        self.odds.show_odds(state.next_card, hand, advice, past=bool(state.past))
+        self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)
         self.footer.show_state(state, footer_status(state, call))
         line = insurance_line(advice)
@@ -140,6 +140,7 @@ class SidePanel(ToolWindow):
         chosen = card.card_id if card else None
         self.table.setVisible(past is None)
         self.past.setVisible(past is not None)
+        self.odds.past.setVisible(past is None and bool(self._state.past))
         if past is None:
             view = self.table
             height = self.table.show_state(

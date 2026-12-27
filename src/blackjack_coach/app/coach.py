@@ -391,6 +391,8 @@ class Coach(QObject):
             return
         self._doubted_shuffle |= any(_doubtful(event) for event in sighting.events)
         if sighting.first_look:
+            if not sighting.cards:
+                self.money.table_was_empty()
             self.session.first_look(sighting.events)
         else:
             for event in sighting.events:

@@ -858,6 +858,31 @@ def test_a_round_left_on_the_table_is_not_counted_again_after_a_restart(play):
     assert again.sees(*a_win, first_look=True).balance == 10_010
 
 
+def test_a_new_round_with_the_same_cards_is_counted_after_a_restart_at_an_empty_table(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    again.sees(first_look=True)  # nothing lies on the table
+    again.sees(a_win[0], first_look=True)  # then cards are dealt, one at a time
+    assert again.sees(*a_win[1:]).balance == 10_020
+
+
+def test_a_round_that_comes_into_view_as_a_whole_after_a_restart_is_not_counted_again(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    again.sees(first_look=True)  # the simulator's window is not in front yet
+    assert again.sees(*a_win, first_look=True).balance == 10_010
+
+
 def rich_shoe(player):
     """Many small cards have gone to other players and the table is clear: betting on this shoe is worth it."""
     small = ["5"] * 26 + ["4"] * 24 + ["6"] * 20

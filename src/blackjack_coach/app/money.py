@@ -156,6 +156,7 @@ class Bankroll:
         self._offer = 0.0  # suggested for the next round, 0 to sit out
         self._said: float | None = None  # what the user says the next round's bet is
         self._taken_back: tuple[float, Cards] | None = None  # bet and cards of a round that is gone
+        self._after_empty = False  # the next round that is seen follows a table without a card
 
     @property
     def balance(self) -> float:
@@ -224,6 +225,11 @@ class Bankroll:
         """This is what there is now. Rounds that turn out otherwise later still count the difference."""
         self._base = balance - sum(self._money(r) for r in self._rounds)
 
+    def table_was_empty(self) -> None:
+        """A table without a card was seen. A round that was counted before can only come back as a whole, when
+        what hid it is gone. Cards that arrive one by one belong to a new round, however alike."""
+        self._after_empty = True
+
     def follow(self, rounds: Sequence[MyRound], rules: Rules, *, forgotten: Sequence[MyRound] = ()) -> None:
         """``rounds``: all that the game knows and could still change its mind about, oldest first.
         ``forgotten``: those that it cannot change any more, from now on a part of the balance.
@@ -248,8 +254,9 @@ class Bankroll:
         same = mine == counted_mine and not Counter(counted_dealer) - Counter(dealer)
         if same and all(i > 0 for i in first.ids):
             self._old.update(first.ids)
-        if len(rounds) > 1:
+        if len(rounds) > 1 or (self._after_empty and not same):
             self._loaded = None
+        self._after_empty = False
 
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
         """A wrong card was taken back, or a window covered the table and its cards were counted anew."""

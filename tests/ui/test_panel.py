@@ -77,7 +77,7 @@ IMPORTANT = {
     "paused": ["Paused", "Cards on the table are not being followed"],
     "warning": ["Stand", LONG_WARNING],
     "error": ["Needs attention", "The screen could not be captured. Trying again."],
-    "fullest": ["Hit", "Hand 3: 15 against 7, check the marked card", "3 more to ask", LONG_WARNING, "+7"],
+    "fullest": ["Hit", "Hand 3: 15 against 7, check the marked card", "3 more to ask", LONG_WARNING, "+9"],
 }
 
 

@@ -1,13 +1,15 @@
-"""The card of paper on which the panel asks something, and the one that names a card you clicked.
+"""The card of paper on which the panel asks something, the one that names a card you clicked, and the one
+with which you add cards that were missed.
 
-Both take the place of the next-card odds inside the panel. Nothing pops up, nothing takes the keyboard, and
-the advice above and the count below stay where they are. An unanswered question can simply be ignored: the
-best guess is already counted.
+All of them take the place of the next-card odds inside the panel. Nothing pops up, nothing takes the
+keyboard, and the advice above and the count below stay where they are. An unanswered question can simply be
+ignored: the best guess is already counted.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
@@ -16,13 +18,19 @@ from PySide6.QtWidgets import QWidget
 
 from ..interfaces import (
     FACE_LABELS,
+    VALUE_LABELS,
+    AddCard,
     AnswerRound,
+    AnswerSameCard,
     AnswerShuffle,
     CardQuestion,
     CardView,
     CorrectCard,
+    CountCard,
     RoundQuestion,
+    SameCardQuestion,
     ShuffleQuestion,
+    Zone,
 )
 from . import theme
 from .parts import CENTER, RIGHT, HintPlace, Key, Looks, Text
@@ -30,8 +38,13 @@ from .parts import CENTER, RIGHT, HintPlace, Key, Looks, Text
 LEFT_EDGE = 14
 WIDTH = 272
 NOT_A_CARD = "Not a card"
+REMOVE = "Remove"
+#: Where a card can turn up that was also added by hand, in the words of the question about it.
+_TO_WHOM = {Zone.PLAYER: "to your cards", Zone.DEALER: "for the dealer", Zone.OTHER: "for the others"}
 #: The least height in which a question fits.
 MIN_HEIGHT = 124
+#: The room for what has been added.
+_NOTE_WIDTH = 128
 #: Clicks are ignored for this long after a question appears or is answered. The next question turns up
 #: in the same place, and the second half of a double click must not answer it.
 SETTLE = 0.35
@@ -63,12 +76,18 @@ class _GuessKey(Key):
         painter.drawText(QRectF(0, middle + 7, self.width(), 15), CENTER, self.hint)
 
 
+_Question = CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion
+#: The questions that are answered with yes or no.
+_YES_OR_NO = (ShuffleQuestion, RoundQuestion, SameCardQuestion)
+
+
 class QuestionCard(_Paper):
-    """Asks what a card is, whether the shoe was shuffled, or whether the round is still the same."""
+    """Asks what a card is, whether the shoe was shuffled, whether the round is still the same, or whether a
+    card on the screen is one that was added by hand."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self._question: CardQuestion | ShuffleQuestion | RoundQuestion | None = None
+        self._question: _Question | None = None
         self._picture: QPixmap | None = None
         self._ready_at = 0.0
         self.waiting = Text(self, 12, weight=theme.MEDIUM, ink=theme.INK_SOFT, align=RIGHT)
@@ -88,7 +107,7 @@ class QuestionCard(_Paper):
         self.yes.clicked.connect(lambda: self._decide(True))
         self.no.clicked.connect(lambda: self._decide(False))
 
-    def ask(self, question: CardQuestion | ShuffleQuestion | RoundQuestion | None, waiting: int) -> None:
+    def ask(self, question: _Question | None, waiting: int) -> None:
         """Show ``question``; ``waiting`` more are queued behind it."""
         self.waiting.setText(f"{waiting} more to ask" if waiting else "")
         if question == self._question:
@@ -99,13 +118,20 @@ class QuestionCard(_Paper):
         for widget in (*self.guesses, *self.others, self.not_a_card):
             widget.setVisible(about_card)
         for widget in (self.reason, self.yes, self.no):
-            widget.setVisible(isinstance(question, ShuffleQuestion | RoundQuestion))
+            widget.setVisible(isinstance(question, _YES_OR_NO))
         if isinstance(question, CardQuestion):
             self._ask_about_card(question)
         elif isinstance(question, ShuffleQuestion):
             self._ask_yes_or_no("Was the shoe shuffled?", question.reason, "Yes, shuffled", "No")
         elif isinstance(question, RoundQuestion):
             self._ask_yes_or_no("Is it still the same round?", question.reason, "Yes, the same", "No, new")
+        elif isinstance(question, SameCardQuestion):
+            article = "an" if question.label in ("A", "8") else "a"
+            reason = (
+                f"You added {article} {question.label} {_TO_WHOM[question.zone]}, and now the screen shows one "
+                "there. It is counted once."
+            )
+            self._ask_yes_or_no("The card you added?", reason, "Yes, the same", "No, another")
         self._arrange()
         self.update()
 
@@ -146,8 +172,10 @@ class QuestionCard(_Paper):
             self._answer(AnswerShuffle(yes))
         elif isinstance(self._question, RoundQuestion):
             self._answer(AnswerRound(yes))
+        elif isinstance(self._question, SameCardQuestion):
+            self._answer(AnswerSameCard(self._question.card_id, yes))
 
-    def _answer(self, command: CorrectCard | AnswerShuffle | AnswerRound) -> None:
+    def _answer(self, command: CorrectCard | AnswerShuffle | AnswerRound | AnswerSameCard) -> None:
         now = time.monotonic()
         if now >= self._ready_at:
             self._ready_at = now + SETTLE
@@ -163,7 +191,7 @@ class QuestionCard(_Paper):
         self.title.put(LEFT_EDGE, 24, 180)
         self.waiting.put(LEFT_EDGE + 180, 24, WIDTH - 180)
         bottom = self.height() - 10
-        if isinstance(self._question, ShuffleQuestion | RoundQuestion):
+        if isinstance(self._question, _YES_OR_NO):
             tall = min(52, 30 + (self.height() - MIN_HEIGHT) // 3)
             self.reason.put(LEFT_EDGE, 44, WIDTH, lines=max(2, (bottom - tall - 32) // 17))
             self.yes.setGeometry(LEFT_EDGE, bottom - tall, 176, tall)
@@ -225,6 +253,9 @@ class RankPicker(_Paper):
     def open(self, card: CardView) -> None:
         self.card = card
         self.title.setText("Which card is this?" if card.unsure else f"Change this {card.label} to")
+        remove, name = (REMOVE, REMOVE) if card.typed else ("Not a\ncard", NOT_A_CARD)
+        self.not_a_card.setText(remove)
+        self.not_a_card.setAccessibleName(name)
         for key in self.ranks:
             key.set_look(Looks.ON_PAPER_STRONG if key.text() == card.label else Looks.ON_PAPER)
 
@@ -240,6 +271,165 @@ class RankPicker(_Paper):
         for n, key in enumerate((*self.ranks, self.not_a_card)):
             row, column = divmod(n, 7)
             key.setGeometry(LEFT_EDGE + column * 39, 40 + row * (tall + 4), 38, tall)
+
+
+class AddPicker(_Paper):
+    """Adds cards that were missed, one tap each. It stays open until "Done".
+
+    The cards go to one place: whose row the + was in, or another one chosen here. "Off table" is for a card
+    that has been seen but belongs to nobody any more; it only counts against the shoe.
+    """
+
+    closed = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        #: The round the cards belong to, if it is over. None: the present one.
+        self.round: int | None = None
+        #: Where the cards go: a zone and, after a split, which of my hands. No zone: off the table.
+        self.zone: Zone | None = Zone.PLAYER
+        self.hand: int | None = None
+        self._hands = 1
+        self._floor = 0  # typed cards have falling ids: those below this were added with this picker
+        self._newest: int | None = None
+        self.hand_keys = [
+            Key(self, str(n + 1), look=Looks.ON_PAPER, name=f"Destination: Hand {n + 1}") for n in range(4)
+        ]
+        self.you = Key(self, "You", look=Looks.ON_PAPER, name="Destination: You")
+        self.dealer = Key(self, "Dealer", look=Looks.ON_PAPER, name="Destination: Dealer")
+        self.others = Key(self, "Others", look=Looks.ON_PAPER, name="Destination: Others")
+        self.off_table = Key(self, "Off table", size=12, look=Looks.ON_PAPER, name="Destination: Off table")
+        self.off_table.setToolTip("A card that has left the table without having been entered")
+        for n, key in enumerate(self.hand_keys):
+            key.clicked.connect(lambda _=False, n=n: self._go_to(Zone.PLAYER, n))
+        self.you.clicked.connect(lambda: self._go_to(Zone.PLAYER, None))
+        self.dealer.clicked.connect(lambda: self._go_to(Zone.DEALER, None))
+        self.others.clicked.connect(lambda: self._go_to(Zone.OTHER, None))
+        self.off_table.clicked.connect(lambda: self._go_to(None, None))
+        self.ranks = [
+            Key(self, label, size=18, weight=theme.STRONG, look=Looks.ON_PAPER) for label in VALUE_LABELS
+        ]
+        for value, key in enumerate(self.ranks, start=1):
+            key.clicked.connect(lambda _=False, value=value: self.add(value))
+            key.setToolTip("Add a 10, J, Q or K" if value == 10 else f"Add {key.text()}")
+        self.note = Text(self, 13, ink=theme.INK)
+        self.take_back = Key(self, "Take back", look=Looks.ON_PAPER)
+        self.take_back.clicked.connect(self._take_back)
+        self.done = Key(self, "Done", look=Looks.ON_PAPER_STRONG)
+        self.done.clicked.connect(self.closed)
+
+    def start(self, zone: Zone, hand: int | None, *, round: int | None, added: Sequence[CardView]) -> None:
+        """A new choice of where. ``added`` are the cards typed so far, so that the new ones can be told."""
+        self.zone, self.hand, self.round = zone, hand, round
+        self._floor = min((card.card_id for card in added), default=0)
+
+    def show_state(self, hands: int, active: int, added: Sequence[CardView]) -> None:
+        """``hands`` of mine are on the table (of the round in question), ``active`` is the one being played."""
+        self._hands = hands
+        if self.zone is Zone.PLAYER:
+            if hands < 2:
+                self.hand = None
+            elif self.hand is None or self.hand >= hands:
+                self.hand = min(active, hands - 1)
+        new = sorted((c for c in added if c.card_id < self._floor), key=lambda c: -c.card_id)
+        self._newest = new[-1].card_id if new else None
+        self._say([card.label for card in new])
+        self._show_places()
+        self._arrange()
+
+    def add(self, value: int) -> None:
+        if self.zone is None:
+            self.command.emit(CountCard(value))
+        else:
+            self.command.emit(AddCard(value, self.zone, self.hand, self.round))
+
+    def _go_to(self, zone: Zone | None, hand: int | None) -> None:
+        self.zone, self.hand = zone, hand
+        self._show_places()
+        self._arrange()
+
+    def _take_back(self) -> None:
+        if self._newest is not None:
+            self.command.emit(CorrectCard(self._newest, None))
+
+    def _say(self, labels: list[str]) -> None:
+        self.take_back.setVisible(bool(labels))
+        if not labels:
+            self.note.set_ink(theme.INK_SOFT)
+            self.note.setText("Tap each card")
+            return
+        self.note.set_ink(theme.INK)
+        metrics, shown = self.note.fontMetrics(), labels
+        text = f"Added: {', '.join(shown)}"
+        while len(shown) > 1 and metrics.horizontalAdvance(text) > _NOTE_WIDTH - 2:
+            shown = shown[1:]  # the newest cards matter
+            text = f"Added: \u2026, {', '.join(shown)}"
+        self.note.setText(text)
+
+    def _show_places(self) -> None:
+        split = self._hands > 1
+        self.you.setVisible(not split)
+        for n, key in enumerate(self.hand_keys):
+            key.setVisible(split and n < self._hands)
+        self.off_table.setVisible(self.round is None)  # a round that is over has nothing off the table
+        chosen = {
+            (Zone.PLAYER, None): self.you,
+            (Zone.DEALER, None): self.dealer,
+            (Zone.OTHER, None): self.others,
+            (None, None): self.off_table,
+        }.get((self.zone, self.hand))
+        if chosen is None and self.hand is not None:
+            chosen = self.hand_keys[self.hand]
+        for key in (*self.hand_keys, self.you, self.dealer, self.others, self.off_table):
+            key.set_look(Looks.ON_PAPER_STRONG if key is chosen else Looks.ON_PAPER)
+        match self.zone:
+            case Zone.PLAYER:
+                where = "your hand" if self.hand is None else f"hand {self.hand + 1}"
+                self.title.setText(f"Add to {where}")
+            case Zone.DEALER:
+                self.title.setText("Add to the dealer")
+            case Zone.OTHER:
+                self.title.setText("Add to the others")
+            case None:
+                self.title.setText("Count a card off the table")
+
+    # .. looks ..
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        self._arrange()
+
+    def _arrange(self) -> None:
+        """Keys as large as the room allows. Where there is very little, the title goes first: the lit
+        place says where the cards go."""
+        titled = self.height() >= MIN_HEIGHT
+        self.title.setVisible(titled)
+        self.title.put(LEFT_EDGE, 18, WIDTH)
+        top = 24 if titled else 4
+
+        shown = [k for k in (*self.hand_keys, self.you) if not k.isHidden()]
+        wide = [k for k in (self.dealer, self.others, self.off_table) if not k.isHidden()]
+        narrow = 23 if self._hands > 1 else 0
+        if narrow:
+            x = LEFT_EDGE
+            for key in shown:
+                key.setGeometry(x, top, narrow, 22)
+                x += narrow + 2
+        else:
+            x, wide = LEFT_EDGE, [*shown, *wide]
+        room = LEFT_EDGE + WIDTH - x - 2 * (len(wide) - 1)
+        for n, key in enumerate(wide):
+            left = x + n * 2 + n * room // len(wide)
+            key.setGeometry(left, top, (n + 1) * room // len(wide) - n * room // len(wide), 22)
+
+        ranks_top, note_top = top + 26, self.height() - 23
+        tall = min(40, max(18, (note_top - 3 - ranks_top - 2) // 2))
+        for n, key in enumerate(self.ranks):
+            row, column = divmod(n, 5)
+            key.setGeometry(LEFT_EDGE + column * 55, ranks_top + row * (tall + 2), 52, tall)
+
+        self.note.put(LEFT_EDGE, note_top + 15, _NOTE_WIDTH)
+        self.take_back.setGeometry(LEFT_EDGE + _NOTE_WIDTH + 4, note_top, 78, 20)
+        self.done.setGeometry(LEFT_EDGE + WIDTH - 60, note_top, 60, 20)
 
 
 def _pixmap(picture: np.ndarray | None) -> QPixmap | None:

@@ -185,6 +185,22 @@ class TestShows:
             ),
             (replace(SPLIT, others=MANY), "Left: 11, 16 others"),
             (replace(SPLIT, dealer=cards("7", "K", first_id=90), others=MANY), "Dealer 17, 16 others"),
+            (
+                sixteen_against_ten(dealer=cards("K", "7", first_id=90), round_done=True),
+                "Done: 16 against 17",
+            ),
+            (
+                sixteen_against_ten(dealer=cards("K", "7", first_id=90), others=MANY, round_done=True),
+                "Done: 16 against 17, 16 others",
+            ),
+            (
+                replace(SPLIT, dealer=cards("7", "K", first_id=90), round_done=True),
+                "Done: dealer 17",
+            ),
+            (
+                PanelState(dealer=cards("K", "7"), others=cards("5", first_id=50), round_done=True),
+                "Done: dealer 17, 1 other",
+            ),
         ],
     )
     def test_echoes_what_was_entered(self, pad, state, echo):

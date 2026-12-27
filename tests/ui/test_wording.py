@@ -317,6 +317,8 @@ class TestTheRest:
     def test_guidance_only_before_the_first_card(self):
         assert "every card you see" in guidance(PanelState(mode=Mode.MANUAL))
         assert "Click a card" in guidance(PanelState(mode=Mode.SCREEN))
+        assert "+" in guidance(PanelState(mode=Mode.SCREEN))
+        assert "+" in guidance(PanelState(mode=Mode.MANUAL))
         assert guidance(sixteen_against_ten()) == ""
         assert guidance(PanelState(others=cards("5"))) == ""
 

@@ -403,3 +403,34 @@ class CardChip(Button):
             painter.setPen(QPen(theme.color(theme.CHALK if self._unsure else theme.INK), 1.5))
             inset = 2.25  # leaves a rim of paper, or the ring would melt into the dark ground
             painter.drawRoundedRect(box.adjusted(inset, inset, -inset, -inset), 1.5, 1.5)
+
+
+class AddChip(Button):
+    """The place for one more card at the end of a row: for a card that the screen has missed."""
+
+    asked = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent, "Add a card")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clicked.connect(self.asked)
+
+    def show_for(self, owner: str) -> None:
+        name = f"Add a card to {owner}"
+        if name != self.accessibleName():
+            self.setAccessibleName(name)
+            self.setToolTip(f"{name}, for example one that was missed")
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        lit = self.underMouse() or self.isDown()
+        painter.setPen(QPen(theme.color(theme.CHALK if lit else theme.DUST), 1))
+        painter.setBrush(theme.color(theme.CUSHION_LIT) if lit else Qt.BrushStyle.NoBrush)
+        box = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+        painter.drawRoundedRect(box, 3, 3)
+        middle, arm = box.center(), min(5.0, box.width() / 2 - 4)
+        painter.setPen(QPen(theme.color(theme.CHALK), 1.6))
+        painter.drawLine(QPointF(middle.x() - arm, middle.y()), QPointF(middle.x() + arm, middle.y()))
+        painter.drawLine(QPointF(middle.x(), middle.y() - arm), QPointF(middle.x(), middle.y() + arm))
+        self.paint_ring(painter, theme.CHALK, radius=3)

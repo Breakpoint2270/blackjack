@@ -1,8 +1,9 @@
 """The tracker alone: hand-written tables for each rule, and random games with tired eyes.
 
 A card is written as rank, zone and place: ``"10p@500,400"`` is a ten in my zone. ``p`` is the player's zone,
-``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful. The suit
-may stand behind the rank: ``"10sp@500,400"`` is the ten of spades. Without it, nobody can tell the suit.
+``d`` the dealer's, ``o`` that of the others. A question mark behind it means that the reading is doubtful, a tilde
+that the card is small, as other players' cards are at some tables. The suit may stand behind the rank:
+``"10sp@500,400"`` is the ten of spades. Without it, nobody can tell the suit.
 """
 
 import random
@@ -37,11 +38,14 @@ WIDTH, HEIGHT = 80, 112  # of a card; its rank is 14 x 20
 
 
 def card(text: str) -> SeenCard:
-    label, suit, zone, x, y, doubt = re.fullmatch(r"(\w+?)([shdc]?)([pdo])@(\d+),(\d+)(\?)?", text).groups()
+    pattern = r"(\w+?)([shdc]?)([pdo])@(\d+),(\d+)(\?)?(~)?"
+    label, suit, zone, x, y, doubt, small = re.fullmatch(pattern, text).groups()
     x, y, confidence = int(x), int(y), 0.6 if doubt else 0.98
-    face = Rect(x - 5, y - 5, WIDTH, HEIGHT)
+    scale = 0.7 if small else 1.0
+    face = Rect(x - 4, y - 4, round(scale * WIDTH), round(scale * HEIGHT))
     chances = ((label, confidence), ("Q" if label != "Q" else "K", 1 - confidence))
-    return SeenCard(Rect(x, y, 14, 20), label, confidence, ZONES[zone], chances, face=face, suit=suit)
+    rank = Rect(x, y, round(scale * 14), round(scale * 20))
+    return SeenCard(rank, label, confidence, ZONES[zone], chances, face=face, suit=suit)
 
 
 class Table:
@@ -1617,3 +1621,80 @@ def test_whole_shoes_on_a_slow_computer(seed, fps):
     score, _ = play(seed, Eyes(), fps=fps)
     assert mistakes(score) == {}, score.notes
     assert score.rounds_found == score.rounds > 0
+
+
+# --------------------------------------------------------------------------------------------------
+# Other players whose cards are smaller than mine, and lie where mine could be
+# --------------------------------------------------------------------------------------------------
+
+
+def counted(events) -> dict[str, str]:
+    """What is counted in the end: label -> zone, after everything that was taken back."""
+    cards = {}
+    for event in events:
+        if isinstance(event, CardSeen):
+            cards[event.card_id] = (event.label, event.zone)
+        elif isinstance(event, CardRetracted):
+            del cards[event.card_id]
+    return {label: str(zone) for label, zone in cards.values()}
+
+
+def test_a_small_card_beside_my_own_is_another_players():
+    table = Table()
+    table.seconds(1, "5p@300,400~ 10p@500,400 9d@500,100")
+    assert counted(table.events) == {"5": "other", "10": "player", "9": "dealer"}
+
+
+def test_a_small_card_that_came_first_is_moved_out_of_my_hand_when_mine_appears():
+    table = Table()
+    table.seconds(1, "5p@300,400~")
+    assert counted(table.events) == {"5": "player"}  # nothing to compare it with yet
+    table.seconds(1, "5p@300,400~ 10p@500,400")
+    assert counted(table.events) == {"5": "other", "10": "player"}
+    assert len(labels(table.events)) == 3  # the five was taken back and given to the others
+
+
+def test_in_later_rounds_a_small_card_that_comes_first_is_another_players_at_once():
+    table = Table()
+    table.seconds(1, "5p@300,400~ 10p@500,400 6p@520,400 9d@500,100")
+    table.seconds(2)  # the round is over
+    later = table.seconds(1, "4p@300,400~")
+    assert counted(later) == {"4": "other"}
+    assert not [e for e in later if isinstance(e, CardRetracted)]
+
+
+def test_a_table_that_was_made_smaller_keeps_my_cards_mine():
+    table = Table()
+    table.seconds(1, "5p@300,400~ 10p@500,400 6p@520,400 9d@500,100")
+    table.seconds(2)
+    table.seconds(1, "8p@400,300~")  # without the dealer's card, nobody can tell that the table has shrunk
+    table.seconds(1, "8p@400,300~ 7p@414,300~ 3d@400,80~")
+    assert counted(table.events)["8"] == "player"
+    assert counted(table.events)["7"] == "player"
+
+
+def test_small_cards_are_not_others_at_a_table_where_every_card_is_as_small_as_the_others():
+    table = Table()
+    table.seconds(1, "10p@500,400~ 6p@514,400~ 9d@500,100~")
+    table.seconds(2)
+    table.seconds(1, "8p@500,400~ 3d@500,100~")
+    assert [str(e.zone) for e in table.events if isinstance(e, CardSeen)][-2:] == ["player", "dealer"]
+
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_the_tail_of_my_own_card_does_not_make_my_others_look_small(label):
+    table = Table()
+    tall = with_rank(f"{label}p@500,400", 26)
+    table.look([tall, card("5p@520,400")], pictures=15)  # the dealer's card is not there yet
+    assert {e.zone for e in table.events if isinstance(e, CardSeen) and e.label == "5"} == {Zone.PLAYER}
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
+    table = Table()
+    table.seconds(1, "10p@500,400 9d@500,100")
+    tall = with_rank(f"{label}p@314,400", 18)  # as high as mine nearly, for its tail
+    table.look([card("10p@500,400"), card("9d@500,100"), tall], pictures=15)  # the first of another player
+    table.look([card("10p@500,400"), card("9d@500,100"), tall, card("4p@300,400~")], pictures=15)
+    assert counted(table.events)[label] == "other"

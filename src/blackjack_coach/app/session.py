@@ -242,6 +242,8 @@ class _Replay:
     seats: dict[int, _Seat] = field(default_factory=dict)
     #: When the last card was dealt.
     latest: float = 0.0
+    #: When my first card of this round was dealt, if I have one.
+    mine_since: float | None = None
     active: int = 0
     drafts: list[Draft] = field(default_factory=list)
     #: Drafts of finished rounds by round number.
@@ -351,6 +353,8 @@ class _Replay:
         self.latest = max(self.latest, e.t)
 
     def _player_card(self, e: CardSeen, card: _Card) -> None:
+        if self.mine_since is None:
+            self.mine_since = e.t
         if not self.hands:
             self.hands.append(_Hand([]))
             self.active = 0
@@ -376,11 +380,13 @@ class _Replay:
 
     def _other_players_card(self, e: CardSeen) -> None:
         """If he plays after me, my own moves are over by now, and I did not know this card when I made them."""
+        # A card may be reported late, such as one that was taken for mine at first. When it was dealt counts.
+        since_mine = self.mine_since is not None and e.t >= self.mine_since
         seat = self.seats.get(e.joins) if e.joins is not None else None
-        seat = self.seats[e.card_id] = seat or _Seat(after_me=bool(self.hands))
+        seat = self.seats[e.card_id] = seat or _Seat(after_me=since_mine)
         seat.cards += 1
         his_turn = seat.after_me and seat.cards > 2  # the first two are dealt to everybody
-        for hand in self.hands:
+        for hand in self.hands if since_mine else ():
             if his_turn or len(self.hands) > 1 or len(hand.cards) > 2:
                 self._turn_is_over(hand)
 
@@ -495,7 +501,7 @@ class _Replay:
         self.finished[self.round] = self.drafts
         self.drafts = []
         self.hands, self.dealer, self.others, self.active = [], [], [], 0
-        self.seats = {}
+        self.seats, self.mine_since = {}, None
         self.round += 1
 
 

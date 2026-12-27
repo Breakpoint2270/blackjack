@@ -372,6 +372,8 @@ class DetectedCard:
     candidates: tuple[tuple[str, float], ...] = ()  # best guesses, most likely first
     patch: np.ndarray | None = field(default=None, compare=False, repr=False)
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: It lies in my box but is too small to be mine, so it is taken for another player's: zone says ``OTHER``.
+    small: bool = False
 
 
 @dataclass(frozen=True, slots=True)

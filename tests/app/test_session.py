@@ -477,6 +477,15 @@ class TestDecisionLog:
         [stand] = records(s, {Action.STAND: 0.1})
         assert stand.unseen == remove_cards(EIGHT, (9, 10, 6, 3, 2, 4))
 
+    def test_a_card_that_was_first_taken_for_mine_keeps_its_place_in_the_dealing_order(self):
+        """His cards are smaller than mine, which only shows once mine lies beside his. He still plays before me."""
+        s = play(screen(), seen(1, "9"), seen(2, "10"), CardRetracted(1))
+        play(s, replace(seen(3, "9", Zone.OTHER), t=1.0), seen(4, "6", Zone.DEALER))
+        play(s, seen(5, "3", Zone.OTHER, joins=3), seen(6, "2"), seen(7, "4", Zone.OTHER, joins=5))
+        play(s, seen(8, "K", Zone.DEALER), NewRound(9.0))
+        [stand] = records(s, {Action.STAND: 0.1})
+        assert (stand.cards, stand.unseen) == ((10, 2), remove_cards(EIGHT, (9, 10, 6, 3, 2, 4)))
+
     def test_after_i_have_drawn_any_other_players_card_means_that_i_stood(self):
         s = play(manual(), 10, 6, 2, 5, SetTarget(Zone.OTHER), 7, 8, SetTarget(Zone.DEALER), 10)
         play(s, StartNewRound())

@@ -876,6 +876,20 @@ def test_the_bet_written_down_is_the_one_shown_before_the_deal(watching):
     assert watching.sees(*cards).last_round.stake == shown
 
 
+def test_a_table_cleared_and_dealt_at_once_gets_the_bet_that_was_shown_before_it(watching):
+    """Some tables take the old cards away only as they deal the new ones."""
+    old = rich_shoe(watching).stake
+    big = ["10"] * 30 + ["A"] * 8  # these make the next round look much worse
+    others = [seen(2000 + n, label, Zone.OTHER) for n, label in enumerate(big)]
+    mine = (seen(3000, "10"), seen(3001, "9"), seen(3002, "10", Zone.DEALER), seen(3003, "8", Zone.DEALER))
+    state = watching.sees(*others, *mine)
+    suggested = state.bet.stake or 10  # sitting out means the smallest bet, if I am dealt in after all
+    assert state.stake == old != suggested
+
+    deal = (seen(4001, "5"), seen(4002, "6"), seen(4003, "10", Zone.DEALER))
+    assert watching.sees(NewRound(4000.0), *deal).stake == suggested
+
+
 def test_a_named_bet_stays_with_a_card_taken_back_and_typed_again(play):
     player = play(ask_amount=told(100.0))
     player.do(AppCommand.CHANGE_BET, AddCard(10))

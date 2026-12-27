@@ -39,6 +39,7 @@ from ..interfaces import (
     HandQuery,
     Level,
     Mode,
+    NewRound,
     PanelState,
     Rect,
     Shuffle,
@@ -393,6 +394,8 @@ class Coach(QObject):
             self.session.first_look(sighting.events)
         else:
             for event in sighting.events:
+                if isinstance(event, NewRound) and self.session.cards_on_table:
+                    self._offer_the_next_bet()
                 self.session.handle(event)
         self._something_happened()
 
@@ -638,13 +641,27 @@ class Coach(QObject):
         answer = self.brain.about_next_round(self.session.unseen)
         if answer is not None:
             self._edge = answer if isinstance(answer, EdgeEstimate) else None
-        bet = None
-        if self._edge is not None:
-            betting = replace(self.config.betting, bankroll=max(0.0, self.money.balance))
-            bet = engine.suggest_bet(self._edge, betting)
-            if not self.session.cards_on_table:  # a bet is put down before the first card is dealt
-                self.money.offer(bet.stake)
+        bet = self._bet()
+        if bet is not None and not self.session.cards_on_table:  # a bet is put down before the first card
+            self.money.offer(bet.stake)
         return self._edge, answer is None, bet
+
+    def _bet(self) -> BetAdvice | None:
+        """For the next round, by the newest edge there is and by what the balance is now."""
+        if self._edge is None:
+            return None
+        betting = replace(self.config.betting, bankroll=max(0.0, self.money.balance))
+        return engine.suggest_bet(self._edge, betting)
+
+    def _offer_the_next_bet(self) -> None:
+        """The table is about to be cleared, and the next cards may be dealt in the same breath. Then the bet for
+        them is the one that goes with what is known right now."""
+        self._count_money()
+        answer = self.brain.about_next_round(self.session.unseen)
+        if isinstance(answer, EdgeEstimate):
+            self._edge = answer
+        if (bet := self._bet()) is not None:
+            self.money.offer(bet.stake)
 
     def _next_card(self) -> tuple[float, ...]:
         """The exact chance of every value, given all that is known."""

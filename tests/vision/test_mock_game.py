@@ -167,6 +167,71 @@ def test_a_split_makes_two_hands_that_play_on_their_own():
             assert len(later) == 2  # one card each
 
 
+def test_a_table_may_play_the_right_hand_of_a_split_first():
+    steps = steps_of(
+        seed=2,
+        rounds=400,
+        policy=split_whenever_possible,
+        right_hand_first=True,
+        split_hands_filled_together=False,
+    )
+    parts = [p for p in rounds_of(steps) if any(isinstance(s, g.Split) for s in p)]
+    assert len(parts) > 30
+    for part in parts:
+        at = next(n for n, s in enumerate(part) if isinstance(s, g.Split))
+        later = [s for s in part[at:] if isinstance(s, g.Deal) and s.owner == g.ME]
+        chosen = [s for s in part[at:] if isinstance(s, g.Decision)]
+        assert later[0].hand == 1  # the right hand gets its second card first
+        assert [s.hand for s in later] == sorted((s.hand for s in later), reverse=True)
+        assert [d.hand for d in chosen] == sorted((d.hand for d in chosen), reverse=True)
+        assert {s.hand for s in later} == {0, 1}
+
+
+def test_split_hands_played_from_right_to_left_can_be_split_again():
+    rules = Rules(max_split_hands=4)
+    steps = steps_of(
+        seed=8,
+        rounds=1500,
+        rules=rules,
+        policy=split_whenever_possible,
+        right_hand_first=True,
+        split_hands_filled_together=False,
+    )
+    thrice = 0
+    for part in rounds_of(steps):
+        splits = sum(isinstance(s, g.Split) for s in part)
+        thrice += splits == 3
+        results = part[-1].results[g.ME]
+        assert len(results) == splits + 1
+        # Every hand got its cards, and a hand that bust is called bust although later splits renumbered it.
+        hands = [[]]
+        for step in part:
+            if isinstance(step, g.Split) and step.owner == g.ME:
+                hands.insert(step.hand + 1, [hands[step.hand].pop()])
+            elif isinstance(step, g.Deal) and step.owner == g.ME:
+                hands[step.hand].append(step.card.value)
+        for cards, result in zip(hands, results, strict=True):
+            assert len(cards) >= 2
+            assert (hand_total(cards)[0] > 21) == (result == "bust")
+    assert thrice > 0
+
+
+def test_the_card_of_a_split_ace_and_of_a_double_is_the_last_of_its_hand():
+    steps = steps_of(seed=2, rounds=1500, policy=split_whenever_possible, right_hand_first=True)
+    aces = others = 0
+    for part in rounds_of(steps):
+        mine = [s for s in part if isinstance(s, g.Deal) and s.owner == g.ME]
+        split = any(isinstance(s, g.Split) for s in part)
+        if split and mine[0].card.label == "A" and mine[1].card.label == "A":
+            assert [s.split_ace for s in mine] == [False, False, True, True]
+            aces += 1
+        else:
+            assert not any(s.split_ace for s in mine)
+            others += 1
+    assert aces > 3
+    assert others > 100
+
+
 def test_resplit_when_the_rules_allow_it():
     rules = Rules(max_split_hands=4)
     steps = steps_of(seed=8, rounds=1500, rules=rules, policy=split_whenever_possible)

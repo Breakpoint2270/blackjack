@@ -1,0 +1,165 @@
+"""The made-up copy of blackjacktrainer.fyi: where its cards lie, and which of them lie on their side.
+
+The numbers are those of the trainer's own page script (CSS pixels, desktop width).
+"""
+
+import cv2
+import numpy as np
+import pytest
+
+from blackjack_coach.interfaces import Action, Rules
+from blackjack_coach.vision.mock import game as g
+from blackjack_coach.vision.mock import trainer
+from blackjack_coach.vision.mock.looks import themed_look
+from blackjack_coach.vision.mock.play import mock_scene
+
+RULES = Rules(decks=6, double_after_split=True)
+SIZE = (1512, 806)
+
+
+def spots(places):
+    return [(round(x, 1), round(y, 1), side) for x, y, side in places]
+
+
+def test_my_first_two_cards_stand_side_by_side_and_the_next_ones_move_together():
+    [two] = trainer.my_hands([(2, None)], alone=False)
+    assert spots(two) == [(-76, 0, False), (4, 0, False)]
+    [three] = trainer.my_hands([(3, None)], alone=True)
+    assert [x for x, _, _ in three] == [-76, -7, 62]  # 69 apart, a third of the way to 48
+    [three] = trainer.my_hands([(3, None)], alone=False)
+    assert [x for x, _, _ in three] == [-76, -8, 60]  # the other players leave the row only 208
+    [five] = trainer.my_hands([(5, None)], alone=False)
+    assert five[1][0] - five[0][0] == pytest.approx(34.0)
+
+
+def test_the_card_of_a_double_lies_sideways_and_overlaps_the_card_before():
+    [hand] = trainer.my_hands([(3, 2)], alone=False)
+    assert [side for _, _, side in hand] == [False, False, True]
+    assert hand[1][0] - hand[0][0] == 48
+    x = hand[2][0]
+    assert x - hand[1][0] >= 0.45 * 72 and x < hand[1][0] + 72  # over the card before, not over its index
+
+
+def test_split_hands_stand_apart_and_each_has_its_own_fan():
+    left, right = trainer.my_hands([(1, None), (2, None)], alone=False)
+    assert right[1][0] - right[0][0] == 40  # 55 per cent of a card
+    assert right[0][0] - left[0][0] == pytest.approx(226, abs=1)  # far more than side by side (80)
+
+
+def test_split_aces_get_their_card_sideways():
+    left, right = trainer.my_hands([(2, 1), (2, 1)], alone=False)
+    assert [side for _, _, side in left] == [False, True]
+    assert [side for _, _, side in right] == [False, True]
+
+
+def test_the_ai_players_stand_left_and_right_of_me_and_overlap_their_cards():
+    left, right = trainer.seats([2, 3], my_place=1, gap=250)
+    assert [round(x) for x in right[1:]] == [round(right[0] + 24 * n) for n in (1, 2)]
+    assert left[-1] + 56 < -125 and right[0] > 125  # outside my middle column
+    longer_left, _ = trainer.seats([3, 3], my_place=1, gap=250)
+    assert longer_left[0] < left[0] and longer_left[-1] == pytest.approx(left[-1])  # grows outwards
+
+
+def test_the_seats_move_out_when_my_hands_need_room():
+    assert trainer.seat_gap([(2, None)]) == 250
+    assert trainer.seat_gap([(4, None)]) == 300
+    assert trainer.seat_gap([(1, None), (2, None)]) == 360
+
+
+def scene_of(seed, policy, seats=2, **kwargs):
+    look = themed_look("trainer", seed=seed, seats=seats)
+    return mock_scene(
+        seed, look=look, seats=seats, rules=RULES, size=SIZE, policy=policy, decision_delay=0.5, **kwargs
+    )
+
+
+def doubling(asked):
+    return Action.DOUBLE if Action.DOUBLE in asked.options else g.basic_strategy(asked)
+
+
+def splitting(asked):
+    return Action.SPLIT if Action.SPLIT in asked.options else g.basic_strategy(asked)
+
+
+def moments(scene, seconds, step=0.5):
+    t = 0.0
+    while t < seconds and scene.timeline.finished_at is None:
+        t += step
+        scene.timeline.advance(t)
+        yield t
+
+
+def test_a_doubled_card_is_drawn_lying_on_its_side():
+    scene = scene_of(3, doubling)
+    for t in moments(scene, 60):
+        lying = [c for c in scene.cards_at(t) if c.zone == "player" and c.face[2] > c.face[3] and c.resting]
+        if lying:
+            break
+    else:
+        pytest.fail("no doubled card in a minute")
+    [card] = lying
+    x, y, w, h = (round(v) for v in card.face)
+    assert w == pytest.approx(h / (72 / 104), abs=2)
+    assert x <= card.rank[0] and card.rank[0] + card.rank[2] <= x + w
+    frame = scene.frame(t)
+    upright = cv2.rotate(frame[y : y + h, x : x + w], cv2.ROTATE_90_CLOCKWISE)
+    sprite = next(c for c in scene.timeline.cards if c.number == card.number)
+    face = sprite.art.face(sprite.card).image
+    drawn = np.frombuffer(face.constBits(), np.uint8).reshape(face.height(), face.bytesPerLine() // 4, 4)
+    drawn = cv2.resize(drawn[:, : face.width(), :3], (upright.shape[1], upright.shape[0]))
+    inner = (
+        slice(upright.shape[0] // 12, -upright.shape[0] // 12),
+        slice(upright.shape[1] // 12, -upright.shape[1] // 12),
+    )
+    assert np.abs(upright[inner].astype(int) - drawn[inner]).mean() < 12
+    assert card.clear > 0.9
+
+
+def test_split_hands_are_played_from_the_right_and_split_aces_lie_sideways():
+    scene = scene_of(2, splitting, rounds=200)
+    splits = ace_splits = 0
+    filled: dict[
+        tuple[int, int, int], float
+    ] = {}  # (shoe, round, hand) -> when it was first seen with two cards
+    for t in moments(scene, 900, step=0.2):
+        mine = [c for c in scene.cards_at(t) if c.zone == "player" and c.resting and c.flat]
+        if {c.hand for c in mine} != {0, 1}:
+            continue
+        key = (scene.timeline.shoe, scene.timeline.round)
+        counts = [sum(c.hand == n for c in mine) for n in (0, 1)]
+        for n in (0, 1):
+            if counts[n] >= 2:
+                filled.setdefault((*key, n), t)
+        if (*key, 0) in filled and (*key, 1) in filled and filled.pop((*key, -1), None) is None:
+            filled[(*key, -1)] = t
+            splits += 1
+            assert filled[(*key, 1)] < filled[(*key, 0)]  # the right hand gets its second card first
+            if [c.label for c in mine].count("A") >= 2 and counts == [2, 2]:
+                ace_splits += any(c.face[2] > c.face[3] for c in mine)
+        if splits > 3 and ace_splits:
+            break
+    assert splits > 3
+    assert ace_splits
+
+
+def test_the_ai_players_cards_are_smaller_than_mine():
+    scene = scene_of(5, g.basic_strategy, seats=3)
+    for t in moments(scene, 30):
+        cards = scene.cards_at(t)
+        if {c.zone for c in cards} == {"dealer", "player", "other"}:
+            break
+    mine = [c.face[3] for c in cards if c.zone == "player" and c.face[3] > c.face[2]]
+    theirs = [c.face[3] for c in cards if c.zone == "other"]
+    assert max(theirs) == pytest.approx(80 / 104 * max(mine), rel=0.03)
+
+
+def test_every_card_of_the_ai_players_can_be_read_before_the_next_one_covers_part_of_it():
+    scene = scene_of(8, g.basic_strategy, seats=3, rounds=30)
+    clear: dict[tuple[int, int, int], float] = {}
+    for t in moments(scene, 400, step=0.2):
+        for card in scene.cards_at(t):
+            if card.zone == "other" and card.resting and card.flat:
+                key = (scene.timeline.shoe, card.round, card.number)
+                clear[key] = max(clear.get(key, 0.0), card.clear)
+    assert len(clear) > 100
+    assert min(clear.values()) > 0.99

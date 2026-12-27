@@ -79,7 +79,7 @@ def mock_scene(
         look, size = enlarged(look, times), (round(times * size[0]), round(times * size[1]))
     game = Game(
         rules,
-        house_style(seed),
+        look.habits or house_style(seed),
         seats=seats,
         my_place=look.board.my_place,
         seed=seed,

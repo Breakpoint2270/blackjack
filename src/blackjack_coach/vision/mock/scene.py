@@ -55,6 +55,13 @@ class VisibleCard:
     resting: bool
 
 
+def _on_its_side(sprite: CardSprite, x: float, y: float) -> QTransform:
+    """From a card that stands with its top left corner at (0, 0) to the same card lying on its side, turned
+    against the clock, in the room that starts at (x, y)."""
+    wide, high = sprite.size
+    return QTransform().translate(x + wide / 2, y + high / 2).rotate(-90).translate(-high / 2, -wide / 2)
+
+
 class Scene:
     """A timeline with a face."""
 
@@ -128,9 +135,11 @@ class Scene:
             if not sprite.face_up(t):
                 continue
             x, y = sprite.path.at(t)
-            rank = sprite.art.face(sprite.card).rank.translated(x, y)
+            wide, high = sprite.size
+            rank = sprite.art.face(sprite.card).rank
+            rank = _on_its_side(sprite, x, y).mapRect(rank) if sprite.sideways else rank.translated(x, y)
             covers = above + [self._card_shape(other, t) for other in sprites[n + 1 :]]
-            squeeze, middle = sprite.squeeze(t), x + sprite.art.width / 2
+            squeeze, middle = sprite.squeeze(t), x + wide / 2
             if squeeze < 1:  # turning over: everything moves towards the middle
                 rank = QRectF(
                     middle + (rank.x() - middle) * squeeze, rank.y(), rank.width() * squeeze, rank.height()
@@ -144,7 +153,7 @@ class Scene:
                     hand=sprite.hand,
                     round=sprite.round,
                     rank=(rank.x() * z, rank.y() * z, rank.width() * z, rank.height() * z),
-                    face=(x * z, y * z, sprite.art.width * z, sprite.art.height * z),
+                    face=(x * z, y * z, wide * z, high * z),
                     clear=_uncovered(rank, covers, QRectF(0, 0, *line.size)),
                     flat=sprite.squeeze(t) > 0.97 and sprite.opacity(t) > 0.9,
                     resting=not sprite.path.moving(t),
@@ -154,12 +163,11 @@ class Scene:
 
     def _card_shape(self, sprite: CardSprite, t: float) -> QPainterPath:
         x, y = sprite.path.at(t)
-        w = sprite.art.width * sprite.squeeze(t)
+        wide, high = sprite.size
+        w = wide * sprite.squeeze(t)
         shape = QPainterPath()
         radius = sprite.art.style.corner * sprite.art.width
-        shape.addRoundedRect(
-            QRectF(x + (sprite.art.width - w) / 2, y, w, sprite.art.height), min(radius, w / 2), radius
-        )
+        shape.addRoundedRect(QRectF(x + (wide - w) / 2, y, w, high), min(radius, w / 2), radius)
         return shape
 
     # .. cards ..
@@ -172,6 +180,10 @@ class Scene:
         art = sprite.art
         squeeze = sprite.squeeze(t)
         w = art.width * squeeze
+        p.save()
+        if sprite.sideways:  # drawn as if it stood, on a table that is turned
+            p.setTransform(_on_its_side(sprite, x, y), True)
+            x = y = 0.0
         left = x + (art.width - w) / 2
         p.setOpacity(opacity)
         if art.style.shadow and squeeze == 1.0:
@@ -188,6 +200,8 @@ class Scene:
             )
         image = art.face(sprite.card).image if sprite.face_up(t) else art.back()
         p.drawImage(QRectF(left, y, w, art.height), image, QRectF(image.rect()))
+        p.restore()
+        p.setOpacity(opacity)
         dim = self.look.table.dim_inactive
         active = self.timeline.active_hand(t)
         if dim and active is not None and active != (sprite.owner, sprite.hand) and sprite.owner != g.DEALER:
@@ -215,7 +229,7 @@ class Scene:
         box = QRectF()
         for c in self.timeline.cards:
             if (c.owner, c.hand) == key and c.at_rest <= t < c.leaves[0]:
-                box = box.united(QRectF(*c.path.at(t), c.art.width, c.art.height))
+                box = box.united(QRectF(*c.path.at(t), *c.size))
         return None if box.isNull() else box
 
     # .. things that belong to a hand ..

@@ -56,6 +56,8 @@ class Deal:
     card: Card
     face_up: bool = True
     doubled: bool = False
+    #: The one card that a split ace gets. No more cards go to this hand.
+    split_ace: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +142,8 @@ class HouseStyle:
     clear_busted_hands: bool = False
     #: After a split deal the second card to both hands at once; otherwise when each hand's turn comes.
     split_hands_filled_together: bool = True
+    #: Play the hands of a split from right to left.
+    right_hand_first: bool = False
 
 
 # -- Basic strategy for 4-8 decks, dealer stands on soft 17. --
@@ -280,11 +284,12 @@ class Game:
     def _play(
         self, owner: int, hands: list[list[Card]], up: Card, busted: set[tuple[int, int]]
     ) -> Generator[Step, Action | None, None]:
+        step = -1 if self.style.right_hand_first else 1
         n = 0
-        while n < len(hands):
+        while 0 <= n < len(hands):
             hand = hands[n]
             if len(hand) == 1:
-                yield self._deal(owner, n, hand)
+                yield self._deal_split(owner, n, hands)
             while True:
                 asked = self._question(owner, n, hands, up)
                 if asked.options == (Action.STAND,):
@@ -299,11 +304,17 @@ class Game:
                     break
                 if action is Action.SPLIT:
                     hands[n : n + 1] = [[hand[0]], [hand[1]]]
+                    # Hands to the right have been played when the table starts there. They move up by one.
+                    moved = {(o, i + 1 if o == owner and i > n else i) for o, i in busted}
+                    busted.clear()
+                    busted.update(moved)
                     yield Split(owner, n)
+                    if self.style.right_hand_first:
+                        n += 1
                     hand = hands[n]
-                    yield self._deal(owner, n, hand)
+                    yield self._deal_split(owner, n, hands)
                     if self.style.split_hands_filled_together:
-                        yield self._deal(owner, n + 1, hands[n + 1])
+                        yield self._deal_split(owner, n + step, hands)
                     continue
                 doubled = action is Action.DOUBLE
                 yield self._deal(owner, n, hand, doubled=doubled)
@@ -313,7 +324,12 @@ class Game:
                 busted.add((owner, n))
                 if self.style.clear_busted_hands:
                     yield ClearHand(owner, n)
-            n += 1
+            n += step
+
+    def _deal_split(self, owner: int, n: int, hands: list[list[Card]]) -> Deal:
+        """The second card of a hand that was split."""
+        split_ace = hands[n][0].value == 1 and not self.rules.hit_split_aces
+        return self._deal(owner, n, hands[n], split_ace=split_ace)
 
     def _question(self, owner: int, n: int, hands: list[list[Card]], up: Card) -> Decide:
         hand = tuple(hands[n])
@@ -326,11 +342,18 @@ class Game:
         return Decide(owner, n, hand, up, options, len(hands) > 1, len(hands))
 
     def _deal(
-        self, owner: int, n: int, hand: list[Card], *, face_up: bool = True, doubled: bool = False
+        self,
+        owner: int,
+        n: int,
+        hand: list[Card],
+        *,
+        face_up: bool = True,
+        doubled: bool = False,
+        split_ace: bool = False,
     ) -> Deal:
         card = self._shoe.pop()
         hand.append(card)
-        return Deal(owner, n, card, face_up, doubled)
+        return Deal(owner, n, card, face_up, doubled, split_ace)
 
     def _results(
         self, hands: dict[int, list[list[Card]]], dealer: list[Card], busted: set[tuple[int, int]]

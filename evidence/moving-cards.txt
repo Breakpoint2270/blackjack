@@ -1,0 +1,18 @@
+$ python -m blackjack_coach.verify.moving_cards --processes 4
+commit 5477df2, started 2026-12-27 22:06:20 UTC
+  not right: Result(table=Table(seed=4900014, kind=Kind(name='stops for 0.4 s on the way', stops=0.4, drawn=0.0, taken=15.0), rounds=4), dealt=34, missed=0, too_many=1, questions=0)
+  not right: Result(table=Table(seed=4900020, kind=Kind(name='stops for 0.4 s on the way', stops=0.4, drawn=0.0, taken=15.0), rounds=4), dealt=21, missed=0, too_many=5, questions=0)
+  not right: Result(table=Table(seed=4900025, kind=Kind(name='stops for 0.15 s on the way', stops=0.15, drawn=0.0, taken=15.0), rounds=4), dealt=33, missed=0, too_many=7, questions=0)
+  not right: Result(table=Table(seed=4900032, kind=Kind(name='stops for 0.4 s on the way', stops=0.4, drawn=0.0, taken=15.0), rounds=4), dealt=49, missed=0, too_many=1, questions=1)
+  not right: Result(table=Table(seed=4900033, kind=Kind(name='drawn 10 times a second', stops=0.0, drawn=10, taken=15.0), rounds=4), dealt=44, missed=2, too_many=1, questions=1)
+  not right: Result(table=Table(seed=4900037, kind=Kind(name='stops for 0.15 s on the way', stops=0.15, drawn=0.0, taken=15.0), rounds=4), dealt=21, missed=0, too_many=2, questions=0)
+  not right: Result(table=Table(seed=4900054, kind=Kind(name='as at the practice table', stops=0.0, drawn=0.0, taken=15.0), rounds=4), dealt=38, missed=0, too_many=1, questions=1)
+as at the practice table: count right at 9 of 10 tables; 334 cards, 0 missed, 1 counted twice or made up; 1 questions
+stops for 0.15 s on the way: count right at 8 of 10 tables; 337 cards, 0 missed, 9 counted twice or made up; 0 questions
+stops for 0.4 s on the way: count right at 7 of 10 tables; 364 cards, 0 missed, 7 counted twice or made up; 1 questions
+drawn 10 times a second: count right at 9 of 10 tables; 347 cards, 2 missed, 1 counted twice or made up; 1 questions
+drawn 12 times a second: count right at 10 of 10 tables; 289 cards, 0 missed, 0 counted twice or made up; 0 questions
+watched 5 times a second: count right at 10 of 10 tables; 302 cards, 0 missed, 0 counted twice or made up; 0 questions
+all together: count right at 53 of 60 tables; 1973 cards, 2 missed, 18 counted twice or made up; 3 questions
+FAIL: a card was counted twice or made up, or more than 1 in 100 was missed
+exit code 1, finished 2026-12-27 22:11:38 UTC

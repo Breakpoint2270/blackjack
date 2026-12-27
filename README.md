@@ -344,13 +344,17 @@ average. After 10,000 rounds, four out of ten players are still behind. Luck dec
 long time.
 
 **How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts
-or layouts that it was not trained on, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,531 cards it missed none and
+or layouts that it was not trained on, it read 99.8% of the 21,000 cards right at first sight. On 14 whole shoes with 3,436 cards it missed none and
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
 
 **Keep the dealing animation on if other players are shown.** The app follows a card from where it flies in. On the
 practice table without animation and with other players, between 4 and 7 rounds in 10 had a card that it missed,
 mostly one of theirs. With no other players it was 1 in 100. If your simulator cannot animate, hide the other players.
+
+**If your simulator stutters,** so that a card stands still for a moment on its way, that card can be counted twice. On
+made-up tables that stall like this, about 1 table in 4 had such a card within four rounds. If the panel shows a card
+that is not there, click it and pick **Not a card**.
 
 ## If something does not work
 

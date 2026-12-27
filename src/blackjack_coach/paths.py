@@ -41,6 +41,11 @@ def shuffle_cues_dir() -> Path:
     return _folder("shuffle_cues")
 
 
+def bankroll_file() -> Path:
+    """The balance as the game has left it."""
+    return home() / "bankroll.json"
+
+
 def decision_log() -> Path:
     return home() / "decisions.sqlite"
 

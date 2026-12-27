@@ -74,6 +74,22 @@ Choices made without asking, why, and what would change them. Newest section las
   the old one without a question in 3.1%, or in 0.6% if the user had pressed **New round** before (after typed cards
   5.7% and 0.7%). `python -m blackjack_coach.verify.look_again` measures this; its output is in `evidence/look-again.txt`. A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
+## Your money
+
+* **The bet written down is the one on the panel at the deal**, not the one suggested after other players' cards
+  have come. A table that takes the old cards away as it deals the new ones is never seen empty, so the bet is also
+  taken at the moment the app sees that the old round is over.
+* **The balance is worked out from the cards**, so it is only as right as they are. A round whose result the cards
+  do not show is left out and marked unclear, never guessed.
+* **A bet that you typed stays with its round**, also when a card of it is taken back and entered again, or the
+  table is looked at afresh. A typed 0 stays 0.
+* **Split hands may leave your box.** At a table that draws other players' cards smaller, size tells them apart.
+  Otherwise a card beyond the box is yours only if nobody else has had a card for three rounds, you hold two cards
+  already, and it lies in their row.
+* **A J or a Q reads taller than other ranks** because of its tail, so its size is compared accordingly. Without
+  this, a hand with a J or Q could be given to another player.
+* **Which split hand is played first** is learned from the table and kept over shuffles and restarts.
+
 ## Reading the screen
 
 * **A card counts after three equal pictures** (0.2 seconds at 15 pictures per second), never while it still
@@ -160,6 +176,58 @@ Choices made without asking, why, and what would change them. Newest section las
   happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
   "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
+## Other players, splits and doubles
+
+* **Cards of another size are another player's.** Many simulators draw the other players' cards smaller, and they can
+  lie inside the box that was drawn for your own. A card that is under 0.83 times as high as both yours and the
+  dealer's is counted as another player's, wherever it lies. This only applies once two sizes have been seen at the same
+  time, so a table that shrinks all cards as a hand grows is read as before. J and Q are not used to measure, because
+  their tail makes them look taller in some fonts, unless one of mine is about as high as the dealer's: then it has no
+  tail to speak of. Without that, a hand of nothing but J and Q left the small cards of others counted as mine.
+* **At such a table a full-size card in my row is mine, inside the box or not.** Split into three or four, my hands can
+  spread beyond the box drawn for them. Their cards then read as other players', and a round could be counted twice.
+* **A place that reads differently for good starts its clock again.** When what is left of a covered card reads vaguely
+  as something else and another card then slides onto it, the new card has not been there long enough to rename the
+  covered one.
+* **Cards on their side are looked for in your box only.** The box is turned both ways and read again. That costs about
+  25 ms for a picture in which something changed. A card that lies on its side and comes third is taken for a double,
+  because that is what it means at the tables that do this. Turned, a mouse pointer or the text on a button can look
+  like a letter, so it is taken for a card only if it has the shape of the cards that stand upright: as long as they
+  are high, and its rank as large. That also means that a card on its side is read only once an upright card is there.
+* **A card that other cards carry along is not counted again.** When a hand moves and one of its cards is covered, the
+  covered one is moved in the books with the rest.
+* **Half of a split pair can go under another player's card.** Split into three or four, a hand can reach the cards of
+  the players beside you, and the new hand slides under one of them. The pair still counts as split if the other card
+  is left where it was and a card comes beside it. A card that went under like this keeps its count and its rank. It is
+  not moved to a card that looks like it, and not read again while it is covered.
+* **A card that was there all along is not the one that left.** If a card vanishes and one of the same rank lies
+  somewhere else, it is only the same card if the second one appeared after the first was gone. Before, a queen that
+  had been beside another queen for some time could be taken for it, and one of the two was lost.
+* **The order of split hands is learned, not set.** The hand that gets its second card while another still waits for one
+  is played first. There is no setting that the user could get wrong. Until the first split at a table the app assumes
+  the usual order, left to right.
+* **Two split hands are called Left and Right.** "Hand 1" read as "the hand I play first", which at a table that plays
+  from the right is the other one.
+
+## Money
+
+* **The next bet is sized from what there is now.** The balance starts at the bankroll of the settings, follows the
+  results, can be corrected, is kept between starts, and starts afresh when the bankroll in the settings is changed.
+  The limits stay the same: half Kelly, at most 2% of the balance, within the table limits.
+* **The bet is assumed.** The app cannot click and cannot see your chips. It takes the bet that it suggested when your
+  first card of the round appeared, the table minimum if it said to sit out, or what you told it, for one round.
+* **What a round came to is worked out from the cards and nothing else.** If they do not show it (the dealer's hidden
+  card never turned over, a card of yours missed), the round is left out and the panel says so. Nothing is guessed.
+  The balance is worked out anew from all rounds that the app still knows, so that Undo or naming a card right puts the
+  money right, too.
+* **Hot or cold is about the cards left, not about streaks.** Hot when the edge on the next round is above zero. We
+  simulated 10,000 bankrolls of 10,000, each over 10,000 rounds at six decks, H17, doubling after a split, late
+  surrender, up to four hands and a reshuffle at 75%, with bets of 10 to 500 and every card read right. Sizing from
+  the balance and sitting out when the edge is not positive won 0.29 per round dealt on average, and no bankroll was
+  ruined. Betting by winning and losing streaks without counting lost 0.15 per round, and 616 of the 10,000 were
+  ruined. The result of one hand says nothing about the next one, so streaks are not used.
+* **No setting to switch the balance off.** Correct it to the number you like, or change the bankroll in the settings.
+
 ## Technology
 
 * **PySide6** for the windows: real always-on-top support on all three systems, free licence, wheels.
@@ -189,6 +257,8 @@ Choices made without asking, why, and what would change them. Newest section las
 | Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
 | Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, 13 of 14 shuffles noticed and 1 asked about: passed |
 | Fifth | 7,000,000 and 7,500,000 | 99.79% of 13,157: passed | 14 shoes, 3,376 cards, none missed, none twice, 12 of 14 shuffles noticed and 2 asked about: passed |
+| Sixth, after other players, sideways cards and more splits | 4,500,000 and 4,700,000 | 99.80% of 13,247: passed | 14 shoes, 3,531 cards, none missed, none twice, 13 of 14 shuffles noticed; **the other one was not asked about** |
+| Seventh, after the fixes that the last checks and a second review led to | 8,000,000 and 8,500,000 | 99.83% of 13,213: passed | 14 shoes, 3,436 cards, none missed, none twice, all 14 shuffles noticed: passed |
 
 * **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
   from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after

@@ -20,24 +20,29 @@ from blackjack_coach.app import coach as coach_module
 from blackjack_coach.app.coach import Coach, Retrain, on_screen
 from blackjack_coach.app.eyes import Sighting
 from blackjack_coach.app.workers import Refusal
-from blackjack_coach.config import AppConfig, LearningConfig, UiConfig, VisionConfig, load
+from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiConfig, VisionConfig, load
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
+    AnswerRound,
     AnswerShuffle,
     AppCommand,
     Calibration,
     CardQuestion,
+    CardRetracted,
     CardSeen,
     CorrectCard,
     HandQuery,
+    LastRound,
     Level,
     Mode,
     NewRound,
+    NextHand,
     PanelState,
     Rect,
     ReportAction,
     Rules,
+    SetTarget,
     Shuffle,
     ShuffleSeen,
     StartNewRound,
@@ -167,8 +172,8 @@ def play(qtbot, home, monkeypatch):
     monkeypatch.setattr(SameThread, "instead", {})
     coaches = []
 
-    def start(config=AppConfig(), mode=None, choose_table=lambda panel: None):  # noqa: B008
-        coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table)
+    def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
+        coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table, **more)
         coaches.append(coach)
         player = Player(qtbot, coach)
         coach.start(mode)
@@ -320,6 +325,16 @@ def test_undoing_the_end_of_a_round_does_not_log_it_twice(play):
 
 
 # -- changing between typing and watching ------------------------------------------------------------
+
+
+def test_the_order_of_split_hands_is_still_known_after_a_restart(play):
+    player = play()
+    player.do(AddCard(8), AddCard(6), AddCard(8), ReportAction(Action.SPLIT), NextHand(), AddCard(3))
+    player.coach.close()
+
+    again = play()
+    state = again.do(AddCard(8), AddCard(6), AddCard(8), ReportAction(Action.SPLIT))
+    assert state.active_hand == 1
 
 
 def test_watching_starts_with_the_table_chosen_last_time(play):
@@ -729,3 +744,286 @@ def test_a_newly_chosen_table_gets_its_boxes_from_the_cards_on_it(monkeypatch):
     coach_module.choose_table("panel")
     assert calls == [("panel", {"look": look_at})]
     assert inspect.signature(Coach).parameters["choose_table"].default is coach_module.choose_table
+
+
+# -- the money ---------------------------------------------------------------------------------------
+
+#: Mine 10 and 10 against a 9 that draws nothing: 20 against 17 with the 8.
+A_WIN = (AddCard(10), AddCard(9), AddCard(10), ReportAction(Action.STAND), AddCard(8))
+
+
+def told(*amounts):
+    """An ``ask_amount`` that gives these answers, one after the other."""
+    answers, asked = list(amounts), []
+
+    def ask(parent, question, value):
+        asked.append((question, value))
+        return answers.pop(0)
+
+    ask.asked = asked
+    return ask
+
+
+def test_the_balance_starts_at_the_bankroll_and_follows_the_rounds(play):
+    player = play()
+    assert player.states[-1].balance == 10_000 and player.states[-1].last_round is None
+
+    state = player.do(*A_WIN)
+
+    assert state.balance == 10_010  # the shoe was new, so the table minimum
+    assert state.last_round == LastRound(10.0, 10.0)
+
+
+def test_the_next_bet_is_sized_from_the_balance(play):
+    player = play(ask_amount=told(3_000.0))
+    player.do(AppCommand.CORRECT_BALANCE)
+    state = player.do(SetTarget(Zone.OTHER), *[AddCard(value) for value in (5, 6, 4) * 20], StartNewRound())
+
+    expected = engine.suggest_bet(state.edge, replace(player.coach.config.betting, bankroll=3_000.0))
+    assert expected.stake > 0  # a shoe without its small cards is worth betting on
+    assert state.bet == expected and state.stake == expected.stake
+
+
+def test_taking_back_the_end_of_a_round_takes_back_the_money(play):
+    player = play()
+    player.do(*A_WIN)
+    state = player.do(Undo())
+
+    assert state.balance == 10_000 and state.last_round is None
+
+
+def test_the_balance_can_be_corrected_and_is_kept(play):
+    ask = told(512.5)
+    player = play(ask_amount=ask)
+    state = player.do(AppCommand.CORRECT_BALANCE)
+
+    assert state.balance == 512.5
+    assert ask.asked[0][1] == 10_000
+    player.coach.close()
+    assert play().states[-1].balance == 512.5
+
+
+def test_the_bet_of_the_present_round_can_be_named(play):
+    player = play(ask_amount=told(40.0))
+    player.do(AddCard(10), AddCard(9), AddCard(10))
+    state = player.do(AppCommand.CHANGE_BET)
+    assert state.stake == 40
+
+    state = player.do(ReportAction(Action.STAND), AddCard(8))
+    assert state.balance == 10_040
+
+
+def test_the_question_says_which_round_the_bet_is_for(play):
+    ask = told(None, None)
+    player = play(ask_amount=ask)
+    player.do(AppCommand.CHANGE_BET)
+    player.do(AddCard(10), AppCommand.CHANGE_BET)
+
+    assert [question for question, _ in ask.asked] == [
+        "What will you bet on the next round?",
+        "What did you bet on the round on the table?",
+    ]
+
+
+def test_closing_the_question_changes_nothing(play):
+    player = play(ask_amount=told(None, None))
+    state = player.do(AppCommand.CORRECT_BALANCE, AppCommand.CHANGE_BET)
+
+    assert state.balance == 10_000 and state.stake == 0
+
+
+def test_another_bankroll_in_the_settings_starts_the_balance_afresh(play):
+    player = play()
+    player.do(*A_WIN, StartNewRound())
+    config = player.coach.config
+    player.coach.apply(replace(config, betting=replace(config.betting, bankroll=3_000.0)))
+
+    assert player.settled().balance == 3_000
+
+
+def test_an_unreadable_balance_file_is_the_same_as_none(play, home):
+    paths.bankroll_file().write_text("{half a")
+
+    assert play().states[-1].balance == 10_000
+
+
+def test_a_round_left_on_the_table_is_not_counted_again_after_a_restart(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    assert again.sees(*a_win, first_look=True).balance == 10_010
+
+
+def test_a_new_round_with_the_same_cards_is_counted_after_a_restart_at_an_empty_table(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    again.sees(first_look=True)  # nothing lies on the table
+    again.sees(a_win[0], first_look=True)  # then cards are dealt, one at a time
+    assert again.sees(*a_win[1:]).balance == 10_020
+
+
+def test_a_round_that_comes_into_view_as_a_whole_after_a_restart_is_not_counted_again(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    again.sees(first_look=True)  # the simulator's window is not in front yet
+    assert again.sees(*a_win, first_look=True).balance == 10_010
+
+
+def rich_shoe(player):
+    """Many small cards have gone to other players and the table is clear: betting on this shoe is worth it."""
+    small = ["5"] * 26 + ["4"] * 24 + ["6"] * 20
+    player.sees(*[seen(1000 + n, label, Zone.OTHER) for n, label in enumerate(small)])
+    return player.sees(NewRound(2000.0))
+
+
+def test_the_bet_written_down_is_the_one_shown_before_the_deal(watching):
+    shown = rich_shoe(watching).stake
+    assert shown > 10
+    big = ["10"] * 30 + ["A"] * 8  # other players are dealt first, and their cards change the suggestion
+    state = watching.sees(*[seen(2000 + n, label, Zone.OTHER) for n, label in enumerate(big)])
+    assert state.bet.stake != shown and state.stake == shown
+
+    cards = (seen(3000, "10"), seen(3001, "9"), seen(3002, "10", Zone.DEALER), seen(3003, "8", Zone.DEALER))
+    assert watching.sees(*cards).last_round.stake == shown
+
+
+def test_a_table_cleared_and_dealt_at_once_gets_the_bet_that_was_shown_before_it(watching):
+    """Some tables take the old cards away only as they deal the new ones."""
+    old = rich_shoe(watching).stake
+    big = ["10"] * 30 + ["A"] * 8  # these make the next round look much worse
+    others = [seen(2000 + n, label, Zone.OTHER) for n, label in enumerate(big)]
+    mine = (seen(3000, "10"), seen(3001, "9"), seen(3002, "10", Zone.DEALER), seen(3003, "8", Zone.DEALER))
+    state = watching.sees(*others, *mine)
+    suggested = state.bet.stake or 10  # sitting out means the smallest bet, if I am dealt in after all
+    assert state.stake == old != suggested
+
+    deal = (seen(4001, "5"), seen(4002, "6"), seen(4003, "10", Zone.DEALER))
+    assert watching.sees(NewRound(4000.0), *deal).stake == suggested
+
+
+def test_a_named_bet_stays_with_a_card_taken_back_and_typed_again(play):
+    player = play(ask_amount=told(100.0))
+    player.do(AppCommand.CHANGE_BET, AddCard(10))
+    player.do(Undo())
+    state = player.do(AddCard(10), AddCard(10), AddCard(9), SetTarget(Zone.DEALER), AddCard(8))
+
+    assert state.last_round == LastRound(100.0, 100.0)
+
+
+def test_a_named_bet_stays_with_a_round_that_a_window_covered_for_a_while(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN, ask_amount=told(100.0))
+    player.sees(seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    player.do(AppCommand.CHANGE_BET)
+    player.sees(NewRound(5.0))  # what is reported when the table is out of sight
+    again = (seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "9"))
+    state = player.sees(CardRetracted(1), CardRetracted(2), CardRetracted(3), *again)
+
+    assert state.stake == 100
+
+
+@pytest.mark.parametrize("how", [AppCommand.MODE_SCREEN, AppCommand.CALIBRATE])
+def test_a_named_bet_stays_when_the_table_is_looked_at_anew(play, how):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    start = Mode.MANUAL if how is AppCommand.MODE_SCREEN else Mode.SCREEN
+    player = play(config, start, ask_amount=told(100.0), choose_table=lambda panel: TABLE)
+    if start is Mode.MANUAL:
+        player.do(AddCard(10), AddCard(10), AddCard(9))
+    else:
+        player.sees(seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    player.do(AppCommand.CHANGE_BET)
+    player.do(how)
+    state = player.sees(seen(1, "10"), seen(2, "9"), seen(3, "10", Zone.DEALER), first_look=True)
+    if state.question is not None:
+        state = player.do(AnswerRound(True))
+    state = player.sees(seen(4, "8", Zone.DEALER))
+
+    assert state.last_round == LastRound(100.0, 100.0) and state.balance == 10_100
+
+
+def test_an_answer_given_after_the_next_round_is_dealt_still_goes_to_its_own_round(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    dealt_on = (NewRound(10.0), seen(11, "10"), seen(12, "9", Zone.DEALER))
+
+    def answer_late(parent, question, value):
+        player.eyes.saw.emit(Sighting(dealt_on, False))  # the game goes on behind the question
+        return 100.0
+
+    player = play(config, Mode.SCREEN, ask_amount=answer_late)
+    player.sees(seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"), seen(4, "8", Zone.DEALER))
+    state = player.do(AppCommand.CHANGE_BET)
+
+    assert state.last_round == LastRound(100.0, 100.0) and state.stake == 10
+
+
+def test_new_rules_do_not_reprice_rounds_that_are_over(play):
+    player = play()
+    state = player.do(
+        AddCard(10), AddCard(1), AddCard(8), SetTarget(Zone.DEALER), AddCard(6), StartNewRound()
+    )
+    before = state.balance
+    assert before == 10_010
+    player.coach.apply(replace(player.coach.config, rules=Rules(hit_soft_17=True)))
+
+    assert player.settled().balance == before
+
+
+def test_new_rules_count_at_once_for_the_round_on_the_table(play):
+    player = play()
+    state = player.do(AddCard(10), AddCard(1), AddCard(8), SetTarget(Zone.DEALER), AddCard(6))
+    assert state.balance == 10_010  # the dealer stands on a soft 17
+    player.coach.apply(replace(player.coach.config, rules=Rules(hit_soft_17=True)))
+
+    assert player.settled().balance == 10_000  # here it has to draw first
+
+
+def test_a_bust_is_counted_once_across_a_restart_although_the_dealer_turns_over(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN)
+    bust = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"), seen(4, "10"))
+    assert player.sees(*bust).balance == 9_990
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    turned = (
+        seen(1, "10"),
+        seen(2, "6"),
+        seen(3, "10"),
+        seen(4, "10", Zone.DEALER),
+        seen(5, "7", Zone.DEALER),
+    )
+    assert again.sees(*turned, first_look=True).balance == 9_990
+
+
+def test_a_balance_below_nothing_is_kept_as_it_is(play, home):
+    config = AppConfig(betting=BettingConfig(bankroll=10.0))
+    player = play(config)
+    bust = (AddCard(10), AddCard(9), AddCard(6), SetTarget(Zone.PLAYER), AddCard(10), StartNewRound())
+    state = player.do(*bust, *bust)
+    assert state.balance == -10
+    player.coach.close()
+
+    assert play(config).states[-1].balance == -10
+
+
+def test_a_named_bet_is_kept_on_file_at_once(play, home):
+    player = play(ask_amount=told(100.0))
+    player.do(AddCard(10), AddCard(9), AddCard(8), SetTarget(Zone.DEALER), AddCard(10))
+    player.do(AppCommand.CHANGE_BET)
+    player.files_written()
+
+    assert json.loads(paths.bankroll_file().read_text())["balance"] == 9_900

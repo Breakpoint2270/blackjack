@@ -1,0 +1,18 @@
+$ python -m blackjack_coach.verify.house_edge
+commit 5477df2, started 2026-12-27 21:40:19 UTC
+8 decks, dealer stands on soft 17, 3:2, no double after split, no surrender; pairs may be split to four hands, aces once
+  simulated  -0.6052% of the bet per round, 95% interval -0.6274% to -0.5830%
+             100,000,000 rounds from 2,608,851 shoes, seed 20261225
+  published  -0.5721%  (Wizard of Odds, blackjack appendix 9, 8 decks, dealer stands on soft 17)
+             https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/
+  apart      -0.0331 percentage points, allowed are 0.1: within
+
+8 decks, dealer stands on soft 17, 3:2, no double after split, no surrender; pairs may be split once, as set in the app
+  simulated  -0.6428% of the bet per round, 95% interval -0.6650% to -0.6207%
+             100,000,000 rounds from 2,605,831 shoes, seed 20261225
+  published  -0.6100%  (Las Vegas Advisor, The House Edge at Blackjack: -0.57% for these rules, another -0.04% for no resplits)
+             https://www.lasvegasadvisor.com/gambling-with-an-edge/the-house-edge-at-blackjack/
+  apart      -0.0328 percentage points, allowed are 0.1: within
+
+PASS
+exit code 0, finished 2026-12-27 21:40:27 UTC

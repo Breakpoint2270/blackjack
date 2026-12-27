@@ -71,7 +71,7 @@ def alike(one: DetectedCard, other: DetectedCard) -> bool | None:
 
 
 def _print(card: DetectedCard) -> _Print | None:
-    if not isinstance(card, ReadCard) or card.whole is None:
+    if not isinstance(card, ReadCard) or card.whole is None or card.turned:  # nothing to compare sideways
         return None
     (x, y), w, h = card.inset, card.box.w, card.box.h
     corner = card.whole[: y + round(2.9 * h), : x + w + round(2.0 * h)]

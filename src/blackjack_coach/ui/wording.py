@@ -176,6 +176,17 @@ def active_number(state: PanelState) -> int:
     return min(state.active_hand, len(state.hands) - 1)
 
 
+def hand_name(number: int, hands: int) -> str:
+    """Two split hands are told apart by where they lie on the table, more of them are numbered from the left."""
+    return ("Left", "Right")[number] if hands == 2 else f"Hand {number + 1}"
+
+
+def _hand_named(number: int, hands: int) -> str:
+    """The same as a few words of a sentence: "left hand", "hand 3"."""
+    name = hand_name(number, hands)
+    return f"{name.lower()} hand" if hands == 2 else name.lower()
+
+
 def call_for(state: PanelState, memory: AdviceMemory) -> Call:
     """The one thing to do now. ``memory`` must have been updated with this state."""
     if state.paused:
@@ -205,7 +216,8 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
             return Call("Dealing", _missing_card(number, state))
     situation = _situation_text(hand, state)
     if len(state.hands) > 1:
-        situation = f"Hand {number + 1}: {situation}"
+        named = _hand_named(number, len(state.hands))
+        situation = f"{named[0].upper()}{named[1:]}: {situation}"
     advice, stale = memory.advice(hand, state)
     if advice is None:
         if hand.pending:
@@ -244,7 +256,8 @@ def _missing_card(number: int | None, state: PanelState) -> str:
     if number is None:
         missing = "your first card"
     elif state.hands[number].from_split:
-        missing = f"a card for hand {number + 1}"
+        article = "the " if len(state.hands) == 2 else ""
+        missing = f"a card for {article}{_hand_named(number, len(state.hands))}"
     elif not state.dealer:
         missing = "the dealer's card"
     else:
@@ -297,8 +310,12 @@ def _table_echo(state: PanelState, tight: bool) -> str:
     if len(state.hands) > 1:
         if drawn:
             return f"Dealer {drawn}"
-        of_all = "" if tight else f" of {len(state.hands)}"
-        return f"Hand {active_number(state) + 1}{of_all}: {mine.total}"
+        number, hands = active_number(state), len(state.hands)
+        if tight:
+            return f"{hand_name(number, hands)}: {mine.total}"
+        named = _hand_named(number, hands)
+        of_all = "" if hands == 2 else f" of {hands}"
+        return f"{named[0].upper()}{named[1:]}{of_all}: {mine.total}"
     if not dealer:
         return f"You {mine.total}"
     if drawn:
@@ -314,6 +331,33 @@ def bet_text(state: PanelState) -> str:
     if state.bet is None:
         return UNKNOWN
     return "Sit out" if state.bet.sit_out else money(state.bet.stake)
+
+
+def heat_text(state: PanelState) -> str:
+    """Hot: the cards left favour the player. It is about the shoe, not about how the last hands went."""
+    if state.edge is None:
+        return UNKNOWN
+    return "Hot" if state.edge.edge > 0 else "Cold"
+
+
+def balance_text(state: PanelState) -> str:
+    return money(round(state.balance, 2))
+
+
+def stake_text(state: PanelState) -> str:
+    return money(round(state.stake, 2)) if state.stake else UNKNOWN
+
+
+def last_text(state: PanelState) -> str:
+    """What the last round won or lost."""
+    if state.last_round is None:
+        return UNKNOWN
+    if state.last_round.net is None:
+        return "unclear"
+    net = round(state.last_round.net, 2)
+    if not net:
+        return "even"
+    return ("+" if net > 0 else MINUS) + money(abs(net))
 
 
 def decisions_text(state: PanelState) -> str:

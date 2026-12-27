@@ -37,6 +37,7 @@ def read_card(
         zone=card.zone,
         candidates=((label, confidence),),
         face=Rect(*(round(v) for v in card.face)),
+        turned=card.face[2] > card.face[3],
         suit=card.suit,
     )
 

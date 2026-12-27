@@ -16,8 +16,9 @@ card and shows the best move, what it is worth, the chances of the next card, th
 > programs, and in some places the law does, too.
 
 **Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
-[Choose the table](#choose-the-table-on-the-screen) · [Read the panel](#read-the-panel) ·
-[Manual mode](#manual-mode) · [Settings](#settings) · [Make it better](#teach-it-your-simulator) ·
+[Choose the table](#choose-the-table-on-the-screen) · [Splits and other players](#splits-doubles-and-other-players) ·
+[Read the panel](#read-the-panel) · [Your bankroll](#your-bankroll) · [Manual mode](#manual-mode) · [Settings](#settings) ·
+[Make it better](#teach-it-your-simulator) ·
 [What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
 
 ## Install
@@ -132,8 +133,13 @@ The screen freezes, and you draw three boxes with the mouse. After each one pres
 
    <img src="docs/images/choose-2-dealer.png" width="560" alt="A box around the place of the dealer's cards">
 
-3. **Your own cards.** Leave room for two hands beside each other, in case you split. Cards outside both boxes count
-   as those of other players.
+3. **Your own cards.** Leave room for your hands beside each other, in case you split. Cards outside both boxes count
+   as those of other players. So do cards that are clearly smaller than yours and the dealer's, wherever they lie, as
+   the other players' cards are at many simulators. At such a table, a card as large as yours that lies in one row with
+   yours counts as yours even beyond the box, where your split hands may reach. At a table that draws all cards the
+   same size, this holds as long as nobody else has had a card for three rounds. If your simulator draws split hands
+   clearly smaller than other cards, they may be taken for another player's: check **yours** in the panel after a
+   split.
 
    <img src="docs/images/choose-3-my-cards.png" width="560" alt="A box around the place of your own cards">
 
@@ -166,6 +172,20 @@ where the cards were, the app notices the end of the round only with the first c
 later. Until then the panel still shows the old hand. Change the simulator's colours or card design only between
 rounds: cards that change their colour on the table can be taken for new ones.
 
+## Splits, doubles and other players
+
+* **Splits.** After a split the panel shows your hands as **Left** and **Right** (three or four are **Hand 1** to
+  **Hand 4**, from the left) and marks the one that is played now. Some tables play the right hand first. The app sees
+  which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
+  dealt to.
+* **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
+  and if it is the third card of a hand the app takes it for a double. With three or four hands some tables, the
+  practice table among them, have no room to turn the card. Press **I did: Double** then, so that your balance is right.
+* **Other players.** Their cards are counted too, because every card that has left the shoe changes the chances of the
+  next one. A card that lies on its side is read only in your box.
+* **One place.** The app follows your hand and the hands that you split it into. Playing two places at the same table
+  is not supported: set your simulator to one.
+
 ## Read the panel
 
 <img src="docs/images/panel.png" width="300" align="right" alt="The panel: best move, value of each option, cards, chances, count and bet">
@@ -181,6 +201,8 @@ From top to bottom:
 * **The count.** The running count goes up when small cards leave the shoe and down when tens and aces do. The true
   count is the same per deck that is left. High is good for you.
 * **The next round:** who has the edge, and how much to bet. When the house has the edge, the advice is to sit out.
+* **Your money:** your balance, what you are taken to have bet, what the last round won or lost, and whether the table
+  is **Hot** or **Cold**. See [Your bankroll](#your-bankroll).
 
 Sometimes the panel asks something, right where you are looking:
 
@@ -191,6 +213,28 @@ shuffled?** comes up when the app is not sure about a shuffle. **Is it still the
 chosen the table again, or it was out of sight, and the cards on it are not quite the ones from before.
 
 <br clear="right">
+
+## Your bankroll
+
+The app keeps count of your play money and sizes each bet from what you have now. It starts from the bankroll in the
+settings.
+
+* **After each round** it works out from the cards what you won or lost, including blackjacks, doubles, splits,
+  surrender and insurance.
+* **It cannot see your chips and it never places a bet.** It takes the bet that the panel showed when the round was
+  dealt. If it said to sit out and you played anyway, it counts the smallest bet. If you bet something else, click **Your
+  bet** on the panel (or **···** → **I bet something else**) and type the amount. That is for one round.
+* **To put the balance right**, click **Balance** (or **···** → **Correct the balance**). Do that between rounds: many
+  simulators take the bet off the moment you place it.
+* **Unclear** under **Last round** means that the cards did not show how the round ended, for example because the
+  dealer's hidden card was never turned over. That round is left out. Correct the balance if you like.
+* **Surrender, insurance and a double with an upright card** are counted only if you press **I did** on the pad, or its
+  hotkey. A double whose card lies on its side is seen by itself.
+* **Hot** means that the cards left in the shoe favour you, and **Cold** that they favour the dealer. It says nothing
+  about any one hand, and it has nothing to do with winning or losing streaks. When the table is hot the app suggests
+  more, and when it is cold it says to sit out.
+
+The balance is kept when you close the app. If you change the bankroll in the settings, it starts again from there.
 
 ## Manual mode
 
@@ -203,7 +247,8 @@ the other players as well. Every card makes the numbers more exact.
    by itself. **Player**, **Dealer** and **Other** choose where the next card goes, if you want something else.
 2. Look at the panel, make your move in the simulator, and enter the card that you get. If you like, tell the app what
    you did (**Hit**, **Stand**, **Double**, **Split**), so that it can log your decision. After **Split** the pad goes
-   from hand to hand; **Next hand** does the same by hand.
+   from hand to hand; **Next hand** does the same by hand. It starts with the left hand. If your simulator plays the
+   right hand first, press **Next hand** before you enter the first card: the app remembers that for the next split.
 3. Enter the dealer's other cards, and those of other players under **Other**.
 4. Press **New round**. When the simulator shuffles, press **Shuffle**.
 
@@ -242,6 +287,9 @@ Press **···** and then **Settings**. Set the rules of your simulator first, b
 | Money | Bankroll, smallest and largest bet, how careful the bets are |
 | Screen | How often the app looks at the table, and how sure it must be of a card |
 | App | How it starts, hotkeys, log |
+
+Many simulators print their rules above the table. For one that says **6D · H17 · DAS · Late surrender · 3:2**, set
+six decks, the dealer **hits** on soft 17, doubling after a split on, surrender **late**, and 3 to 2.
 
 At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
 that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.
@@ -296,9 +344,17 @@ average. After 10,000 rounds, four out of ten players are still behind. Luck dec
 long time.
 
 **How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts
-or layouts that it was not trained on, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,376 cards it missed none and
+or layouts that it was not trained on, it read 99.8% of the 21,000 cards right at first sight. On 14 whole shoes with 3,436 cards it missed none and
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
+
+**Keep the dealing animation on if other players are shown.** The app follows a card from where it flies in. On the
+practice table without animation and with other players, between 4 and 7 rounds in 10 had a card that it missed,
+mostly one of theirs. With no other players it was 1 in 100. If your simulator cannot animate, hide the other players.
+
+**If your simulator stutters,** so that a card stands still for a moment on its way, that card can be counted twice. On
+made-up tables that stall like this, about 1 table in 4 had such a card within four rounds. If the panel shows a card
+that is not there, click it and pick **Not a card**.
 
 ## If something does not work
 

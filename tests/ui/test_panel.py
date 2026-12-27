@@ -19,6 +19,7 @@ from blackjack_coach.interfaces import (
     BetAdvice,
     CorrectCard,
     EdgeEstimate,
+    LastRound,
     Level,
     Mode,
     PanelState,
@@ -67,7 +68,7 @@ IMPORTANT = {
     "blackjack": ["Blackjack", "Nothing to decide", "26"],
     "blackjack-ace": ["Blackjack", "Skip insurance"],
     "bust": ["Bust", "25 is over 21"],
-    "two-hands": ["Hit", "Hand 1: 11 against 7", "Hand 1", "Hand 2", "Stand", "18"],
+    "two-hands": ["Hit", "Left hand: 11 against 7", "Left", "Right", "Stand", "18"],
     "four-hands": ["Double", "Hand 2: 11 against 7", "Hand 1", "Hand 2", "Hand 3", "Hand 4", "Hit", "Stand"],
     "others": ["Hit", "12 against 4", "Others"],
     "question": ["Stand", "19 against 7, check the marked card", "Which card is this?", "2 more to ask"],
@@ -121,7 +122,7 @@ class TestEveryState:
         assert reached >= wanted, [b.accessibleName() for b in wanted - reached]
 
     def test_the_window_keeps_its_size(self, rendered):
-        assert (rendered.width(), rendered.height()) == (300, 652)
+        assert (rendered.width(), rendered.height()) == (300, 692)
 
 
 def test_no_promise_about_the_next_card(panel, samples):
@@ -275,6 +276,24 @@ class TestHeader:
         QTest.mouseClick(key(panel, name), LEFT_BUTTON)
         assert panel.got == [command]
 
+    def test_a_click_on_the_balance_or_the_bet_asks_to_change_it(self, panel):
+        panel.render(PanelState(balance=10_000.0, stake=25.0))
+        QTest.mouseClick(panel.figures.balance, LEFT_BUTTON)
+        QTest.mouseClick(panel.figures.stake, LEFT_BUTTON)
+        assert panel.got == [AppCommand.CORRECT_BALANCE, AppCommand.CHANGE_BET]
+
+    def test_shows_the_money_and_whether_the_table_is_hot(self, panel, qapp):
+        edge = EdgeEstimate(0.006, 1.3, "exact")
+        panel.render(
+            PanelState(balance=1_234_567.5, stake=500.0, last_round=LastRound(-1_000.0, 500.0), edge=edge)
+        )
+        qapp.processEvents()
+        shown = texts(panel)
+        assert {"Balance", "1,234,567.50", "Your bet", "500", "Last round", "−1,000", "Table", "Hot"} <= set(
+            shown
+        )
+        assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
+
     def test_menu_offers_every_command_of_the_app(self, panel):
         actions = [a for a in panel.header.menu.actions() if not a.isSeparator()]
         for action in actions:
@@ -285,6 +304,8 @@ class TestHeader:
             AppCommand.CALIBRATE,
             AppCommand.RETRAIN,
             AppCommand.SETTINGS,
+            AppCommand.CORRECT_BALANCE,
+            AppCommand.CHANGE_BET,
             AppCommand.QUIT,
         ]
         assert all(a.text() for a in actions)

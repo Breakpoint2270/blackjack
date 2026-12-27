@@ -256,6 +256,8 @@ class CardArt:
         ink = colour(self.style.colours[SUITS.index(card.suit)])
         self._draw_middle(p, card, ink)
         rank = self._draw_index(p, card, ink)
+        if self.style.sheen:
+            self._gloss(p)
         if self._lower_index == "rotated":
             self._half_turn(p, lambda: self._draw_index(p, card, ink))
         elif self._lower_index == "upright":
@@ -265,6 +267,13 @@ class CardArt:
             self._half_turn(p, lambda: self._draw_index(p, card, ink, right=True))
         p.end()
         return Face(self._to_screen_size(image), rank)
+
+    def _gloss(self, p: QPainter) -> None:
+        """Light from the top left, which also lightens the print under it."""
+        fall = QLinearGradient(0, 0, 0.62 * self.width, 0.45 * self.height)
+        fall.setColorAt(0, QColor(255, 255, 255, round(150 * self.style.sheen)))
+        fall.setColorAt(1, QColor(255, 255, 255, 0))
+        p.fillPath(self._outline(0), QBrush(fall))
 
     def _half_turn(self, p: QPainter, draw) -> None:
         p.save()
@@ -322,7 +331,11 @@ class CardArt:
 
     def _draw_middle(self, p: QPainter, card: Card, ink: QColor) -> None:
         s, h = self.style, self.height
-        if s.face == "jumbo":
+        if s.face == "corner suit":  # every card alike: a large suit in the bottom right corner
+            size = 0.33 * h
+            x, y = self.width - 0.07 * self.width - 0.45 * size, h - 0.06 * h - size / 2
+            self._suit(p, card.suit, ink, x, y, size)
+        elif s.face == "jumbo":
             free = self._free_box()
             size = min(0.42 * h, 0.95 * free.width(), 0.95 * free.height())
             self._suit(p, card.suit, ink, free.right() - size / 2, free.bottom() - size / 2, size)

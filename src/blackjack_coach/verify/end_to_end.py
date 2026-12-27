@@ -313,6 +313,7 @@ class Typist:
     def play(self, game: g.Game) -> None:
         self._pad.activateWindow()  # as a click on it would
         wait_until(self._pad.isActiveWindow, "the pad to get the keyboard")
+        self._look_at_the_bet()
         steps = game.steps()
         answer: Action | None = None
         while True:
@@ -337,14 +338,20 @@ class Typist:
                 case g.Split():
                     self._note("split")
                 case g.EndRound():
-                    wait_until(lambda: not self._sees.edge_pending, "the next bet", 5)
-                    self._note("round_end")
+                    self._look_at_the_bet()
+                    mine = list(step.units[g.ME]), list(step.doubled[g.ME])
+                    self._note("round_end", units=mine[0], doubled=mine[1])
                     self._press_or_click("N", self._pad.new_round)
                 case g.Shuffle():
                     self._note("shuffle")
                     self._press_or_click("S", self._pad.shuffle)
+                    self._look_at_the_bet()
 
     # .. what the hands do ..
+
+    def _look_at_the_bet(self) -> None:
+        """A bet is put down before the cards are dealt, so a person waits until one is suggested."""
+        wait_until(lambda: self._sees.bet is not None and not self._sees.edge_pending, "a bet", 5)
 
     def _card(self, zone: Zone, hand: int, card: g.Card) -> None:
         if zone is Zone.PLAYER:

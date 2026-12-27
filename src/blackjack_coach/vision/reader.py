@@ -70,7 +70,7 @@ class CardReader:
             self._small.forget()
             self._learned = self.times
         from_afar = _enlarged(self._small.observe(self.copy, t), frame, self.times)
-        large = [card for card in from_afar.cards if card.box.h >= _LARGE * self.times]
+        large = [card for card in from_afar.cards if card.rank_height >= _LARGE * self.times]
         if self._height is not None or self._measure(large):
             return from_afar
         closer = self._full.observe(frame, t)
@@ -81,7 +81,7 @@ class CardReader:
 
     def _measure(self, cards: Sequence[DetectedCard]) -> bool:
         """Do these cards say how high the ranks are?"""
-        heights = sorted(card.box.h for card in cards if card.confidence >= _CERTAIN)
+        heights = sorted(card.rank_height for card in cards if card.confidence >= _CERTAIN)
         if len(heights) < _ENOUGH:
             return False
         self._height = heights[len(heights) // 2]

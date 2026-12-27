@@ -17,6 +17,7 @@ from functools import lru_cache
 
 from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
 
+from .game import HouseStyle
 from .qt import ensure_qt
 
 type RGB = tuple[int, int, int]
@@ -100,7 +101,7 @@ class CardStyle:
     four_corners: bool
     colours: tuple[RGB, RGB, RGB, RGB]  # spades, hearts, diamonds, clubs
     # The middle of the face.
-    face: str  # "pips", "big suit", "jumbo" or "blank"
+    face: str  # "pips", "big suit", "jumbo", "corner suit" or "blank"
     court: str  # "picture", "letter" or "crown"
     suit_width: float  # suits drawn wider or narrower
     # The back.
@@ -115,6 +116,8 @@ class CardStyle:
     crowded: bool = False
     #: A line runs around the pictures of the court cards. Without it, they are a little higher.
     framed: bool = True
+    #: A glossy light falls on the face from the top left, this strong (0 to 1).
+    sheen: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +217,10 @@ class Look:
     blur: float  # softness of the final picture, sigma in pixels
     seed: int = 0
     held_out: tuple[str, ...] = ()  # "font" and/or "layout"
+    #: How this simulator deals. None: the habits that belong to the seed of the game.
+    habits: HouseStyle | None = None
+    #: The cards of the other players, if they are not just mine made smaller by ``others_scale``.
+    others_card: CardStyle | None = None
 
 
 # --------------------------------------------------------------------------------------------------
@@ -264,6 +271,12 @@ HELD_OUT_BOARD = "sideways"
 
 def _board(name: str, seats: int, rng: random.Random) -> Board:
     """Areas for dealer, me and the other seats. Between 0.36 and 0.48 there is room for printed texts."""
+    if name == "trainer":  # see the module of that name for where the cards are
+        mine = (seats + 1) // 2
+        sides = [Area(0.19, 0.60, 0.34, 0.80), Area(0.04, 0.60, 0.19, 0.80)][:mine][::-1]
+        sides += [Area(0.66, 0.60, 0.81, 0.80), Area(0.81, 0.60, 0.96, 0.80)][: seats - mine]
+        player = Area(0.32, 0.59, 0.70, 0.83)
+        return Board(name, Area(0.34, 0.28, 0.66, 0.50), player, tuple(sides), mine)
     if name == "sideways":  # held out: dealer and player next to each other
         others = (
             Area(0.03, 0.60, 0.25, 0.84),
@@ -528,7 +541,7 @@ def random_look(
 # --------------------------------------------------------------------------------------------------
 
 #: Hand-picked looks. ``themed_look`` makes them.
-THEMES = ("classic", "casino", "modern", "mobile", "web")
+THEMES = ("classic", "casino", "modern", "mobile", "web", "trainer")
 
 
 def without_animation(look: Look) -> Look:
@@ -548,6 +561,8 @@ def enlarged(look: Look, times: float) -> Look:
 
 def themed_look(name: str, *, seed: int = 0, seats: int = 0) -> Look:
     """One of the ``THEMES``. The seed only decides small things, such as the texts of banners."""
+    if name == "trainer":
+        return _trainer_look(seed, seats)
     sans = _first_family("Helvetica Neue", "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans")
     serif = _first_family("Times New Roman", "Georgia", "Liberation Serif", "DejaVu Serif")
     small = 105.0 if seats >= 2 else 125.0 if seats else 150.0
@@ -638,6 +653,51 @@ def themed_look(name: str, *, seed: int = 0, seats: int = 0) -> Look:
             motion=replace(motion, arrival="fade", pointer=True), my_fan=Fan("side", 1.06, 0.0, False),
         )  # fmt: skip
     raise ValueError(f"unknown theme {name!r}, there are {', '.join(THEMES)}")
+
+
+def _trainer_look(seed: int, seats: int) -> Look:
+    """A copy of blackjacktrainer.fyi as a desktop browser shows it, at 1.37 pixels for each of its CSS pixels.
+    Where its cards lie comes from ``trainer``."""
+    sans = _first_family("Inter", "Helvetica Neue", "Segoe UI", "Arial", "Liberation Sans", "DejaVu Sans")
+    serif = _first_family("Times New Roman", "Georgia", "Liberation Serif", "DejaVu Serif")
+    ink, red = (17, 24, 39), (198, 32, 46)
+    card = CardStyle(
+        height=104 * 1.37, aspect=72 / 104, corner=0.11, paper=(255, 255, 255), paper_end=(248, 248, 249),
+        border=0.0, border_colour=(200, 200, 200), inner_frame=False, shadow=0.4, shadow_size=0.04,
+        font=sans, weight=900, italic=False, squeeze=1.0, embolden=0.02, rank_height=0.3,
+        margin=(0.035, 0.047), centred_index=True, ten="10", ten_gap=-0.05, suit_place="below",
+        suit_size=0.48, lower_index="none", four_corners=False, colours=(ink, red, red, ink),
+        face="corner suit", court="letter", suit_width=1.0,
+        back="lattice", back_colour=(146, 22, 46), back_margin=0.06, sheen=0.35,
+    )  # fmt: skip
+    return Look(
+        name="trainer",
+        card=card,
+        # The AI players' cards have a smaller print for their size.
+        others_card=replace(card, rank_height=0.27),
+        table=TableStyle(
+            felt=(24, 112, 70), felt_edge=(12, 72, 46), texture=3.0, rail=(122, 74, 42),
+            print_colour=(150, 196, 166), ui_font=sans, title_font=serif, texts=True, arc_text=True, spots=False,
+            shoe=True, chips=True, buttons="bar", button_colour=(28, 44, 36), button_text=(232, 240, 234),
+            badge="pill", badge_place="above", message="box", highlight=(60, 230, 130), dim_inactive=0.0,
+            counter=False, status_bar=True,
+        ),
+        board=_board("trainer", seats, random.Random(0)),
+        motion=Motion(
+            arrival="slide", slide=0.35, flip=0.3, shift=0.2, interval=0.45, deal_at_once=False, clear="sweep",
+            clear_one_by_one=False, result_time=1.8, empty_time=0.6, bets_message=True, shuffle_time=2.4,
+            shuffle_before_clearing=False, pointer=True,
+        ),
+        my_fan=Fan("side", 80 / 72, 0.0, centred=True),
+        dealer_fan=Fan("side", 80 / 72, 0.0, centred=True),
+        dealer_scale=1.0,
+        others_scale=80 / 104,
+        hole_card_left=False,
+        zoom=1.37,
+        blur=0.0,
+        seed=seed,
+        habits=HouseStyle(split_hands_filled_together=False, right_hand_first=True),
+    )  # fmt: skip
 
 
 def _first_family(*names: str) -> str:

@@ -19,6 +19,7 @@ from typing import Any
 
 from ...interfaces import Action, Zone, hand_total
 from . import game as g
+from . import trainer
 from .cards import CardArt
 from .looks import Area, CardStyle, Fan, Look
 
@@ -100,6 +101,17 @@ class CardSprite:
     turn: tuple[float, float] | None = None
     fade_in: float = 0.0
     leaves: tuple[float, float] = (NEVER, NEVER)
+    #: No more cards go to its hand after it: a double, or the card of a split ace.
+    last: bool = False
+    #: It lies on its side.
+    sideways: bool = False
+    dealt_sideways: bool = False
+
+    @property
+    def size(self) -> tuple[float, float]:
+        """Width and height of the room it takes on the table."""
+        wide, high = self.art.width, self.art.height
+        return (high, wide) if self.sideways else (wide, high)
 
     @property
     def zone(self) -> Zone:
@@ -217,11 +229,14 @@ class Timeline:
         self._delay = decision_delay
         self._rng = random.Random(f"mock timeline {look.seed}")
         self.look = look
-        self.look = look = replace(look, card=self._fitting_style(look, game.rules.max_split_hands))
+        if look.board.name != "trainer":  # which keeps its sizes, and places its cards by rules of its own
+            self.look = look = replace(look, card=self._fitting_style(look, game.rules.max_split_hands))
         self.arts = {
             g.DEALER: self._art(look.dealer_scale),
             g.ME: self._art(1.0),
-            **{n: self._art(look.others_scale) for n in range(1, len(look.board.seats) + 1)},
+            **{
+                n: self._art(look.others_scale, look.others_card) for n in range(1, len(look.board.seats) + 1)
+            },
         }
         self.cards: list[CardSprite] = []
         self.notes: list[Note] = []
@@ -236,6 +251,8 @@ class Timeline:
         self.shoe = self.round = 1
         self._dealt: list[tuple[float, int]] = [(-NEVER, 0)]
         self._hands: dict[tuple[int, int], list[CardSprite]] = {}
+        #: My hands that were taken away before the round ended: was one of their cards laid on its side?
+        self._turned_gone: dict[int, bool] = {}
         self._steps = game.steps()
         self._queue: list[g.Step] = []
         self._answer: Action | None = None
@@ -337,6 +354,10 @@ class Timeline:
             case g.Split():
                 self._split(step)
             case g.ClearHand(owner=owner, hand=hand):
+                if owner == g.ME:
+                    self._turned_gone[hand] = any(
+                        card.dealt_sideways for card in self._hands.get((owner, hand), [])
+                    )
                 self._clock += self._time(0.45)
                 self._clear([(owner, hand)], self._clock)
                 self._clock += self._time(0.4)
@@ -371,8 +392,12 @@ class Timeline:
             hand.insert(0 if not step.face_up else 1, sprite)
         else:
             hand.append(sprite)
+        sprite.last = (
+            self.look.board.name == "trainer" and step.owner == g.ME and (step.doubled or step.split_ace)
+        )
         self._settle(key, start, skip=sprite)
-        x, y = self._places(key)[hand.index(sprite)]
+        x, y, sprite.sideways = self._spots(key)[hand.index(sprite)]
+        sprite.dealt_sideways = sprite.sideways
         if style in ("slide", "slide and flip"):
             sprite.path.go(start, slide, x, y)
             sprite.at_rest = start + slide + turn
@@ -449,6 +474,8 @@ class Timeline:
         mine = sorted(h for owner, h in self._hands if owner == step.owner)
         for n in reversed([h for h in mine if h > step.hand]):
             self._rename((step.owner, n), (step.owner, n + 1))
+        if step.owner == g.ME:
+            self._turned_gone = {n + (n > step.hand): flag for n, flag in self._turned_gone.items()}
         first, second = self._hands[(step.owner, step.hand)]
         second.hand = step.hand + 1
         self._hands[(step.owner, step.hand)] = [first]
@@ -479,8 +506,17 @@ class Timeline:
         if following is not None:
             self._queue.append(following)
         owners = sorted(self._hands)
+        present = {
+            n: any(card.dealt_sideways for card in hand)
+            for (who, n), hand in self._hands.items()
+            if who == g.ME
+        }
+        sideways = self._turned_gone | present
+        turned = [sideways.get(n, False) for n in range(len(step.units[g.ME]))]
+        self._turned_gone = {}
         gone = self._clear(owners, end)
-        self._tell(gone, {"type": "round_end"})
+        paid = {"units": list(step.units[g.ME]), "doubled": list(step.doubled[g.ME]), "turned": turned}
+        self._tell(gone, {"type": "round_end"} | paid)
         self.badges.clear()
         self._changes.add(end)
         self._clock = gone + self._time(motion.empty_time)
@@ -626,6 +662,34 @@ class Timeline:
             right = left + width
         return left, area.top * h, right, area.bottom * h
 
+    def _spots(self, key: tuple[int, int]) -> list[tuple[float, float, bool]]:
+        """Where each card of a hand belongs, and whether it lies on its side."""
+        if self.look.board.name != "trainer":
+            return [(x, y, False) for x, y in self._places(key)]
+        owner, hand = key
+        w, h = self.size
+        middle, z = w / 2, self.look.zoom
+
+        def lying(mine: int) -> int | None:
+            return next((n for n, c in enumerate(self._hands[(g.ME, mine)]) if c.last), None)
+
+        mine = sorted(n for o, n in self._hands if o == g.ME)
+        held = [(len(self._hands[(g.ME, n)]), lying(n)) for n in mine]
+        seated = len(self.look.board.seats)
+        if owner == g.ME:
+            places = trainer.my_hands(held, alone=not seated)[mine.index(hand)]
+            top = trainer.MY_TOP * h
+            found = [(middle + x, top + y, side) for x, y, side in places]
+        elif owner == g.DEALER:
+            found = [
+                (middle + x, trainer.DEALER_TOP * h, False) for x in trainer.dealer(len(self._hands[key]))
+            ]
+        else:
+            counts = [len(self._hands.get((n, 0), ())) for n in range(1, seated + 1)]
+            rows = trainer.seats(counts, my_place=self.look.board.my_place, gap=trainer.seat_gap(held))
+            found = [(middle + x, trainer.SEAT_TOP * h, False) for x in rows[owner - 1]]
+        return [(round(x * z) / z, round(y * z) / z, side) for x, y, side in found]
+
     def _places(self, key: tuple[int, int]) -> list[tuple[float, float]]:
         art = self.arts[key[0]]
         count = len(self._hands[key])
@@ -647,17 +711,21 @@ class Timeline:
     def _settle(self, key: tuple[int, int], start: float, skip: CardSprite | None = None) -> None:
         """Moves the cards of a hand to where they belong now."""
         shift = self._time(self.look.motion.shift)
-        for sprite, (x, y) in zip(self._hands[key], self._places(key), strict=True):
-            if sprite is skip or sprite.path.end == (x, y):
-                continue
-            sprite.path.go(start, shift, x, y)
-            self._changes.add(start, start + shift)
+        # On the trainer's table, one hand's cards move all the others.
+        for each in list(self._hands) if self.look.board.name == "trainer" else [key]:
+            for sprite, (x, y, sideways) in zip(self._hands[each], self._spots(each), strict=True):
+                if sprite is skip or sprite.path.end == (x, y):
+                    continue
+                sprite.sideways = sideways
+                sprite.path.go(start, shift, x, y)
+                self._changes.add(start, start + shift)
 
     # .. sizes ..
 
-    def _art(self, scale: float) -> CardArt:
+    def _art(self, scale: float, style: CardStyle | None = None) -> CardArt:
         look = self.look
-        return CardArt(look.card, max(look.card.height * scale, 66.0) / look.zoom, look.seed, look.zoom)
+        height = max(look.card.height * scale, 66.0) / look.zoom
+        return CardArt(style or look.card, height, look.seed, look.zoom)
 
     def _fitting_style(self, look: Look, max_hands: int) -> CardStyle:
         """Smaller cards, and if need be a smaller index, until every hand has room."""

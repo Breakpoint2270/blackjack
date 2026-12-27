@@ -8,6 +8,7 @@ from blackjack_coach.interfaces import (
     Action,
     BetAdvice,
     EdgeEstimate,
+    LastRound,
     Level,
     Mode,
     PanelState,
@@ -16,18 +17,22 @@ from blackjack_coach.interfaces import (
 from blackjack_coach.ui.wording import (
     AdviceMemory,
     Tone,
+    balance_text,
     bet_text,
     call_for,
     decisions_text,
     edge_text,
     footer_status,
     guidance,
+    heat_text,
     insurance_line,
+    last_text,
     money,
     options,
     percent,
     signed,
     signed_percent,
+    stake_text,
     status_text,
 )
 
@@ -110,7 +115,7 @@ class TestCall:
             "8", "4", first_id=5, from_split=True, advice=advice(("8", "4"), "7", evs, from_split=True)
         )
         state = PanelState(hands=(first, second), active_hand=1, dealer=cards("7", first_id=90))
-        assert call(state).detail == "Hand 2: 12 against 7"
+        assert call(state).detail == "Right hand: 12 against 7"
 
     @pytest.mark.parametrize(
         ("mode", "mine", "dealer", "detail"),
@@ -132,7 +137,12 @@ class TestCall:
         one = hand("8", status="waiting", from_split=True)
         two = hand("8", first_id=2, status="waiting", from_split=True)
         state = PanelState(mode=Mode.MANUAL, hands=(one, two), active_hand=1, dealer=cards("7", first_id=90))
-        assert call(state).detail == "Enter a card for hand 2"
+        assert call(state).detail == "Enter a card for the right hand"
+
+    def test_more_than_two_split_hands_are_numbered_from_the_left(self):
+        hands = tuple(hand("8", first_id=n, status="waiting", from_split=True) for n in (1, 2, 3))
+        state = PanelState(mode=Mode.MANUAL, hands=hands, active_hand=2, dealer=cards("7", first_id=90))
+        assert call(state).detail == "Enter a card for hand 3"
 
     @pytest.mark.parametrize(
         ("labels", "status", "word", "detail"),
@@ -263,6 +273,24 @@ class TestTheRest:
         assert bet_text(state) == "Sit out"
         assert bet_text(PanelState(bet=BetAdvice(1250, False, 0.01, 1300, ""))) == "1,250"
         assert (edge_text(PanelState()), bet_text(PanelState())) == ("–", "–")
+
+    def test_the_balance_and_what_is_on_the_round(self):
+        state = PanelState(balance=10_037.5, stake=25.0)
+        assert (balance_text(state), stake_text(state)) == ("10,037.50", "25")
+        assert stake_text(PanelState(stake=0.0)) == "–"
+
+    def test_the_last_round(self):
+        assert last_text(PanelState()) == "–"
+        assert last_text(PanelState(last_round=LastRound(25.0, 25.0))) == "+25"
+        assert last_text(PanelState(last_round=LastRound(-12.5, 25.0))) == "−12.50"
+        assert last_text(PanelState(last_round=LastRound(0.0, 25.0))) == "even"
+        assert last_text(PanelState(last_round=LastRound(None, 25.0))) == "unclear"
+
+    def test_the_table_is_hot_when_the_cards_left_favour_the_player(self):
+        assert heat_text(PanelState()) == "–"
+        assert heat_text(PanelState(edge=EdgeEstimate(0.004, 1.3, "exact"))) == "Hot"
+        assert heat_text(PanelState(edge=EdgeEstimate(-0.004, 1.3, "exact"))) == "Cold"
+        assert heat_text(PanelState(edge=EdgeEstimate(0.0, 1.3, "exact"))) == "Cold"
 
     def test_decisions(self):
         assert decisions_text(PanelState()) == "No decisions logged yet"

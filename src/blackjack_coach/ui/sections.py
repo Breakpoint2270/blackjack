@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
@@ -36,12 +36,17 @@ from .wording import (
     InsuranceLine,
     Tone,
     active_number,
+    balance_text,
     bet_text,
     decisions_text,
     edge_text,
+    hand_name,
+    heat_text,
+    last_text,
     options,
     percent,
     signed,
+    stake_text,
 )
 
 LEFT_EDGE = 14
@@ -99,6 +104,9 @@ class Header(QWidget):
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
         self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)
         self._add(menu, "Settings", AppCommand.SETTINGS)
+        menu.addSeparator()
+        self._add(menu, "Correct the balance", AppCommand.CORRECT_BALANCE)
+        self._add(menu, "I bet something else", AppCommand.CHANGE_BET)
         menu.addSeparator()
         self._add(menu, "Quit", AppCommand.QUIT)
         return menu
@@ -444,7 +452,7 @@ class TableView(QWidget):
             hand = state.hands[n]
             self._row(row, y, high)
             row.show_cards(
-                f"Hand {n + 1}" if split else "You",
+                hand_name(n, len(state.hands)) if split else "You",
                 hand.cards,
                 total=f"Soft {hand.total}"
                 if hand.soft and hand.total < 21 and not split
@@ -565,23 +573,44 @@ def _hatch(painter: QPainter, box: QRectF) -> None:
 
 
 class Figures(QWidget):
-    """The count, the edge and the next bet: what matters between two rounds."""
+    """The count, the edge, the next bet and the money: what matters between two rounds.
 
-    HEIGHT = 88
+    A click on the balance or on the bet asks for what it really is.
+    """
+
+    HEIGHT = 128
+    command = Signal(object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        third = LEFT_EDGE + 100
+        second, third = LEFT_EDGE + 100, LEFT_EDGE + 192
         self.running = self._figure("Running count", LEFT_EDGE, 18, 90)
-        self.true = self._figure("True count", third, 18, 88)
-        self.left = self._figure("Cards left", LEFT_EDGE + 192, 18, 80)
+        self.true = self._figure("True count", second, 18, 88)
+        self.left = self._figure("Cards left", third, 18, 80)
         self.edge = self._figure("Edge next round", LEFT_EDGE, 58, 90)
-        self.bet = self._figure("Next bet", third, 58, 172)
+        self.bet = self._figure("Next bet", second, 58, 172)
+        self.balance = self._figure("Balance", LEFT_EDGE, 98, 96)
+        self.stake = self._figure("Your bet", LEFT_EDGE + 100, 98, 54)
+        self.last = self._figure("Last round", LEFT_EDGE + 158, 98, 66)
+        self.heat = self._figure("Table", LEFT_EDGE + 228, 98, 44)
+        self.edge.setToolTip("Your edge on the next round, from the cards left in the shoe")
+        self.heat.setToolTip(
+            "Hot: the cards left favour you. Cold: they favour the dealer. It says nothing about any one hand."
+        )
+        self._asks = {self.balance: AppCommand.CORRECT_BALANCE, self.stake: AppCommand.CHANGE_BET}
+        for text in self._asks:
+            text.setCursor(Qt.CursorShape.PointingHandCursor)
+            text.installEventFilter(self)
+
+    def eventFilter(self, thing: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.MouseButtonRelease and event.button() is Qt.MouseButton.LeftButton:
+            self.command.emit(self._asks[thing])
+        return super().eventFilter(thing, event)
 
     def _figure(self, name: str, x: int, baseline: int, room: int) -> Text:
         label = Text(self, 12, ink=theme.DUST)
         label.setText(name)
-        label.put(x, baseline, 90)
+        label.put(x, baseline, min(room, 90))
         value = Text(self, 19, weight=theme.STRONG)
         value.put(x, baseline + 20, room)
         return value
@@ -594,11 +623,32 @@ class Figures(QWidget):
         self.edge.setText(edge_text(state))
         self.bet.setText(bet_text(state))
         self.bet.setToolTip(state.bet.reason if state.bet else "")
-        for text in (self.edge, self.bet):
+        self.heat.setText(heat_text(state))
+        for text in (self.edge, self.bet, self.heat):
             text.set_ink(theme.DUST if state.edge_pending else theme.CHALK)
+        _fit(self.balance, balance_text(state))
+        self.balance.setToolTip("What there is to bet with. Click to correct it.")
+        _fit(self.stake, stake_text(state))
+        self.stake.setToolTip("What you are taken to have bet. Click if you bet something else.")
+        _fit(self.last, last_text(state))
+        unseen = state.last_round is not None and state.last_round.net is None
+        self.last.setToolTip(
+            "The cards did not show how the round ended, so it is not counted."
+            if unseen
+            else "Won or lost in the last round, worked out from the cards"
+        )
 
     def paintEvent(self, event: QPaintEvent) -> None:
         QPainter(self).fillRect(self.rect(), theme.color(theme.CUSHION))
+
+
+def _fit(value: Text, text: str) -> None:
+    """An amount too large for its column is written smaller rather than cut off."""
+    value.setText(text)
+    for size in (19, 15, 12, 10):
+        value.set_size(size)
+        if not value.is_cut():
+            return
 
 
 class Footer(QWidget):

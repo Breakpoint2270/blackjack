@@ -1,5 +1,6 @@
 """Single pictures of mock tables that nobody has looked at: ``vision.evaluate`` in small, and its bookkeeping."""
 
+import random
 from dataclasses import replace
 
 import pytest
@@ -186,6 +187,17 @@ def test_a_small_total_right_beside_the_rank_of_a_card():
     seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(89.33), 89.33)
     assert len(seen.cards) == 12
     assert compare(seen, scene.cards_at(89.33), 0.9).notes == []
+
+
+def test_a_covered_card_in_a_column_is_not_read_as_one_on_its_side():
+    """A two that the next card half covers leaves a strip as wide as a card that lies down, and turned it reads
+    as a ten. The two itself is read clearly."""
+    seats = random.Random("moving cards 4900004").randrange(3)
+    scene = mock_scene(4_900_004, seats=seats, size=(1100, 720), rounds=4, animated=True, decision_delay=1.0)
+    scene.timeline.advance(24.66)
+    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(24.66), 24.66)
+    mine = [(card.label, card.turned) for card in seen.cards if card.zone is Zone.PLAYER]
+    assert mine == [("2", False), ("9", False)]
 
 
 def mistakes_at(

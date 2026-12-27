@@ -247,7 +247,10 @@ Truth lines all have `"mono"` (`time.monotonic()` of the first paint that shows 
 {"type":"hole","shoe":1,"round":3}                  a face-down card was placed; its "card" line follows when revealed
 {"type":"split","shoe":1,"round":3}
 {"type":"decision","hand":0,"cards":["Q","6"],"dealer":"10","action":"hit","shoe":1,"round":3}   before the move is made
-{"type":"round_end","shoe":1,"round":3}             table cleared
+{"type":"round_end","shoe":1,"round":3,"units":[2.0],"doubled":[true],"turned":[false]}
+                                                    table cleared; per hand of mine, from the left: what it won or
+                                                    lost in bets of one hand, whether it was doubled, and whether
+                                                    one of its cards was laid on its side
 {"type":"shuffle","shoe":1}                         banner shown; shoe 1 is finished
 {"type":"input","what":"MouseButtonPress"}          the table received a click or a key
 {"type":"exit"}

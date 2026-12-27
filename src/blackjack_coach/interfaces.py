@@ -372,6 +372,15 @@ class DetectedCard:
     candidates: tuple[tuple[str, float], ...] = ()  # best guesses, most likely first
     patch: np.ndarray | None = field(default=None, compare=False, repr=False)
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: It lies in my box but is too small to be mine, so it is taken for another player's: zone says ``OTHER``.
+    small: bool = False
+    #: The card lies on its side, as the card of a double does at some tables. ``box`` is wider than high then.
+    turned: bool = False
+
+    @property
+    def rank_height(self) -> int:
+        """How high the rank is, as printed: across the box of a card that lies on its side."""
+        return self.box.w if self.turned else self.box.h
 
 
 @dataclass(frozen=True, slots=True)
@@ -413,6 +422,8 @@ class CardSeen:
     patch: np.ndarray | None = field(default=None, compare=False, repr=False)
     #: Small BGR picture of the card's corner, to show the user when asking.
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: The card lies on its side, as the card of a double does at some tables.
+    turned: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,6 +545,8 @@ class AppCommand(StrEnum):
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
     RETRAIN = "retrain"
+    CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
+    CHANGE_BET = "change_bet"  # ask what was put on the round
     QUIT = "quit"
 
 
@@ -614,6 +627,13 @@ class RoundQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class LastRound:
+    #: What was won or lost, in money. None: the cards did not show how the round ended.
+    net: float | None
+    stake: float
+
+
+@dataclass(frozen=True, slots=True)
 class PanelState:
     """A complete snapshot of what the panel and the pad display. The UI holds no game state."""
 
@@ -644,6 +664,11 @@ class PanelState:
     decisions_logged: int = 0
     ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets
     can_undo: bool = False
+    #: What there is to bet with.
+    balance: float = 0.0
+    #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.
+    stake: float = 0.0
+    last_round: LastRound | None = None
 
 
 # --------------------------------------------------------------------------------------------------

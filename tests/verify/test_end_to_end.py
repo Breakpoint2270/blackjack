@@ -51,6 +51,43 @@ def nth(facts, kind: str, n: int) -> int:
 
 
 class TestItWouldNotice:
+    def test_a_balance_that_did_not_follow_what_the_table_paid(self, session):
+        facts, painted, *rest = session
+        richer = [replace(p, state=replace(p.state, balance=p.state.balance + 1000)) for p in painted]
+        assert "balance" in failed(facts, richer, *rest)
+
+    def test_a_bet_that_was_not_the_one_on_the_panel(self, session):
+        facts, painted, *rest = session
+        other = [replace(p, state=replace(p.state, stake=p.state.stake + 5)) for p in painted]
+        assert failed(facts, other, *rest) == {"balance"}
+
+    def test_a_round_for_which_no_bet_was_shown(self, session):
+        facts, painted, log, config = session
+        full = full_shoe(config.rules.decks)
+        hasty = [p for p in painted if p.state.bet is None or p.unseen != full]
+        assert "balance" in failed(facts, hasty, log, config)
+
+    def test_a_balance_that_changed_after_the_last_round(self, session):
+        facts, painted, *rest = session
+        last = painted[-1]
+        later = replace(last, mono=last.mono + 0.1, state=replace(last.state, balance=last.state.balance + 5))
+        assert failed(facts, [*painted, later], *rest) == {"balance"}
+
+    def test_a_double_that_lay_on_its_side_and_was_counted_once(self, session):
+        """On the screen a double that stands like any card may be taken for a hit, one on its side may not."""
+        facts, painted, log, config = session
+        won = [f["units"] for f in facts if f["type"] == "round_end"]
+        n = nth(facts, "round_end", next(n for n, units in enumerate(won) if abs(units[0]) == 1))
+        units, doubled = facts[n]["units"], facts[n]["doubled"]
+        twice = facts[n] | {"units": [2 * units[0], *units[1:]], "doubled": [True, *doubled[1:]]}
+        for sideways in (False, True):
+            told = twice | {"turned": [sideways, *[False] * len(units[1:])]}
+            happened = moments([*facts[:n], told, *facts[n + 1 :]], config.rules.decks)
+            (balance,) = (
+                c for c in judge(happened, painted, log, config, typed=False) if c.name == "balance"
+            )
+            assert balance.passed is not sideways, balance
+
     def test_a_card_that_was_counted_twice_or_never_dealt(self, session):
         facts, *rest = session
         fewer = facts.copy()

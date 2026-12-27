@@ -1,0 +1,16 @@
+$ python -m blackjack_coach.verify.end_to_end --mode manual --seats 1
+commit 5477df2, started 2026-12-27 22:17:22 UTC
+Manual mode, seed 4000000, 1 shoe(s), 1 other players
+  cards           PASS  26 rounds, 209 cards: 0 missing, 0 too many or wrong, counts right
+  shuffles        PASS  1 of the shoe, 1 noticed
+  advice          PASS  35 of 35 decisions had exactly the right numbers
+  time to advice  PASS  median 0.01 s, 95% within 0.02 s, longest 0.02 s (limit 1 s)
+  balance         PASS  26 of 26 rounds, ending at 10000.00
+  next bet        PASS  right after 25 of 25 rounds, median 0.08 s, 95% within 0.09 s, longest 0.13 s after the last card
+  decision log    PASS  35 of 35 moves on file, 2.288 bets given up in all
+  window          PASS  never busy for longer than 14 ms (limit 250 ms)
+  pad             PASS  438 key presses and clicks, 8 slips taken back
+  played for 60 seconds
+
+PASS
+exit code 0, finished 2026-12-27 22:18:23 UTC

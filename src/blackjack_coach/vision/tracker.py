@@ -100,6 +100,8 @@ _PATIENCE = 5
 #: A card and a reading that were both there for longer than this, at the same time, are two things. One or two
 #: pictures with both may be a blur.
 _AT_ONCE = 0.1
+#: Cards of one hand that are lost from view this many seconds apart were not taken off the table together.
+_NOT_AT_ONCE = 1.0
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
@@ -1048,7 +1050,12 @@ class Tracker:
         Also returns the readings of which that is not clear yet. They have to wait.
         """
         pairs = []
-        cards = [c for h in self._hands if not self._is_replaced(h) for c in h.cards if c.gone]
+        cards = [
+            c
+            for h in self._hands
+            for c in (self._left_last(h) if self._is_replaced(h) else h.cards)
+            if c.gone
+        ]
         for n, card in enumerate(cards):
             taken = self._is_taken(card)
             for m, reading in enumerate(readings):
@@ -1093,6 +1100,14 @@ class Tracker:
         return hand.away and any(
             _distance(c.box, place) <= _room(place) for c in hand.cards for place in places
         )
+
+    @staticmethod
+    def _left_last(hand: _Hand) -> list[_Card]:
+        """The one card of a hand that was still to be seen well after all the others, as the last one of a tight
+        fan is. A hand that is taken off the table goes all at once, so this one may only have moved."""
+        last, *others = sorted(hand.cards, key=lambda c: c.seen_at, reverse=True)
+        apart = bool(others) and last.seen_at - others[0].seen_at >= _NOT_AT_ONCE
+        return [last] if apart else []
 
     def _is_nearer(self, card: _Card, reading: _Reading) -> bool:
         """Does another one of its rank lie nearer to where the card was, but has not yet come to rest?"""
@@ -1219,7 +1234,15 @@ class Tracker:
         if mates and near and not backwards:
             return None if patient else False
         if mates:
-            return near
+            # A card that covers this one lies close to it. So one that shows up farther off right after it was
+            # lost from view is this one: its hand has been moved over.
+            moved_over = (
+                far <= _ONE_SEAT * width
+                and abs(dy) <= _room(card.box)
+                and reading.since - card.seen_at <= _MAKING_ROOM
+                and card in self._left_last(hand)
+            )
+            return near or moved_over
         others = [c for c in self._cards(hand.zone) if c not in hand.cards and not c.gone]
         if (
             not near

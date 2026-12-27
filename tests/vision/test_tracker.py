@@ -1520,6 +1520,29 @@ def test_a_split_hand_that_stays_is_not_given_a_card_of_a_hand_that_is_split_aga
     assert [len(hand) for hand in layout.hands] == [3, 1, 1]
 
 
+def test_the_one_readable_card_of_a_tight_fan_is_followed_when_a_hand_moves_into_its_place():
+    """Of a hand only the last card can be read. Then the hands shift, and the one on the left comes to lie where
+    the others were."""
+    table = Table()
+    table.show("8p@300,507 8p@388,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 3p@540,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 3p@540,507 2p@580,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 3p@540,507 2p@580,507 9p@620,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 6p@340,507 8p@500,507 3p@540,507 2p@580,507 9p@620,507 9d@500,100", pictures=8)
+    table.show(
+        "8p@300,507 6p@340,507 5p@380,507 8p@500,507 3p@540,507 2p@580,507 9p@620,507 9d@500,100", pictures=8
+    )
+    assert [[c.label for c in h.cards] for h in table.tracker._my_hands()] == [
+        ["8", "6", "5"],
+        ["8", "3", "2", "9"],
+    ]
+    table.show("8p@300,507 6p@340,507 5p@380,507 9p@620,507 9d@500,100", pictures=20)
+    before = len(labels(table.events))
+    table.show("8p@420,507 6p@460,507 5p@500,507 9p@700,507 9d@500,100", pictures=10)
+    assert labels(table.events)[before:] == []
+
+
 def test_a_pair_split_as_soon_as_it_was_counted_is_two_hands():
     """Their distance side by side was never measured, but no hand is spread this far."""
     table = Table()

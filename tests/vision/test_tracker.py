@@ -1564,15 +1564,23 @@ def test_a_card_where_a_moved_and_covered_one_was_last_seen_is_a_new_card():
     assert not any(isinstance(e, CardRelabelled) for e in table.events)
 
 
-def test_a_card_laid_on_the_last_one_of_a_closed_up_hand_is_a_new_card():
-    """The rest of the hand is out of sight, so it has closed up. Read anew, a card would be on the same spot."""
+def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card():
+    """It reads as another rank, and its corner seems to lie a little further right. Nothing has flown in."""
+    table = Table()
+    table.show("8p@400,507 10p@430,507 9d@500,100", pictures=30)
+    table.show("8p@400,507 Kp@434,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["8", "9", "10"]
+
+
+def test_the_top_card_of_a_tight_fan_is_followed_when_the_fan_is_moved_over_at_once():
+    """It landed on the others a moment before, so it was never seen to leave the table with them."""
     table = Table()
     table.show("8p@400,507 8p@424,507 9d@500,100", pictures=8)
-    table.show("8p@300,507 8p@500,507 9d@500,100", pictures=10)
-    table.show("8p@300,507 8p@500,507 6p@530,507 5p@560,507 9d@500,100", pictures=30)
-    table.show("8p@300,507 2p@564,507 9d@500,100", pictures=30)
-    assert labels(table.events)[-1] == "2"
-    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+    table.show("8p@360,507 8p@520,507 9d@500,100", pictures=10)
+    table.show("8p@360,507 2p@384,507 8p@520,507 6p@544,507 9d@500,100", pictures=30)
+    table.show("8p@360,507 2p@384,507 3p@568,507 9d@500,100", pictures=8)  # the 3 covers its hand
+    table.show("8p@500,507 2p@524,507 3p@644,507 9d@500,100", pictures=30)  # the first hand takes its place
+    assert labels(table.events) == ["8", "9", "8", "2", "6", "3"]
 
 
 def test_a_card_where_a_hand_has_moved_on_from_is_a_new_card():

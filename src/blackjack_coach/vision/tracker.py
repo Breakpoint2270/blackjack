@@ -866,8 +866,8 @@ class Tracker:
             near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
             if card is last and card.gone:
                 # A new card is laid on the last one, a little further on. In a long hand that has moved closer
-                # together for it, that can be almost the same place. Read anew, a card is on the very same spot.
-                near = [d for d in near if d.box.x - box.x <= _give(box)]
+                # together for it, that is almost the same place.
+                near = [d for d in near if d.box.x - box.x <= _tolerance(box)]
             if near:
                 out.doubted[card] = min(near, key=lambda d: _distance(box, d.box))
                 _take(out.rest, [out.doubted[card]])
@@ -1120,10 +1120,13 @@ class Tracker:
 
     @staticmethod
     def _left_last(hand: _Hand) -> list[_Card]:
-        """The one card of a hand that was still to be seen well after all the others, as the last one of a tight
-        fan is. A hand that is taken off the table goes all at once, so this one may only have moved."""
+        """The one card of a hand that was still to be seen well after all the others, or was only counted when they
+        were out of sight, as the last one of a tight fan is. A hand that is taken off the table goes all at once, so
+        this one may only have moved."""
         last, *others = sorted(hand.cards, key=lambda c: c.seen_at, reverse=True)
-        apart = bool(others) and last.seen_at - others[0].seen_at >= _NOT_AT_ONCE
+        apart = bool(others) and (
+            last.seen_at - others[0].seen_at >= _NOT_AT_ONCE or last.counted_at > others[0].seen_at
+        )
         return [last] if apart else []
 
     def _is_nearer(self, card: _Card, reading: _Reading) -> bool:
@@ -1943,13 +1946,8 @@ def _touch(a: Rect, b: Rect) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
-def _give(box: Rect) -> float:
-    """How far the rank of a card that lies still may seem to move from picture to picture."""
-    return max(3.0, 0.1 * box.h)
-
-
 def _is_still(a: Rect, b: Rect) -> bool:
-    return _distance(a, b) <= _give(a)
+    return _distance(a, b) <= max(3.0, 0.1 * a.h)
 
 
 def _moved(box: Rect, shift: tuple[float, float]) -> Rect:

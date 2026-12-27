@@ -34,6 +34,8 @@ def seen(card_id: int) -> CardSeen:
 class Table:
     """Hands out pictures with a number in them, and reports for each what ``happens`` says."""
 
+    known_cards = ()
+
     def __init__(self) -> None:
         self.happens = lambda number, picture, t: []
         self.pictures = self.opened = 0
@@ -611,6 +613,18 @@ def test_cards_on_one_side_do_not_make_it_the_table(qtbot, desk, begin, zone):
     assert eyes.moves == [] and eyes.troubles == []
 
 
+@pytest.mark.parametrize("zones", [(Zone.OTHER, Zone.OTHER, Zone.DEALER), (Zone.OTHER,) * 3])
+def test_three_cards_at_once_make_it_the_table_wherever_the_boxes_put_them(qtbot, desk, begin, zones):
+    """With a box that does not fit, my cards are another player's. A minimised window must still be noticed."""
+    desk.cards = [
+        CardSeen(n, label, zone, 0.0) for n, (label, zone) in enumerate(zip("794", zones, strict=True), 1)
+    ]
+    eyes = begin()
+    desk.place = None
+    qtbot.waitUntil(lambda: eyes.troubles == [OUT_OF_SIGHT], timeout=5000)
+    assert len(eyes.heard) == 1
+
+
 def test_what_was_learned_before_the_cards_were_seen_is_forgotten_once(qtbot, desk, begin):
     """A window may have been lying over a part of the table until then."""
     cards, desk.cards = desk.cards, []
@@ -640,6 +654,7 @@ def test_the_search_for_the_table_must_be_newer_than_the_cards_at_its_old_place(
 
     class Reads:
         last_observation = FrameObservation(0.0, ())
+        known_cards = ()
 
         def process(self, picture, t, covered) -> list:
             return list(coming.pop(0)) if coming and t >= 20.0 else []

@@ -346,6 +346,10 @@ or layouts that it was not trained on, it read 99.7% of the 21,000 cards right a
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
 
+**Keep the dealing animation on if other players are shown.** The app follows a card from where it flies in. On the
+practice table without animation and with other players, between 4 and 7 rounds in 10 had a card that it missed,
+mostly one of theirs. With no other players it was 1 in 100. If your simulator cannot animate, hide the other players.
+
 ## If something does not work
 
 | Problem | What helps |

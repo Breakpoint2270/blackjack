@@ -160,6 +160,39 @@ Choices made without asking, why, and what would change them. Newest section las
   happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
   "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
+## Other players, splits and doubles
+
+* **Cards of another size are another player's.** Many simulators draw the other players' cards smaller, and they can
+  lie inside the box that was drawn for your own. A card that is under 0.83 times as high as both yours and the
+  dealer's is counted as another player's, wherever it lies. This only applies once two sizes have been seen at the same
+  time, so a table that shrinks all cards as a hand grows is read as before. J and Q are not used to measure, because
+  their tail makes them look taller in some fonts, unless one of mine is about as high as the dealer's: then it has no
+  tail to speak of. Without that, a hand of nothing but J and Q left the small cards of others counted as mine.
+* **At such a table a full-size card in my row is mine, inside the box or not.** Split into three or four, my hands can
+  spread beyond the box drawn for them. Their cards then read as other players', and a round could be counted twice.
+* **A place that reads differently for good starts its clock again.** When what is left of a covered card reads vaguely
+  as something else and another card then slides onto it, the new card has not been there long enough to rename the
+  covered one.
+* **Cards on their side are looked for in your box only.** The box is turned both ways and read again. That costs about
+  25 ms for a picture in which something changed. A card that lies on its side and comes third is taken for a double,
+  because that is what it means at the tables that do this. Turned, a mouse pointer or the text on a button can look
+  like a letter, so it is taken for a card only if it has the shape of the cards that stand upright: as long as they
+  are high, and its rank as large. That also means that a card on its side is read only once an upright card is there.
+* **A card that other cards carry along is not counted again.** When a hand moves and one of its cards is covered, the
+  covered one is moved in the books with the rest.
+* **Half of a split pair can go under another player's card.** Split into three or four, a hand can reach the cards of
+  the players beside you, and the new hand slides under one of them. The pair still counts as split if the other card
+  is left where it was and a card comes beside it. A card that went under like this keeps its count and its rank. It is
+  not moved to a card that looks like it, and not read again while it is covered.
+* **A card that was there all along is not the one that left.** If a card vanishes and one of the same rank lies
+  somewhere else, it is only the same card if the second one appeared after the first was gone. Before, a queen that
+  had been beside another queen for some time could be taken for it, and one of the two was lost.
+* **The order of split hands is learned, not set.** The hand that gets its second card while another still waits for one
+  is played first. There is no setting that the user could get wrong. Until the first split at a table the app assumes
+  the usual order, left to right.
+* **Two split hands are called Left and Right.** "Hand 1" read as "the hand I play first", which at a table that plays
+  from the right is the other one.
+
 ## Technology
 
 * **PySide6** for the windows: real always-on-top support on all three systems, free licence, wheels.

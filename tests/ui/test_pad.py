@@ -178,8 +178,12 @@ class TestShows:
             (PanelState(dealer=cards("K", "7"), others=cards("5", first_id=50)), "Dealer 17, 1 other"),
             (ACE_UP, "19 against an ace"),
             (replace(ACE_UP, others=MANY), "19, 16 others"),
-            (replace(SPLIT, active_hand=1), "Hand 2 of 2: 8"),
-            (replace(SPLIT, others=MANY), "Hand 1: 11, 16 others"),
+            (replace(SPLIT, active_hand=1), "Right hand: 8"),
+            (
+                replace(SPLIT, hands=(*SPLIT.hands, hand("9", from_split=True)), active_hand=2),
+                "Hand 3 of 3: 9",
+            ),
+            (replace(SPLIT, others=MANY), "Left: 11, 16 others"),
             (replace(SPLIT, dealer=cards("7", "K", first_id=90), others=MANY), "Dealer 17, 16 others"),
         ],
     )

@@ -110,7 +110,7 @@ class TestCall:
             "8", "4", first_id=5, from_split=True, advice=advice(("8", "4"), "7", evs, from_split=True)
         )
         state = PanelState(hands=(first, second), active_hand=1, dealer=cards("7", first_id=90))
-        assert call(state).detail == "Hand 2: 12 against 7"
+        assert call(state).detail == "Right hand: 12 against 7"
 
     @pytest.mark.parametrize(
         ("mode", "mine", "dealer", "detail"),
@@ -132,7 +132,12 @@ class TestCall:
         one = hand("8", status="waiting", from_split=True)
         two = hand("8", first_id=2, status="waiting", from_split=True)
         state = PanelState(mode=Mode.MANUAL, hands=(one, two), active_hand=1, dealer=cards("7", first_id=90))
-        assert call(state).detail == "Enter a card for hand 2"
+        assert call(state).detail == "Enter a card for the right hand"
+
+    def test_more_than_two_split_hands_are_numbered_from_the_left(self):
+        hands = tuple(hand("8", first_id=n, status="waiting", from_split=True) for n in (1, 2, 3))
+        state = PanelState(mode=Mode.MANUAL, hands=hands, active_hand=2, dealer=cards("7", first_id=90))
+        assert call(state).detail == "Enter a card for hand 3"
 
     @pytest.mark.parametrize(
         ("labels", "status", "word", "detail"),

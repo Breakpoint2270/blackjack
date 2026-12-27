@@ -8,7 +8,9 @@ A piece of card that shows little more than the rank could just as well be a whi
 counts only if there is a suit beside the rank, or if the card that covers the rest of it is there, too.
 
 Some tables lay the card of a double, and the second card of a split ace, on its side. So the picture around my
-box is read once more, turned either way. Only what comes out wider than high in the real picture lay on its side.
+box is read once more, turned either way. Only what has the shape of a card lying down counts: as long as an
+upright card of the picture is high, less high than that, and printed as large. Turned around, a mouse pointer
+or the writing on a button can look like a rank too, but not on something of that shape.
 
 What this overlooks is found by a second look, as soon as it is known how the cards of this table are printed
 (see ``familiar``).
@@ -52,8 +54,9 @@ _TURNED = {"6": "9", "9": "6"}
 _CERTAIN, _DOUBTFUL = 0.97, 0.9
 #: A card that lies on its side is at least so much wider than high.
 _ON_ITS_SIDE = 1.15
-#: How far beyond my box such a card may reach, as a share of the picture, if there is no other card to tell.
-_REACH = 0.15
+#: Next to an upright card it is this long and this high, as shares of how high that one is, and its rank is this
+#: large as a share of the other's rank.
+_LONG, _HIGH, _SAME_PRINT = (0.85, 1.15), (0.55, 0.85), (0.75, 1.3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,8 +80,9 @@ class Recogniser:
         self._calibration = calibration
         self._model = model
         self._familiar = Familiar()
-        #: The part of the last picture that was read sideways, and the cards that lay on their side in it.
-        self._sideways: tuple[np.ndarray, list[ReadCard]] | None = None
+        #: The part of the last picture that was read sideways, the sizes of the upright cards then, and the cards
+        #: that lay on their side in it.
+        self._sideways: tuple[np.ndarray, frozenset[tuple[int, int]], list[ReadCard]] | None = None
 
     @property
     def model(self) -> RankModel:
@@ -113,26 +117,33 @@ class Recogniser:
         doubtful = [find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL]
         overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
         found = _without_repeats(clear + _likelier(doubtful, overlooked))
-        turned = self._turned(frame, max((find.symbol.face.h for find in found), default=None))
+        turned = self._turned(frame, frozenset((find.symbol.face.h, find.symbol.box.h) for find in found))
         faces = [find.symbol.face for find in found] + [card.face for card in turned]
         cards = [self._card(frame, find, faces) for find in found]
         cards = [card for card in cards if not any(_meet(card.box, other.box) for other in turned)]
         return FrameObservation(t, tuple(sorted(cards + turned, key=lambda c: (c.box.x, c.box.y))))
 
-    def _turned(self, frame: np.ndarray, card_height: int | None) -> list[ReadCard]:
-        """The cards in my box that lie on their side. ``card_height`` is that of the highest upright one."""
+    def _turned(self, frame: np.ndarray, upright: frozenset[tuple[int, int]]) -> list[ReadCard]:
+        """The cards in my box that lie on their side.
+
+        ``upright`` holds how high each upright card of the picture is, and how high its rank. A card is only laid
+        sideways beside others, so without an upright card there is none.
+        """
+        if not upright:
+            return []
         height, width = frame.shape[:2]
         left, top, right, bottom = self._calibration.player_zone
         # Such a card reaches less than the height of an upright card beyond its rank.
-        across = _REACH * width if card_height is None else card_height
-        down = _REACH * height if card_height is None else card_height
-        x0, y0 = max(0, int(left * width - across)), max(0, int(top * height - down))
-        x1, y1 = min(width, math.ceil(right * width + across)), min(height, math.ceil(bottom * height + down))
+        reach = max(high for high, _ in upright)
+        x0, y0 = max(0, int(left * width - reach)), max(0, int(top * height - reach))
+        x1, y1 = min(width, math.ceil(right * width + reach)), min(height, math.ceil(bottom * height + reach))
         around = frame[y0:y1, x0:x1]
         if min(around.shape[:2]) < 2 * _LEAST_SUIT:
             return []
-        if self._sideways is not None and np.array_equal(self._sideways[0], around):
-            return self._sideways[1]  # nothing has happened there
+        if self._sideways is not None:
+            last, sizes, cards = self._sideways
+            if sizes == upright and np.array_equal(last, around):
+                return cards  # nothing has happened
         cards: list[ReadCard] = []
         for way, back in _TURNS:
             turned = cv2.rotate(around, way)
@@ -146,7 +157,7 @@ class Recogniser:
             for find in self._first_look(turned, dark, read):
                 parts = (back(part, around.shape) for part in (find.symbol.box, find.symbol.face))
                 box, face = (Rect(part.x + x0, part.y + y0, part.w, part.h) for part in parts)
-                if not find.symbol.sure or face.w < _ON_ITS_SIDE * face.h:
+                if not find.symbol.sure or not _lies_down(face, find.symbol.box.h, upright):
                     continue
                 chances = find.chances * self._familiar.plausible(find.symbol.box.h)
                 x, y = box.center
@@ -157,7 +168,7 @@ class Recogniser:
                 same = [c for c in cards if _meet(c.box, card.box)]
                 if all(card.confidence > c.confidence for c in same):
                     cards = [c for c in cards if c not in same] + [card]
-        self._sideways = around.copy(), cards
+        self._sideways = around.copy(), upright, cards
         return cards
 
     def _turned_card(
@@ -266,6 +277,19 @@ _TURNS = (
     (cv2.ROTATE_90_CLOCKWISE, _from_clockwise),
     (cv2.ROTATE_90_COUNTERCLOCKWISE, _from_counterclockwise),
 )
+
+
+def _lies_down(face: Rect, rank: int, upright: frozenset[tuple[int, int]]) -> bool:
+    """Has what shows of this card the shape of one of the upright cards, laid on its side?
+
+    ``face`` is in the picture itself, ``rank`` is how high the rank is as printed, so across the picture.
+    """
+    return face.w >= _ON_ITS_SIDE * face.h and any(
+        _LONG[0] * high <= face.w <= _LONG[1] * high
+        and _HIGH[0] * high <= face.h <= _HIGH[1] * high
+        and _SAME_PRINT[0] * other <= rank <= _SAME_PRINT[1] * other
+        for high, other in upright
+    )
 
 
 def _meet(a: Rect, b: Rect) -> bool:

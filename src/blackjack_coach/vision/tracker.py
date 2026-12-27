@@ -64,6 +64,9 @@ _SMALLEST, _TINY = 0.83, 0.62
 #: The ranks which many fonts let hang below the others, with a tail or a hook. Their height says less than that
 #: of the others.
 _TAILED = ("J", "Q")
+#: A J or a Q of mine whose rank is about as high as the dealer's, within these shares, has no tail to speak of and
+#: says how high mine are. Another player's small one is lower than that, tail or not.
+_NO_TAIL = (0.9, 1.15)
 #: So many rounds tell how high my ranks are, so that one with something odd in it does not count.
 _ROUNDS = 3
 #: What is less wide than this share of a whole card is only a strip of one.
@@ -117,7 +120,8 @@ class _Reading:
 
     first: DetectedCard
     latest: DetectedCard
-    #: Since when it has been at this place, and since when it has been on the table at all.
+    #: Since when it has been at this place, and since when it has been on the table at all. A place that has read
+    #: as something else for good starts afresh: see ``add``.
     since: float
     appeared: float
     pictures: int = 0
@@ -128,20 +132,22 @@ class _Reading:
     clearest: DetectedCard | None = None
     #: Pictures in which it read the same, and clearly, while it was still on its way here.
     flown: int = 0
-    #: When it was read at this place last.
+    #: When it was read at this place last, and when it last began to read differently.
     until: float = 0.0
+    turned: float = 0.0
 
     @classmethod
-    def of(cls, card: DetectedCard, t: float, appeared: float | None = None) -> _Reading:
-        reading = cls(card, card, t, t if appeared is None else appeared, until=t)
-        reading.add(card)
+    def of(cls, card: DetectedCard, t: float, enough: int, appeared: float | None = None) -> _Reading:
+        reading = cls(card, card, t, t if appeared is None else appeared, until=t, turned=t)
+        reading.add(card, t, enough)
         return reading
 
-    def add(self, card: DetectedCard) -> None:
+    def add(self, card: DetectedCard, t: float, enough: int) -> None:
         if card.label != self.latest.label:
             self.earlier += self.lately
             self.lately = []
             self.flown = 0
+            self.turned = t
         self.lately.append(dict(card.candidates) or {card.label: card.confidence})
         self.pictures += 1
         self.missed = 0
@@ -149,15 +155,23 @@ class _Reading:
         best = self.clearest
         if best is None or best.label != card.label or card.confidence > best.confidence:
             self.clearest = card
+        # Read as something else for good, it is another thing that lies here now: a card has slid onto what was
+        # left of a covered one, say. A slip of one or two pictures does not count.
+        if len(self.lately) == enough and self.earlier and _likeliest(self.earlier)[0][0] != card.label:
+            self.since = self.turned
 
     def chances(self, enough: int) -> list[tuple[str, float]]:
         """The likely labels, the likeliest first. After ``enough`` equal readings the ones before are forgotten."""
-        pictures = self.lately if len(self.lately) >= enough else self.earlier + self.lately
-        total: dict[str, float] = {}
-        for picture in pictures:
-            for label, chance in picture.items():
-                total[label] = total.get(label, 0.0) + chance / len(pictures)
-        return sorted(total.items(), key=lambda item: -item[1])
+        return _likeliest(self.lately if len(self.lately) >= enough else self.earlier + self.lately)
+
+
+def _likeliest(pictures: list[dict[str, float]]) -> list[tuple[str, float]]:
+    """The labels of these pictures with their mean chances, the likeliest first."""
+    total: dict[str, float] = {}
+    for picture in pictures:
+        for label, chance in picture.items():
+            total[label] = total.get(label, 0.0) + chance / len(pictures)
+    return sorted(total.items(), key=lambda item: -item[1])
 
 
 @dataclass(slots=True, eq=False)
@@ -189,6 +203,8 @@ class _Card:
     strange: int = 0
     #: Something else lies at its place now, so if it is not found, it may be under it.
     under: bool = False
+    #: It went under something while it moved, so where it lies now is not known. See ``_parted_unseen``.
+    buried: bool = False
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
@@ -368,7 +384,7 @@ class Tracker:
             new = self._carried_along(moves, new)
             if self._is_bare(seen, still_there):
                 events += self._clear_table(self._bare_since or t)
-        events += self._separated_pairs()
+        events += self._separated_pairs(new)
         # A card that has lain there for longer, but needs another look, is reported first.
         unsettled = [
             r.appeared
@@ -396,7 +412,11 @@ class Tracker:
 
     def _my_size(self) -> float | None:
         """How high the ranks of my cards are, as far as that is known."""
-        heights = [c.height for c in self._cards() if c.in_my_box and not (c.odd or c.label in _TAILED)]
+        heights = [
+            c.height
+            for c in self._cards()
+            if c.in_my_box and not c.odd and self._tells_height(c.height, c.label)
+        ]
         if self._my_sizes:
             heights.append(median_high(self._my_sizes))
         return max(heights, default=None)
@@ -407,6 +427,13 @@ class Tracker:
         if heights:
             return max(heights)
         return median_high(self._dealer_sizes) if self._dealer_sizes else None
+
+    def _tells_height(self, height: float, label: str) -> bool:
+        """Does this rank in my box say how high the ranks of my cards are?"""
+        if label not in _TAILED:
+            return True
+        dealers = self._dealer_size()
+        return dealers is not None and _NO_TAIL[0] * dealers <= height <= _NO_TAIL[1] * dealers
 
     def _level(self, height: float, label: str) -> float:
         """The height of a rank, so that it can be compared with those of other ranks."""
@@ -428,6 +455,8 @@ class Tracker:
             return False
         box = card.box
         if label in _TAILED:
+            if self._is_much_lower(card.rank_height, self._my_size()):
+                return True  # a tail would only make it look higher
             # Its height may mislead, but not that of the card it lies with.
             near = _NEIGHBOURS * self._width(box)
             mates = [
@@ -440,17 +469,36 @@ class Tracker:
         return self._is_much_lower(self._level(card.rank_height, label), self._my_size())
 
     def _as_seated(self, card: DetectedCard) -> DetectedCard:
-        """The same card, or if it lies in my box but is another player's, as one of his."""
+        """The same card, or if it lies in my box but is another player's, as one of his, and the other way round
+        if it is one of mine that lies outside."""
         if card.zone is Zone.PLAYER and self._is_anothers(card, card.label):
             return replace(card, zone=Zone.OTHER, small=True)
+        if card.zone is Zone.OTHER and self._is_mine_outside(card):
+            return replace(card, zone=Zone.PLAYER)
         return card
 
-    def _notice_two_sizes(self, *new: float) -> None:
-        heights = [
-            c.height for c in self._cards() if c.in_my_box and not (c.odd or c.hidden or c.label in _TAILED)
-        ]
-        heights += new
-        if heights and self._is_much_lower(min(heights), max(heights)):
+    def _is_mine_outside(self, card: DetectedCard) -> bool:
+        """Is a card beside my box one of mine? Where other players' cards are smaller, one as large as mine that lies
+        in one row with mine can be no one else's. Split into three or four, my hands may reach that far."""
+        mine = self._my_size()
+        if not self._two_sizes or mine is None:
+            return False
+        if self._is_much_lower(self._level(card.rank_height, card.label), mine):
+            return False
+        return any(
+            abs(c.box.y - card.box.y) <= max(c.box.h, card.box.h)
+            for c in self._cards(Zone.PLAYER)
+            if not (c.odd or c.latest.small)
+        )
+
+    def _notice_two_sizes(self, *new: tuple[float, str]) -> None:
+        """A tail makes a J or a Q look higher, never lower: they can show that a card of another player is small,
+        but not how high mine are. ``new`` are heights and labels of cards that are about to be counted.
+        """
+        cards = [(c.height, c.label) for c in self._cards() if c.in_my_box and not (c.odd or c.hidden)]
+        cards += new
+        high = [height for height, label in cards if self._tells_height(height, label)]
+        if high and self._is_much_lower(min(height for height, _ in cards), max(high)):
             self._two_sizes = True
 
     def _notice_new_size(self) -> None:
@@ -463,7 +511,8 @@ class Tracker:
 
     def _remember_sizes(self, cards: Sequence[_Card]) -> None:
         mine = max(
-            (c.height for c in cards if c.in_my_box and not (c.odd or c.label in _TAILED)), default=None
+            (c.height for c in cards if c.in_my_box and not c.odd and self._tells_height(c.height, c.label)),
+            default=None,
         )
         # In a round that I sit out, all cards in my box are those of others.
         if mine is not None and not (self._my_sizes and mine < _SMALLEST * median_high(self._my_sizes)):
@@ -523,6 +572,7 @@ class Tracker:
                 candidates=card.latest.candidates,
                 patch=card.latest.patch,
                 picture=card.latest.picture,
+                turned=card.latest.turned,
             ),
         ]
 
@@ -576,11 +626,15 @@ class Tracker:
             spaces = [_distance(c.box, card.box) for c in hand.cards if c is not card]
             return max(3.0, min([_room(card.box), *(0.4 * space for space in spaces)]))
 
+        # A buried card is not where it was last seen: what lies there is another one.
         pairs = sorted(
             (_distance(c.box, d.box), n, m)
             for n, c in enumerate(hand.cards)
             for m, d in enumerate(out.rest)
-            if d.label == c.label and d.zone is hand.zone and _distance(c.box, d.box) <= reach(c)
+            if d.label == c.label
+            and d.zone is hand.zone
+            and not c.buried
+            and _distance(c.box, d.box) <= reach(c)
         )
         found: dict[_Card, DetectedCard] = {}
         for _, n, m in pairs:
@@ -616,7 +670,7 @@ class Tracker:
         moves = [
             _shift(hand.layout[c], out.seen[c].box) for c in hand.cards if c in hand.layout and c in out.seen
         ]
-        for card in [c for c in hand.cards if c in hand.layout and c not in out.seen]:
+        for card in [c for c in hand.cards if c in hand.layout and c not in out.seen and not c.buried]:
             places = [_moved(hand.layout[card], move) for move in moves]
             found = [
                 (min(_distance(place, d.box) for place in places), n)
@@ -705,10 +759,21 @@ class Tracker:
         moves = [
             (_moved_along(cards, c, d, places), _shift(c.box, d.box))
             for c in cards
+            if not c.buried
             for d in places
-            if d.label == c.label and in_reach(c, d.box)
+            if d.label == c.label and in_reach(c, d.box) and not self._lay_there_with(d, c)
         ]
         return max(moves, key=lambda m: (len(m[0]), -math.hypot(*m[1])), default=({}, (0.0, 0.0)))
+
+    def _lay_there_with(self, place: DetectedCard, card: _Card) -> bool:
+        """Has something been read here while the card was still at its own place? Then that is not the card."""
+        return any(
+            not r.missed
+            and card.seen_at - r.since > _AT_ONCE
+            and r.latest.label == place.label
+            and _is_still(r.latest.box, place.box)
+            for r in self._readings
+        )
 
     def _is_same_row(self, hand: _Hand, before: Rect, now: Rect, seen: Sequence[DetectedCard]) -> bool:
         """Do the cards that lie there now reach from the one place to the other without a gap? A hand never gets
@@ -728,7 +793,7 @@ class Tracker:
     def _find_misread(self, hand: _Hand, out: _Explained) -> None:
         """Something else is read exactly where a known card must be."""
         for card in hand.cards:
-            if card in out.seen:
+            if card in out.seen or card.buried:
                 continue
             box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
             near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
@@ -824,7 +889,7 @@ class Tracker:
         card.still = card.still + 1 if _is_still(card.box, place.box) else 0
         card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
         card.confidence = max(card.confidence, place.confidence)
-        card.latest, card.hidden, card.seen_at = place, 0, t
+        card.latest, card.hidden, card.seen_at, card.buried = place, 0, t, False
 
     # .. readings ..
 
@@ -834,7 +899,7 @@ class Tracker:
             near = [c for c in cards if _is_still(reading.first.box, c.box)]
             if near:
                 card = min(near, key=lambda c: _distance(reading.first.box, c.box))
-                reading.add(card)
+                reading.add(card, t, self._confirm)
                 reading.until = t
                 _take(cards, [card])
             else:
@@ -849,7 +914,7 @@ class Tracker:
                 card.box
             ):
                 before = None
-            reading = _Reading.of(card, t, before.appeared if before else None)
+            reading = _Reading.of(card, t, self._confirm, before.appeared if before else None)
             if before is not None:
                 left.remove(before)
                 # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
@@ -1157,7 +1222,7 @@ class Tracker:
         label, confidence = self._best(reading)
         latest = reading.latest
         if latest.zone is Zone.PLAYER:
-            self._notice_two_sizes(*(() if label in _TAILED else (latest.rank_height,)))
+            self._notice_two_sizes((latest.rank_height, label))
             if self._is_anothers(latest, label):
                 latest = replace(latest, zone=Zone.OTHER, small=True)
         reading.latest = latest
@@ -1195,6 +1260,7 @@ class Tracker:
             candidates=tuple(reading.chances(self._confirm)),
             patch=clearest.patch,
             picture=clearest.picture,
+            turned=card.latest.turned,
         )
 
     def _has_odd_size(self, reading: _Reading) -> bool:
@@ -1230,24 +1296,49 @@ class Tracker:
         hand.cards.append(card)
         return neighbour
 
-    def _separated_pairs(self) -> list[TableEvent]:
-        """My pair was split: its two cards have moved apart."""
+    def _separated_pairs(self, coming: Sequence[_Reading]) -> list[TableEvent]:
+        """My pair was split: its two cards have moved apart. ``coming`` are cards that are about to be counted."""
         split = False
         for hand in [h for h in self._hands if h.pair]:
             first, second, *more = hand.cards
             if first.hidden or second.hidden:
-                continue
-            apart = _distance(first.box, second.box)
-            if hand.apart is None and not more and min(first.still, second.still) >= 2:
-                hand.apart = apart
-            elif self._is_apart(hand, apart):
-                halves = _Hand(Zone.PLAYER, [first]), _Hand(Zone.PLAYER, [second])
-                for card in more:  # the separation was noticed late
-                    min(halves, key=lambda h: min(_step(c.box, card.box) for c in h.cards)).cards.append(card)
-                self._hands.remove(hand)
-                self._hands += halves
-                split = True
+                if more or not self._parted_unseen(hand, coming):
+                    continue
+            else:
+                apart = _distance(first.box, second.box)
+                if hand.apart is None and not more and min(first.still, second.still) >= 2:
+                    hand.apart = apart
+                    continue
+                if not self._is_apart(hand, apart):
+                    continue
+            if first.hidden or second.hidden:
+                (first if first.hidden else second).buried = True
+            halves = _Hand(Zone.PLAYER, [first]), _Hand(Zone.PLAYER, [second])
+            for card in more:  # the separation was noticed late
+                min(halves, key=lambda h: min(_step(c.box, card.box) for c in h.cards)).cards.append(card)
+            first.neighbour = second.neighbour = None  # they no longer move together
+            self._hands.remove(hand)
+            self._hands += halves
+            split = True
         return [self._layout()] if split else []
+
+    def _parted_unseen(self, hand: _Hand, coming: Sequence[_Reading]) -> bool:
+        """Was my pair split with one of its cards going straight under something, such as another player's card?
+
+        Then the other one has moved off, nothing lies over the old place of the first, and a card comes to the one
+        that can be seen. Without that card it could be the whole hand that has moved.
+        """
+        first, second = hand.cards
+        gone, left = (first, second) if first.hidden else (second, first)
+        if gone.hidden < self._confirm or gone.under or left.hidden or left.still < 2:
+            return False
+        # Where it lay, not where it was last seen: it may have been on its way already. Of two that read alike,
+        # it cannot be told which one is left, so the farther place counts.
+        lay = [hand.layout.get(c, c.box) for c in (gone, left) if c is gone or c.label == gone.label]
+        return self._is_apart(hand, max(_distance(place, left.box) for place in lay)) and any(
+            r.latest.zone is Zone.PLAYER and _distance(r.latest.box, left.box) <= self._width(left.box)
+            for r in coming
+        )
 
     def _is_apart(self, hand: _Hand, distance: float) -> bool:
         """Are the first two cards too far apart for one hand?"""
@@ -1459,10 +1550,10 @@ class Tracker:
                     self._leftovers.append(_Hand(Zone.OTHER, [card]))
                 elif not card.hidden:
                     # It was dealt since, even if it looks like a card of the last round.
-                    reading = _Reading.of(card.latest, max(others_gone, card.there_since))
+                    reading = _Reading.of(card.latest, max(others_gone, card.there_since), self._confirm)
                     since = min(since, reading.since)
                     for _ in range(1, min(card.shown, self._confirm)):
-                        reading.add(card.latest)
+                        reading.add(card.latest, reading.since, self._confirm)
                     self._readings.append(reading)
             hand.cards = [c for c in hand.cards if c not in early]
         self._last_round = self._before = [h for h in self._hands if h.cards]
@@ -1589,6 +1680,7 @@ class Tracker:
                     candidates=card.latest.candidates,
                     patch=card.latest.patch,
                     picture=card.latest.picture,
+                    turned=card.latest.turned,
                 )
             )
         if len(mine) > 1:

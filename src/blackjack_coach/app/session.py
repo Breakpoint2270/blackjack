@@ -245,6 +245,8 @@ class _Replay:
     #: When my first card of this round was dealt, if I have one.
     mine_since: float | None = None
     active: int = 0
+    #: At this table split hands are played from the right, as far as has been seen.
+    right_first: bool = False
     drafts: list[Draft] = field(default_factory=list)
     #: Drafts of finished rounds by round number.
     finished: dict[int, list[Draft]] = field(default_factory=dict)
@@ -361,15 +363,20 @@ class _Replay:
         joined = next((n for n, h in enumerate(self.hands) if e.joins in h.cards), self.active)
         self.active = min(joined, len(self.hands) - 1)
         hand = self.hands[self.active]
-        doubled = hand.reported is Action.DOUBLE
-        # Split hands are played one after the other, from left to right. But some tables deal the second card of
-        # each before the first one is played.
+        # Some tables lay the card of a double on its side, which tells without a report that it was one.
+        double = e.turned and len(hand.cards) == 2
+        doubled = double or hand.reported is Action.DOUBLE
+        if hand.from_split and len(hand.cards) == 1:
+            self._notice_order(self.active)
+        # Split hands are played one after the other, from one side to the other. But some tables deal the second
+        # card of each before the first one is played.
         at_once = len(hand.cards) < 2 and e.t - self.latest < DEALT_AT_ONCE
-        for earlier in self.hands[: self.active]:
+        played_before = self.hands[self.active + 1 :] if self.right_first else self.hands[: self.active]
+        for earlier in played_before:
             if len(earlier.cards) > 2 or not at_once:
                 self._turn_is_over(earlier)
         if len(hand.cards) >= 2 and self.status(hand) == "playing":
-            self._decide(hand, Action.HIT)
+            self._decide(hand, Action.DOUBLE if double else Action.HIT)
         hand.left = None  # it was not over after all
         self.cards[e.card_id] = card
         self.seen[card.value - 1] += 1
@@ -378,10 +385,20 @@ class _Replay:
         hand.closed = hand.closed or doubled
         self._advance()
 
+    def _notice_order(self, number: int) -> None:
+        """A split hand gets its second card while another still waits for one: that one is played later."""
+        waiting = [n for n, h in enumerate(self.hands) if n != number and len(h.cards) == 1]
+        if waiting:
+            self.right_first = min(waiting) < number
+
+    def _in_order_of_play(self, hands: int) -> Sequence[int]:
+        return range(hands - 1, -1, -1) if self.right_first else range(hands)
+
     def _other_players_card(self, e: CardSeen) -> None:
         """If he plays after me, my own moves are over by now, and I did not know this card when I made them."""
         # A card may be reported late, such as one that was taken for mine at first. When it was dealt counts.
-        since_mine = self.mine_since is not None and e.t >= self.mine_since
+        typed = e.source is Source.MANUAL  # typed cards carry no time
+        since_mine = self.mine_since is not None and (typed or e.t >= self.mine_since)
         seat = self.seats.get(e.joins) if e.joins is not None else None
         seat = self.seats[e.card_id] = seat or _Seat(after_me=since_mine)
         seat.cards += 1
@@ -399,7 +416,7 @@ class _Replay:
         if not self.manual or len(self.hands) < 2 or self.open(self.hands[self.active]):
             return
         for step in range(1, len(self.hands)):
-            i = (self.active + step) % len(self.hands)
+            i = (self.active + (-step if self.right_first else step)) % len(self.hands)
             if self.open(self.hands[i]):
                 self.active = i
                 return
@@ -452,8 +469,10 @@ class _Replay:
         newest = max(placed)
         self.hands = hands
         self.active = next(n for n, h in enumerate(hands) if newest in h.cards or n == len(hands) - 1)
-        if not self.open(hands[self.active]):
-            self.active = next((n for n, h in enumerate(hands) if self.open(h)), self.active)
+        # A hand with one card has nothing to say about which one is played now.
+        if len(hands[self.active].cards) < 2 or not self.open(hands[self.active]):
+            order = self._in_order_of_play(len(hands))
+            self.active = next((n for n in order if self.open(hands[n])), self.active)
 
     def _report(self, action: Action) -> None:
         if not self.hands:
@@ -478,7 +497,7 @@ class _Replay:
             first, second = hand.cards
             here = self.hands.index(hand)
             self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand([second], from_split=True)]
-            self.active = here
+            self.active = here + 1 if self.right_first else here
 
     def _decide(self, hand: _Hand, action: Action, *, reported: bool = False) -> None:
         """Write down a decision, unless the user has already reported it for these cards."""
@@ -563,7 +582,8 @@ class GameSession:
                 self._target = zone
             case NextHand():
                 if len(self._state.hands) > 1:
-                    self._add(_Moved((self._state.active + 1) % len(self._state.hands)))
+                    step = -1 if self._state.right_first else 1
+                    self._add(_Moved((self._state.active + step) % len(self._state.hands)))
                     self._target = None if self.auto_target else self._target
             case ReportAction(action=action):
                 self._add(_Reported(action))

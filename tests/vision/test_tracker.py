@@ -1484,6 +1484,70 @@ def test_a_split_is_reported_before_the_cards_dealt_to_the_new_hands():
     assert (three.joins, ten.joins, two.joins) == (first, second, three.card_id)
 
 
+def test_a_split_pair_whose_first_card_goes_under_another_players_card():
+    """After a third split the hands of the made-up simulator reach the other seats, whose cards cover mine."""
+    table = split_table()
+    first, second = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.PLAYER]
+    assert table.show("8p@620,400 9d@500,100", pictures=12) == []  # the hand may just have moved
+    events = table.show("8p@620,400 3p@660,400 9d@500,100", pictures=6)
+    assert [type(e) for e in events] == [HandsLayout, CardSeen]
+    assert events[0].hands == ((first,), (second,))
+    assert events[1].joins == second
+    [two] = table.show("8p@620,400 3p@660,400 2p@390,400 9d@500,100", pictures=6)  # beside the hidden one
+    assert two.joins == first
+
+
+def test_a_card_where_one_of_a_parted_pair_was_last_seen_is_another_card():
+    """Nobody saw where the first card went, so what comes to lie where it was last seen is not it."""
+    table = split_table()
+    table.show("8p@620,400 9d@500,100", pictures=12)
+    table.show("8p@620,400 3p@660,400 9d@500,100", pictures=6)
+    events = table.seconds(2.0, "Kp@420,400 8p@620,400 3p@660,400 9d@500,100")
+    assert [(type(e), e.label) for e in events] == [(CardSeen, "K")]
+
+
+def test_a_card_that_goes_under_another_one_while_it_slides_parted_from_where_it_lay():
+    """It was last seen on its way, well away from where it had lain beside the other card of the pair."""
+    table = split_table()
+    first, second = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.PLAYER]
+    table.show("8p@495,400 8p@585,400 9d@500,100")  # the whole hand begins to move
+    events = table.show("8p@620,400 9d@500,100", pictures=12)
+    events += table.show("8p@620,400 3p@660,400 9d@500,100", pictures=6)
+    assert [type(e) for e in events] == [HandsLayout, CardSeen]
+    assert sorted(events[0].hands) == [(first,), (second,)]  # two eights: either may be the one that is left
+    assert events[1].joins in (first, second)
+
+
+@pytest.mark.parametrize("window", [False, True])
+def test_a_covered_card_of_a_pair_is_no_split_without_a_card_for_the_other(window):
+    """Under one of our own windows the card may still be where it was. And the other one may have been moved."""
+    table = split_table()
+    if window:
+        table.covered = lambda card: card.box.x == 415
+    events = table.show("8p@620,400 9d@500,100", pictures=12)
+    events += table.show("8p@620,400 9d@500,100 3p@900,400", pictures=6)  # not beside it
+    if window:
+        events += table.show("8p@620,400 9d@500,100 3p@900,400 4p@660,400", pictures=6)
+    assert not any(isinstance(e, HandsLayout) for e in events)
+
+
+def test_a_card_that_lay_beside_it_all_along_is_not_the_card_that_is_missed():
+    """Two queens in one hand. The other split hand is all covered, as happens to cards that lie very close, so this
+    one could be moving into its place. And for one picture something hides the first queen."""
+    table = split_table()
+    table.show("8p@300,400 8p@620,400 9d@500,100", pictures=6)
+    table.show("8p@300,400 3p@340,400 8p@620,400 9d@500,100", pictures=6)
+    table.show("8p@300,400 3p@340,400 8p@620,400 Qp@660,400 9d@500,100", pictures=6)
+    table.show("8p@620,400 Qp@660,400 9d@500,100", pictures=12)
+    events = table.show("8p@620,400 Qp@660,400 Qp@700,400? 9d@500,100", pictures=4)  # not clear yet
+    events += table.show("8p@620,400 Qp@700,400 9d@500,100")
+    events += table.show("8p@620,400 Qp@660,400 Qp@700,400 9d@500,100", pictures=8)
+    assert labels(events) == ["Q"]
+    assert not any(isinstance(e, CardRetracted) for e in events)
+    [second] = [e for e in events if isinstance(e, CardSeen)]
+    assert second.joins == next(e.card_id for e in table.events if isinstance(e, CardSeen) and e.label == "Q")
+
+
 def test_a_split_where_the_first_card_stays():
     table = split_table()
     events = table.show("8p@415,400 8p@700,400 9d@500,100", pictures=6)
@@ -1681,12 +1745,53 @@ def test_small_cards_are_not_others_at_a_table_where_every_card_is_as_small_as_t
     assert [str(e.zone) for e in table.events if isinstance(e, CardSeen)][-2:] == ["player", "dealer"]
 
 
+def test_my_card_outside_my_box_is_mine_at_a_table_where_others_have_smaller_ones():
+    """Split into three or four, my hands reach beyond the box that was drawn for them."""
+    table = Table()
+    table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~")
+    table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~ 3o@900,400")
+    assert counted(table.events)["3"] == "player"
+
+
+def test_my_hands_moving_out_of_my_box_are_the_same_cards():
+    table = Table()
+    table.seconds(1, "8p@500,400 6p@520,400 9d@500,100 5p@300,400~")
+    later = table.seconds(1, "8o@640,400 6o@660,400 9d@500,100 5p@300,400~")
+    assert not labels(later) and not rounds(later)
+
+
+def test_a_full_sized_card_of_another_row_stays_another_players():
+    table = Table()
+    table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~")
+    table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~ 3o@900,250")
+    assert counted(table.events)["3"] == "other"
+
+
 @pytest.mark.parametrize("label", ["J", "Q"])
 def test_the_tail_of_my_own_card_does_not_make_my_others_look_small(label):
     table = Table()
     tall = with_rank(f"{label}p@500,400", 26)
     table.look([tall, card("5p@520,400")], pictures=15)  # the dealer's card is not there yet
     assert {e.zone for e in table.events if isinstance(e, CardSeen) and e.label == "5"} == {Zone.PLAYER}
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_a_small_card_that_could_have_a_tail_is_still_seen_to_be_small(label):
+    """A tail can make a card look taller, never lower. The other player's cards may be nothing but these."""
+    table = Table()
+    table.seconds(1, f"{label}p@300,400~")
+    table.seconds(1, f"{label}p@300,400~ 10p@500,400 9d@500,100")
+    assert counted(table.events) == {label: "other", "10": "player", "9": "dealer"}
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_small_cards_are_not_mine_when_all_i_hold_have_tails(label):
+    """My own cards can then be compared with the dealer's, which are as large as they are."""
+    table = Table()
+    mine = [with_rank(f"{label}p@500,400", 22), with_rank(f"{label}p@520,400", 22)]
+    table.look([*mine, card("9d@500,100"), card("5p@300,400~"), card("Kp@700,400~")], pictures=15)
+    assert {e.label: str(e.zone) for e in table.events if isinstance(e, CardSeen)}["5"] == "other"
+    assert counted(table.events) == {label: "player", "9": "dealer", "5": "other", "K": "other"}
 
 
 @pytest.mark.parametrize("label", ["J", "Q"])
@@ -1697,6 +1802,29 @@ def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
     table.look([card("10p@500,400"), card("9d@500,100"), tall], pictures=15)  # the first of another player
     table.look([card("10p@500,400"), card("9d@500,100"), tall, card("4p@300,400~")], pictures=15)
     assert counted(table.events)[label] == "other"
+
+
+def test_a_covered_card_that_reads_vaguely_is_not_renamed_by_the_one_that_slides_onto_it():
+    """What is left of a covered ten reads like a king, not clearly. Then the hand moves up by one card, and the two
+    comes to lie there. It has not been read there long enough to say that the ten was never a ten."""
+    table = Table()
+    table.seconds(1, "10o@300,400")
+    table.seconds(1.5, "Ko@303,400? 2o@333,400")
+    table.seconds(3, "2o@303,400 9o@333,400")
+    assert not [e for e in table.events if isinstance(e, CardRelabelled)]
+    assert sorted(labels(table.events)) == ["10", "2", "9"]
+
+
+@pytest.mark.parametrize("step", [33, 22])
+def test_a_card_that_slides_onto_a_covered_one_does_not_rename_it(step):
+    """Another player's cards move up by one card as his hand grows, so that the second comes to lie where the first
+    was read. That one is out of sight under it, and has not turned into it."""
+    table = Table()
+    table.seconds(1, "10o@300,400")
+    table.seconds(1, f"2o@{300 + step},400")
+    table.seconds(3, f"2o@300,400 9o@{300 + step},400")
+    assert not [e for e in table.events if isinstance(e, CardRelabelled)]
+    assert sorted(labels(table.events)) == ["10", "2", "9"]
 
 
 @pytest.mark.parametrize("sure", ["", "?"])

@@ -422,6 +422,8 @@ class CardSeen:
     patch: np.ndarray | None = field(default=None, compare=False, repr=False)
     #: Small BGR picture of the card's corner, to show the user when asking.
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
+    #: The card lies on its side, as the card of a double does at some tables.
+    turned: bool = False
 
 
 @dataclass(frozen=True, slots=True)

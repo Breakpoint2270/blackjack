@@ -522,6 +522,82 @@ class TestDecisionLog:
         known = (8, 6, 8, 10, 2) if at_once else (8, 6, 8, 10)
         assert got[1].unseen == remove_cards(EIGHT, known)
 
+    @pytest.mark.parametrize("at_once", [True, False])
+    def test_split_hands_that_are_played_from_the_right_are_judged_in_that_order(self, at_once):
+        """The user's simulator plays the right hand first: it gets its second card while the left one waits."""
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
+        play(s, HandsLayout(((1,), (3,))), CardSeen(4, "K", Zone.PLAYER, 10.0, joins=3))
+        assert s.active_hand == 1
+        play(s, CardSeen(5, "2", Zone.PLAYER, 10.4 if at_once else 12.0, joins=1))
+        assert s.active_hand == 0
+        play(s, CardSeen(6, "9", Zone.PLAYER, 14.0, joins=5), seen(20, "9", Zone.DEALER), NewRound(21.0))
+        got = records(s, {Action.SPLIT: 0.4, Action.STAND: 0.2, Action.HIT: 0.3})
+        assert [(r.hand, r.cards, r.chosen) for r in got] == [
+            (0, (8, 8), Action.SPLIT),
+            (0, (8, 2), Action.HIT),
+            (0, (8, 2, 9), Action.STAND),
+            (1, (8, 10), Action.STAND),
+        ]
+        known = (8, 6, 8, 10, 2) if at_once else (8, 6, 8, 10)
+        assert got[3].unseen == remove_cards(EIGHT, known)
+
+    def test_once_the_right_hand_was_played_first_it_comes_first_after_the_next_split(self):
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT))
+        assert s.active_hand == 0
+        play(s, NextHand(), 10, ReportAction(Action.STAND))
+        assert s.active_hand == 0
+        play(
+            s, 3, ReportAction(Action.STAND), SetTarget(Zone.DEALER), 10, 3, StartNewRound(), SetTarget(None)
+        )
+        play(s, 8, 6, 8, ReportAction(Action.SPLIT))
+        assert s.active_hand == 1
+        play(s, 10, ReportAction(Action.STAND))
+        assert s.active_hand == 0
+
+    def test_hands_on_the_screen_that_wait_for_their_card_are_advised_in_the_order_of_play(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
+        play(s, HandsLayout(((1,), (3,))), seen(4, "A", joins=3))  # 19, nothing left to do there
+        assert s.active_hand == 1
+        play(s, seen(5, "K", joins=1))
+        assert s.active_hand == 0 and list(s.queries()) == [0, 1]
+
+    def test_two_fresh_split_hands_are_advised_from_the_one_that_is_played_first(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"))
+        play(s, HandsLayout(((1, 3),)), HandsLayout(((1,), (3,))))
+        assert s.active_hand == 0
+        play(s, seen(4, "K", joins=3), seen(5, "2", joins=1), seen(6, "9", Zone.DEALER), NewRound(7.0))
+        play(s, seen(8, "8"), seen(9, "6", Zone.DEALER), seen(10, "8"))
+        play(s, HandsLayout(((8, 10),)), HandsLayout(((8,), (10,))))
+        assert s.active_hand == 1
+
+    def test_next_hand_goes_through_the_hands_in_the_order_of_play(self):
+        s = play(manual(Rules(max_split_hands=4)), 8, 6, 8, ReportAction(Action.SPLIT), NextHand(), 8)
+        assert s.active_hand == 1
+        play(s, ReportAction(Action.SPLIT))
+        assert (cards_of(s), s.active_hand) == ([("8",), ("8",), ("8",)], 2)
+        play(s, NextHand())
+        assert s.active_hand == 1
+
+    def test_a_typed_card_of_another_player_comes_after_what_is_on_the_screen(self):
+        s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "2"), seen(4, "3"))
+        play(s, SetTarget(Zone.OTHER), 4, SetTarget(None), seen(9, "K", Zone.DEALER), NewRound(10.0))
+        stand = records(s, {Action.HIT: 0.1, Action.STAND: 0.2})[-1]
+        assert (stand.cards, stand.unseen) == ((10, 2, 3), remove_cards(EIGHT, (10, 6, 2, 3)))
+
+    def test_a_card_that_lies_on_its_side_was_a_double(self):
+        s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"), seen(4, "3", turned=True))
+        assert s.hand_views(lambda q: None)[0].status == "done"
+        play(s, seen(5, "9", Zone.DEALER), NewRound(6.0))
+        [double] = records(s, {Action.DOUBLE: 0.5, Action.HIT: 0.2, Action.STAND: -0.5})
+        assert (double.cards, double.chosen, double.chosen_from) == ((5, 6), Action.DOUBLE, "inferred")
+
+    def test_the_card_of_a_split_ace_that_lies_on_its_side_is_no_double(self):
+        s = play(screen(), seen(1, "A"), seen(2, "6", Zone.DEALER), seen(3, "A"), HandsLayout(((1, 3),)))
+        play(s, HandsLayout(((1,), (3,))), seen(4, "5", joins=3, turned=True))
+        play(s, seen(5, "7", joins=1, turned=True), seen(6, "K", Zone.DEALER), NewRound(7.0))
+        got = records(s, {Action.SPLIT: 0.5})
+        assert [(r.cards, r.chosen) for r in got] == [((1, 1), Action.SPLIT)]
+
     def test_no_decision_when_the_dealer_had_blackjack(self):
         s = play(manual(), 10, 10, 6, SetTarget(Zone.DEALER), 1, StartNewRound())
         assert records(s, self.HIT_IS_BEST) == []

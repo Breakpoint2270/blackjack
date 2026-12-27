@@ -16,8 +16,9 @@ card and shows the best move, what it is worth, the chances of the next card, th
 > programs, and in some places the law does, too.
 
 **Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
-[Choose the table](#choose-the-table-on-the-screen) · [Read the panel](#read-the-panel) ·
-[Manual mode](#manual-mode) · [Settings](#settings) · [Make it better](#teach-it-your-simulator) ·
+[Choose the table](#choose-the-table-on-the-screen) · [Splits and other players](#splits-doubles-and-other-players) ·
+[Read the panel](#read-the-panel) · [Manual mode](#manual-mode) · [Settings](#settings) ·
+[Make it better](#teach-it-your-simulator) ·
 [What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
 
 ## Install
@@ -132,8 +133,10 @@ The screen freezes, and you draw three boxes with the mouse. After each one pres
 
    <img src="docs/images/choose-2-dealer.png" width="560" alt="A box around the place of the dealer's cards">
 
-3. **Your own cards.** Leave room for two hands beside each other, in case you split. Cards outside both boxes count
-   as those of other players.
+3. **Your own cards.** Leave room for your hands beside each other, in case you split. Cards outside both boxes count
+   as those of other players. So do cards that are clearly smaller than yours and the dealer's, wherever they lie, as
+   the other players' cards are at many simulators. At such a table, a card as large as yours that lies in one row with
+   yours counts as yours even beyond the box, where your split hands may reach.
 
    <img src="docs/images/choose-3-my-cards.png" width="560" alt="A box around the place of your own cards">
 
@@ -165,6 +168,19 @@ be counted. And next to its edge, a letter or half a number can look like a card
 where the cards were, the app notices the end of the round only with the first card of the next one, a few seconds
 later. Until then the panel still shows the old hand. Change the simulator's colours or card design only between
 rounds: cards that change their colour on the table can be taken for new ones.
+
+## Splits, doubles and other players
+
+* **Splits.** After a split the panel shows your hands as **Left** and **Right** (three or four are **Hand 1** to
+  **Hand 4**, from the left) and marks the one that is played now. Some tables play the right hand first. The app sees
+  which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
+  dealt to.
+* **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
+  and if it is the third card of a hand the app takes it for a double.
+* **Other players.** Their cards are counted too, because every card that has left the shoe changes the chances of the
+  next one. A card that lies on its side is read only in your box.
+* **One place.** The app follows your hand and the hands that you split it into. Playing two places at the same table
+  is not supported: set your simulator to one.
 
 ## Read the panel
 
@@ -203,7 +219,8 @@ the other players as well. Every card makes the numbers more exact.
    by itself. **Player**, **Dealer** and **Other** choose where the next card goes, if you want something else.
 2. Look at the panel, make your move in the simulator, and enter the card that you get. If you like, tell the app what
    you did (**Hit**, **Stand**, **Double**, **Split**), so that it can log your decision. After **Split** the pad goes
-   from hand to hand; **Next hand** does the same by hand.
+   from hand to hand; **Next hand** does the same by hand. It starts with the left hand. If your simulator plays the
+   right hand first, press **Next hand** before you enter the first card: the app remembers that for the next split.
 3. Enter the dealer's other cards, and those of other players under **Other**.
 4. Press **New round**. When the simulator shuffles, press **Shuffle**.
 
@@ -242,6 +259,9 @@ Press **···** and then **Settings**. Set the rules of your simulator first, b
 | Money | Bankroll, smallest and largest bet, how careful the bets are |
 | Screen | How often the app looks at the table, and how sure it must be of a card |
 | App | How it starts, hotkeys, log |
+
+Many simulators print their rules above the table. For one that says **6D · H17 · DAS · Late surrender · 3:2**, set
+six decks, the dealer **hits** on soft 17, doubling after a split on, surrender **late**, and 3 to 2.
 
 At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
 that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.

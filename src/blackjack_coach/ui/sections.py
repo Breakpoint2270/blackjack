@@ -39,6 +39,7 @@ from .wording import (
     bet_text,
     decisions_text,
     edge_text,
+    hand_name,
     options,
     percent,
     signed,
@@ -444,7 +445,7 @@ class TableView(QWidget):
             hand = state.hands[n]
             self._row(row, y, high)
             row.show_cards(
-                f"Hand {n + 1}" if split else "You",
+                hand_name(n, len(state.hands)) if split else "You",
                 hand.cards,
                 total=f"Soft {hand.total}"
                 if hand.soft and hand.total < 21 and not split

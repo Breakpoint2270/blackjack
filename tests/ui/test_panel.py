@@ -67,7 +67,7 @@ IMPORTANT = {
     "blackjack": ["Blackjack", "Nothing to decide", "26"],
     "blackjack-ace": ["Blackjack", "Skip insurance"],
     "bust": ["Bust", "25 is over 21"],
-    "two-hands": ["Hit", "Hand 1: 11 against 7", "Hand 1", "Hand 2", "Stand", "18"],
+    "two-hands": ["Hit", "Left hand: 11 against 7", "Left", "Right", "Stand", "18"],
     "four-hands": ["Double", "Hand 2: 11 against 7", "Hand 1", "Hand 2", "Hand 3", "Hand 4", "Hit", "Stand"],
     "others": ["Hit", "12 against 4", "Others"],
     "question": ["Stand", "19 against 7, check the marked card", "Which card is this?", "2 more to ask"],

@@ -57,6 +57,8 @@ from .workers import Refusal, Worker
 
 log = logging.getLogger(__name__)
 
+#: So many of the cards typed in last are listed, to be taken back.
+_LISTED = 20
 #: So long the table may be without a card before the panel says so, in seconds.
 _LONG_EMPTY = 120.0
 #: A message about something that happened stays so many seconds, and longer for a longer text.
@@ -247,6 +249,8 @@ class Coach(QObject):
         """Everything the panel, the pad and the hotkeys say."""
         if self._closed:
             return
+        if self.session.starts_a_round(command):
+            self._offer_the_next_bet()  # as before "New round": the bet goes with what is known before this card
         match command:
             case AppCommand():
                 self._app_command(command)
@@ -629,6 +633,9 @@ class Coach(QObject):
             decisions_logged=self._logged - self._unwritten[0],
             ev_lost=self._lost - self._unwritten[1],
             can_undo=session.can_undo,
+            added=session.typed_cards[-_LISTED:],
+            past=session.past_rounds(),
+            round_done=session.round_done,
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,

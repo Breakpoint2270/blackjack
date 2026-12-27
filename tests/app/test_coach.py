@@ -25,6 +25,7 @@ from blackjack_coach.interfaces import (
     Action,
     AddCard,
     AnswerRound,
+    AnswerSameCard,
     AnswerShuffle,
     AppCommand,
     Calibration,
@@ -32,6 +33,7 @@ from blackjack_coach.interfaces import (
     CardRetracted,
     CardSeen,
     CorrectCard,
+    CountCard,
     HandQuery,
     LastRound,
     Level,
@@ -42,6 +44,7 @@ from blackjack_coach.interfaces import (
     Rect,
     ReportAction,
     Rules,
+    SameCardQuestion,
     SetTarget,
     Shuffle,
     ShuffleSeen,
@@ -1027,3 +1030,59 @@ def test_a_named_bet_is_kept_on_file_at_once(play, home):
     player.files_written()
 
     assert json.loads(paths.bankroll_file().read_text())["balance"] == 9_900
+
+
+# -- adding cards by hand ----------------------------------------------------------------------------
+
+
+def test_the_panel_asks_whether_a_card_seen_is_the_one_that_was_added(watching):
+    watching.do(AddCard(10, Zone.DEALER))
+    state = watching.sees(seen(1, "K", Zone.DEALER))
+
+    assert state.question == SameCardQuestion(1, "K", Zone.DEALER)
+    assert state.cards_seen == 1 and [c.label for c in state.dealer] == ["K"]
+    assert watching.do(AnswerSameCard(1, True)).question is None
+
+
+def test_the_panel_is_told_what_was_typed_and_what_the_last_rounds_were(play):
+    player = play()
+    state = player.do(AddCard(10), AddCard(10, Zone.DEALER), AddCard(8), CountCard(5))
+
+    assert [c.label for c in state.added] == ["10", "10", "8", "5"]
+    assert state.past == () and not state.round_done
+
+    state = player.do(ReportAction(Action.STAND), AddCard(9, Zone.DEALER))
+    assert state.round_done and state.target is Zone.PLAYER
+
+    state = player.do(AddCard(6))
+    assert [c.label for c in state.past[0].dealer] == ["10", "9"]
+    assert [[c.label for c in hand] for hand in state.past[0].hands] == [["10", "8"]]
+
+
+def test_only_the_newest_of_the_typed_cards_are_listed(play):
+    player = play()
+    state = player.do(*[CountCard(value) for value in [2] * 30 + [3]])
+    assert len(state.added) == 20 and state.added[-1].label == "3"
+
+
+def test_a_round_that_starts_by_itself_is_bet_on_as_advised_before_its_first_card(play):
+    player = play(ask_amount=told(3_000.0))
+    player.do(AppCommand.CORRECT_BALANCE)
+    low = [AddCard(value) for value in (5, 6, 4) * 20]
+    offered = player.do(SetTarget(Zone.OTHER), *low, StartNewRound()).stake
+    player.do(AddCard(10), AddCard(10, Zone.DEALER), AddCard(8), ReportAction(Action.STAND))
+    before = player.do(AddCard(9, Zone.DEALER), *[CountCard(10)] * 80)
+    assert before.round_done and before.bet.sit_out and offered > 10
+
+    state = player.do(AddCard(5))
+    assert state.stake == 10  # sitting out means the smallest bet, if I am dealt in after all
+
+
+def test_a_correction_of_the_last_round_moves_the_money(play):
+    player = play()
+    state = player.do(*A_WIN, StartNewRound())
+    assert state.balance == 10_010
+
+    mine = state.past[0].hands[0][0]
+    state = player.do(CorrectCard(mine.card_id, "5"))
+    assert state.balance == 9_990

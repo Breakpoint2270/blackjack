@@ -703,12 +703,18 @@ class PanelState:
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None
-    question: CardQuestion | ShuffleQuestion | RoundQuestion | None = None
+    question: CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion | None = None
     questions_waiting: int = 0
     advice_source: str = "engine"
     decisions_logged: int = 0
     ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets
     can_undo: bool = False
+    #: The cards typed in last that still count, oldest first.
+    added: tuple[CardView, ...] = ()
+    #: The rounds of this shoe that are over, newest first.
+    past: tuple[RoundView, ...] = ()
+    #: In manual mode: the dealer can take no more, so the next card from the pad starts the next round.
+    round_done: bool = False
     #: What there is to bet with.
     balance: float = 0.0
     #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.

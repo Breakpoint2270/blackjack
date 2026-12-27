@@ -1348,8 +1348,17 @@ class Tracker:
             for card in list(self._cards()):
                 if still_there is None or not self._had_not_arrived(card, reading, still_there, alike):
                     continue
-                # A card that has only moved within its hand stays the card that it was.
-                if card.zone is reading.latest.zone and self._has_moved(card, reading, still_there):
+                # A card that has only moved within its hand stays the card that it was. So it does if it is read
+                # there while an equal one turns up further off.
+                near = (
+                    r
+                    for r in ready
+                    if self._reads_like(r, card) and card.seen_at - r.since <= _AT_ONCE and r is not reading
+                )
+                if any(
+                    r.latest.zone is card.zone and self._has_moved(card, r, still_there)
+                    for r in (reading, *near)
+                ):
                     continue
                 self._remove(card)
                 events.append(CardRetracted(card.id))

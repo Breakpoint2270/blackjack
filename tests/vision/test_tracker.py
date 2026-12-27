@@ -1596,6 +1596,19 @@ def test_what_is_left_to_see_of_a_covered_card_does_not_take_over_the_flight_of_
     assert sorted(labels(table.events)) == ["10", "9", "K"]
 
 
+def test_a_covered_card_is_not_counted_again_when_its_hand_slides_as_an_equal_card_is_dealt_elsewhere():
+    """Another player's ten is under an ace and reads as a king. The hand moves over, and another player gets an ace at
+    the same time. The ace that was moved is no newcomer, so what is left to see of the ten stays the ten."""
+    table = Table(still_there=lambda c: False)
+    table.show(f"{ROUND} 10o@200,400", pictures=10)
+    for place in ("280,350", "240,380"):
+        table.show(f"{ROUND} 10o@200,400 Ao@{place}")
+    table.show(f"{ROUND} Ko@204,400 Ao@236,400", pictures=6)
+    assert count(table.events) == sorted(["10", "6", "9", "10", "A"])
+    table.show(f"{ROUND} Ko@178,400 Ao@210,400 Ao@400,400", pictures=10)
+    assert count(table.events) == sorted(["10", "6", "9", "10", "A", "A"])
+
+
 def test_another_players_card_is_followed_when_it_is_seen_sliding_a_long_step_over():
     """When I split, the seats beside me are moved along. Their covered cards say nothing about where to."""
     table = Table()

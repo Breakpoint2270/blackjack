@@ -1451,13 +1451,38 @@ def test_my_cards_that_are_covered_at_the_top_stay_mine():
 def test_my_covered_cards_stay_mine_where_other_players_have_small_ones():
     table = Table()
     mine = [card("6p@420,400"), card("10p@500,400"), card("Ap@580,400")]
-    rest = [card("9d@500,100"), card("5o@100,400~"), card("8o@120,400~")]
-    table.look([*mine, *rest], 5)
+    rest = [card("9d@500,100"), card("5p@100,400~"), card("8p@120,400~")]  # theirs, in my box by place
+    table.look([*mine, *rest], 5)  # at first their cards are taken for mine, until the two sizes show
+    assert sorted(labels(table.events)) == ["10", "5", "5", "6", "8", "8", "9", "A"]
     low = [replace(c, box=Rect(c.box.x, c.box.y + 4, c.box.w, c.box.h - 4)) for c in mine[1:]]
-    table.look([mine[0], *low, *rest], 10)
-    table.look([*mine, *rest], 10)
-    assert not [e for e in table.events if isinstance(e, CardRetracted)]
-    assert sorted(labels(table.events)) == ["10", "5", "6", "8", "9", "A"]
+    assert table.look([mine[0], *low, *rest], 10) == []
+    assert table.look([*mine, *rest], 10) == []
+
+
+def test_split_hands_that_are_drawn_smaller_stay_mine():
+    """A table may draw the hands of a split smaller. A card that was half covered until then, and so seemed
+    narrow, must not keep the height that its rank had before: beside it, the others would look like the small cards
+    of other players.
+    """
+
+    def drawn(label: str, x: float, size: float = 1.0, *, visible: float = 1.0) -> SeenCard:
+        rank = Rect(round(x), 400, round(size * 14), round(size * 20))
+        face = Rect(round(x) - 4, 396, round(size * visible * WIDTH), round(size * HEIGHT))
+        return SeenCard(rank, label, 0.98, Zone.PLAYER, ((label, 0.98),), face=face)
+
+    table, dealer = Table(), card("9d@400,100")
+    table.look([drawn("10", 360, visible=0.4), drawn("6", 392), dealer], 8)
+    table.look([], 20)
+    events = table.look([drawn("8", 360, visible=0.4), drawn("8", 392), dealer], 8)
+    events += table.look([drawn("8", 220, 0.75), drawn("8", 520, 0.75), dealer], 15)
+    first = [drawn("8", 220, 0.75, visible=0.4), drawn("3", 244, 0.75)]
+    events += table.look([*first, drawn("8", 520, 0.75), dealer], 15)
+    second = [drawn("8", 520, 0.75, visible=0.4), drawn("10", 544, 0.75)]
+    events += table.look([*first, *second, dealer], 20)
+    assert not [e for e in events if isinstance(e, CardRetracted)]
+    counted = [(e.label, e.zone) for e in events if isinstance(e, CardSeen)]
+    mine = [(label, Zone.PLAYER) for label in ("10", "3", "8", "8")]
+    assert sorted(counted, key=str) == sorted([*mine, ("9", Zone.DEALER)], key=str)
 
 
 def test_another_players_card_says_in_which_hand_it_lies():

@@ -2,7 +2,8 @@
 
 A reviewer that had written none of the code went through everything that changed since version 1.0.6 (other
 players, cards on their side, splits and the bankroll) and tried to break it. It then went back over the fixes five
-times. Each fix has a test that failed without it.
+times. The final checks found three more faults, and a second fresh reviewer, who went over their fixes, found three
+more. Each fix has a test that failed without it.
 
 "Already there" means that version 1.0.6 showed the same fault.
 
@@ -44,8 +45,10 @@ times. Each fix has a test that failed without it.
 
 All of them were about one thing: a card that lies half under another, or has just moved, being counted twice or
 not at all. Some faults had been made by the fix before, so the reviewer went back each time. Its last report found
-four that are **still open**. It says that each needs two unlikely things at once, that it saw none of them on
-pictures of a screen without making it happen on purpose, and that it would not hold the release for them.
+four that are still open, and the second reviewer added one (the last row below), so five are **still open**. The first says that
+each of the first four needs two unlikely things at once, that it saw none of them on pictures of a screen without
+making it happen on purpose, and that it would not hold the release for them. The fifth needs a table that draws split
+hands smaller, which the practice table does not do.
 
 | What goes wrong | Already there | How likely |
 |---|---|---|
@@ -53,6 +56,7 @@ pictures of a screen without making it happen on purpose, and that it would not 
 | The same, when the card that lands on top is not read for more than a quarter of a second | no | very rare |
 | A card that moves while it cannot be read, as an equal card is dealt, is counted twice | yes | very rare |
 | A covered card that is read as another value stays counted after its hand moves | yes | very rare |
+| Split hands that a table draws about a fifth smaller, with a J or a Q among them, are taken for another player's | no | only at such a table |
 
 If the panel shows a card that is not there, click it and pick **Not a card**.
 
@@ -71,4 +75,4 @@ These come from 4,000 simulated rounds in which the reading itself was perfect, 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are
 confused, or judge the look of the panel.
 
-Open critical bugs: 4
+Open critical bugs: 5

@@ -500,6 +500,21 @@ class TestDecisionLog:
         [hit] = records(s, {Action.HIT: -0.5, Action.STAND: -0.4, Action.DOUBLE: -0.9})
         assert (hit.cards, hit.chosen, hit.unseen) == ((10, 6), Action.HIT, remove_cards(EIGHT, (10, 6, 10)))
 
+    def test_what_i_hold_was_out_of_the_shoe_when_i_drew_even_if_it_is_all_seen_at_once(self):
+        """Watching may begin in the middle of a round: every card turns up in the first picture."""
+        s = play(screen(), CardSeen(1, "10", Zone.DEALER, 5.0), CardSeen(2, "5", Zone.PLAYER, 5.0))
+        play(s, CardSeen(3, "4", Zone.PLAYER, 5.0, joins=2), CardSeen(4, "3", Zone.PLAYER, 5.0, joins=3))
+        play(s, CardSeen(5, "K", Zone.DEALER, 9.0), NewRound(12.0))
+        hit, _ = records(s, {Action.HIT: -0.4, Action.STAND: -0.5, Action.DOUBLE: -0.9})
+        assert (hit.cards, hit.unseen) == ((5, 4), remove_cards(EIGHT, (10, 5, 4)))
+
+    def test_the_card_i_drew_is_out_of_the_shoe_when_i_stand_on_it(self):
+        s = play(screen(), seen(1, "10"), seen(2, "2"), seen(3, "10", Zone.DEALER))
+        play(s, CardSeen(5, "3", Zone.PLAYER, 5.0, joins=2), CardSeen(4, "6", Zone.OTHER, 5.0))
+        play(s, seen(8, "K", Zone.DEALER), NewRound(9.0))
+        _, stand = records(s, {Action.HIT: -0.4, Action.STAND: -0.5, Action.DOUBLE: -0.9})
+        assert (stand.cards, stand.unseen) == ((10, 2, 3), remove_cards(EIGHT, (10, 2, 10, 3)))
+
     def test_after_i_have_drawn_any_other_players_card_means_that_i_stood(self):
         s = play(manual(), 10, 6, 2, 5, SetTarget(Zone.OTHER), 7, 8, SetTarget(Zone.DEALER), 10)
         play(s, StartNewRound())

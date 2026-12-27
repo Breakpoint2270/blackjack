@@ -308,7 +308,8 @@ class _Replay:
         if query is None or e.source is Source.MANUAL:  # typed cards carry no time
             return query
         unseen = list(query.unseen)
-        for card in (self.cards[i] for i in self.on_the_table()):
+        asked_about = {*hand.cards, *self.dealer[:1]}  # these were there, or there would be no question
+        for card in (self.cards[i] for i in self.on_the_table() if i not in asked_about):
             if card.event.source is not Source.MANUAL and card.event.t >= e.t:
                 unseen[card.value - 1] += 1
         return replace(query, unseen=tuple(unseen))

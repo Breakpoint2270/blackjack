@@ -257,6 +257,7 @@ Choices made without asking, why, and what would change them. Newest section las
 | Third | 5,000,000 and 5,500,000 | 99.75% of 13,298: passed | 14 shoes, 3,479 cards, none missed, **one counted twice, one false shuffle: failed** |
 | Fourth | 6,000,000 and 6,500,000 | 99.62% of 13,061: passed | 14 shoes, 3,404 cards, none missed, none twice, 13 of 14 shuffles noticed and 1 asked about: passed |
 | Fifth | 7,000,000 and 7,500,000 | 99.79% of 13,157: passed | 14 shoes, 3,376 cards, none missed, none twice, 12 of 14 shuffles noticed and 2 asked about: passed |
+| Sixth, after other players, sideways cards and more splits | 4,500,000 and 4,700,000 | 99.80% of 13,247: passed | 14 shoes, 3,531 cards, none missed, none twice, 13 of 14 shuffles noticed; **the other one was not asked about** |
 
 * **The first check was too easy.** All its shoes had sliding cards. On tables without animation, where cards appear
   from one picture to the next, the app miscounted now and then. So the second check mixed both kinds, and after

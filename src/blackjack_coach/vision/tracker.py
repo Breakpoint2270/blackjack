@@ -219,7 +219,7 @@ class _Card:
     moved_at: float = -math.inf
     #: The highest that its rank has been read, and how wide the card was then. See ``full_height``.
     tallest: int = 0
-    widest: int = 0
+    width_then: int = 0
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
@@ -245,18 +245,19 @@ class _Card:
     @property
     def full_height(self) -> int:
         """Of the rank, as printed. Something that covers the upper part of a card makes its rank look lower, but
-        leaves the card as wide as it was. A table that draws its cards smaller makes them narrower too.
+        leaves the card as wide as it was. Where the width has changed, the table draws its cards at another size,
+        or the card was partly covered before, and only the present reading counts.
         """
         face = getattr(self.latest, "face", None)
-        if face is None or not self.widest:
+        if face is None or not _as_wide(face.w, self.width_then):
             return self.height
-        return max(self.height, round(self.tallest * min(1.0, face.w / self.widest)))
+        return max(self.height, self.tallest)
 
     def measure(self) -> None:
-        """Notes the size of the rank as it was last read, if that is the best so far."""
+        """Notes the size of the rank as it was last read, if that is the best so far for a card of this width."""
         face = getattr(self.latest, "face", None)
-        if face is not None and self.height >= self.tallest:
-            self.tallest, self.widest = self.height, face.w
+        if face is not None and (self.height >= self.tallest or not _as_wide(face.w, self.width_then)):
+            self.tallest, self.width_then = self.height, face.w
 
     @property
     def at_its_best(self) -> DetectedCard:
@@ -531,11 +532,28 @@ class Tracker:
     def _as_seated(self, card: DetectedCard) -> DetectedCard:
         """The same card, or if it lies in my box but is another player's, as one of his, and the other way round
         if it is one of mine that lies outside."""
-        if card.zone is Zone.PLAYER and self._is_anothers(card, card.label):
+        if (
+            card.zone is Zone.PLAYER
+            and self._is_anothers(card, card.label)
+            and not self._is_mine_covered(card)
+        ):
             return replace(card, zone=Zone.OTHER, small=True)
         if card.zone is Zone.OTHER and self._is_mine_outside(card):
             return replace(card, zone=Zone.PLAYER)
         return card
+
+    def _is_mine_covered(self, card: DetectedCard) -> bool:
+        """Is this a card of mine whose upper part something covers? Its rank then looks low, but it reads as it
+        did, about where it did, and the card is as wide as before.
+        """
+        face = getattr(card, "face", None)
+        return face is not None and any(
+            c.label == card.label
+            and not c.latest.small
+            and _distance(c.box, card.box) <= _room(c.box)
+            and _as_wide(face.w, getattr(c.latest, "face", face).w)
+            for c in self._cards(Zone.PLAYER)
+        )
 
     def _has_run_over(self, card: DetectedCard) -> bool:
         """Where nobody else sits, a card in one row with my hands and not far from them is mine: split, or grown long,
@@ -2106,6 +2124,11 @@ def _tolerance(box: Rect) -> float:
 def _room(box: Rect) -> float:
     """Within this distance there is no room for another card's rank."""
     return max(3.0, 0.5 * box.h)
+
+
+def _as_wide(width: float, other: float) -> bool:
+    """The same width, as far as a picture can tell."""
+    return abs(width - other) <= 0.05 * other
 
 
 def _touch(a: Rect, b: Rect) -> bool:

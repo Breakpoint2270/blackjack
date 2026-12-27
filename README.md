@@ -137,7 +137,9 @@ The screen freezes, and you draw three boxes with the mouse. After each one pres
    as those of other players. So do cards that are clearly smaller than yours and the dealer's, wherever they lie, as
    the other players' cards are at many simulators. At such a table, a card as large as yours that lies in one row with
    yours counts as yours even beyond the box, where your split hands may reach. At a table that draws all cards the
-   same size, this holds as long as nobody else has had a card for three rounds.
+   same size, this holds as long as nobody else has had a card for three rounds. If your simulator draws split hands
+   clearly smaller than other cards, they may be taken for another player's: check **yours** in the panel after a
+   split.
 
    <img src="docs/images/choose-3-my-cards.png" width="560" alt="A box around the place of your own cards">
 
@@ -342,7 +344,7 @@ average. After 10,000 rounds, four out of ten players are still behind. Luck dec
 long time.
 
 **How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts
-or layouts that it was not trained on, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,376 cards it missed none and
+or layouts that it was not trained on, it read 99.7% of the 21,000 cards right at first sight. On 14 whole shoes with 3,531 cards it missed none and
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
 

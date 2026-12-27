@@ -68,9 +68,9 @@ CHECKS = {
         _ENGINE,
     ),
     "recognition-single-pictures": Check(
-        "blackjack_coach.vision.evaluate --seed 4500000 --processes 2 --notes 80", _VISION
+        "blackjack_coach.vision.evaluate --seed 8000000 --processes 2 --notes 80", _VISION
     ),
-    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 4700000 --processes 2", _VISION),
+    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 8500000 --processes 2", _VISION),
     "moved-window": Check(
         "blackjack_coach.verify.moved_window --processes 4",
         (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py"),

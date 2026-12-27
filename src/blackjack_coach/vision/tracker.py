@@ -1188,7 +1188,9 @@ class Tracker:
             # Perhaps the hand was cleared. But then the other side would be gone as well, or get no card.
             other_side = Zone.DEALER if hand.zone is Zone.PLAYER else Zone.PLAYER
             if all(c.gone and not c.under for c in (*mates, *self._cards(other_side))):
-                return False
+                # Unless both cards of my pair are already there again, side by side. Then the other side was only
+                # covered, and the pair was split, which shows once both have come to rest.
+                return None if patient and self._is_coming_apart(card, reading) else False
         if card in hand.pair:
             other = next(c for c in hand.pair if c is not card)
             if other.gone:
@@ -1212,6 +1214,20 @@ class Tracker:
             return False
         # The upcard may make room for a hole card on its left.
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    def _is_coming_apart(self, card: _Card, reading: _Reading) -> bool:
+        """Does ``reading`` look like one card of my pair, and is there a second one like the other, in the same row?"""
+        pair = self._hand_of(card).pair
+        if card not in pair:
+            return False
+        other = next(c for c in pair if c is not card)
+
+        def in_the_row(of: _Card, r: _Reading) -> bool:
+            new = r.since >= of.seen_at - _AT_ONCE
+            return new and self._reads_like(r, of) and abs(r.latest.box.y - of.box.y) <= _room(of.box)
+
+        twins = (r for r in self._readings if r is not reading and not r.missed)
+        return in_the_row(card, reading) and any(in_the_row(other, r) for r in twins)
 
     # .. cards that had not arrived ..
 

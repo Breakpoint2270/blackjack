@@ -1590,6 +1590,36 @@ def test_a_split_is_seen_though_a_card_of_that_rank_lands_beside_one_of_the_two_
     assert rounds(table.events) == 0
 
 
+@pytest.mark.parametrize("still_covered", [2, 4, 9])
+def test_a_split_while_the_dealers_card_is_covered_keeps_the_pair(still_covered):
+    """Something lies over the dealer's card for a moment, just as the two cards of the pair move apart. That is
+    not a table that is being cleared."""
+    table = split_table()
+    table.show("8p@415,400 8p@505,400", pictures=2)
+    events = []
+    for left, right in ((390, 530), (360, 560), (330, 590)):
+        events += table.show(f"8p@{left},400 8p@{right},400")
+    events += table.show("8p@300,400 8p@620,400", pictures=still_covered)
+    events += table.show("8p@300,400 8p@620,400 9d@500,100", pictures=12)
+    assert labels(events) == []
+    assert [type(e) for e in events] == [HandsLayout]
+    assert rounds(table.events) == 0
+
+
+@pytest.mark.parametrize("covered", [3, 30])
+def test_a_split_under_a_covered_dealer_is_seen_when_one_card_settles_after_the_other(covered):
+    """The one that is there first looks like a card that was dealt after the table was cleared. But its twin is on
+    the way."""
+    table = split_table()
+    table.show("8p@415,400 8p@505,400", pictures=2)
+    events = table.show("8p@340,400 8p@600,400")
+    events += table.show("8p@300,400 8p@600,400", pictures=covered)
+    events += table.show("8p@300,400 8p@600,400 9d@500,100", pictures=12)
+    assert labels(events) == []
+    assert [type(e) for e in events] == [HandsLayout]
+    assert rounds(table.events) == 0
+
+
 def test_a_third_card_beside_a_pair_is_no_split():
     table = Table()
     table.show("2p@500,400 2p@520,400 9d@500,100", pictures=20)

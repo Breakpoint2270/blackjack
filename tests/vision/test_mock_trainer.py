@@ -7,11 +7,13 @@ import cv2
 import numpy as np
 import pytest
 
-from blackjack_coach.interfaces import Action, Rules
+from blackjack_coach.interfaces import Action, Calibration, Rect, Rules, Zone
 from blackjack_coach.vision.mock import game as g
 from blackjack_coach.vision.mock import trainer
 from blackjack_coach.vision.mock.looks import themed_look
 from blackjack_coach.vision.mock.play import mock_scene
+from blackjack_coach.vision.ranks import load_rank_model
+from blackjack_coach.vision.recogniser import Recogniser
 
 RULES = Rules(decks=6, double_after_split=True)
 SIZE = (1512, 806)
@@ -163,3 +165,54 @@ def test_every_card_of_the_ai_players_can_be_read_before_the_next_one_covers_par
                 clear[key] = max(clear.get(key, 0.0), card.clear)
     assert len(clear) > 100
     assert min(clear.values()) > 0.99
+
+
+def reader_of(scene):
+    line = scene.timeline
+    calibration = Calibration(Rect(0, 0, *scene.pixels), line.dealer_zone, line.player_zone)
+    return Recogniser(calibration, load_rank_model())
+
+
+def overlap(a: Rect, b: tuple[float, float, float, float]) -> float:
+    x, y, w, h = b
+    wide = min(a.right, x + w) - max(a.x, x)
+    high = min(a.bottom, y + h) - max(a.y, y)
+    return max(0.0, wide) * max(0.0, high) / (a.w * a.h)
+
+
+@pytest.mark.parametrize("seed", [3, 6, 9])
+def test_cards_that_lie_on_their_side_are_read(seed):
+    scene = scene_of(seed, doubling)
+    reader = reader_of(scene)
+    read = []
+    for t in moments(scene, 200):
+        lying = [
+            c
+            for c in scene.cards_at(t)
+            if c.zone == "player" and c.face[2] > c.face[3] and c.resting and c.flat and c.clear > 0.95
+        ]
+        if not lying:
+            continue
+        seen = reader.observe(scene.frame(t), t).cards
+        for card in lying:
+            found = [d for d in seen if overlap(d.box, card.rank) > 0.5]
+            assert [(d.label, d.zone, d.turned) for d in found] == [(card.label, Zone.PLAYER, True)]
+            assert found[0].rank_height == pytest.approx(card.rank[2], abs=3)
+            read.append(card.number)
+        if len(set(read)) >= 3:
+            break
+    assert len(set(read)) >= 3
+
+
+def test_upright_cards_are_never_taken_for_cards_on_their_side():
+    scene = scene_of(4, g.basic_strategy, seats=3, rounds=30)
+    reader = reader_of(scene)
+    checked = 0
+    for t in moments(scene, 150):
+        frame = scene.frame(t)
+        lying = [c for c in scene.cards_at(t) if c.face[2] > c.face[3]]
+        for card in reader.observe(frame, t).cards:
+            if card.turned:
+                assert any(overlap(card.box, c.rank) > 0.5 for c in lying), (t, card.label, card.box)
+        checked += 1
+    assert checked > 100

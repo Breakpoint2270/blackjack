@@ -1681,7 +1681,6 @@ def test_small_cards_are_not_others_at_a_table_where_every_card_is_as_small_as_t
     assert [str(e.zone) for e in table.events if isinstance(e, CardSeen)][-2:] == ["player", "dealer"]
 
 
-
 @pytest.mark.parametrize("label", ["J", "Q"])
 def test_the_tail_of_my_own_card_does_not_make_my_others_look_small(label):
     table = Table()
@@ -1698,3 +1697,16 @@ def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
     table.look([card("10p@500,400"), card("9d@500,100"), tall], pictures=15)  # the first of another player
     table.look([card("10p@500,400"), card("9d@500,100"), tall, card("4p@300,400~")], pictures=15)
     assert counted(table.events)[label] == "other"
+
+
+@pytest.mark.parametrize("sure", ["", "?"])
+@pytest.mark.parametrize("meanwhile", ["10o@300,400 9o@322,400", "9o@322,400"])
+def test_a_covered_card_that_reads_otherwise_after_its_hand_moved_is_not_counted_again(meanwhile, sure):
+    """Another player's seat moves to make room. His ten is half under his nine by now, and reads like a king. It may
+    have been out of sight ever since the nine came."""
+    table = Table()
+    table.seconds(1, "10o@300,400")
+    table.seconds(1, meanwhile)
+    table.seconds(0.4)  # both are on their way
+    table.seconds(3, f"Ko@265,400{sure} 9o@287,400")
+    assert sorted(count(table.events)) == ["10", "9"] or sorted(count(table.events)) == ["9", "K"]

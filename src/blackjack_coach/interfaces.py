@@ -374,6 +374,13 @@ class DetectedCard:
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
     #: It lies in my box but is too small to be mine, so it is taken for another player's: zone says ``OTHER``.
     small: bool = False
+    #: The card lies on its side, as the card of a double does at some tables. ``box`` is wider than high then.
+    turned: bool = False
+
+    @property
+    def rank_height(self) -> int:
+        """How high the rank is, as printed: across the box of a card that lies on its side."""
+        return self.box.w if self.turned else self.box.h
 
 
 @dataclass(frozen=True, slots=True)

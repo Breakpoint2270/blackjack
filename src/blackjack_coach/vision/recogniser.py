@@ -7,17 +7,22 @@ its suit. Of those that share a place or a card corner only the clearest is kept
 A piece of card that shows little more than the rank could just as well be a white badge with a number. It
 counts only if there is a suit beside the rank, or if the card that covers the rest of it is there, too.
 
+Some tables lay the card of a double, and the second card of a split ace, on its side. So the picture around my
+box is read once more, turned either way. Only what comes out wider than high in the real picture lay on its side.
+
 What this overlooks is found by a second look, as soon as it is known how the cards of this table are printed
 (see ``familiar``).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 
+import cv2
 import numpy as np
 
-from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect
+from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect, Zone
 from .corners import Corner, find_corners
 from .familiar import Familiar, Find, Read, same_place
 from .patches import cut_patches
@@ -45,6 +50,10 @@ _TURNED = {"6": "9", "9": "6"}
 #: A card that is read with this chance shows how the others are printed. Below the other one it is worth to look for
 #: something at the same place that suits this table better.
 _CERTAIN, _DOUBTFUL = 0.97, 0.9
+#: A card that lies on its side is at least so much wider than high.
+_ON_ITS_SIDE = 1.15
+#: How far beyond my box such a card may reach, as a share of the picture, if there is no other card to tell.
+_REACH = 0.15
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +77,8 @@ class Recogniser:
         self._calibration = calibration
         self._model = model
         self._familiar = Familiar()
+        #: The part of the last picture that was read sideways, and the cards that lay on their side in it.
+        self._sideways: tuple[np.ndarray, list[ReadCard]] | None = None
 
     @property
     def model(self) -> RankModel:
@@ -81,6 +92,7 @@ class Recogniser:
     def forget(self) -> None:
         """Another table may come now."""
         self._familiar = Familiar()
+        self._sideways = None
 
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
@@ -101,9 +113,72 @@ class Recogniser:
         doubtful = [find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL]
         overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
         found = _without_repeats(clear + _likelier(doubtful, overlooked))
-        faces = [find.symbol.face for find in found]
+        turned = self._turned(frame, max((find.symbol.face.h for find in found), default=None))
+        faces = [find.symbol.face for find in found] + [card.face for card in turned]
         cards = [self._card(frame, find, faces) for find in found]
-        return FrameObservation(t, tuple(sorted(cards, key=lambda c: (c.box.x, c.box.y))))
+        cards = [card for card in cards if not any(_meet(card.box, other.box) for other in turned)]
+        return FrameObservation(t, tuple(sorted(cards + turned, key=lambda c: (c.box.x, c.box.y))))
+
+    def _turned(self, frame: np.ndarray, card_height: int | None) -> list[ReadCard]:
+        """The cards in my box that lie on their side. ``card_height`` is that of the highest upright one."""
+        height, width = frame.shape[:2]
+        left, top, right, bottom = self._calibration.player_zone
+        # Such a card reaches less than the height of an upright card beyond its rank.
+        across = _REACH * width if card_height is None else card_height
+        down = _REACH * height if card_height is None else card_height
+        x0, y0 = max(0, int(left * width - across)), max(0, int(top * height - down))
+        x1, y1 = min(width, math.ceil(right * width + across)), min(height, math.ceil(bottom * height + down))
+        around = frame[y0:y1, x0:x1]
+        if min(around.shape[:2]) < 2 * _LEAST_SUIT:
+            return []
+        if self._sideways is not None and np.array_equal(self._sideways[0], around):
+            return self._sideways[1]  # nothing has happened there
+        cards: list[ReadCard] = []
+        for way, back in _TURNS:
+            turned = cv2.rotate(around, way)
+            dark = darkness_image(turned)
+
+            def read(
+                shapes: list[tuple[Rect, float]], dark: np.ndarray = dark
+            ) -> tuple[np.ndarray, np.ndarray]:
+                return self._read(dark, shapes)
+
+            for find in self._first_look(turned, dark, read):
+                parts = (back(part, around.shape) for part in (find.symbol.box, find.symbol.face))
+                box, face = (Rect(part.x + x0, part.y + y0, part.w, part.h) for part in parts)
+                if not find.symbol.sure or face.w < _ON_ITS_SIDE * face.h:
+                    continue
+                chances = find.chances * self._familiar.plausible(find.symbol.box.h)
+                x, y = box.center
+                zone = self._calibration.zone_at(x / width, y / height)
+                if chances.max() < LEAST_CHANCE or zone is not Zone.PLAYER:
+                    continue
+                card = self._turned_card(frame, box, face, chances, find.patch)
+                same = [c for c in cards if _meet(c.box, card.box)]
+                if all(card.confidence > c.confidence for c in same):
+                    cards = [c for c in cards if c not in same] + [card]
+        self._sideways = around.copy(), cards
+        return cards
+
+    def _turned_card(
+        self, frame: np.ndarray, box: Rect, face: Rect, chances: np.ndarray, patch: np.ndarray
+    ) -> ReadCard:
+        best = np.argsort(-chances, kind="stable")[:_GUESSES]
+        left, top = max(0, face.x - 2), max(0, face.y - 2)
+        whole = frame[top : face.bottom, left : face.right].copy()
+        return ReadCard(
+            box=box,
+            label=FACE_LABELS[best[0]],
+            confidence=float(chances[best[0]]),
+            zone=Zone.PLAYER,
+            candidates=tuple((FACE_LABELS[n], float(chances[n])) for n in best),
+            patch=patch,
+            picture=whole,
+            face=face,
+            inset=(box.x - left, box.y - top),
+            whole=whole,
+            turned=True,
+        )
 
     def _first_look(self, frame: np.ndarray, dark: np.ndarray, read: Read) -> list[Find]:
         """The cards that can be found without knowing the table."""
@@ -176,6 +251,25 @@ class Recogniser:
             whole=whole,
             laid_on=tuple((f.x - left, f.y - top) for f in faces if _lies_on(f, symbol.face)),
         )
+
+
+def _from_clockwise(part: Rect, shape: tuple[int, ...]) -> Rect:
+    """Where a part of a picture that was turned clockwise is in the picture of this ``shape`` itself."""
+    return Rect(part.y, shape[0] - part.x - part.w, part.h, part.w)
+
+
+def _from_counterclockwise(part: Rect, shape: tuple[int, ...]) -> Rect:
+    return Rect(shape[1] - part.y - part.h, part.x, part.h, part.w)
+
+
+_TURNS = (
+    (cv2.ROTATE_90_CLOCKWISE, _from_clockwise),
+    (cv2.ROTATE_90_COUNTERCLOCKWISE, _from_counterclockwise),
+)
+
+
+def _meet(a: Rect, b: Rect) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
 def _lies_on(card: Rect, other: Rect) -> bool:

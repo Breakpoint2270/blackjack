@@ -75,6 +75,10 @@ CHECKS = {
         "blackjack_coach.verify.moved_window --processes 4",
         (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py"),
     ),
+    "moving-cards": Check(
+        "blackjack_coach.verify.moving_cards --processes 4",
+        (*_VISION, _PACKAGE + "app/session.py", _PACKAGE + "verify/moving_cards.py"),
+    ),
     "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1", ("src",)),
     "screen-mode-no-animation": Check(
         f"{_END_TO_END} --mode screen --theme random --seats 3 --no-animation --seed 4000001", ("src",)
@@ -161,6 +165,10 @@ MORE = (
     Claim(
         "The count stays right when the simulator's window is moved, minimised or covered",
         {"moved-window": (r"^all together, .*", r"^(?:PASS|FAIL.*)$")},
+    ),
+    Claim(
+        "Cards are counted once when the simulator stutters, draws few pictures or is watched slowly",
+        {"moving-cards": (r"^all together: .*", r"^(?:PASS|FAIL.*)$")},
     ),
 )
 

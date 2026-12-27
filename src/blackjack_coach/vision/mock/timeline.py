@@ -105,6 +105,7 @@ class CardSprite:
     last: bool = False
     #: It lies on its side.
     sideways: bool = False
+    dealt_sideways: bool = False
 
     @property
     def size(self) -> tuple[float, float]:
@@ -390,6 +391,7 @@ class Timeline:
         )
         self._settle(key, start, skip=sprite)
         x, y, sprite.sideways = self._spots(key)[hand.index(sprite)]
+        sprite.dealt_sideways = sprite.sideways
         if style in ("slide", "slide and flip"):
             sprite.path.go(start, slide, x, y)
             sprite.at_rest = start + slide + turn
@@ -496,8 +498,10 @@ class Timeline:
         if following is not None:
             self._queue.append(following)
         owners = sorted(self._hands)
+        my_hands = [self._hands[key] for key in owners if key[0] == g.ME]
+        turned = [any(card.dealt_sideways for card in hand) for hand in my_hands]
         gone = self._clear(owners, end)
-        paid = {"units": list(step.units[g.ME]), "doubled": list(step.doubled[g.ME])}
+        paid = {"units": list(step.units[g.ME]), "doubled": list(step.doubled[g.ME]), "turned": turned}
         self._tell(gone, {"type": "round_end"} | paid)
         self.badges.clear()
         self._changes.add(end)

@@ -57,6 +57,13 @@ class Moment:
     last_card: float = 0.0  # when the last card before it could be seen
     units: tuple[float, ...] = ()  # for "cleared": what each hand of mine won, in bets of one hand
     doubled: tuple[bool, ...] = ()  # for "cleared": which of my hands were doubled
+    turned: tuple[bool, ...] = ()  # for "cleared": which of my hands had a card that was dealt on its side
+
+
+def _paid(fact: Mapping[str, Any]) -> dict[str, tuple[Any, ...]]:
+    units = tuple(fact["units"])
+    turned = tuple(fact.get("turned", (False,) * len(units)))  # typed games have no cards on their sides
+    return {"units": units, "doubled": tuple(fact["doubled"]), "turned": turned}
 
 
 def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
@@ -85,11 +92,11 @@ def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
                 query = HandQuery(cards, LABEL_TO_VALUE[fact["dealer"]], tuple(unseen), hands > 1, hands)
                 note("decision", mono, query=query, action=Action(fact["action"]))
             case "round_end" if table:
-                note("cleared", mono, units=tuple(fact["units"]), doubled=tuple(fact["doubled"]))
+                note("cleared", mono, **_paid(fact))
                 table, hands, number = Counter(), 1, number + 1
             case "round_end" if out:  # noted already, when the cards were shuffled with these still there
                 n = max(n for n, m in enumerate(out) if m.kind == "cleared")
-                out[n] = replace(out[n], units=tuple(fact["units"]), doubled=tuple(fact["doubled"]))
+                out[n] = replace(out[n], **_paid(fact))
             case "shuffle":
                 if table:
                     note("cleared", mono)
@@ -272,12 +279,14 @@ def _balance(happened: Sequence[Moment], painted: Sequence[Painted], config: App
 
     What was painted is told apart by the cards that were left unseen, not by when it was painted.
     """
-    deal: dict[tuple[int, Counts], PanelState] = {}  # the last with these cards left and none of mine dealt
+    # Every card changes what is left. So the last bet shown with these cards left is the one that was shown when
+    # the next card was dealt, also if the old cards were still on the table then.
+    deal: dict[tuple[int, Counts], PanelState] = {}  # the last with these cards left that suggests a bet
     done: dict[tuple[int, Counts], PanelState] = {}  # the last with these cards left and mine on the table
     for p in painted:
         if p.state.hands and p.state.hands[0].cards:
             done[p.shoe, p.unseen] = p.state
-        elif p.state.bet is not None and not p.state.edge_pending:
+        if p.state.bet is not None:
             deal[p.shoe, p.unseen] = p.state
     notes: list[str] = []
     balance, unseen = config.betting.bankroll, tuple(full_shoe(config.rules.decks))
@@ -294,12 +303,17 @@ def _balance(happened: Sequence[Moment], painted: Sequence[Painted], config: App
         if shown is None:
             notes.append(f"{what}: the panel never showed it in full")
             continue
-        if before is not None and before.bet is not None:
+        if before is None:
+            notes.append(f"{what}: no bet was shown before it was dealt")
+        else:
             suggested = before.bet.stake or config.betting.min_bet  # dealt in although sitting out
             if shown.stake != suggested:
                 notes.append(f"{what}: {shown.stake:g} was taken as the bet, not {suggested:g}")
-        # On the screen a double may look like a hit and nothing more. Then the app counts that hand once.
-        choices = [(u, u / 2) if d and not typed else (u,) for u, d in zip(m.units, m.doubled, strict=True)]
+        # On the screen a double that stands like any card may look like a hit. Then the app counts that hand once.
+        choices = [
+            (u, u / 2) if double and not (typed or turned) else (u,)
+            for u, double, turned in zip(m.units, m.doubled, m.turned, strict=True)
+        ]
         allowed = [balance + shown.stake * sum(chosen) for chosen in product(*choices)]
         matching = [n for n, right in enumerate(allowed) if abs(shown.balance - right) < 0.005]
         if not matching:
@@ -310,6 +324,12 @@ def _balance(happened: Sequence[Moment], painted: Sequence[Painted], config: App
     says = f"{rounds - len(notes)} of {rounds} rounds, ending at {balance:.2f}"
     if unseen_doubles:
         says += f"; in {unseen_doubles} a double was not seen"
+    last = max((n for n, m in enumerate(happened) if m.kind == "cleared"), default=None)
+    over = last is not None and not any(m.kind == "card" for m in happened[last:])
+    if over and painted and abs(painted[-1].state.balance - balance) >= 0.005:
+        notes.append(
+            f"after the last round the balance is {painted[-1].state.balance:.2f}, not {balance:.2f}"
+        )
     return Check("balance", bool(rounds) and not notes, says, notes)
 
 

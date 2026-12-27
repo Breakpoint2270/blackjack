@@ -1495,6 +1495,31 @@ def test_a_card_that_covers_all_of_one_split_hand_belongs_to_that_hand():
     assert ten.joins == two.card_id
 
 
+def test_a_card_that_covers_all_of_a_split_hand_joins_it_although_the_next_hand_is_near():
+    """A long hand is fanned so tightly that the newest card leaves nothing of the others to be read."""
+    table = split_table()
+    table.show("8p@300,400 8p@500,400 9d@500,100", pictures=6)
+    table.show("8p@300,400 3p@335,400 8p@500,400 9d@500,100", pictures=6)
+    [two] = table.show("8p@300,400 3p@335,400 2p@370,400 8p@500,400 9d@500,100", pictures=6)
+    [five] = table.show("5p@398,400 8p@500,400 9d@500,100", pictures=8)
+    assert five.joins == two.card_id
+
+
+def test_a_split_hand_that_stays_is_not_given_a_card_of_a_hand_that_is_split_again():
+    """While my second hand is split again, neither of its cards can be read for a moment. The first card of my
+    first hand is covered by then. What comes to rest between the two hands is not that card."""
+    table = split_table()
+    table.show("8p@300,400 8p@460,400 9d@500,100", pictures=8)
+    table.show("8p@300,400 5p@340,400 8p@460,400 9d@500,100", pictures=6)
+    table.show("5p@340,400 6p@380,400 8p@460,400 9d@500,100", pictures=6)  # covers the 8 of the first hand
+    table.show("5p@340,400 6p@380,400 8p@460,400 8p@500,400 9d@500,100", pictures=6)
+    table.show("5p@340,400 6p@380,400 9d@500,100", pictures=3)  # the two fly apart
+    events = table.show("5p@340,400 6p@380,400 8p@420,400 8p@560,400 9d@500,100", pictures=14)
+    assert labels(events) == []
+    [layout] = [e for e in events if isinstance(e, HandsLayout)]
+    assert [len(hand) for hand in layout.hands] == [3, 1, 1]
+
+
 def test_a_split_pair_whose_first_card_goes_under_another_players_card():
     """After a third split the hands of the made-up simulator reach the other seats, whose cards cover mine."""
     table = split_table()
@@ -1990,3 +2015,27 @@ def test_a_covered_card_that_reads_otherwise_after_its_hand_moved_is_not_counted
     table.seconds(0.4)  # both are on their way
     table.seconds(3, f"Ko@265,400{sure} 9o@287,400")
     assert sorted(count(table.events)) == ["10", "9"] or sorted(count(table.events)) == ["9", "K"]
+
+
+def test_a_double_that_is_stood_up_when_the_hand_is_split_again_is_counted_once():
+    """A table with no room left for a card on its side turns it upright."""
+
+    def up(label: str, x: int, y: int = 507, zone: Zone = Zone.PLAYER) -> SeenCard:
+        return SeenCard(Rect(x, y, 31, 45), label, 0.99, zone, ((label, 0.99),))
+
+    def side(label: str, x: int) -> SeenCard:
+        return SeenCard(Rect(x, 549, 45, 31), label, 0.99, Zone.PLAYER, ((label, 0.99),), turned=True)
+
+    table = Table()
+    dealer = up("10", 700, 240, Zone.DEALER)
+    for picture in (
+        [up("8", 652), dealer, up("8", 707)],
+        [up("8", 538), dealer, up("8", 849)],
+        [up("8", 538), dealer, up("8", 849), up("3", 903)],
+        [up("8", 538), dealer, up("8", 849), up("3", 903), side("6", 950)],
+        [up("8", 538), dealer, up("8", 849), up("3", 903), side("6", 950), up("8", 593)],
+        [up("8", 485), dealer, up("8", 693), up("8", 903), up("3", 950), up("6", 997)],
+    ):
+        table.look(picture, pictures=12)
+    assert labels(table.events).count("6") == 1
+    assert labels(table.events).count("8") == 3

@@ -744,16 +744,22 @@ class Tracker:
                 _take(out.rest, found.values())
                 return
         found, shift = self._best_move(hand, missing, out.rest)
-        takes_a_place = hand.zone is Zone.PLAYER and any(self._was_over(h, hand) for h in self._my_hands())
+        # A hand of which a card lies where it lay has gone nowhere.
+        gone_from_its_place = len(missing) == len(hand.cards)
+        takes_a_place = (
+            hand.zone is Zone.PLAYER
+            and gone_from_its_place
+            and any(self._was_over(h, hand) for h in self._my_hands())
+        )
         if takes_a_place and len(found) < len(hand.cards):
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
-            if len(whole) == len(missing) == len(hand.cards):
+            if len(whole) == len(hand.cards):
                 found, shift = whole, way
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
         if self._leaves_one_behind(hand, found, out.rest):
             return  # my pair was split; each of the two is judged by itself, when it has come to rest
-        if len(missing) == len(hand.cards):
+        if gone_from_its_place:
             out.shifted |= {c: shift for c in missing if c not in found}
         out.seen |= found
         _take(out.rest, found.values())
@@ -1011,10 +1017,12 @@ class Tracker:
         return label, min(1.0, chance)
 
     def _reads_like(self, reading: _Reading, card: _Card) -> bool:
-        """The same rank on the same side of the table, lying the same way. What it reads as in the latest picture
-        may be a slip.
+        """The same rank on the same side of the table. What it reads as in the latest picture may be a slip.
+
+        A table that runs out of room may stand up a card that was dealt on its side. An upright card never lies
+        down.
         """
-        same = reading.latest.zone is card.zone and _lies_alike(card, reading.latest)
+        same = reading.latest.zone is card.zone and (card.latest.turned or not reading.latest.turned)
         return same and self._best(reading)[0] == card.label
 
     def _second_thoughts(self, card: _Card, reading: _Reading, t: float) -> list[TableEvent]:
@@ -1049,10 +1057,11 @@ class Tracker:
                     if moved and (taken is None or self._is_nearer(card, reading)):
                         moved = None
                     if moved is not False:
-                        pairs.append((moved is None, _distance(card.box, reading.latest.box), n, m))
+                        turns = not _lies_alike(card, reading.latest)
+                        pairs.append((moved is None, turns, _distance(card.box, reading.latest.box), n, m))
         moves: dict[_Card, _Reading] = {}
         unclear: list[_Reading] = []
-        for doubt, _, n, m in sorted(pairs):
+        for doubt, _, _, n, m in sorted(pairs):
             if cards[n] not in moves and readings[m] not in moves.values():
                 if doubt:
                     unclear.append(readings[m])
@@ -1136,7 +1145,9 @@ class Tracker:
             ]
             if not near:
                 return {}
-            found[card] = min(near, key=lambda r: _distance(card.box, r.latest.box))
+            found[card] = min(
+                near, key=lambda r: (not _lies_alike(card, r.latest), _distance(card.box, r.latest.box))
+            )
         return found
 
     def _has_new_shape(self, hand: _Hand) -> bool:
@@ -1351,14 +1362,20 @@ class Tracker:
         if card.zone is Zone.OTHER:
             near = _NEIGHBOURS * self._width(card.box)
             hands = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
+
         # The dealer has one hand. Mine is one, however far apart its cards lie, until a pair is split. Of two, one
-        # that was taken off the table gets no more cards. But one that the new card lies beside, and none of the others
-        # does, is still there: the card hides it.
+        # that was taken off the table gets no more cards. But one that the new card lies on, or beside, and none of
+        # the others does, is still there: the card hides it.
+        def reach(hand: _Hand) -> float:
+            return min(_distance(c.box, card.box) for c in hand.cards)
+
         present = [h for h in hands if not h.away]
-        near = _NEIGHBOURS * self._width(card.box)
-        beside = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
-        if not any(h in present for h in beside):
-            present += beside
+        width = self._width(card.box)
+        for limit in (width, _NEIGHBOURS * width):  # lying on a hand says more than lying beside it
+            if touched := [h for h in hands if reach(h) <= limit]:
+                if not any(h in present for h in touched):
+                    present += touched
+                break
         hands = present or hands
         if not hands:
             self._hands.append(_Hand(card.zone, [card]))
@@ -1875,7 +1892,7 @@ def _moved_along(
 
 
 def _lies_alike(card: _Card, place: DetectedCard) -> bool:
-    """A card that lies on its side is not one that stood upright."""
+    """Does it lie the same way, upright or on its side?"""
     return card.latest.turned == place.turned
 
 

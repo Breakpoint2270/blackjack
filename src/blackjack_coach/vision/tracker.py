@@ -1253,16 +1253,18 @@ class Tracker:
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
 
     def _is_followed(self, reading: _Reading) -> bool:
-        """Has a later card come to rest just to the right of this one?"""
+        """Has a later card come to rest just to the right of this one? It may have been counted already: this one
+        can be out of sight just then, under a card that flies over it."""
         place = reading.latest.box
+        later = [
+            r.latest for r in self._readings if r.since > reading.since and not r.missed and self._is_ready(r)
+        ]
+        later += [c.latest for c in self._cards() if c.counted_at > reading.since and not c.hidden]
         return any(
-            r.since > reading.since
-            and not r.missed
-            and self._is_ready(r)
-            and r.latest.zone is reading.latest.zone
-            and 0 < r.latest.box.x - place.x <= self._width(place)
-            and abs(r.latest.box.y - place.y) <= _room(place)
-            for r in self._readings
+            card.zone is reading.latest.zone
+            and 0 < card.box.x - place.x <= self._width(place)
+            and abs(card.box.y - place.y) <= _room(place)
+            for card in later
         )
 
     def _is_coming_apart(self, card: _Card, reading: _Reading) -> bool:
@@ -1472,9 +1474,14 @@ class Tracker:
         # Where it lay, not where it was last seen: it may have been on its way already. Of two that read alike,
         # it cannot be told which one is left, so the farther place counts.
         lay = [hand.layout.get(c, c.box) for c in (gone, left) if c is gone or c.label == gone.label]
-        if any(c.hidden or _distance(c.box, left.box) >= _distance(c.box, lay[0]) for c in more):
-            return False  # they do not all lie by the one that is left
-        came = [*(c.latest for c in more), *(r.latest for r in coming if r.latest.zone is Zone.PLAYER)]
+        # Cards that have been counted since lie by the one that is left, or where the other one lay.
+        over_there = [c for c in more if _distance(c.box, left.box) >= _distance(c.box, lay[0])]
+        if any(c.hidden for c in more) or any(
+            _distance(c.box, lay[0]) > self._width(c.box) for c in over_there
+        ):
+            return False
+        came = [c.latest for c in more if c not in over_there]
+        came += [r.latest for r in coming if r.latest.zone is Zone.PLAYER]
         return self._is_apart(hand, max(_distance(place, left.box) for place in lay)) and any(
             _distance(c.box, left.box) <= self._width(left.box) for c in came
         )

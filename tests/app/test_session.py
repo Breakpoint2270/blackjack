@@ -555,6 +555,23 @@ class TestDecisionLog:
         play(s, 10, ReportAction(Action.STAND))
         assert s.active_hand == 0
 
+    @pytest.mark.parametrize("then", [(StartNewRound(), Shuffle()), (Shuffle(),)])
+    def test_the_order_of_play_is_remembered_after_a_shuffle(self, then):
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), NextHand(), 3)
+        play(s, SetTarget(None), *then, 8, 6, 8, ReportAction(Action.SPLIT))
+        assert s.active_hand == 1
+
+    def test_the_order_of_play_stays_when_a_later_shoe_is_undone(self):
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), NextHand(), 3, StartNewRound(), Shuffle())
+        play(s, 10, Undo(), Undo(), Shuffle(), 8, 6, 8, ReportAction(Action.SPLIT))
+        assert s.active_hand == 1
+
+    def test_the_order_of_play_is_still_known_when_the_shoe_it_was_seen_in_is_forgotten(self):
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), NextHand(), 3, StartNewRound(), Shuffle())
+        play(s, 10, Shuffle(), 10, Shuffle())  # now only the last two shoes can be undone
+        play(s, Undo(), Undo(), Undo(), Undo(), 8, 6, 8, ReportAction(Action.SPLIT))
+        assert s.active_hand == 1
+
     def test_hands_on_the_screen_that_wait_for_their_card_are_advised_in_the_order_of_play(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
         play(s, HandsLayout(((1,), (3,))), seen(4, "A", joins=3))  # 19, nothing left to do there

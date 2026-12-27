@@ -1909,6 +1909,23 @@ def test_a_card_laid_on_a_squeezed_hand_counts_although_it_lands_where_the_last_
     assert not [e for e in events if isinstance(e, CardRelabelled)]
 
 
+def on_its_side(text: str) -> SeenCard:
+    """The card of a double, as some tables lay it."""
+    seen = card(text)
+    return replace(seen, box=Rect(seen.box.x, seen.box.y, seen.box.h, seen.box.w), turned=True)
+
+
+def test_a_double_of_the_same_rank_is_a_third_card_and_not_the_second_one_moved():
+    """The hand moves aside as the sideways card arrives, which lands nearer to where the last card lay than that
+    one has gone."""
+    table = Table()
+    table.seconds(1, "8p@500,400 4p@600,400 9d@500,100")
+    moved = [card("8p@500,400"), card("4p@580,400"), on_its_side("4p@604,416"), card("9d@500,100")]
+    events = table.look(moved, pictures=15)
+    seen = [e for e in events if isinstance(e, CardSeen)]
+    assert [(e.label, e.turned) for e in seen] == [("4", True)]
+
+
 def test_a_covered_card_that_reads_vaguely_is_not_renamed_by_the_one_that_slides_onto_it():
     """What is left of a covered ten reads like a king, not clearly. Then the hand moves up by one card, and the two
     comes to lie there. It has not been read there long enough to say that the ten was never a ten."""

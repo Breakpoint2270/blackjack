@@ -120,6 +120,8 @@ class _Shuffled:
 
     asking: _Asking  # before that
     source: Source
+    #: Split hands were played from the right until then. A new shoe changes nothing about that.
+    right_first: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,11 +562,14 @@ class _Replay:
 class GameSession:
     """Feed it events and commands with ``handle``; read the current state from its properties."""
 
-    def __init__(self, rules: Rules, *, manual: bool, auto_target: bool = True) -> None:
+    def __init__(
+        self, rules: Rules, *, manual: bool, auto_target: bool = True, right_first: bool = False
+    ) -> None:
         self.rules = rules
         self.auto_target = auto_target
         self._journal: list[_Entry] = []
         self._manual_at_first = manual  # when the journal begins
+        self._right_first_at_first = right_first  # likewise
         self._forgotten_shoes = 0  # before the journal begins
         self._target: Zone | None = None  # set by the user; None follows the deal
         # Every watch numbers its cards from 1 on, so the ids of the present one count from here.
@@ -578,7 +583,7 @@ class GameSession:
         self._outbox: list[tuple[int, Draft]] = []
         self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
         self._held: list[_Reported] = []  # reports about cards that were taken back and will be counted anew
-        self._state = _Replay(rules, manual)
+        self._state = _Replay(rules, manual, right_first=right_first)
 
     # .. input ..
 
@@ -656,6 +661,11 @@ class GameSession:
     @property
     def manual(self) -> bool:
         return self._state.manual
+
+    @property
+    def right_first(self) -> bool:
+        """Split hands are played from the right at this table, as far as has been seen."""
+        return self._state.right_first
 
     @property
     def cards_on_table(self) -> bool:
@@ -874,7 +884,7 @@ class GameSession:
             self._state.apply(NewRound(0.0))  # that completes its decisions
         self._forget_look(undoable=True)
         self._gather_decisions(all_of_them=True)
-        self._journal.append(_Shuffled(self._asking, source))
+        self._journal.append(_Shuffled(self._asking, source, self._state.right_first))
         self._forget_old_shoes()
         self._asking = _Asking()
         self._replay()
@@ -887,7 +897,7 @@ class GameSession:
         shuffle = None
         if yes:
             self._gather_decisions(all_of_them=True)
-            shuffle = _Shuffled(before, Source.MANUAL)
+            shuffle = _Shuffled(before, Source.MANUAL, self._state.right_first)
             self._journal.insert(self._start_of_round(), shuffle)
             self._asking = _Asking()
         else:
@@ -945,6 +955,7 @@ class GameSession:
         self._journal = [e for e in rest if not (isinstance(e, _Answered) and e.shuffle is old[-1])]
         self._forgotten_shoes += sum(isinstance(e, _Shuffled) for e in old)
         self._manual_at_first = _mode_after(old, self._manual_at_first)
+        self._right_first_at_first = old[-1].right_first
         self._collected = {(shoe, n) for shoe, n in self._collected if shoe > self._forgotten_shoes}
 
     def _rounds_of_old_shoes(self, journal: Sequence[_Entry]) -> list[MyRound]:
@@ -961,7 +972,10 @@ class GameSession:
         """The state after these entries, of which only those since the last shuffle matter."""
         start = max((n + 1 for n, e in enumerate(journal) if isinstance(e, _Shuffled)), default=0)
         state = _Replay(
-            self.rules, _mode_after(journal[:start], self._manual_at_first), _truth(journal[start:])
+            self.rules,
+            _mode_after(journal[:start], self._manual_at_first),
+            _truth(journal[start:]),
+            right_first=journal[start - 1].right_first if start else self._right_first_at_first,
         )
         for entry in journal[start:]:
             state.apply(entry)

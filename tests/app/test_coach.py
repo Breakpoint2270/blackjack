@@ -37,6 +37,7 @@ from blackjack_coach.interfaces import (
     Level,
     Mode,
     NewRound,
+    NextHand,
     PanelState,
     Rect,
     ReportAction,
@@ -324,6 +325,16 @@ def test_undoing_the_end_of_a_round_does_not_log_it_twice(play):
 
 
 # -- changing between typing and watching ------------------------------------------------------------
+
+
+def test_the_order_of_split_hands_is_still_known_after_a_restart(play):
+    player = play()
+    player.do(AddCard(8), AddCard(6), AddCard(8), ReportAction(Action.SPLIT), NextHand(), AddCard(3))
+    player.coach.close()
+
+    again = play()
+    state = again.do(AddCard(8), AddCard(6), AddCard(8), ReportAction(Action.SPLIT))
+    assert state.active_hand == 1
 
 
 def test_watching_starts_with_the_table_chosen_last_time(play):

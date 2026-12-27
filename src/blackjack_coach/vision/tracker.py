@@ -678,6 +678,7 @@ class Tracker:
             and d.zone is hand.zone
             and not c.buried
             and _distance(c.box, d.box) <= reach(c)
+            and (_lies_alike(c, d) or _is_still(c.box, d.box))
         )
         found: dict[_Card, DetectedCard] = {}
         for _, n, m in pairs:
@@ -718,7 +719,7 @@ class Tracker:
             found = [
                 (min(_distance(place, d.box) for place in places), n)
                 for n, d in enumerate(out.rest)
-                if places and d.label == card.label and d.zone is hand.zone
+                if places and d.label == card.label and d.zone is hand.zone and _lies_alike(card, d)
             ]
             distance, n = min(found, default=(math.inf, -1))
             if distance <= _room(card.box):
@@ -804,7 +805,10 @@ class Tracker:
             for c in cards
             if not c.buried
             for d in places
-            if d.label == c.label and in_reach(c, d.box) and not self._lay_there_with(d, c)
+            if d.label == c.label
+            and _lies_alike(c, d)
+            and in_reach(c, d.box)
+            and not self._lay_there_with(d, c)
         ]
         return max(moves, key=lambda m: (len(m[0]), -math.hypot(*m[1])), default=({}, (0.0, 0.0)))
 
@@ -1007,8 +1011,11 @@ class Tracker:
         return label, min(1.0, chance)
 
     def _reads_like(self, reading: _Reading, card: _Card) -> bool:
-        """The same rank on the same side of the table. What it reads as in the latest picture may be a slip."""
-        return reading.latest.zone is card.zone and self._best(reading)[0] == card.label
+        """The same rank on the same side of the table, lying the same way. What it reads as in the latest picture
+        may be a slip.
+        """
+        same = reading.latest.zone is card.zone and _lies_alike(card, reading.latest)
+        return same and self._best(reading)[0] == card.label
 
     def _second_thoughts(self, card: _Card, reading: _Reading, t: float) -> list[TableEvent]:
         """A counted card reads as something else now."""
@@ -1840,11 +1847,20 @@ def _moved_along(
         box = _moved(other.box, shift)
         # Cards may also move closer together, the more the farther they are apart.
         slack = _tolerance(other.box) + 0.35 * _distance(other.box, card.box)
-        near = [d for d in rest if d.label == other.label and not _is_in(d, found.values())]
+        near = [
+            d
+            for d in rest
+            if d.label == other.label and _lies_alike(other, d) and not _is_in(d, found.values())
+        ]
         best = min(near, key=lambda d: _distance(box, d.box), default=None)
         if best is not None and _distance(box, best.box) <= slack:
             found[other] = best
     return found
+
+
+def _lies_alike(card: _Card, place: DetectedCard) -> bool:
+    """A card that lies on its side is not one that stood upright."""
+    return card.latest.turned == place.turned
 
 
 def _is_another(card: _Card, place: DetectedCard, known: Iterable[_Card], alike: Alike | None) -> bool:

@@ -96,6 +96,14 @@ def saved_money(betting: BettingConfig) -> Bankroll:
     return Bankroll(balance, min_bet=betting.min_bet, counted=counted)
 
 
+def saved_order() -> bool:
+    """Whether split hands were played from the right when the app was closed."""
+    try:
+        return bool(json.loads(paths.bankroll_file().read_text(encoding="utf-8")).get("right_first"))
+    except (OSError, ValueError, AttributeError):
+        return False  # what is wrong with the file is said by ``saved_money``
+
+
 @dataclass(frozen=True, slots=True)
 class Retrain:
     """Train the card recogniser with the user's corrections. Takes about a minute."""
@@ -129,7 +137,9 @@ class Coach(QObject):
     ) -> None:
         super().__init__()
         self.config = config
-        self.session = GameSession(config.rules, manual=True, auto_target=config.ui.auto_target)
+        self.session = GameSession(
+            config.rules, manual=True, auto_target=config.ui.auto_target, right_first=saved_order()
+        )
         self.brain = brain or Brain(paths.models_dir(), self)
         self.eyes = eyes or Eyes(self)
         self.panel, self.pad = SidePanel(), ManualPad()
@@ -556,7 +566,8 @@ class Coach(QObject):
 
     def _keep_balance(self) -> None:
         money, bankroll = self.money, self.config.betting.bankroll
-        text = json.dumps({"balance": money.balance, "bankroll": bankroll, "last": money.counted})
+        kept = {"balance": money.balance, "bankroll": bankroll, "last": money.counted}
+        text = json.dumps(kept | {"right_first": self.session.right_first})
         if text != self._kept:
             self._kept = text
             self._write("The balance could not be saved", lambda: _replace_file(paths.bankroll_file(), text))

@@ -396,6 +396,25 @@ def test_a_little_print_is_enough_if_all_of_it_is_found(move, cards):
     assert memory.find(now, WAS) == (WAS[0] + move[0], WAS[1] + move[1])
 
 
+@pytest.mark.parametrize("move", [(28, 18), (-30, -9), (400, -90)])
+def test_a_little_print_is_found_although_other_cards_lie_there_now(move):
+    """A window that stops a short step further on, while the round is cleared and the next card is dealt on a part
+    of the print: most of the print is there, to the letter, and nothing of it at the old place."""
+    table = with_words("INSURANCE", "PAYS 2 TO 1")
+    cv2.putText(table, "DEALER STANDS", (200, 120), 0, 0.8, (220, 220, 220), 2)
+    memory = TableMemory()
+    memory.remember(table, 0.0)
+    played, cards = table.copy(), [Rect(300, 500, 70, 100), Rect(700, 150, 70, 100)]
+    for card in cards:
+        put(played, letter(card.w, card.h), card.x, card.y)
+    memory.remember(played, 1.5, cards)
+    dealt = table.copy()
+    put(dealt, letter(190, 90), 590, 370)  # on the second line
+    now = desk(dealt, *move)
+    assert not memory.in_place(region(now))
+    assert memory.find(now, WAS) == (WAS[0] + move[0], WAS[1] + move[1])
+
+
 def test_a_little_print_that_changes_is_looked_for_only_once():
     memory, table = TableMemory(), with_words("PLACE YOUR BETS", "PLEASE")
     memory.remember(table, 0.0)

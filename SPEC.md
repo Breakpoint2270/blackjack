@@ -285,11 +285,18 @@ apply_theme(app: QApplication)
   applies; next-card odds for A to 10; bust chance; dealer bust chance; running and true count, cards left;
   edge on the next round and the suggested bet, or "Sit out". Cards of this round are shown and can be
   clicked to correct them. For split hands every hand's advice is visible and the active one stands out.
+* **Missed cards:** every row (dealer, each of my hands, others) ends in a **+** that opens a picker with a key
+  for every value; it stays open, the number keys add to the same place, **Take back** removes the last one and
+  **Off table** only counts. **Last round** shows the finished rounds of the shoe, where cards can be added,
+  changed and removed; the count, the balance and the next bet are worked out again, the decision log is not
+  rewritten. A card added by hand and then seen on the screen in the same place counts once, and the panel asks.
 * **Question:** shown inside the panel, never as a pop-up that steals focus: the picture, the best guesses
-  as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?".
+  as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?", "Is it still
+  the same round?" and "The card you added?".
 * **Pad:** compact, sits in a corner. Rank buttons A to 10, target Player/Dealer/Other, Undo, New round,
   Shuffle. A thin row reports what I did (Hit, Stand, Double, Split, plus Surrender when the rules have it);
-  Split also separates the pair and "Next hand" moves between split hands.
+  Split also separates the pair and "Next hand" moves between split hands. Once the dealer can take no more
+  cards, the next card typed starts a new round without **New round**.
 * **Hotkeys while pad or panel has the keyboard:** `A`/`1` ace, `2`-`9`, `0`/`T`/`J`/`Q`/`K` ten; `P`/`D`/`O` target;
   `U` or `Backspace` undo; `N` or `Enter` new round; `S` shuffle; `F1` hit, `F2` stand, `F3` double, `F4` split, `F5`
   surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.

@@ -3,7 +3,7 @@
 A small panel that sits beside **your own play-money blackjack simulator**, watches the table, keeps track of every
 card and shows the best move, what it is worth, the chances of the next card, the count and how much to bet.
 
-![The panel beside a table. It says: Double, soft 18 against 5.](docs/images/panel-beside-table.png)
+![The panel beside a table. It says: Double, 10 against 2.](docs/images/panel-beside-table.png)
 
 * It only gives advice. It never clicks, types or places bets, and it contains nothing that could.
 * It never claims to know the next card. A shuffled shoe is random. What it shows is the exact chance of every card,
@@ -13,11 +13,13 @@ card and shows the best move, what it is worth, the chances of the next card, th
 * Everything stays on your computer. The app does not use the internet.
 
 > **For play money on your own simulator only.** Do not use it in a casino, online or not. Casinos forbid such
-> programs, and in some places the law does, too.
+> programs, and in some places the law does, too. Keep it off ranked and daily leaderboards as well: those ask for your own
+> play.
 
 **Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
 [Choose the table](#choose-the-table-on-the-screen) · [Splits and other players](#splits-doubles-and-other-players) ·
-[Read the panel](#read-the-panel) · [Your bankroll](#your-bankroll) · [Manual mode](#manual-mode) · [Settings](#settings) ·
+[Read the panel](#read-the-panel) · [Missed cards](#cards-the-screen-misses) · [Your bankroll](#your-bankroll) ·
+[Manual mode](#manual-mode) · [Settings](#settings) ·
 [Make it better](#teach-it-your-simulator) ·
 [What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
 
@@ -164,7 +166,8 @@ there, print on your desktop or in another window at that place can be taken for
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
 round. If it is not sure it asks, but in about 1 of 30 cases the new cards are so much like the old ones that it takes
-them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 175.
+them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 175. If you noted the cards that you did not see, click any **+** on the panel, choose
+**Off table** and click them.
 
 **While you play, keep other windows off the table.** Cards that are dealt and cleared away under another window cannot
 be counted. And next to its edge, a letter or half a number can look like a card. If a message or a bet box appears
@@ -196,7 +199,8 @@ From top to bottom:
   +0.737 means that on average you win 74% of your bet. It is an average over many hands. A good move can still lose.
 * **Every option** with its value. The bar shows how much worse it is than the best one.
 * **The cards** of this round. Click a card if it is wrong, and pick the right one. A card with a question mark is one
-  that the app is not sure about.
+  that the app is not sure about. The **+** at the end of each row adds a card that was
+  [missed](#cards-the-screen-misses).
 * **The chance of each card next**, in percent. Hatched bars are the cards with which you would bust.
 * **The count.** The running count goes up when small cards leave the shoe and down when tens and aces do. The true
   count is the same per deck that is left. High is good for you.
@@ -211,6 +215,31 @@ Sometimes the panel asks something, right where you are looking:
 One click on the right card is enough. You can also ignore it and play on: then the best guess counts. **Was the shoe
 shuffled?** comes up when the app is not sure about a shuffle. **Is it still the same round?** comes up when you have
 chosen the table again, or it was out of sight, and the cards on it are not quite the ones from before.
+
+<br clear="right">
+
+## Cards the screen misses
+
+<img src="docs/images/add-card.png" width="300" align="right" alt="Add to the dealer: a key for every card, Take back and Done">
+
+The count is only as good as the cards that the app knows. So it is quick to put a missed one in, while the screen is
+watched as well as in manual mode:
+
+1. Click the **+** at the end of the row where the card belongs: **Dealer**, **You** (**Hand 1** to **Hand 4** after a
+   split) or **Others**.
+2. Click the card. The keys stay open for the next one, and the number keys work too (`0` is a ten). **Take back** removes
+   the last one. Click **Done** when you are finished. **Off table** counts a card that has left the table and belongs to
+   nobody any more: it only changes the count.
+3. **Has the table already moved on?** Click **Last round** below the cards. There, **+** adds a card to that round, and a
+   click on a card changes it or removes it. The arrows go further back. The count, your balance and the next bet are
+   worked out again. **Back** returns to the round being played.
+
+**You will not count a card twice by doing this.** If the screen then shows a card that you have just added, it is counted
+once and the panel asks **The card you added?** Click **No, another** if there really are two. That works for a card in
+the same place in the round being played.
+
+If the screen could not see the table for a while, filling in what you missed puts the count right. The log of your
+decisions is the one thing that stays as it was written.
 
 <br clear="right">
 
@@ -250,12 +279,15 @@ the other players as well. Every card makes the numbers more exact.
    from hand to hand; **Next hand** does the same by hand. It starts with the left hand. If your simulator plays the
    right hand first, press **Next hand** before you enter the first card: the app remembers that for the next split.
 3. Enter the dealer's other cards, and those of other players under **Other**.
-4. Press **New round**. When the simulator shuffles, press **Shuffle**.
+4. Once the dealer has finished, just enter your next card: it starts the new round, and the pad says **Done** until
+   then. If the dealer's last card is never turned over, press **New round** first. When the simulator shuffles, press
+   **Shuffle**.
 
-**Undo** takes back the last thing, as often as you like.
+**Undo** takes back the last thing, as often as you like. A card that you forgot goes in with the **+** on the panel, also
+after the round is over: see [Cards the screen misses](#cards-the-screen-misses).
 
-The pad also works while the app watches the screen. But then enter only what the app does not see by itself, or it
-counts twice.
+The pad also works while the app watches the screen. The **+** on the panel is easier there, because you choose where the
+card goes.
 
 You can do all of it with the keyboard, as long as the pad or the panel is the active window (click it once):
 
@@ -354,7 +386,7 @@ mostly one of theirs. With no other players it was 1 in 100. If your simulator c
 
 **If your simulator stutters,** so that a card stands still for a moment on its way, that card can be counted twice. On
 made-up tables that stall like this, about 1 table in 4 had such a card within four rounds. If the panel shows a card
-that is not there, click it and pick **Not a card**.
+that is not there, click it and pick **Not a card** (**Remove** for a card that you typed).
 
 ## If something does not work
 
@@ -362,7 +394,7 @@ that is not there, click it and pick **Not a card**.
 |---|---|
 | The panel says that it covers the table | Move the panel or the pad aside. What it covers cannot be read. |
 | No cards appear | Is **Screen** chosen, and not paused? Choose the table again. On a Mac, allow the terminal to record the screen. |
-| A card is missing or wrong | Click it in the panel and pick the right one, or add it with the pad. If it happens often, make the simulator's window larger and choose the table again. |
+| A card is missing or wrong | Click it in the panel and pick the right one, or add it with the **+** in its row. If the next round has begun, click **Last round** first. If it happens often, make the simulator's window larger and choose the table again. |
 | My cards show up as the dealer's or as those of others, or the panel says the boxes do not fit | Choose the table again while a round is dealt. Before you press **Use this box**, check the line **Now read as**, and drag a box if a card is in the wrong one. |
 | The count is wrong | Press **Shuffle** on the pad when the next shoe begins. Until then the count includes the mistake. |
 | "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |

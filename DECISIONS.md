@@ -74,6 +74,23 @@ Choices made without asking, why, and what would change them. Newest section las
   the old one without a question in 3.1%, or in 0.6% if the user had pressed **New round** before (after typed cards
   5.7% and 0.7%). `python -m blackjack_coach.verify.look_again` measures this; its output is in `evidence/look-again.txt`. A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
+* **A missed card is added where it belongs.** Every row of the panel has a **+**. The picker stays open, since a
+  blind spell is several cards, and the number keys go to the same place while it is open. The place is chosen
+  by you, not by the order of the deal: after the screen has missed something, the order is unknown.
+* **A card added by hand and then seen counts once.** Same value, same place, same round: it is taken to be the
+  same card and the panel asks "The card you added?". An unanswered question means "the same". Two equal cards
+  in one place of which you typed one and the screen found only the other are far rarer than the screen finding
+  the one you typed. A relabelled or corrected reading is matched again.
+* **A round that is over can be put right,** because a table can change hands before a wrong card is noticed.
+  The finished rounds of the shoe can be opened; their cards can be added, changed and removed. The count, the
+  balance and the next bet follow. The decision log is written when a round ends and is not rewritten; only
+  decisions that wait for a "same card?" answer are held back.
+* **A round that ends while you are adding keeps your cards.** The picker moves to that round with you instead
+  of putting the next card into the new one.
+* **"Off table"** is for a card that was seen but belongs to nobody any more. It counts against the shoe only.
+* **In manual mode a round starts by itself** with the first card after the dealer can take no more. A place
+  that you choose on the pad after that holds the round open.
+
 ## Your money
 
 * **The bet written down is the one on the panel at the deal**, not the one suggested after other players' cards

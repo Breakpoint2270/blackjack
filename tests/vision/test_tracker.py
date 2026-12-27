@@ -1564,6 +1564,59 @@ def test_a_card_where_a_moved_and_covered_one_was_last_seen_is_a_new_card():
     assert not any(isinstance(e, CardRelabelled) for e in table.events)
 
 
+def test_a_card_laid_on_the_last_one_of_a_closed_up_hand_is_a_new_card():
+    """The rest of the hand is out of sight, so it has closed up. Read anew, a card would be on the same spot."""
+    table = Table()
+    table.show("8p@400,507 8p@424,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 9d@500,100", pictures=10)
+    table.show("8p@300,507 8p@500,507 6p@530,507 5p@560,507 9d@500,100", pictures=30)
+    table.show("8p@300,507 2p@564,507 9d@500,100", pictures=30)
+    assert labels(table.events)[-1] == "2"
+    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+
+
+def test_a_card_where_a_hand_has_moved_on_from_is_a_new_card():
+    """The hand was pushed along. What lies where its covered card was is not that card."""
+    table = Table()
+    table.show("8p@400,507 8p@424,507 9d@500,100", pictures=8)
+    table.show("8p@360,507 8p@520,507 9d@500,100", pictures=10)
+    first = "8p@360,507 2p@400,507 4p@440,507"
+    table.show(f"{first} 8p@520,507 6p@544,507 3p@568,507 9d@500,100", pictures=30)
+    table.show(f"{first} 3p@568,507 9d@500,100", pictures=20)  # it closes up: only its last card can be read
+    table.show(f"{first} 3p@650,507 9d@500,100", pictures=12)
+    table.show(f"{first} Jp@520,507 3p@650,507 9d@500,100", pictures=30)
+    assert labels(table.events)[-1] == "J"
+    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+    hands = [[c.label for c in h.cards] for h in table.tracker._my_hands()]
+    assert hands == [["8", "2", "4", "J"], ["8", "6", "3"]]
+
+
+def test_a_hand_has_moved_on_even_if_only_a_card_dealt_since_shows_it():
+    """The card that moved was dealt when the others of its hand could no longer be read."""
+    table = Table()
+    table.show("8p@400,507 8p@424,507 9d@500,100", pictures=8)
+    table.show("8p@360,507 8p@520,507 9d@500,100", pictures=10)
+    first = "8p@360,507 2p@400,507 4p@440,507"
+    table.show(f"{first} 8p@520,507 6p@544,507 9d@500,100", pictures=30)
+    table.show(f"{first} 3p@550,507 9d@500,100", pictures=20)  # it closes up as the 3 is dealt
+    table.show(f"{first} 3p@640,507 9d@500,100", pictures=12)
+    table.show(f"{first} Jp@520,507 3p@640,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["8", "9", "8", "2", "4", "6", "3", "J"]
+    hands = [[c.label for c in h.cards] for h in table.tracker._my_hands()]
+    assert hands == [["8", "2", "4", "J"], ["8", "6", "3"]]
+
+
+def test_a_card_that_flies_in_is_a_new_one_even_where_a_covered_card_lay():
+    table = Table()
+    table.show("8p@400,507 6p@430,507 9d@500,100", pictures=30)
+    table.show("8p@400,507 9d@500,100", pictures=10)
+    for place in ("452,470", "440,490"):
+        table.show(f"8p@400,507 2p@{place} 9d@500,100")
+    table.show("8p@400,507 2p@430,507 9d@500,100", pictures=30)
+    assert labels(table.events)[-1] == "2"
+    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

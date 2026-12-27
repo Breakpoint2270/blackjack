@@ -138,13 +138,15 @@ class _Reading:
     clearest: DetectedCard | None = None
     #: Pictures in which it read the same, and clearly, while it was still on its way here.
     flown: int = 0
+    #: Where it was first read on its way here.
+    start: Rect | None = None
     #: When it was read at this place last, and when it last began to read differently.
     until: float = 0.0
     turned: float = 0.0
 
     @classmethod
     def of(cls, card: DetectedCard, t: float, enough: int, appeared: float | None = None) -> _Reading:
-        reading = cls(card, card, t, t if appeared is None else appeared, until=t, turned=t)
+        reading = cls(card, card, t, t if appeared is None else appeared, until=t, turned=t, start=card.box)
         reading.add(card, t, enough)
         return reading
 
@@ -360,6 +362,9 @@ class Tracker:
             self._leave_out_parts(explained, unchanged)
         events = self._follow(explained, t)
         self._read([*explained.rest, *explained.doubted.values()], t)
+        for card, place in list(explained.doubted.items()):
+            if any(r.latest is place and self._has_flown_in(r, card) for r in self._readings):
+                del explained.doubted[card]  # another card, which has been dealt on top of it
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
         events += self._take_back_the_unarrived(ready, still_there, alike)
@@ -851,14 +856,18 @@ class Tracker:
         """Something else is read exactly where a known card must be."""
         last = max(hand.cards, key=lambda c: c.box.x, default=None)
         for card in hand.cards:
-            if card in out.seen or card.buried:
+            if (
+                card in out.seen
+                or card.buried
+                or (card not in out.shifted and self._is_left_behind(hand, card))
+            ):
                 continue
             box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
             near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
             if card is last and card.gone:
                 # A new card is laid on the last one, a little further on. In a long hand that has moved closer
-                # together for it, that is almost the same place.
-                near = [d for d in near if d.box.x - box.x <= _tolerance(box)]
+                # together for it, that can be almost the same place. Read anew, a card is on the very same spot.
+                near = [d for d in near if d.box.x - box.x <= _give(box)]
             if near:
                 out.doubted[card] = min(near, key=lambda d: _distance(box, d.box))
                 _take(out.rest, [out.doubted[card]])
@@ -980,6 +989,7 @@ class Tracker:
             if before is not None:
                 left.remove(before)
                 # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
+                reading.start = before.start
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
             self._readings.append(reading)
@@ -997,6 +1007,13 @@ class Tracker:
             count[zone] += 1
             turns[reading] = (reading.appeared, (0 if first else 2) + dealers, reading.latest.box.x)
         return sorted(new, key=lambda r: turns[r])
+
+    @staticmethod
+    def _has_flown_in(reading: _Reading, card: _Card) -> bool:
+        """Has it come from off the row in which the card lies? A card that lies there does not leave it."""
+        if not reading.flown or reading.start is None:
+            return False
+        return abs(reading.start.center[1] - card.box.center[1]) > _room(card.box)
 
     def _is_ready(self, reading: _Reading) -> bool:
         if reading.missed:
@@ -1407,8 +1424,10 @@ class Tracker:
         # The dealer has one hand. Mine is one, however far apart its cards lie, until a pair is split. Of two, one
         # that was taken off the table gets no more cards. But one that the new card lies on, or beside, and none of
         # the others does, is still there: the card hides it.
+        lie = {hand: [c for c in hand.cards if not self._is_left_behind(hand, c)] for hand in hands}
+
         def reach(hand: _Hand) -> float:
-            return min(_distance(c.box, card.box) for c in hand.cards)
+            return min(_distance(c.box, card.box) for c in lie[hand])
 
         present = [h for h in hands if not h.away]
         width = self._width(card.box)
@@ -1421,8 +1440,8 @@ class Tracker:
         if not hands:
             self._hands.append(_Hand(card.zone, [card]))
             return None
-        hand = min(hands, key=lambda h: min(_step(c.box, card.box) for c in h.cards))
-        neighbour = min(hand.cards, key=lambda c: _step(c.box, card.box))
+        hand = min(hands, key=lambda h: min(_step(c.box, card.box) for c in lie[h]))
+        neighbour = min(lie[hand], key=lambda c: _step(c.box, card.box))
         near = _NEIGHBOURS * self._width(card.box)
         for under in hand.cards:
             # Each card of mine lies right of those before it. So one that is out of sight and was last seen right of
@@ -1436,6 +1455,19 @@ class Tracker:
                 under.neighbour, under.offset = card, _shift(card.box, under.box)
         hand.cards.append(card)
         return neighbour
+
+    @staticmethod
+    def _is_left_behind(hand: _Hand, card: _Card) -> bool:
+        """Is the card out of sight, and has its hand moved on since, while nothing says where the card went?
+
+        A card beside it that can be seen takes it along: see ``_carry_along``.
+        """
+        if not card.hidden or (card.neighbour is not None and not card.neighbour.hidden):
+            return False
+        return any(
+            not c.hidden and abs(c.box.x - hand.layout.get(c, c.first.box).x) > _room(c.box)
+            for c in hand.cards
+        )
 
     def _separated_pairs(self, coming: Sequence[_Reading]) -> list[TableEvent]:
         """My pair was split: its two cards have moved apart. ``coming`` are cards that are about to be counted."""
@@ -1911,8 +1943,13 @@ def _touch(a: Rect, b: Rect) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
+def _give(box: Rect) -> float:
+    """How far the rank of a card that lies still may seem to move from picture to picture."""
+    return max(3.0, 0.1 * box.h)
+
+
 def _is_still(a: Rect, b: Rect) -> bool:
-    return _distance(a, b) <= max(3.0, 0.1 * a.h)
+    return _distance(a, b) <= _give(a)
 
 
 def _moved(box: Rect, shift: tuple[float, float]) -> Rect:

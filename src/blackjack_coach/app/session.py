@@ -79,6 +79,8 @@ class _Moved:
 @dataclass(frozen=True, slots=True)
 class _Reported:
     action: Action
+    #: The values of the hand it was about, in no order, to find that hand again if its cards are counted anew.
+    cards: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -575,6 +577,7 @@ class GameSession:
         self._collected: set[tuple[int, int]] = set()  # (shoe, round) whose decisions are in the outbox
         self._outbox: list[tuple[int, Draft]] = []
         self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
+        self._held: list[_Reported] = []  # reports about cards that were taken back and will be counted anew
         self._state = _Replay(rules, manual)
 
     # .. input ..
@@ -589,9 +592,16 @@ class GameSession:
             case CardSeen():
                 if not self._uncovered(item):
                     self._add(item)
-            case CardRelabelled() | CardRetracted() | HandsLayout():
+                    self._give_back_reports()
+            case CardRetracted(card_id=card_id):
+                self._hold_reports(card_id)
                 self._add(item)
+                self._give_back_reports()
+            case CardRelabelled() | HandsLayout():
+                self._add(item)
+                self._give_back_reports()
             case NewRound() | StartNewRound():
+                self._held = []
                 self._forget_look(undoable=self._table_in_use)
                 if self._table_in_use:
                     self._add(item if isinstance(item, NewRound) else NewRound(0.0, Source.MANUAL))
@@ -618,7 +628,9 @@ class GameSession:
                     self._add(_Moved((self._state.active + step) % len(self._state.hands)))
                     self._target = None if self.auto_target else self._target
             case ReportAction(action=action):
-                self._add(_Reported(action))
+                hands = self._state.hands
+                playing = hands[min(self._state.active, len(hands) - 1)].cards if hands else []
+                self._add(_Reported(action, tuple(sorted(self._state.values(playing)))))
             case CorrectCard(card_id=card_id, label=label):
                 if card_id in self._state.cards:
                     self._add(_Confirmed(card_id, label))
@@ -646,8 +658,13 @@ class GameSession:
         return self._state.manual
 
     @property
-    def _table_in_use(self) -> bool:
+    def cards_on_table(self) -> bool:
+        """Is a round being dealt or played?"""
         return bool(self._state.on_the_table())
+
+    @property
+    def _table_in_use(self) -> bool:
+        return self.cards_on_table
 
     def _add(self, entry: _Entry) -> None:
         self._journal.append(entry)
@@ -656,6 +673,40 @@ class GameSession:
         else:
             self._state.apply(entry)
             self._check_shoe()
+
+    # .. a table that was only covered ..
+
+    def _hold_reports(self, card_id: int) -> None:
+        """A card of the round that was reported over is taken back: a window covered the table, and its cards are
+        about to be counted anew. What the user reported about their hands is kept for them.
+        """
+        end = self._start_of_round() - 1
+        if end < 0 or not isinstance(self._journal[end], NewRound):
+            return
+        of_it = self._journal[self._start_of_round(end) : end]
+        if not any(isinstance(e, CardSeen) and e.card_id == card_id for e in of_it):
+            return
+        self._held += [e for e in of_it if isinstance(e, _Reported) and not any(e is h for h in self._held)]
+
+    def _give_back_reports(self) -> None:
+        """Gives each held report to the hand that holds the same cards again."""
+        for report in list(self._held):
+            state = self._state
+            if not state.dealer:  # no move can be made without the dealer's card
+                return
+            wanted = list(report.cards)
+            number = next(
+                (n for n, h in enumerate(state.hands) if sorted(state.values(h.cards)) == wanted), None
+            )
+            if number is None:
+                continue
+            self._held.remove(report)
+            active = state.active
+            if number != active:
+                self._add(_Moved(number))
+            self._add(report)
+            if number != active:
+                self._add(_Moved(active))
 
     # .. watching begins ..
 
@@ -667,6 +718,7 @@ class GameSession:
         is not certain, and until then the likelier of the two counts.
         """
         self._forget_look()
+        self._held = []
         self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = max((e.card_id for e in self._journal if isinstance(e, CardSeen)), default=0)
         self._first_id = max(0, self._first_id)
@@ -817,6 +869,7 @@ class GameSession:
     # .. shuffles ..
 
     def _shuffle(self, source: Source) -> None:
+        self._held = []
         if self._table_in_use:
             self._state.apply(NewRound(0.0))  # that completes its decisions
         self._forget_look(undoable=True)
@@ -845,6 +898,7 @@ class GameSession:
     def _undo(self) -> None:
         """Take back the last thing that happened, whole. The mode is no such thing, it is a choice."""
         manual = self.manual
+        self._held = []
         asking = replace(self._asking, counted=None)  # if it still does not fit, that will be noticed
         for n in reversed(range(len(self._journal))):
             entry = self._journal[n]

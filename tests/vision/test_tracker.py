@@ -1804,6 +1804,41 @@ def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
     assert counted(table.events)[label] == "other"
 
 
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_my_own_card_with_a_tail_stays_mine_beside_another_players_small_one(label):
+    """It is far larger than anything of theirs could look, tail or not, whatever lies closest to it."""
+    table = Table()
+    seen = "5p@720,395~ 4p@500,400 9d@500,100"
+    table.seconds(1, seen)
+    table.seconds(1, f"{seen} {label}p@540,400")
+    table.seconds(1, f"{seen} {label}p@540,400 {label}p@660,400")
+    assert [str(e.zone) for e in table.events if isinstance(e, CardSeen) and e.label == label] == [
+        "player"
+    ] * 2
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+
+
+def test_a_card_with_a_tail_follows_the_nearest_card_even_if_that_has_a_tail_too():
+    """Their cards are only a little smaller than mine here, so the height cannot tell. My other J can."""
+    table = Table()
+    theirs, mine = with_rank("8p@680,400", 16), card("4p@500,400")
+    dealer = card("9d@500,100")
+    table.look([theirs, mine, dealer], pictures=15)
+    table.look([theirs, mine, dealer, card("Jp@540,400")], pictures=15)
+    table.look([theirs, mine, dealer, card("Jp@540,400"), card("Jp@600,400")], pictures=15)
+    assert [str(e.zone) for e in table.events if isinstance(e, CardSeen) and e.label == "J"] == ["player"] * 2
+
+
+def test_two_cards_with_tails_of_another_player_go_together():
+    """Only one of them lies beside the small card, the other beside that one. Neither was known to be small before."""
+    table = Table()
+    mine, dealer = card("10p@500,400"), card("9d@500,100")
+    theirs = [with_rank("Jp@300,400", 18), with_rank("Qp@270,400", 18)]
+    table.look([*theirs, mine, dealer], pictures=15)
+    table.look([*theirs, mine, dealer, card("4p@400,400~")], pictures=15)
+    assert counted(table.events) == {"J": "other", "Q": "other", "4": "other", "10": "player", "9": "dealer"}
+
+
 def test_a_covered_card_that_reads_vaguely_is_not_renamed_by_the_one_that_slides_onto_it():
     """What is left of a covered ten reads like a king, not clearly. Then the hand moves up by one card, and the two
     comes to lie there. It has not been read there long enough to say that the ten was never a ten."""

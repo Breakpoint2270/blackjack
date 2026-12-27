@@ -307,3 +307,134 @@ def test_what_was_counted_last_is_the_newest_round_that_has_ended() -> None:
     money.follow([won(1), dealing(3)], S17)
 
     assert money.counted == ((9, 10), (7, 10))
+
+
+# -- A bet the user named stays with its round --
+
+
+def test_a_named_bet_is_not_lost_when_its_round_is_taken_back_and_entered_again() -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    money.say(100.0)
+    money.follow([], S17)  # a wrong card was taken back, or a window covered the table
+    money.offer(30.0)
+    money.follow([won(3)], S17)
+
+    assert money.balance == 1100.0 and money.last == LastRound(100.0, 100.0)
+
+
+def test_a_bet_named_for_the_next_round_outlasts_cards_that_were_taken_for_mine() -> None:
+    money = money_with()
+    money.say(100.0)
+    money.follow([dealing(1)], S17)  # they turn out to be another player's
+    money.follow([], S17)
+    money.follow([won(3)], S17)
+
+    assert money.balance == 1100.0
+
+
+def test_a_round_seen_again_keeps_the_bet_it_was_dealt_for() -> None:
+    money = money_with()
+    money.follow([won(1)], S17)
+    money.follow([], S17)  # the window over the table made it look cleared
+    money.offer(40.0)  # worked out from what was seen until then
+    money.follow([won(3)], S17)
+
+    assert money.balance == 1025.0
+
+
+def test_the_bet_of_a_round_that_was_never_mine_is_not_carried_to_another_one() -> None:
+    money = money_with()
+    money.follow([won(1)], S17)
+    money.follow([], S17)
+    money.offer(40.0)
+    money.follow([lost(3)], S17)  # other cards altogether
+
+    assert money.balance == 960.0
+
+
+def test_a_bet_of_nothing_is_taken_at_its_word() -> None:
+    money = money_with()
+    money.say(0.0)
+    money.follow([lost(1)], S17)
+
+    assert money.balance == 1000.0 and money.last == LastRound(0.0, 0.0)
+
+
+def test_an_answer_about_the_round_on_the_table_does_not_land_on_the_next_one() -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    asked = money.about()
+    money.follow([lost(1), dealing(3)], S17)  # dealt on while the question was open
+    money.say(100.0, asked)
+
+    assert money.balance == 900.0
+    assert money.stake == 25.0
+
+
+def test_an_answer_about_the_next_round_finds_it_even_if_it_has_been_dealt_meanwhile() -> None:
+    money = money_with()
+    money.follow([won(1)], S17)
+    asked = money.about()
+    money.follow([won(1), lost(3)], S17)
+    money.say(100.0, asked)
+
+    assert money.balance == 925.0
+
+
+def test_an_answer_finds_its_round_although_its_cards_were_counted_anew() -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    asked = money.about()
+    money.follow([dealing(3)], S17)  # the same cards under new numbers
+    money.say(100.0, asked)
+
+    assert money.stake == 100.0
+
+
+# -- What a round came to does not change afterwards --
+
+
+def test_a_round_keeps_being_settled_by_the_rules_it_was_played_by() -> None:
+    soft = MyRound((1, 2), one(10, 8), (1, 6))  # the dealer stands on a soft 17, or not
+    money = money_with(offer=10.0)
+    money.follow([soft], S17)
+    money.follow([soft], H17)  # another table from now on
+
+    assert money.balance == 1010.0 and money.last == LastRound(10.0, 10.0)
+
+
+def test_the_round_on_the_table_follows_rules_that_are_put_right() -> None:
+    money = money_with(offer=10.0)
+    money.follow([MyRound((1, 2), one(10, 8), (1, 6), open=True)], H17)
+    money.follow([MyRound((1, 2), one(10, 8), (1, 6))], S17)
+
+    assert money.balance == 1000.0  # it ended under H17, where the dealer had to draw
+    money = money_with(offer=10.0)
+    money.follow([MyRound((1, 2), one(10, 8), (1, 6), open=True)], H17)
+    money.follow([MyRound((1, 2), one(10, 8), (1, 6), open=True)], S17)
+    assert money.balance == 1010.0
+
+
+@pytest.mark.parametrize(
+    ("kept", "found"),
+    [
+        (((6, 10, 10), (10,)), MyRound((1, 2, 3), one(10, 6, 10), (10, 7))),  # bust, then the card was turned
+        (((1, 10), (6,)), MyRound((1, 2), one(1, 10), (6, 9))),  # a blackjack, likewise
+    ],
+)
+def test_a_round_is_known_again_after_a_restart_although_the_dealer_has_turned_more(kept, found) -> None:
+    money = Bankroll(1000.0, min_bet=10.0, counted=kept)
+    money.offer(25.0)
+    money.follow([found], S17)
+
+    assert money.balance == 1000.0
+
+
+def test_a_new_round_with_the_same_cards_and_less_of_the_dealer_is_counted_after_a_restart() -> None:
+    money = Bankroll(1000.0, min_bet=10.0, counted=((9, 10), (7, 10)))
+    money.offer(25.0)
+    money.follow([MyRound((1, 2), one(10, 9), (10,), open=True)], S17)
+    money.follow([MyRound((1, 2), one(10, 9), (10, 8))], S17)
+
+    assert money.balance == 1025.0

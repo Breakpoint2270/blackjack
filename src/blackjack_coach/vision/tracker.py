@@ -67,6 +67,8 @@ _TAILED = ("J", "Q")
 #: A J or a Q of mine whose rank is about as high as the dealer's, within these shares, has no tail to speak of and
 #: says how high mine are. Another player's small one is lower than that, tail or not.
 _NO_TAIL = (0.9, 1.15)
+#: A tail may make a rank look up to this many times as high as the other ranks of its card, and no more.
+_LONGEST_TAIL = 1.35
 #: So many rounds tell how high my ranks are, so that one with something odd in it does not count.
 _ROUNDS = 3
 #: What is less wide than this share of a whole card is only a strip of one.
@@ -449,20 +451,30 @@ class Tracker:
             and (dealers is None or height < _SMALLEST * dealers)
         )
 
-    def _is_anothers(self, card: DetectedCard, label: str) -> bool:
-        """Is a card in my box another player's? Only a table with two sizes of cards can tell."""
+    def _their_size(self) -> float | None:
+        """How high the ranks of the other players' small cards on the table are."""
+        heights = [c.height for c in self._cards() if c.latest.small and not (c.odd or c.label in _TAILED)]
+        return median_high(heights) if heights else None
+
+    def _is_anothers(self, card: DetectedCard, label: str, beside: Sequence[_Card] | None = None) -> bool:
+        """Is a card in my box another player's? Only a table with two sizes of cards can tell. ``beside`` are the
+        cards that a J or a Q may follow, by default all on the table.
+        """
         if not self._two_sizes:
             return False
         box = card.box
         if label in _TAILED:
             if self._is_much_lower(card.rank_height, self._my_size()):
                 return True  # a tail would only make it look higher
-            # Its height may mislead, but not that of the card it lies with.
+            theirs = self._their_size()
+            if theirs is not None and card.rank_height > _LONGEST_TAIL * theirs:
+                return False  # no tail makes one of theirs look that high
+            # Its height may mislead, but not what it lies with.
             near = _NEIGHBOURS * self._width(box)
             mates = [
                 c
-                for c in self._cards()
-                if c.in_my_box and c.label not in _TAILED and _distance(c.box, box) <= near
+                for c in (self._cards() if beside is None else beside)
+                if c.in_my_box and _distance(c.box, box) <= near
             ]
             if mates:
                 return min(mates, key=lambda c: _distance(c.box, box)).latest.small
@@ -530,16 +542,27 @@ class Tracker:
         """Cards in my box that now turn out not to be mine go to the others, and back if that was wrong."""
         self._notice_two_sizes()
         events: list[TableEvent] = []
-        for tailed in (False, True):  # a J or a Q follows the cards beside it
-            wrong = [
-                c
-                for c in self._cards()
-                if c.in_my_box
-                and (c.label in _TAILED) is tailed
-                and c.latest.small != self._is_anothers(c.latest, c.label)
-            ]
-            for card in sorted(wrong, key=lambda c: c.counted_at):
+        wrong = [
+            c
+            for c in self._cards()
+            if c.in_my_box
+            and c.label not in _TAILED
+            and c.latest.small != self._is_anothers(c.latest, c.label)
+        ]
+        for card in sorted(wrong, key=lambda c: c.counted_at):
+            events += self._change_seat(card)
+        # A J or a Q follows the card beside it, which may be another one that has followed its own neighbour: so
+        # those that lie closest to the others come first.
+        settled = [c for c in self._cards() if c.in_my_box and c.label not in _TAILED]
+        waiting = [c for c in self._cards() if c.in_my_box and c.label in _TAILED]
+        while waiting:
+            card = min(
+                waiting, key=lambda c: min((_distance(c.box, s.box) for s in settled), default=math.inf)
+            )
+            waiting.remove(card)
+            if card.latest.small != self._is_anothers(card.latest, card.label, settled):
                 events += self._change_seat(card)
+            settled.append(card)
         if events and len(self._my_hands()) > 1:
             events.append(self._layout())
         return events

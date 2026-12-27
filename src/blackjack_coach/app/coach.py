@@ -84,7 +84,7 @@ def saved_money(betting: BettingConfig) -> Bankroll:
     balance, counted = betting.bankroll, None
     try:
         kept = json.loads(paths.bankroll_file().read_text(encoding="utf-8"))
-        if kept["bankroll"] == betting.bankroll and 0 <= kept["balance"] < 1e15:
+        if kept["bankroll"] == betting.bankroll and abs(kept["balance"]) < 1e15:
             balance = float(kept["balance"])
         if kept["last"] is not None:
             mine, dealer = kept["last"]
@@ -285,8 +285,10 @@ class Coach(QObject):
                     if self.money.on_a_round
                     else "What will you bet on the next round?"
                 )
+                asked = self.money.about()  # the game goes on while the question is open
                 if (amount := self._ask(question, self.money.stake)) is not None:
-                    self.money.say(amount)
+                    self.money.say(amount, asked)
+                    self._keep_balance()
         self.refresh_soon()
 
     def _type_cards(self) -> None:
@@ -360,6 +362,7 @@ class Coach(QObject):
             self.session.set_rules(new.rules)
             self.pad.set_rules(new.rules)
             self._edge = None
+            self._count_money()  # the round on the table is settled by these rules
         self.session.auto_target = new.ui.auto_target
         for window in (self.panel, self.pad):
             window.setWindowOpacity(new.ui.opacity)
@@ -628,7 +631,8 @@ class Coach(QObject):
         if self._edge is not None:
             betting = replace(self.config.betting, bankroll=max(0.0, self.money.balance))
             bet = engine.suggest_bet(self._edge, betting)
-            self.money.offer(bet.stake)
+            if not self.session.cards_on_table:  # a bet is put down before the first card is dealt
+                self.money.offer(bet.stake)
         return self._edge, answer is None, bet
 
     def _next_card(self) -> tuple[float, ...]:

@@ -1167,3 +1167,68 @@ class TestMyRounds:
         assert not gone.open
         assert [r.hands[0].cards for r in s.my_rounds()] == [(10, 8), (10, 7)]
         assert s.take_forgotten() == ()
+
+
+class TestACoveredTable:
+    """A window over the table makes it look cleared. When it has gone, the cards are taken back and counted anew."""
+
+    LATE = Rules(surrender="late")
+
+    def uncovered(self, session, *again):
+        """The table is found again: what was counted is taken back, and the same cards are reported once more."""
+        play(session, NewRound(5.0), CardRetracted(1), CardRetracted(2), CardRetracted(3), *again)
+
+    def test_a_surrender_that_was_reported_stays(self):
+        s = play(screen(self.LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"))
+        play(s, ReportAction(Action.SURRENDER))
+        self.uncovered(s, seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((10, 6), surrendered=True),)
+        assert [h.status for h in s.hand_views(lambda q: None)] == ["done"]
+
+    def test_a_double_that_was_reported_before_its_card_came_stays(self):
+        s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"))
+        play(s, ReportAction(Action.DOUBLE))
+        self.uncovered(s, seen(4, "5"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+        play(s, seen(7, "9"))
+
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((5, 6, 9), doubled=True),)
+
+    def test_a_double_stays_when_its_card_is_counted_anew_too(self):
+        s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"))
+        play(s, ReportAction(Action.DOUBLE), seen(4, "9"))
+        play(s, NewRound(5.0), CardRetracted(1), CardRetracted(2), CardRetracted(3), CardRetracted(4))
+        play(s, seen(5, "5"), seen(6, "10", Zone.DEALER), seen(7, "6"), seen(8, "9"))
+
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((5, 6, 9), doubled=True),)
+
+    def test_insurance_that_was_reported_stays(self):
+        s = play(screen(), seen(1, "10"), seen(2, "A", Zone.DEALER), seen(3, "9"))
+        play(s, ReportAction(Action.INSURANCE))
+        self.uncovered(s, seen(4, "10"), seen(5, "A", Zone.DEALER), seen(6, "9"))
+
+        (now,) = s.my_rounds()
+        assert now.insured
+
+    def test_what_was_reported_for_other_cards_is_not_given_to_the_next_round(self):
+        s = play(screen(self.LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"))
+        play(s, ReportAction(Action.SURRENDER), NewRound(5.0))
+        play(s, seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+
+        assert [r.hands for r in s.my_rounds()] == [
+            (Played((10, 6), surrendered=True),),
+            (Played((10, 6)),),  # a new deal with the same cards is a new round
+        ]
+
+    def test_a_round_that_is_reported_over_twice_keeps_it_still(self):
+        s = play(screen(self.LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"))
+        play(s, ReportAction(Action.SURRENDER))
+        self.uncovered(s, seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+        play(s, NewRound(9.0), CardRetracted(4), CardRetracted(5), CardRetracted(6))
+        play(s, seen(7, "10"), seen(8, "10", Zone.DEALER), seen(9, "6"))
+
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((10, 6), surrendered=True),)

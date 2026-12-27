@@ -10,6 +10,7 @@ that taking back a card, naming it right or answering a question about the shoe 
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -121,11 +122,24 @@ def _was_played(hand: Played) -> bool:
 # -- The balance --
 
 
+@dataclass(frozen=True, slots=True)
+class Asked:
+    """Which round a question about the bet was about, for an answer that may come after the game has gone on."""
+
+    on_table: frozenset[int]  # ids of my cards on the table; empty if the question was about the next round
+    cards: Cards  # of that round
+    known: frozenset[int]  # ids of my cards in all the rounds until then
+
+
 class Bankroll:
-    """Feed it the bet that is suggested (``offer``) and the rounds that the game knows (``follow``).
+    """Feed it the bet that is suggested before a round is dealt (``offer``) and the rounds that the game knows
+    (``follow``).
 
     ``counted``: the round that was counted last before the app was closed. It may still lie on the table when the
     app starts to watch again, and it must not be counted a second time.
+
+    A round is told apart from all others by the ids of my cards in it. These change when cards are taken back and
+    entered again, so the bet of a round that is gone is held ready for the one that takes its place.
     """
 
     def __init__(self, balance: float, *, min_bet: float, counted: Cards | None = None) -> None:
@@ -135,9 +149,13 @@ class Bankroll:
         self._base = balance  # without the rounds that can still change
         self._rounds: tuple[MyRound, ...] = ()
         self._rules = Rules()
-        self._stakes: dict[int, float] = {}  # by the id of a card of mine in that round
+        # What is known of a round, by the id of a card of mine in it.
+        self._stakes: dict[int, float] = {}
+        self._rules_of: dict[int, Rules] = {}  # those it is played by, which are the ones it is settled by
+        self._named: set[int] = set()  # those whose bet the user has named
         self._offer = 0.0  # suggested for the next round, 0 to sit out
         self._said: float | None = None  # what the user says the next round's bet is
+        self._taken_back: tuple[float, Cards] | None = None  # bet and cards of a round that is gone
 
     @property
     def balance(self) -> float:
@@ -161,7 +179,7 @@ class Bankroll:
         for played in reversed(self._rounds):
             if self._old.intersection(played.ids):
                 continue
-            units = result(played.hands, played.dealer, played.insured, self._rules)
+            units = self._units(played)
             if units is None and played.open:
                 continue
             stake = self._stake(played)
@@ -172,7 +190,7 @@ class Bankroll:
     def counted(self) -> Cards | None:
         """The cards of the newest round that is a part of the balance, to be told apart after a restart."""
         for played in reversed(self._rounds):
-            if result(played.hands, played.dealer, played.insured, self._rules) is not None:
+            if self._units(played) is not None:
                 return _cards_of(played)
         return self._loaded
 
@@ -180,10 +198,25 @@ class Bankroll:
         """The panel suggests this bet for the next round. 0: sit it out."""
         self._offer = stake
 
-    def say(self, stake: float) -> None:
-        """The user names the bet: of the present round, or of the next one."""
-        if self.on_a_round:
-            self._stakes.update(dict.fromkeys(self._rounds[-1].ids, stake))
+    def about(self) -> Asked:
+        """What a question about the bet is about right now."""
+        known = frozenset(i for played in self._rounds for i in played.ids)
+        if not self.on_a_round:
+            return Asked(frozenset(), ((), ()), known)
+        present = self._rounds[-1]
+        return Asked(frozenset(present.ids), _cards_of(present), known)
+
+    def say(self, stake: float, asked: Asked | None = None) -> None:
+        """The user names the bet: of the round that was on the table when they were asked, or of the next one."""
+        asked = asked or self.about()
+        newer = [r for r in self._rounds if asked.known.isdisjoint(r.ids)]
+        if asked.on_table:
+            of_it = [r for r in self._rounds if asked.on_table.intersection(r.ids)]
+            of_it = of_it or [r for r in newer if _holds(r, asked.cards)]  # counted anew meanwhile
+        else:
+            of_it = newer
+        if of_it:
+            self._name(of_it[0], stake)
         else:
             self._said = stake
 
@@ -197,8 +230,10 @@ class Bankroll:
         """
         self._rules = rules
         self._look_for_the_old_round(rounds)
+        self._hold_the_bets_of_rounds_gone((*forgotten, *rounds))
         for played in (*forgotten, *rounds):
             self._take_stake(played)
+            self._take_rules(played, rules)
         self._base += sum(self._money(r) for r in forgotten)
         self._rounds = tuple(rounds)
 
@@ -207,29 +242,72 @@ class Bankroll:
         if self._loaded is None or not rounds:
             return
         first = rounds[0]
-        if all(i > 0 for i in first.ids) and _cards_of(first) == self._loaded:
+        mine, dealer = _cards_of(first)
+        counted_mine, counted_dealer = self._loaded
+        # The dealer may have turned over more cards since.
+        same = mine == counted_mine and not Counter(counted_dealer) - Counter(dealer)
+        if same and all(i > 0 for i in first.ids):
             self._old.update(first.ids)
         if len(rounds) > 1:
             self._loaded = None
 
+    def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
+        """A wrong card was taken back, or a window covered the table and its cards were counted anew."""
+        ids = {i for played in known for i in played.ids}
+        for played in self._rounds:
+            if not ids.isdisjoint(played.ids):
+                continue
+            if self._named.intersection(played.ids):
+                if self._said is None:
+                    self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
+            else:
+                self._taken_back = self._stake(played), _cards_of(played)
+
     def _take_stake(self, played: MyRound) -> None:
         stake = next((self._stakes[i] for i in played.ids if i in self._stakes), None)
         if stake is None:
-            stake = self._offer if self._said is None else self._said
-            stake = stake or self.min_bet  # cards of mine were dealt, so something was bet
-            self._said = None
+            taken_back, self._taken_back = self._taken_back, None
+            if self._said is not None:
+                self._name(played, self._said)
+                self._said = None
+                return
+            # The same cards again are the same round, and what was bet on it has not changed.
+            again = taken_back is not None and _holds(played, taken_back[1])
+            # Cards of mine were dealt, so something was bet.
+            stake = (taken_back[0] if again else self._offer) or self.min_bet
+        elif self._named.intersection(played.ids):
+            self._named.update(played.ids)
         self._stakes.update(dict.fromkeys(played.ids, stake))
+
+    def _name(self, played: MyRound, stake: float) -> None:
+        self._stakes.update(dict.fromkeys(played.ids, stake))
+        self._named.update(played.ids)
+
+    def _take_rules(self, played: MyRound, rules: Rules) -> None:
+        """The present round follows the rules as they are now; one that is over keeps those it ended with."""
+        kept = next((self._rules_of[i] for i in played.ids if i in self._rules_of), None)
+        self._rules_of.update(dict.fromkeys(played.ids, rules if played.open or kept is None else kept))
 
     def _stake(self, played: MyRound) -> float:
         return self._stakes[played.ids[0]]
 
+    def _units(self, played: MyRound) -> float | None:
+        """What a round came to, in bets."""
+        rules = self._rules_of.get(played.ids[0], self._rules)
+        return result(played.hands, played.dealer, played.insured, rules)
+
     def _money(self, played: MyRound) -> float:
         if self._old.intersection(played.ids):
             return 0.0
-        units = result(played.hands, played.dealer, played.insured, self._rules)
+        units = self._units(played)
         return 0.0 if units is None else units * self._stake(played)
 
 
 def _cards_of(played: MyRound) -> Cards:
     mine = sorted(card for hand in played.hands for card in hand.cards)
     return tuple(mine), tuple(sorted(played.dealer))
+
+
+def _holds(played: MyRound, cards: Cards) -> bool:
+    """Are all of my cards of another round among those of this one?"""
+    return not Counter(cards[0]) - Counter(_cards_of(played)[0])

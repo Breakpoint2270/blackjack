@@ -482,6 +482,20 @@ type TableEvent = CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewR
 
 @dataclass(frozen=True, slots=True)
 class AddCard:
+    """A card typed in by the user. Without a ``zone`` it goes where the deal has got to, which is what the pad does."""
+
+    value: int  # 1..10
+    zone: Zone | None = None
+    #: Which of my hands, after a split. None: the one being played.
+    hand: int | None = None
+    #: A round that is over, by its number. None: the present one.
+    round: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CountCard:
+    """A card that has left the table without having been entered. It counts, and belongs to nobody."""
+
     value: int  # 1..10
 
 
@@ -526,6 +540,14 @@ class CorrectCard:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerSameCard:
+    """Whether the card seen on the screen is the one the user had added by hand."""
+
+    card_id: int  # of the card seen on the screen
+    same: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerShuffle:
     shuffled: bool
 
@@ -552,6 +574,8 @@ class AppCommand(StrEnum):
 
 type UserCommand = (
     AddCard
+    | CountCard
+    | AnswerSameCard
     | SetTarget
     | NextHand
     | Undo
@@ -587,6 +611,18 @@ class CardView:
     card_id: int
     label: str
     unsure: bool = False
+    #: Entered by hand, not seen on the screen.
+    typed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RoundView:
+    """The cards of a round that is over."""
+
+    number: int
+    dealer: tuple[CardView, ...]
+    hands: tuple[tuple[CardView, ...], ...]
+    others: tuple[CardView, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -624,6 +660,15 @@ class RoundQuestion:
     """Ask the user whether the cards on the table have been counted already."""
 
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SameCardQuestion:
+    """A card added by hand seems to have turned up on the screen. It counts once unless the user says otherwise."""
+
+    card_id: int  # of the card seen on the screen
+    label: str
+    zone: Zone
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,12 +13,14 @@ from blackjack_coach.interfaces import (
     AddCard,
     Advice,
     AnswerRound,
+    AnswerSameCard,
     AnswerShuffle,
     CardQuestion,
     CardRelabelled,
     CardRetracted,
     CardSeen,
     CorrectCard,
+    CountCard,
     DealerOdds,
     HandsLayout,
     NewRound,
@@ -26,6 +28,7 @@ from blackjack_coach.interfaces import (
     ReportAction,
     RoundQuestion,
     Rules,
+    SameCardQuestion,
     SetTarget,
     Shuffle,
     ShuffleQuestion,
@@ -1277,3 +1280,463 @@ class TestACoveredTable:
 
         (now,) = s.my_rounds()
         assert now.hands == (Played((10, 6), surrendered=True),)
+
+
+def labels(views):
+    return [c.label for c in views]
+
+
+def same_card_questions(session):
+    return [q for q in session.questions() if isinstance(q, SameCardQuestion)]
+
+
+class TestAddingByHand:
+    """A card is added to a place of one's choosing, to fill a gap in what the app has seen."""
+
+    def test_to_any_place_while_watching(self):
+        s = play(
+            screen(),
+            AddCard(6, Zone.DEALER),
+            AddCard(10, Zone.PLAYER),
+            AddCard(2, Zone.OTHER),
+        )
+        assert labels(s.dealer_cards) == ["6"]
+        assert cards_of(s) == [("10",)]
+        assert labels(s.other_cards) == ["2"]
+        assert s.unseen == remove_cards(EIGHT, (6, 10, 2))
+
+    def test_the_place_chosen_on_the_pad_is_not_changed_by_it(self):
+        s = play(manual(), SetTarget(Zone.OTHER), AddCard(6, Zone.DEALER))
+        assert s.target is Zone.OTHER
+
+    def test_to_the_split_hand_it_was_asked_for(self):
+        s = play(manual(), 8, AddCard(10, Zone.DEALER), 8, ReportAction(Action.SPLIT))
+        play(s, AddCard(3, Zone.PLAYER, 1))
+        assert cards_of(s) == [("8",), ("8", "3")]
+
+    def test_a_card_off_the_table_only_counts(self):
+        s = play(screen(), CountCard(5), CountCard(10))
+        assert s.unseen == remove_cards(EIGHT, (5, 10))
+        assert s.running_count == 0
+        assert s.cards_seen == 2
+        assert s.between_rounds
+        assert not s.dealer_cards and not s.other_cards and not cards_of(s)
+
+    def test_it_stays_counted_in_later_rounds_and_goes_with_the_shoe(self):
+        s = play(manual(), CountCard(5), 9, StartNewRound())
+        assert s.unseen == remove_cards(EIGHT, (5, 9))
+        play(s, Shuffle())
+        assert s.unseen == EIGHT
+
+    def test_it_changes_no_hand_and_no_target(self):
+        s = play(manual(), 10, 6)
+        before = (cards_of(s), labels(s.dealer_cards), s.target)
+        play(s, CountCard(4))
+        assert (cards_of(s), labels(s.dealer_cards), s.target) == before
+
+    def test_the_cards_typed_in_are_listed_oldest_first(self):
+        s = play(manual(), 10, CountCard(5), 6, StartNewRound(), 2)
+        assert labels(s.typed_cards) == ["10", "5", "6", "2"]
+        assert [c.typed for c in s.typed_cards] == [True] * 4
+
+    def test_any_of_them_can_be_taken_back_by_its_number(self):
+        s = play(manual(), CountCard(5), 9)
+        play(s, CorrectCard(s.typed_cards[0].card_id, None))
+        assert s.unseen == remove_cards(EIGHT, (9,))
+        assert labels(s.typed_cards) == ["9"]
+        play(s, Undo())  # taking it back can itself be taken back
+        assert s.unseen == remove_cards(EIGHT, (9, 5))
+
+    def test_undo_takes_back_a_card_off_the_table(self):
+        s = play(screen(), CountCard(5), Undo())
+        assert s.unseen == EIGHT
+        assert not s.typed_cards
+
+    def test_cards_on_the_table_know_whether_they_were_typed(self):
+        s = play(screen(), seen(1, "10"), AddCard(6, Zone.PLAYER))
+        assert [c.typed for c in s.hand_views(lambda q: None)[0].cards] == [False, True]
+
+
+class TestCountedOnce:
+    """A card that was added while watching may turn up on the screen after all."""
+
+    def added_then_seen(self, label="K", zone=Zone.DEALER, **kw):
+        s = play(screen(), AddCard(10, Zone.DEALER))
+        play(s, seen(1, label, zone, **kw))
+        return s
+
+    def test_the_two_are_one_card(self):
+        s = self.added_then_seen()
+        assert s.cards_seen == 1
+        assert labels(s.dealer_cards) == ["K"]
+        assert not s.typed_cards
+        (question,) = same_card_questions(s)
+        assert question == SameCardQuestion(1, "K", Zone.DEALER)
+
+    def test_yes_ends_the_question(self):
+        s = self.added_then_seen()
+        play(s, AnswerSameCard(1, True))
+        assert not s.questions()
+        assert s.cards_seen == 1
+
+    def test_no_counts_both(self):
+        s = self.added_then_seen()
+        play(s, AnswerSameCard(1, False))
+        assert not s.questions()
+        assert s.cards_seen == 2
+        assert labels(s.dealer_cards) == ["10", "K"]
+
+    def test_after_no_the_added_card_is_still_waited_for(self):
+        s = self.added_then_seen()
+        play(s, AnswerSameCard(1, False), seen(2, "10", Zone.DEALER))
+        assert s.cards_seen == 2
+        assert labels(s.dealer_cards) == ["10", "K"]
+        assert [q.card_id for q in same_card_questions(s)] == [2]
+
+    def test_the_answer_can_be_undone(self):
+        s = self.added_then_seen()
+        play(s, AnswerSameCard(1, False), Undo())
+        assert s.cards_seen == 1
+        assert same_card_questions(s)
+
+    def test_undo_of_the_seen_card_leaves_the_added_one(self):
+        s = self.added_then_seen()
+        play(s, Undo())
+        assert s.cards_seen == 1
+        assert labels(s.dealer_cards) == ["10"]
+        assert not s.questions()
+
+    def test_a_card_in_another_place_is_another_card(self):
+        s = self.added_then_seen(zone=Zone.OTHER)
+        assert s.cards_seen == 2
+        assert not s.questions()
+
+    def test_another_value_is_another_card(self):
+        s = self.added_then_seen(label="9")
+        assert s.cards_seen == 2
+        assert not s.questions()
+
+    def test_what_is_dealt_in_the_next_round_is_new(self):
+        s = play(screen(), AddCard(10, Zone.DEALER), NewRound(5.0), seen(1, "10", Zone.DEALER))
+        assert s.cards_seen == 2
+        assert not s.questions()
+
+    def test_cards_typed_in_manual_mode_are_left_to_the_first_look(self):
+        s = play(manual(), AddCard(10, Zone.DEALER))
+        s.set_manual(False)
+        play(s, seen(1, "10", Zone.DEALER))
+        assert s.cards_seen == 2
+
+    def test_each_added_card_is_one_of_those_seen(self):
+        s = play(screen(), AddCard(5, Zone.OTHER), AddCard(5, Zone.OTHER))
+        play(s, seen(1, "5", Zone.OTHER), seen(2, "5", Zone.OTHER), seen(3, "5", Zone.OTHER))
+        assert s.cards_seen == 3
+        assert [q.card_id for q in same_card_questions(s)] == [1, 2]
+
+    def test_in_a_split_the_one_of_the_same_hand_goes_first(self):
+        s = screen()
+        play(s, seen(1, "8"), seen(2, "8"), seen(3, "10", Zone.DEALER), HandsLayout(((1,), (2,))))
+        play(s, AddCard(3, Zone.PLAYER, 0), AddCard(3, Zone.PLAYER, 1))
+        play(s, seen(4, "3", joins=2))
+        assert cards_of(s) == [("8", "3"), ("8", "3")]
+        assert [c.typed for c in s.hand_views(lambda q: None)[1].cards] == [False, False]
+        assert [c.typed for c in s.hand_views(lambda q: None)[0].cards] == [False, True]
+
+    def test_an_unsure_reading_that_may_be_the_added_card_is_taken_for_it(self):
+        s = play(screen(), AddCard(5, Zone.PLAYER))
+        play(s, seen(1, "3", needs_confirmation=True, candidates=(("3", 0.5), ("5", 0.4))))
+        assert cards_of(s) == [("5",)]
+        assert [type(q) for q in s.questions()] == [SameCardQuestion]
+
+    def test_a_correction_can_make_them_one(self):
+        s = play(screen(), AddCard(5, Zone.PLAYER), seen(1, "3"))
+        assert s.cards_seen == 2
+        play(s, CorrectCard(1, "5"))
+        assert s.cards_seen == 1
+        assert cards_of(s) == [("5",)]
+        assert same_card_questions(s)
+        play(s, Undo())
+        assert s.cards_seen == 2
+
+    def test_a_second_reading_can_make_them_one(self):
+        s = play(screen(), AddCard(5, Zone.PLAYER), seen(1, "3"), CardRelabelled(1, "5"))
+        assert s.cards_seen == 1
+
+    def test_a_card_added_after_it_was_seen_is_not_merged(self):
+        s = play(screen(), seen(1, "10"), AddCard(10, Zone.PLAYER))
+        assert s.cards_seen == 2
+        assert not s.questions()
+
+    def test_a_retracted_card_leaves_the_added_one_to_be_found_again(self):
+        s = self.added_then_seen()
+        play(s, CardRetracted(1))
+        assert s.cards_seen == 1
+        assert labels(s.dealer_cards) == ["10"]
+        play(s, seen(2, "10", Zone.DEALER))
+        assert s.cards_seen == 1
+        assert [q.card_id for q in same_card_questions(s)] == [2]
+
+    def test_a_missed_hit_that_turns_up_is_one_decision(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "2"))
+        play(s, AddCard(5, Zone.PLAYER))
+        play(s, seen(4, "5"))
+        assert cards_of(s) == [("10", "2", "5")]
+        play(s, AnswerSameCard(4, True), NewRound(9.0))
+        assert [r.chosen for r in records(s, {})] == [Action.HIT, Action.STAND]
+
+    def test_a_missed_up_card_that_turns_up_is_not_taken_for_the_hole_card(self):
+        s = play(screen(), seen(1, "8"), seen(2, "8"), AddCard(10, Zone.DEALER))
+        play(s, seen(3, "10", Zone.DEALER))
+        assert labels(s.dealer_cards) == ["10"]
+        assert s.hand_views(lambda q: None)[0].status == "playing"
+
+    def test_questions_about_it_expire_like_those_about_cards(self):
+        s = self.added_then_seen()
+        play(s, NewRound(5.0), seen(2, "2"), NewRound(6.0), seen(3, "3"))
+        assert not s.questions()
+        assert s.cards_seen == 3
+
+
+class TestNewRoundByItself:
+    """In manual mode, once the dealer can take no more cards, the next card belongs to the next round."""
+
+    def finished(self, s=None, *dealer):
+        """I hold 18 and stand; the dealer shows 10 and draws to what is given."""
+        s = s or manual()
+        play(s, 10, AddCard(10, Zone.DEALER), 8, ReportAction(Action.STAND))
+        play(s, *(AddCard(v, Zone.DEALER) for v in dealer or (9,)))
+        return s
+
+    def test_the_next_card_is_my_first_of_the_next_round(self):
+        s = self.finished()
+        assert s.round_done
+        assert s.target is Zone.PLAYER
+        play(s, 5)
+        assert cards_of(s) == [("5",)]
+        assert not s.dealer_cards
+        assert s.round == 2
+        assert not s.round_done
+
+    def test_one_undo_takes_back_both(self):
+        s = self.finished()
+        play(s, 5, Undo())
+        assert cards_of(s) == [("10", "8")]
+        assert s.round == 1
+
+    def test_the_finished_round_is_kept_for_the_money_and_the_log(self):
+        s = self.finished()
+        play(s, 5)
+        assert [r.open for r in s.my_rounds()] == [False, True]
+        assert [r.chosen for r in records(s, {})] == [Action.STAND]
+
+    def test_not_while_the_dealer_has_to_draw(self):
+        s = self.finished(None, 6)
+        assert not s.round_done
+        play(s, 3)
+        assert labels(s.dealer_cards) == ["10", "6", "3"]
+
+    @pytest.mark.parametrize(("hits_soft_17", "done"), [(False, True), (True, False)])
+    def test_soft_17_by_the_rules(self, hits_soft_17, done):
+        s = manual(Rules(hit_soft_17=hits_soft_17))
+        play(s, 10, AddCard(1, Zone.DEALER), 8, ReportAction(Action.STAND), AddCard(6, Zone.DEALER))
+        assert s.round_done is done
+
+    def test_the_dealers_blackjack_ends_it(self):
+        s = play(manual(), 10, AddCard(1, Zone.DEALER), 8, AddCard(10, Zone.DEALER))
+        assert s.round_done
+
+    def test_when_every_hand_of_mine_is_over_and_nobody_else_plays(self):
+        s = play(manual(), 10, AddCard(9, Zone.DEALER), 6, 10, AddCard(5, Zone.DEALER))
+        assert s.round_done  # I am bust: the dealer shows the hole card and draws nothing
+
+    def test_but_not_while_others_may_still_be_playing(self):
+        s = play(manual(), 10, AddCard(9, Zone.DEALER), 6, 10, AddCard(2, Zone.OTHER))
+        play(s, AddCard(5, Zone.DEALER))
+        assert not s.round_done
+
+    def test_not_when_following_the_deal_is_off(self):
+        s = manual(auto_target=False)
+        play(s, SetTarget(Zone.PLAYER), 10, AddCard(10, Zone.DEALER), 8, ReportAction(Action.STAND))
+        play(s, AddCard(9, Zone.DEALER), 5)
+        assert s.round == 1
+
+    def test_not_while_watching(self):
+        s = play(screen(), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "8"), seen(4, "9", Zone.DEALER))
+        assert not s.round_done
+        play(s, 5)
+        assert s.round == 1
+
+    def test_a_place_chosen_once_the_dealer_is_done_is_respected(self):
+        s = self.finished()
+        play(s, SetTarget(Zone.DEALER), 2)
+        assert s.round == 1
+        assert labels(s.dealer_cards) == ["10", "9", "2"]
+
+    def test_a_place_chosen_during_the_round_does_not_hold_up_the_next(self):
+        s = play(manual(), 10, AddCard(10, Zone.DEALER), 8, SetTarget(Zone.DEALER))
+        play(s, 9, 5)
+        assert s.round == 2
+        assert cards_of(s) == [("5",)]
+
+    def test_others_chosen_once_the_dealer_is_done_are_entered_late(self):
+        s = self.finished()
+        play(s, SetTarget(Zone.OTHER), 5)
+        assert s.round == 1
+        assert labels(s.other_cards) == ["5"]
+
+    def test_but_when_i_sat_out_they_are_the_first_of_the_next_round(self):
+        s = play(manual(), AddCard(10, Zone.DEALER), AddCard(9, Zone.DEALER))
+        play(s, SetTarget(Zone.OTHER))
+        assert s.target is Zone.OTHER
+        play(s, 5)
+        assert s.round == 2
+        assert labels(s.other_cards) == ["5"]
+        assert not s.dealer_cards
+
+    def test_a_card_added_to_a_row_stays_in_this_round(self):
+        s = self.finished()
+        play(s, AddCard(2, Zone.OTHER))
+        assert s.round == 1
+        play(s, CountCard(3))
+        assert s.round == 1
+
+    def test_a_new_round_that_would_start_can_be_asked_about(self):
+        s = self.finished()
+        assert s.starts_a_round(AddCard(5))
+        assert not s.starts_a_round(AddCard(5, Zone.DEALER))
+        assert not s.starts_a_round(CountCard(5))
+        assert not s.starts_a_round(Undo())
+
+
+class TestDoubleSaidAfterTheCard:
+    def test_it_counts(self):
+        s = play(manual(), 6, AddCard(10, Zone.DEALER), 5, 9, ReportAction(Action.DOUBLE))
+        assert s.my_rounds()[-1].hands[0].doubled
+        assert s.target is Zone.DEALER
+        play(s, 7, StartNewRound())
+        (record,) = records(s, {})
+        assert record.chosen is Action.DOUBLE
+
+    def test_after_the_dealer_has_drawn(self):
+        s = play(screen(), seen(1, "6"), seen(2, "10", Zone.DEALER), seen(3, "5"), seen(4, "9"))
+        play(s, seen(5, "7", Zone.DEALER), ReportAction(Action.DOUBLE))
+        assert s.my_rounds()[-1].hands[0].doubled
+        play(s, NewRound(9.0))
+        assert [r.chosen for r in records(s, {})] == [Action.DOUBLE]
+
+    def test_not_with_four_cards(self):
+        s = play(manual(), 2, AddCard(10, Zone.DEALER), 3, 4, 2, ReportAction(Action.DOUBLE))
+        assert not s.my_rounds()[-1].hands[0].doubled
+
+    def test_not_where_the_rules_forbid_it(self):
+        s = play(manual(), 8, AddCard(10, Zone.DEALER), 8, ReportAction(Action.SPLIT))
+        play(s, 3, 4, ReportAction(Action.DOUBLE))
+        assert not any(h.doubled for h in s.my_rounds()[-1].hands)
+
+    def test_not_after_i_stood(self):
+        s = play(manual(), 2, AddCard(10, Zone.DEALER), 3, 4, ReportAction(Action.STAND))
+        play(s, ReportAction(Action.DOUBLE))
+        assert not s.my_rounds()[-1].hands[0].doubled
+
+
+def round_labels(view):
+    return (labels(view.dealer), [labels(h) for h in view.hands], labels(view.others))
+
+
+class TestEarlierRounds:
+    """A card that was missed or misread can still be put right after the table has moved on."""
+
+    def two_rounds(self):
+        s = play(manual(), 10, AddCard(6, Zone.DEALER), 8, AddCard(2, Zone.OTHER), StartNewRound())
+        return play(s, 5, AddCard(9, Zone.DEALER), StartNewRound(), 4)
+
+    def test_the_rounds_that_are_over_can_be_looked_at_newest_first(self):
+        s = self.two_rounds()
+        assert [r.number for r in s.past_rounds()] == [2, 1]
+        assert round_labels(s.past_rounds()[1]) == (["6"], [["10", "8"]], ["2"])
+        assert round_labels(s.past_rounds()[0]) == (["9"], [["5"]], [])
+
+    def test_only_so_many_of_them(self):
+        s = manual()
+        for _ in range(12):
+            play(s, 5, StartNewRound())
+        assert [r.number for r in s.past_rounds(3)] == [12, 11, 10]
+
+    def test_a_card_of_an_earlier_round_can_be_changed(self):
+        s = self.two_rounds()
+        wrong = s.past_rounds()[1].hands[0][1]
+        play(s, CorrectCard(wrong.card_id, "3"))
+        assert round_labels(s.past_rounds()[1])[1] == [["10", "3"]]
+        assert s.unseen == remove_cards(EIGHT, (10, 3, 6, 2, 5, 9, 4))
+
+    def test_a_missed_card_can_be_added_to_it(self):
+        s = self.two_rounds()
+        play(s, AddCard(7, Zone.DEALER, round=1))
+        assert round_labels(s.past_rounds()[1])[0] == ["6", "7"]
+        assert cards_of(s) == [("4",)]
+        assert s.round == 3
+        assert s.unseen == remove_cards(EIGHT, (10, 8, 6, 7, 2, 5, 9, 4))
+
+    def test_to_one_of_its_split_hands(self):
+        s = play(manual(), 8, AddCard(10, Zone.DEALER), 8, ReportAction(Action.SPLIT), StartNewRound())
+        play(s, AddCard(3, Zone.PLAYER, 1, round=1))
+        assert round_labels(s.past_rounds()[0])[1] == [["8"], ["8", "3"]]
+
+    def test_it_stays_there_when_something_else_is_put_right(self):
+        s = self.two_rounds()
+        play(s, AddCard(7, Zone.DEALER, round=1))
+        play(s, CorrectCard(s.past_rounds()[0].hands[0][0].card_id, "6"))
+        assert round_labels(s.past_rounds()[1])[0] == ["6", "7"]
+
+    def test_undo_takes_it_out_again(self):
+        s = self.two_rounds()
+        play(s, AddCard(7, Zone.DEALER, round=1), Undo())
+        assert round_labels(s.past_rounds()[1])[0] == ["6"]
+        assert cards_of(s) == [("4",)]
+
+    def test_it_changes_the_money_of_that_round(self):
+        s = self.two_rounds()
+        play(s, AddCard(1, Zone.PLAYER, round=2))
+        assert s.my_rounds()[1].hands[0].cards == (5, 1)
+
+    def test_the_decisions_of_a_round_are_logged_once(self):
+        s = play(manual(), 10, AddCard(6, Zone.DEALER), 6, ReportAction(Action.STAND), StartNewRound())
+        assert len(records(s, {})) == 1
+        play(s, AddCard(2, Zone.DEALER, round=1), 5)
+        assert not records(s, {})
+
+    def test_after_a_shuffle_there_are_none(self):
+        s = self.two_rounds()
+        play(s, Shuffle())
+        assert not s.past_rounds()
+
+    def test_a_round_that_is_not_known_changes_nothing(self):
+        s = self.two_rounds()
+        before = s.unseen
+        play(s, AddCard(7, Zone.DEALER, round=9))
+        assert s.unseen == before
+
+    def test_it_stays_counted_when_the_round_turns_out_not_to_be_over(self):
+        s = play(manual(), 10, AddCard(6, Zone.DEALER), 8, StartNewRound(), AddCard(7, Zone.DEALER, round=1))
+        s.set_manual(False)
+        s.first_look([seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "8")])
+        assert s.cards_seen == 4
+        assert s.round == 1
+        assert s.unseen == remove_cards(EIGHT, (10, 6, 8, 7))
+
+
+class TestTheLogWaitsForTheAnswer:
+    def a_round_with_the_question_open(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6"), AddCard(2, Zone.OTHER))
+        return play(s, seen(4, "2", Zone.OTHER), NewRound(9.0))
+
+    def test_about_a_card_that_may_be_one_card_or_two(self):
+        s = self.a_round_with_the_question_open()
+        assert not s.collect_decisions()
+        play(s, AnswerSameCard(4, True))
+        assert [d.round for _, d in s.collect_decisions()] == [1]
+
+    def test_but_not_for_ever(self):
+        s = self.a_round_with_the_question_open()
+        play(s, seen(5, "3"), NewRound(10.0))
+        assert [d.round for _, d in s.collect_decisions()] == [1]

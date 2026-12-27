@@ -1568,8 +1568,35 @@ def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card():
     """It reads as another rank, and its corner seems to lie a little further right. Nothing has flown in."""
     table = Table()
     table.show("8p@400,507 10p@430,507 9d@500,100", pictures=30)
+    table.show("8p@400,507 Kp@434,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["8", "9", "10"]
+
+
+def test_what_is_left_to_see_of_a_card_under_another_is_not_another_card():
+    table = Table()
+    table.show("8p@400,507 10p@430,507 9d@500,100", pictures=30)
     table.show("8p@400,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=30)  # an ace lies over the ten now
     assert labels(table.events) == ["8", "9", "10", "A"]
+
+
+def test_the_card_that_covers_a_remnant_may_be_missed_for_a_picture():
+    table = Table()
+    table.show("8p@340,507 2p@370,507 10p@430,507 9d@500,100", pictures=30)
+    table.show("8p@340,507 2p@370,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=2)
+    table.show("8p@340,507 2p@370,507 Kp@434,507 9d@500,100")  # the ace is not found
+    table.show("8p@340,507 2p@370,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["8", "9", "2", "10", "A"]
+
+
+def test_a_card_that_flies_in_is_counted_even_with_a_card_lying_to_its_right():
+    """It lands where a covered card lay. What lies to its right does not make it a remnant of that one."""
+    table = Table()
+    table.show("10o@400,400 9d@500,100", pictures=14)
+    table.show("5o@430,400 9d@500,100", pictures=14)  # the ten is out of sight under the five
+    for place in ("520,330", "460,370"):
+        table.show(f"5o@430,400 Ao@{place} 9d@500,100")
+    table.show("Ao@403,400 5o@430,400 9d@500,100", pictures=30)
+    assert sorted(labels(table.events)) == ["10", "5", "9", "A"]
 
 
 def test_a_card_laid_on_the_last_one_of_a_closed_up_hand_is_a_new_card():
@@ -1607,6 +1634,58 @@ def test_a_covered_card_is_not_counted_again_when_its_hand_slides_as_an_equal_ca
     assert count(table.events) == sorted(["10", "6", "9", "10", "A"])
     table.show(f"{ROUND} Ko@178,400 Ao@210,400 Ao@400,400", pictures=10)
     assert count(table.events) == sorted(["10", "6", "9", "10", "A", "A"])
+
+
+def test_nor_when_the_card_on_it_moves_to_where_it_was_read():
+    """The hand moves by about one card, so the ace comes to where the remnant was. It takes a moment until that
+    place reads as an ace."""
+    table = Table(still_there=lambda c: False)
+    table.show(f"{ROUND} 10o@200,400", pictures=10)
+    table.show(f"{ROUND} 10o@200,400 Ao@260,400")
+    table.show(f"{ROUND} 10o@200,400 Ao@245,400")
+    table.show(f"{ROUND} Ko@204,400 Ao@233,400", pictures=6)
+    table.show(f"{ROUND} Ko@204,400 Ao@233,400 Ao@520,400")
+    table.show(f"{ROUND} Ko@176,400 Ao@205,400 Ao@520,400", pictures=30)
+    assert count(table.events) == sorted(["10", "6", "9", "10", "A", "A"])
+
+
+@pytest.mark.parametrize("ahead, pictures_on_the_way", [(2, 0), (1, 1), (0, 2), (-2, 5)])
+def test_nor_is_it_however_the_equal_card_is_timed(ahead, pictures_on_the_way):
+    """The other ace turns up some pictures before the hand starts to move, or after, and the move takes a while."""
+    table = Table(still_there=lambda c: False)
+    table.show(f"{ROUND} 10o@200,400", pictures=10)
+    table.show(f"{ROUND} 10o@200,400 Ao@260,400")
+    table.show(f"{ROUND} 10o@200,400 Ao@245,400")
+    table.show(f"{ROUND} Ko@204,400 Ao@233,400", pictures=4)
+    start = max(ahead, 0)
+    for picture in range(start + 40):
+        since = picture - start
+        steps = pictures_on_the_way + 1
+        way = 0 if since < 0 else round(50 * min(since + 1, steps) / steps)
+        other = " Ao@520,400" if since >= -ahead else ""
+        table.show(f"{ROUND} Ko@{204 - way},400 Ao@{233 - way},400{other}")
+    assert count(table.events) == sorted(["10", "6", "9", "10", "A", "A"])
+
+
+def test_a_remnant_counted_while_its_cover_was_not_found_is_taken_back():
+    """The hand moved over while the card on another player's ten was not found, so what was left to see of the ten
+    was taken for a new card. When the cover is found again, it shows where the ten went."""
+    table = Table()
+    table.show(f"{ROUND} 10o@474,400", pictures=10)
+    table.show(f"{ROUND} 6o@513,400", pictures=30)
+    table.show(f"{ROUND} Ko@445,400", pictures=6)  # the six is not found, and the hand has moved
+    table.show(f"{ROUND} Ko@445,400 6o@480,400 3o@513,400", pictures=20)
+    assert count(table.events) == sorted(["10", "6", "9", "10", "6", "3"])
+
+
+def test_a_card_dealt_onto_the_place_of_a_covered_one_is_not_taken_for_its_remnant():
+    """It lies on top of the hand, not under the card that covered the other one."""
+    table = Table()
+    table.show(f"{ROUND} 10o@474,400", pictures=10)
+    table.show(f"{ROUND} 6o@513,400", pictures=30)
+    table.show(f"{ROUND} 6o@441,400", pictures=30)  # the hand moves over, and the ten goes along
+    table.show(f"{ROUND} 6o@441,400 Ko@474,400", pictures=30)
+    assert count(table.events) == sorted(["10", "6", "9", "10", "6", "K"])
 
 
 def test_another_players_card_is_followed_when_it_is_seen_sliding_a_long_step_over():

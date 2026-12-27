@@ -177,7 +177,8 @@ rounds: cards that change their colour on the table can be taken for new ones.
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
   dealt to.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
-  and if it is the third card of a hand the app takes it for a double.
+  and if it is the third card of a hand the app takes it for a double. With three or four hands some tables, the
+  practice table among them, have no room to turn the card. Press **I did: Double** then, so that your balance is right.
 * **Other players.** Their cards are counted too, because every card that has left the shoe changes the chances of the
   next one. A card that lies on its side is read only in your box.
 * **One place.** The app follows your hand and the hands that you split it into. Playing two places at the same table

@@ -140,6 +140,8 @@ class _Reading:
     flown: int = 0
     #: Where it was first read on its way here.
     start: Rect | None = None
+    #: A reading somewhere else has taken over from it: the card has gone on.
+    followed: bool = False
     #: When it was read at this place last, and when it last began to read differently.
     until: float = 0.0
     turned: float = 0.0
@@ -368,7 +370,9 @@ class Tracker:
                 del explained.doubted[card]
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
-        events += self._take_back_the_unarrived(ready, still_there, alike)
+        taken_back, waiting = self._take_back_the_unarrived(ready, still_there, alike)
+        events += taken_back
+        ready = [r for r in ready if r not in waiting]
 
         if ready and self._last_round and not self._hands:
             back = self._round_goes_on(seen, alike)
@@ -419,6 +423,7 @@ class Tracker:
         if counted:
             events += self._was_the_same(seen, alike)
         events += self._phantoms(t, still_there)
+        events += self._take_back_the_remnants()
         self._notice_new_size()
         return events + self._reseat()
 
@@ -976,25 +981,37 @@ class Tracker:
                 _take(cards, [card])
             else:
                 reading.missed += 1
-        left = [r for r in self._readings if r.missed]
-        for card in cards:
+        for card, before in zip(cards, self._read_before(cards), strict=True):
             # One that was here a moment ago has made room for another card. It has to come to rest again, but it
             # does not lose its turn.
-            same = [r for r in left if (r.latest.label, r.latest.zone) == (card.label, card.zone)]
-            before = min(same, key=lambda r: _distance(r.latest.box, card.box), default=None)
-            if before is not None and _distance(before.latest.box, card.box) > _NEIGHBOURS * self._width(
-                card.box
-            ):
-                before = None
             reading = _Reading.of(card, t, self._confirm, before.appeared if before else None)
             if before is not None:
-                left.remove(before)
                 # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
                 reading.start = before.start
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
+
+    def _read_before(self, cards: list[DetectedCard]) -> list[_Reading | None]:
+        """For each card, the reading of it from the last picture, which was somewhere else, or None.
+
+        The nearest go together first, so that what a flying card leaves behind goes with it and not with an equal
+        one that turns up further off.
+        """
+        left = [r for r in self._readings if r.missed and not r.followed]
+        pairs = sorted(
+            (_distance(reading.latest.box, card.box), n, m)
+            for n, card in enumerate(cards)
+            for m, reading in enumerate(left)
+            if (reading.latest.label, reading.latest.zone) == (card.label, card.zone)
+        )
+        before: list[_Reading | None] = [None] * len(cards)
+        for distance, n, m in pairs:
+            near = distance <= _NEIGHBOURS * self._width(cards[n].box)
+            if near and before[n] is None and not left[m].followed:
+                before[n], left[m].followed = left[m], True
+        return before
 
     def _in_turn(self, new: list[_Reading]) -> list[_Reading]:
         """In the order of dealing. Cards that came from one picture to the next are put into the order that is usual
@@ -1012,24 +1029,29 @@ class Tracker:
     def _is_dealt_on_top(self, reading: _Reading, card: _Card, picture: Sequence[DetectedCard]) -> bool:
         """Is what is read at the place of a card that cannot be seen another card, which has been laid on it?"""
         place = reading.latest
-        if self._lies_under_another(place, picture):
-            return False  # it is what is left to see of the card
         if self._has_flown_in(reading, card):
             return True
-        # Its flight may not have been seen. The last card of a hand gives way, from one picture to the next, to
-        # something that lies further right than a card that lies still may seem to move.
-        last = card is max(self._hand_of(card).cards, key=lambda c: c.box.x)
+        if self._lies_under_another(place, picture):
+            return False  # it is what is left to see of the card
+        # Its flight may not have been seen. A fan that has no room left puts the next card where the last one lay,
+        # which takes at least three cards. That one gives way, from one picture to the next, to something that lies
+        # further right than a card that lies still may seem to move.
+        hand = self._hand_of(card)
+        last = card is max(hand.cards, key=lambda c: c.box.x)
         at_once = card.hidden <= reading.pictures + 1
-        return last and at_once and place.box.x - card.box.x > _give(card.box)
+        return len(hand.cards) >= 3 and last and at_once and place.box.x - card.box.x > _give(card.box)
 
     def _lies_under_another(self, place: DetectedCard, picture: Sequence[DetectedCard]) -> bool:
         """Does a card lie over this one? Cards are laid on each other from the left to the right."""
         width = self._width(place.box)
+        # One that was not found just this once lies there all the same.
+        missed = [c.latest for c in self._cards() if c.hidden == 1]
+        missed += [r.latest for r in self._readings if r.missed == 1 and not r.followed]
         return any(
             d.zone is place.zone
             and abs(d.box.y - place.box.y) <= _room(place.box)
             and 0 < d.box.x - place.box.x < width
-            for d in picture
+            for d in (*picture, *missed)
         )
 
     @staticmethod
@@ -1337,32 +1359,72 @@ class Tracker:
 
     def _take_back_the_unarrived(
         self, ready: list[_Reading], still_there: StillThere | None, alike: Alike | None
-    ) -> list[TableEvent]:
+    ) -> tuple[list[TableEvent], list[_Reading]]:
         """Takes back cards that were counted while they only stood still for a moment on their way.
 
         Such a card had only just got to its place when it left it, by itself, and what it was turns up further on.
         It is counted there, in the hand where it lands.
+
+        Also returns the readings of which that cannot be told yet. They have to wait.
         """
         events: list[TableEvent] = []
+        waiting: list[_Reading] = []
         for reading in ready:
             for card in list(self._cards()):
                 if still_there is None or not self._had_not_arrived(card, reading, still_there, alike):
                     continue
-                # A card that has only moved within its hand stays the card that it was. So it does if it is read
-                # there while an equal one turns up further off.
-                near = (
+                # A card that has only moved within its hand stays the card that it was. So it does if its rank
+                # has turned up there while an equal one turns up further off.
+                lately = (
                     r
-                    for r in ready
-                    if self._reads_like(r, card) and card.seen_at - r.since <= _AT_ONCE and r is not reading
+                    for r in self._readings
+                    if not r.missed
+                    and r.latest.label == card.label
+                    and card.seen_at - r.turned <= _AT_ONCE  # it may lie where something else was read
                 )
-                if any(
-                    r.latest.zone is card.zone and self._has_moved(card, r, still_there)
-                    for r in (reading, *near)
-                ):
+                moved = [
+                    r
+                    for r in (reading, *lately)
+                    if r.latest.zone is card.zone and self._has_moved(card, r, still_there)
+                ]
+                if moved:
+                    # It may still be on its way there, or not be read clearly yet.
+                    there = any(r in ready and self._reads_like(r, card) for r in moved)
+                    if not (there or reading in moved):
+                        waiting.append(reading)
                     continue
                 self._remove(card)
                 events.append(CardRetracted(card.id))
                 break
+        return events, waiting
+
+    def _take_back_the_remnants(self) -> list[TableEvent]:
+        """Takes back cards that turn out to be what is left to see of a covered card.
+
+        While the card on top was not found, its hand moved over, and nothing told where the covered one had gone.
+        When the cover is found again, the covered card is carried to its place, and a card of its value that has
+        been counted since lies exactly there, under the cover. Cards are dealt on top, so that is the covered one.
+        """
+        events: list[TableEvent] = []
+        for card in list(self._cards()):
+            cover = card.neighbour
+            if not card.hidden or cover is None or cover.hidden:
+                continue
+            across, down = card.offset  # from the cover to the card
+            under = -self._width(card.box) < across < 0 and abs(down) <= _room(card.box)
+            if not under or (card in self._hand_of(card).pair and cover in self._hand_of(card).pair):
+                continue
+            for other in list(self._cards(card.zone)):
+                if (
+                    other is not cover
+                    and not other.hidden
+                    and other.value == card.value
+                    and other.counted_at > card.seen_at
+                    and other.box.x < cover.box.x
+                    and _distance(other.box, card.box) <= _room(card.box)
+                ):
+                    self._remove(other)
+                    events.append(CardRetracted(other.id))
         return events
 
     def _had_not_arrived(

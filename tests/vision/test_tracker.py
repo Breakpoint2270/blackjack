@@ -47,10 +47,11 @@ def card(text: str) -> SeenCard:
 class Table:
     """Shows pictures to a tracker, 15 per second, and keeps what it reports."""
 
-    def __init__(self, still_there=None, **config) -> None:
+    def __init__(self, still_there=None, every=1 / 15, **config) -> None:
         self.tracker = Tracker(VisionConfig(**config))
         self.still_there = still_there
         self.covered = None
+        self.every = every
         self.t = 100.0
         self.events = []
 
@@ -61,7 +62,7 @@ class Table:
     def look(self, cards: list[ReadCard], pictures: int = 1) -> list:
         new = []
         for _ in range(pictures):
-            self.t += 1 / 15
+            self.t += self.every
             new += self.tracker.update(
                 FrameObservation(self.t, tuple(cards)), self.still_there, None, Eyes().alike, self.covered
             )
@@ -122,7 +123,7 @@ SLIDE = ((760, 300), (660, 340), (590, 380))
 
 
 def test_a_card_that_was_clear_while_it_slid_in_needs_less_time_at_rest():
-    table = Table()
+    table = Table(every=0.2)  # a slow computer
     table.show(ROUND, pictures=10)
     for x, y in SLIDE:
         assert table.show(f"{ROUND} 5p@{x},{y}") == []
@@ -141,10 +142,20 @@ def test_a_card_that_was_clear_while_it_slid_in_needs_less_time_at_rest():
     ],
 )
 def test_only_clear_pictures_of_the_same_card_shorten_the_wait(way):
-    table = Table()
+    table = Table(every=0.2)
     table.show(ROUND, pictures=10)
     for place in way:
         table.show(f"{ROUND} {place}")
+    assert table.show(f"{ROUND} 5p@540,400", pictures=2) == []
+    assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
+
+
+def test_two_pictures_at_rest_are_not_enough_when_pictures_come_quickly():
+    """Fifteen a second are so close together that a card that only hitches looks the same in two of them."""
+    table = Table()
+    table.show(ROUND, pictures=10)
+    for x, y in SLIDE:
+        assert table.show(f"{ROUND} 5p@{x},{y}") == []
     assert table.show(f"{ROUND} 5p@540,400", pictures=2) == []
     assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
 
@@ -154,6 +165,105 @@ def test_a_card_that_never_rests_is_not_judged_while_it_moves():
     table.show(ROUND, pictures=10)
     for x, y in ((900, 200), (820, 260), (760, 300), (660, 340), (590, 380), (540, 400)):
         assert table.show(f"{ROUND} 5p@{x},{y}") == []
+
+
+class Felt(Table):
+    """A table that can also be asked whether a card is still to be seen at its place."""
+
+    def __init__(self, **how) -> None:
+        super().__init__(still_there=self._is_there, **how)
+        self._now: list[ReadCard] = []
+
+    def look(self, cards: list[ReadCard], pictures: int = 1) -> list:
+        self._now = cards
+        return super().look(cards, pictures)
+
+    def _is_there(self, card) -> bool:
+        return any(abs(c.box.x - card.box.x) <= 2 and abs(c.box.y - card.box.y) <= 2 for c in self._now)
+
+
+def on_the_table(events) -> list[tuple[str, Zone]]:
+    """The cards that have been counted and not taken back."""
+    cards = {}
+    for event in events:
+        if isinstance(event, CardSeen):
+            cards[event.card_id] = (event.label, event.zone)
+        elif isinstance(event, CardRetracted):
+            del cards[event.card_id]
+    return list(cards.values())
+
+
+def hitch(table: Table, others: str, on_the_way: str, pictures: int) -> None:
+    """A five flies in, stands still for some pictures, and flies on to my hand."""
+    for x, y in ((760, 150), (700, 200)):
+        table.show(f"{others} 5{on_the_way}@{x},{y}")
+    table.show(f"{others} 5{on_the_way}@640,250", pictures=pictures)
+    for x, y in ((600, 320), (570, 360)):
+        table.show(f"{others} 5p@{x},{y}")
+    table.show(f"{others} 5p@540,400", pictures=10)
+
+
+@pytest.mark.parametrize("pictures", [3, 8])
+@pytest.mark.parametrize("on_the_way", ["p", "d"])
+@pytest.mark.parametrize("others", [ROUND, ""])
+def test_a_card_that_stands_still_on_its_way_is_counted_once(others, on_the_way, pictures):
+    table = Felt()
+    table.show(others, pictures=10)
+    hitch(table, others, on_the_way, pictures)
+    cards = on_the_table(table.events)
+    assert [zone for label, zone in cards if label == "5"] == [Zone.PLAYER]
+    assert len(cards) == len(others.split()) + 1
+    assert rounds(table.events) == 0
+
+
+def test_a_card_that_stands_still_twice_on_its_way_is_counted_once():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    for x, y, pictures in ((760, 150, 1), (700, 200, 3), (650, 260, 1), (610, 320, 3), (540, 400, 10)):
+        table.show(f"{ROUND} 5p@{x},{y}", pictures=pictures)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "6", "9"]
+
+
+def test_an_equal_card_dealt_beside_one_that_stays_is_a_second_card():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    table.show(f"{ROUND} 5p@540,400", pictures=4)
+    table.show(f"{ROUND} 5p@540,400 5d@520,100", pictures=6)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
+
+
+def test_an_equal_card_dealt_while_something_covers_the_one_just_counted_is_a_second_card():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    table.show(f"{ROUND} 5p@540,400", pictures=4)
+    table.covered = lambda card: card.box.x == 540
+    table.show(f"{ROUND} 5d@520,100", pictures=10)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
+
+
+def test_an_equal_card_after_one_that_lay_for_a_while_and_was_taken_away_is_a_second_card():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    table.show(f"{ROUND} 5p@540,400", pictures=30)
+    table.show(f"{ROUND} 5d@520,100", pictures=10)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
+
+
+def test_an_equal_card_of_another_colour_is_a_second_card():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    table.show(f"{ROUND} 5sp@540,400", pictures=4)
+    table.show(f"{ROUND} 5hd@520,100", pictures=10)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
+
+
+def test_an_equal_card_of_the_next_deal_is_a_second_card_although_the_old_one_had_just_come():
+    table = Felt()
+    table.show(ROUND, pictures=10)
+    table.show(f"{ROUND} 5p@540,400", pictures=4)
+    table.show("5d@520,100", pictures=40)
+    assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
+    assert rounds(table.events) == 1
 
 
 def test_cards_dealt_together_are_all_reported_in_their_zones():

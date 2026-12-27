@@ -46,6 +46,8 @@ _FITS = 0.6
 #: The window has been moved if so many of all parts and cards are found at another place, and at the old one at most so
 #: many of that.
 _MOST_OF_IT, _LEFT = 0.6, 0.25
+#: With fewer parts than that, the print of those found must fit so well, detail for detail.
+_TO_THE_LETTER = 0.65
 #: Some simulators darken the table for a message. Then every step in brightness gets smaller, but at most by so much,
 #: and that share of them is still there. If they get larger by so much, the table was dark before.
 _FAINTEST, _FAINT, _BRIGHTER = 0.25, 0.4, 1.3
@@ -451,7 +453,12 @@ class TableMemory:
         by_all = parts + cards >= _MOST_OF_IT * (visible + len(self._cards)) and (cards >= 2 or parts >= 2)
         # Or there is hardly any print, but all of it is there, and other cards have been dealt.
         by_little = _LITTLE <= parts == visible
-        if not (by_print or by_all or by_little):
+        # Or new cards lie on a part of it, but what else there is fits detail for detail.
+        by_detail = (
+            parts >= max(_LITTLE, _MOST_OF_IT * visible)
+            and known.details.compare(grey, hidden, *place).share >= _TO_THE_LETTER
+        )
+        if not (by_print or by_all or by_little or by_detail):
             return False
         left_parts, _, left_cards = count(was)
         if place != was and (left_parts + left_cards > _LEFT * (parts + cards) or left_cards > max(1, cards)):

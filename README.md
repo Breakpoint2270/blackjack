@@ -121,7 +121,8 @@ screen**.)
 The screen freezes, and you draw three boxes with the mouse. After each one press **Use this box** or Enter.
 
 1. **The table.** Everything inside this box is watched. Every place where a card can lie belongs inside. Buttons and
-   chips do no harm, but the box should not be larger than it has to be.
+   chips do no harm, but the box should not be larger than it has to be. If your simulator shows the cards face up on
+   a discard pile when a round ends, keep that pile outside the box.
 
    <img src="docs/images/choose-1-table.png" width="560" alt="A box around the whole table">
 
@@ -162,7 +163,8 @@ them for the same, and then some are missing from the count. With **New round** 
 **While you play, keep other windows off the table.** Cards that are dealt and cleared away under another window cannot
 be counted. And next to its edge, a letter or half a number can look like a card. If a message or a bet box appears
 where the cards were, the app notices the end of the round only with the first card of the next one, a few seconds
-later. Until then the panel still shows the old hand.
+later. Until then the panel still shows the old hand. Change the simulator's colours or card design only between
+rounds: cards that change their colour on the table can be taken for new ones.
 
 ## Read the panel
 

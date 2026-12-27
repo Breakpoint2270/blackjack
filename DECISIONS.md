@@ -78,12 +78,15 @@ Choices made without asking, why, and what would change them. Newest section las
 
 * **A card counts after three equal pictures** (0.2 seconds at 15 pictures per second), never while it still
   moves. That is what keeps sliding and turning cards from being counted twice. If it already read clearly while it
-  slid to its place, two pictures at rest are enough: at a quick table on a slow computer, the third one often never
-  came, because the round was cleared first. In 12 practice shoes made to move like the trainer (quick overlapping
-  deals, tilted cards), this lost 8 cards where there had been 13 at 4 pictures a second, 25 instead of 32 at 5
-  pictures a second on a table twice as quick, and 6 instead of 7 at 15 pictures a second on a table three times as
-  quick. It counted nothing twice and nothing that was not there. A card that lies for less than two pictures is still
-  missed.
+  slid to its place, two pictures at rest will do, but only if they are at least 0.15 seconds apart, which is on a
+  computer that takes fewer than 7 a second. There the third picture often never came, because the round was cleared
+  first. Two pictures that follow closely look the same when the simulator only stutters. A card that lies for less
+  than two pictures is still missed.
+* **A card that stops on its way is one card.** If a card had only just come to its place when it left it, by itself,
+  and the same rank turns up further on, the first count is taken back and the card is counted where it lands.
+  Without this, a simulator that stutters, or draws its animation only ten times a second, made the app count many
+  cards twice. `python -m blackjack_coach.verify.moving_cards` checks this. Cards that lie face up somewhere else for
+  a moment on their way off the table, such as on a discard pile, can still be counted again.
 * **A split is not mistaken for a hand that moved.** On a slow computer the two cards of a pair can be seen apart
   only once or twice before the next card lands beside one of them. If that card has their rank, it looks as if both
   old cards had moved the same way. A card of their rank that lies far off, and lay there a picture ago, says
@@ -102,7 +105,7 @@ Choices made without asking, why, and what would change them. Newest section las
   reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
   below its number. So what goes on for 16 times the height of its number and shows no such edge and no suit is not
-  taken for a card. On 1,400 made-up tables this would have dropped no real card.
+  taken for a card.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
@@ -112,6 +115,12 @@ Choices made without asking, why, and what would change them. Newest section las
   version read whatever was at the chosen place, so a minimised simulator ended the round, and another window dragged
   across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
   Such a table is not always found again.
+* **A whole round makes the table known.** The app is only sure of a table once it has seen cards of the dealer's and
+  of yours on it. With a box that does not fit, yours count as other players', and a minimised simulator went
+  unnoticed. Now three cards at once, wherever they lie, are enough too.
+* **A little print must fit to the letter.** A window that stopped a short step further on was not found if a new card
+  lay on one of the few parts with print, and the app watched beside the window. Now the table is found if nearly
+  every detail of the print that shows fits there, and none at the old place.
 * **Something on top of the table hides cards, it does not remove them.** A card under another window stays in the
   round, and a table that is cleared meanwhile is not yet the end of it. The app's own windows are known for certain,
   so a card under one of them counts as hidden even where the app does not know the table, such as where the cards of

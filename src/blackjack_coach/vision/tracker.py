@@ -74,8 +74,12 @@ _MAKING_ROOM = 0.6
 _SECOND_THOUGHTS = 1.0
 #: A lone card that was only seen this long and then is gone for that long was none.
 _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
-#: A card that read clearly while it slid to its place has to lie still for only so many pictures.
-_AT_REST = 2
+#: A card that read clearly while it slid to its place has to lie still for only so many pictures, if they are at
+#: least this far apart. Two that follow closely look the same when a card only hitches on its way.
+_AT_REST, _REST_TIME = 2, 0.15
+#: A card that left its place this soon after it got there, and that turns up further on within this time, had not
+#: arrived yet.
+_HITCH, _FLIGHT = 0.75, 1.0
 #: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
 _PATIENCE = 5
 #: A card and a reading that were both there for longer than this, at the same time, are two things. One or two
@@ -114,10 +118,12 @@ class _Reading:
     clearest: DetectedCard | None = None
     #: Pictures in which it read the same, and clearly, while it was still on its way here.
     flown: int = 0
+    #: When it was read at this place last.
+    until: float = 0.0
 
     @classmethod
     def of(cls, card: DetectedCard, t: float, appeared: float | None = None) -> _Reading:
-        reading = cls(card, card, t, t if appeared is None else appeared)
+        reading = cls(card, card, t, t if appeared is None else appeared, until=t)
         reading.add(card)
         return reading
 
@@ -305,6 +311,7 @@ class Tracker:
         self._read([*explained.rest, *explained.doubted.values()], t)
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
+        events += self._take_back_the_unarrived(ready, still_there, alike)
 
         if ready and self._last_round and not self._hands:
             back = self._round_goes_on(seen, alike)
@@ -645,6 +652,7 @@ class Tracker:
             if near:
                 card = min(near, key=lambda c: _distance(reading.first.box, c.box))
                 reading.add(card)
+                reading.until = t
                 _take(cards, [card])
             else:
                 reading.missed += 1
@@ -685,7 +693,9 @@ class Tracker:
             return False
         sure = self._best(reading)[1] >= self._ask_below
         # What was clear while the card slid to its place counts, too. At a quick table it may be taken away soon.
-        rest = max(min(_AT_REST, self._confirm), self._confirm - reading.flown)
+        rest = self._confirm
+        if reading.until - reading.since >= _REST_TIME:
+            rest = max(min(_AT_REST, self._confirm), self._confirm - reading.flown)
         if sure and len(reading.lately) >= rest:
             return True
         # Give an unclear one some more time. Perhaps something is just passing by.
@@ -899,6 +909,62 @@ class Tracker:
             return False
         # The upcard may make room for a hole card on its left.
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    # .. cards that had not arrived ..
+
+    def _take_back_the_unarrived(
+        self, ready: list[_Reading], still_there: StillThere | None, alike: Alike | None
+    ) -> list[TableEvent]:
+        """Takes back cards that were counted while they only stood still for a moment on their way.
+
+        Such a card had only just got to its place when it left it, by itself, and what it was turns up further on.
+        It is counted there, in the hand where it lands.
+        """
+        events: list[TableEvent] = []
+        for reading in ready:
+            for card in list(self._cards()):
+                if still_there is None or not self._had_not_arrived(card, reading, still_there, alike):
+                    continue
+                # A card that has only moved within its hand stays the card that it was.
+                if card.zone is reading.latest.zone and self._has_moved(card, reading, still_there):
+                    continue
+                self._remove(card)
+                events.append(CardRetracted(card.id))
+                break
+        return events
+
+    def _had_not_arrived(
+        self, card: _Card, reading: _Reading, still_there: StillThere, alike: Alike | None
+    ) -> bool:
+        """Is the card that is read further on this one, which had only stopped for a moment?"""
+        flew = card.gone and not card.under and card.seen_at - card.there_since <= _HITCH
+        # It may have stopped on the other side of the table, so only the rank counts here.
+        if not (flew and self._best(reading)[0] == card.label):
+            return False
+        if not -_AT_ONCE <= reading.since - card.seen_at <= _FLIGHT:
+            return False
+        if _distance(card.box, reading.latest.box) <= card.box.h:
+            return False
+        # It left by itself: what is cleared away goes together.
+        others = (c for c in self._cards() if c is not card and c.gone)
+        if any(abs(c.seen_at - card.seen_at) <= _TOGETHER for c in others):
+            return False
+        if alike is not None and alike(card.latest, reading.latest) is False:
+            return False
+        return not still_there(card.latest) and self._is_taken(card) is False
+
+    def _remove(self, card: _Card) -> None:
+        """Forgets a card as if it had never been counted."""
+        hand = self._hand_of(card)
+        hand.cards.remove(card)
+        hand.layout.pop(card, None)
+        for other in hand.cards:
+            if other.neighbour is card:
+                other.neighbour = None
+        if not hand.cards:
+            self._hands.remove(hand)
+        without = ([c for c in cards if c is not card] for cards in self._vanished)
+        self._vanished = [cards for cards in without if cards]
 
     # .. new cards ..
 

@@ -54,6 +54,8 @@ FIRST_LOOK, _LONGEST_FIRST_LOOK = 0.8, 3.0
 _MORE_PICTURES = 2
 #: When the first cards appear later, there may be more of them if the last one was seen less than so many seconds ago.
 _MORE_CARDS = 0.25
+#: A round has at least so many cards on the table: two of mine and one of the dealer.
+_ROUND = 3
 #: The table is looked for so long, in seconds. If it is not found by then, it is out of sight, and is looked for once
 #: in so many seconds. So long it takes at most until the wider picture for a search is there.
 _LONGEST_SEARCH, _BETWEEN_SEARCHES, _LONGEST_WAIT = 0.6, 1.0, 0.5
@@ -420,8 +422,9 @@ class _Looker:
         self._may_be_it = may_be_it
         #: Since when there have been cards of mine and of the dealer.
         self._complete_since: float | None = None
-        #: Where cards have been seen.
+        #: Where cards have been seen, and how many of them lay there at once, at most.
         self._zones: set[Zone] = set()
+        self._most = 0
         #: What was seen at first, unless that is over. Since when, and when the latest card came.
         self._first: list[TableEvent] | None = []
         self._began: float | None = None
@@ -432,8 +435,9 @@ class _Looker:
 
     @property
     def is_at_a_table(self) -> bool:
-        """Cards of mine and of the dealer have been seen. Nothing but the table shows those."""
-        return {Zone.PLAYER, Zone.DEALER} <= self._zones
+        """Cards of mine and of the dealer have been seen, or as many at once as a round has, wherever the boxes
+        put them: one that does not fit must not leave the table unknown. Nothing but the table shows those."""
+        return {Zone.PLAYER, Zone.DEALER} <= self._zones or self._most >= _ROUND
 
     @property
     def has_had_mine(self) -> bool:
@@ -451,6 +455,7 @@ class _Looker:
         zones = {e.zone for e in events if isinstance(e, CardSeen)}
         cards = bool(zones)
         self._zones |= zones
+        self._most = max(self._most, len(self.watcher.known_cards))
         if self._first is None and self._empty and cards:
             self._first, self._began, self._empty, self._late = [], t, False, True
             self._complete_since = None

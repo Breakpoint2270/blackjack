@@ -103,6 +103,8 @@ _AT_ONCE = 0.1
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+#: Farther apart than this, in card widths, the first two cards of a hand cannot be one hand.
+_SPREAD = 2.0
 #: The cosine of the angle by which the way from one card of a hand to another may turn while the hand keeps its
 #: shape.
 _SAME_WAY = 0.85
@@ -1205,7 +1207,8 @@ class Tracker:
         if card in hand.pair:
             other = next(c for c in hand.pair if c is not card)
             if other.gone:
-                return True if backwards or not near or not patient else None
+                # A card that has come to lie next to it there since is the next one of its hand.
+                return True if backwards or not near or not patient or self._is_followed(reading) else None
             if self._is_apart(hand, _distance(other.box, place)):
                 return True
             if len(hand.cards) == 2:
@@ -1225,6 +1228,19 @@ class Tracker:
             return False
         # The upcard may make room for a hole card on its left.
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    def _is_followed(self, reading: _Reading) -> bool:
+        """Has a later card come to rest just to the right of this one?"""
+        place = reading.latest.box
+        return any(
+            r.since > reading.since
+            and not r.missed
+            and self._is_ready(r)
+            and r.latest.zone is reading.latest.zone
+            and 0 < r.latest.box.x - place.x <= self._width(place)
+            and abs(r.latest.box.y - place.y) <= _room(place)
+            for r in self._readings
+        )
 
     def _is_coming_apart(self, card: _Card, reading: _Reading) -> bool:
         """Does ``reading`` look like one card of my pair, and is there a second one like the other, in the same row?"""
@@ -1396,15 +1412,18 @@ class Tracker:
         for hand in [h for h in self._hands if h.pair]:
             first, second, *more = hand.cards
             if first.hidden or second.hidden:
-                if more or not self._parted_unseen(hand, coming):
+                if not self._parted_unseen(hand, coming):
                     continue
             else:
                 apart = _distance(first.box, second.box)
-                if hand.apart is None and not more and min(first.still, second.still) >= 2:
-                    hand.apart = apart
-                    continue
-                if not self._is_apart(hand, apart):
-                    continue
+                unmeasured = hand.apart is None and min(first.still, second.still) >= 2
+                # Split before they were seen to lie side by side: no hand is spread this far.
+                if not (unmeasured and apart > _SPREAD * self._width(first.box)):
+                    if unmeasured and not more:
+                        hand.apart = apart
+                        continue
+                    if not self._is_apart(hand, apart):
+                        continue
             if first.hidden or second.hidden:
                 (first if first.hidden else second).buried = True
             halves = _Hand(Zone.PLAYER, [first]), _Hand(Zone.PLAYER, [second])
@@ -1420,18 +1439,21 @@ class Tracker:
         """Was my pair split with one of its cards going straight under something, such as another player's card?
 
         Then the other one has moved off, nothing lies over the old place of the first, and a card comes to the one
-        that can be seen. Without that card it could be the whole hand that has moved.
+        that can be seen. Without that card it could be the whole hand that has moved. It may have been counted
+        already: after a small move, it takes a while until that is sure.
         """
-        first, second = hand.cards
+        first, second, *more = hand.cards
         gone, left = (first, second) if first.hidden else (second, first)
         if gone.hidden < self._confirm or gone.under or left.hidden or left.still < 2:
             return False
         # Where it lay, not where it was last seen: it may have been on its way already. Of two that read alike,
         # it cannot be told which one is left, so the farther place counts.
         lay = [hand.layout.get(c, c.box) for c in (gone, left) if c is gone or c.label == gone.label]
+        if any(c.hidden or _distance(c.box, left.box) >= _distance(c.box, lay[0]) for c in more):
+            return False  # they do not all lie by the one that is left
+        came = [*(c.latest for c in more), *(r.latest for r in coming if r.latest.zone is Zone.PLAYER)]
         return self._is_apart(hand, max(_distance(place, left.box) for place in lay)) and any(
-            r.latest.zone is Zone.PLAYER and _distance(r.latest.box, left.box) <= self._width(left.box)
-            for r in coming
+            _distance(c.box, left.box) <= self._width(left.box) for c in came
         )
 
     def _is_apart(self, hand: _Hand, distance: float) -> bool:

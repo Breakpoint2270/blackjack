@@ -1520,6 +1520,30 @@ def test_a_split_hand_that_stays_is_not_given_a_card_of_a_hand_that_is_split_aga
     assert [len(hand) for hand in layout.hands] == [3, 1, 1]
 
 
+def test_a_pair_split_as_soon_as_it_was_counted_is_two_hands():
+    """Their distance side by side was never measured, but no hand is spread this far."""
+    table = Table()
+    table.show("8p@400,507 8p@488,507 9d@500,100", pictures=3)
+    table.show("8p@290,507 8p@600,507 9d@500,100", pictures=10)
+    assert [len(h.cards) for h in table.tracker._my_hands()] == [1, 1]
+    table.show("8p@290,507 3p@340,507 8p@600,507 9d@500,100", pictures=8)
+    assert [[c.label for c in h.cards] for h in table.tracker._my_hands()] == [["8", "3"], ["8"]]
+
+
+def test_a_split_is_seen_when_the_next_card_comes_before_the_small_move_is_sure():
+    """The first card of the pair goes under another player's card. The other one moves only a little, and gets its
+    next card before it is sure that it has moved."""
+    table = Table()
+    table.show("Qp@400,507 9d@500,100", pictures=6)
+    table.show("Qp@400,507 10p@440,507 9d@500,100", pictures=8)
+    table.show("10p@480,507 9d@500,100", pictures=3)
+    table.show("10p@480,507 Ap@530,507 9d@500,100", pictures=8)
+    table.show("Ap@326,507 10p@480,507 Ap@530,507 9d@500,100", pictures=8)
+    labelled = {e.card_id: e.label for e in table.events if isinstance(e, CardSeen)}
+    mine = [[labelled[c.id] for c in h.cards] for h in table.tracker._my_hands()]
+    assert mine == [["Q", "A"], ["10", "A"]]
+
+
 def test_a_split_pair_whose_first_card_goes_under_another_players_card():
     """After a third split the hands of the made-up simulator reach the other seats, whose cards cover mine."""
     table = split_table()

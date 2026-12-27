@@ -545,6 +545,8 @@ class AppCommand(StrEnum):
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
     RETRAIN = "retrain"
+    CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
+    CHANGE_BET = "change_bet"  # ask what was put on the round
     QUIT = "quit"
 
 
@@ -625,6 +627,13 @@ class RoundQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class LastRound:
+    #: What was won or lost, in money. None: the cards did not show how the round ended.
+    net: float | None
+    stake: float
+
+
+@dataclass(frozen=True, slots=True)
 class PanelState:
     """A complete snapshot of what the panel and the pad display. The UI holds no game state."""
 
@@ -655,6 +664,11 @@ class PanelState:
     decisions_logged: int = 0
     ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets
     can_undo: bool = False
+    #: What there is to bet with.
+    balance: float = 0.0
+    #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.
+    stake: float = 0.0
+    last_round: LastRound | None = None
 
 
 # --------------------------------------------------------------------------------------------------

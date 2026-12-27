@@ -1,0 +1,309 @@
+"""What a round came to, worked out from its cards, and the balance that follows from it."""
+
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from blackjack_coach.app.money import Bankroll, LastRound, MyRound, Played, result
+from blackjack_coach.interfaces import Rules
+from blackjack_coach.vision.mock import game as mock
+
+S17 = Rules()
+H17 = Rules(hit_soft_17=True)
+LATE = Rules(surrender="late")
+
+
+def one(*cards: int, **flags: bool) -> tuple[Played, ...]:
+    return (Played(cards, **flags),)
+
+
+# -- What a round came to --
+
+
+@pytest.mark.parametrize(
+    ("hands", "dealer", "came_to"),
+    [
+        (one(10, 9), (10, 7), 1.0),
+        (one(10, 7), (10, 9), -1.0),
+        (one(10, 8), (9, 9), 0.0),
+        (one(10, 6, 10), (10,), -1.0),  # bust: what the dealer has does not matter
+        (one(10, 9), (10, 6, 10), 1.0),  # the dealer went bust
+        (one(5, 6, 10, doubled=True), (10, 8), 2.0),
+        (one(5, 6, 2, doubled=True), (10, 8), -2.0),
+        (one(1, 10), (9,), 1.5),  # blackjack, and the dealer cannot have one
+        (one(1, 10), (10, 1), 0.0),  # both have it
+        (one(1, 10), (1, 9), 1.5),
+        (one(10, 10), (1, 10), -1.0),  # the dealer has blackjack
+        (one(1, 10, from_split=True), (10, 8), 1.0),  # 21 after a split is paid like any 21
+        ((Played((8, 10), from_split=True), Played((8, 6), from_split=True)), (10, 7), 0.0),
+        ((Played((8, 10), from_split=True), Played((8, 3, 9), True, from_split=True)), (10, 9), 1.0),
+    ],
+)
+def test_a_round_is_worth_what_the_cards_say(hands, dealer, came_to) -> None:
+    assert result(hands, dealer, False, S17) == came_to
+
+
+@pytest.mark.parametrize(
+    ("hands", "dealer"),
+    [
+        (one(10, 8), (10,)),  # the dealer's hidden card was not seen
+        (one(10, 8), (10, 6)),  # the dealer still has to draw
+        (one(1, 10), (10,)),  # a blackjack, but the dealer may have one too
+        (one(10), (10, 8)),  # a card of mine is missing
+        (one(10, 8), ()),
+        ((), (10, 8)),
+        ((Played((8, 10), from_split=True), Played((8,), from_split=True)), (10, 7)),
+    ],
+)
+def test_a_round_whose_end_the_cards_do_not_show_is_worth_nothing_known(hands, dealer) -> None:
+    assert result(hands, dealer, False, S17) is None
+
+
+def test_the_dealer_draws_to_a_soft_17_only_where_the_table_says_so() -> None:
+    assert result(one(10, 8), (1, 6), False, S17) == 1.0
+    assert result(one(10, 8), (1, 6), False, H17) is None
+    assert result(one(10, 8), (1, 6, 1), False, H17) == 0.0
+
+
+def test_blackjack_is_paid_what_the_table_pays() -> None:
+    assert result(one(1, 10), (7,), False, Rules(blackjack_payout=1.2)) == 1.2
+
+
+def test_a_surrender_loses_half_the_bet() -> None:
+    assert result(one(10, 6, surrendered=True), (10,), False, LATE) == -0.5
+
+
+def test_without_a_look_for_blackjack_it_takes_doubled_bets_too_and_late_surrender() -> None:
+    no_peek = Rules(dealer_peeks=False, surrender="late")
+    assert result(one(5, 6, 10, doubled=True), (10, 1), False, no_peek) == -2.0
+    assert result(one(10, 6, surrendered=True), (10,), False, no_peek) is None
+    assert result(one(10, 6, surrendered=True), (10, 1), False, no_peek) == -1.0
+    assert result(one(10, 6, surrendered=True), (10, 9), False, no_peek) == -0.5
+
+
+@pytest.mark.parametrize(
+    ("hands", "dealer", "came_to"),
+    [
+        (one(10, 10), (1, 10), 0.0),  # the hand loses one bet, the insurance wins one
+        (one(10, 9), (1, 7), 1.5 - 1.0),  # the hand wins, the half bet of the insurance is lost
+        (one(10, 6, 9), (1,), -1.5),  # I drew, so the dealer had no blackjack
+        (one(1, 10), (1, 10), 1.0),  # even money
+    ],
+)
+def test_insurance_is_paid_2_to_1(hands, dealer, came_to) -> None:
+    assert result(hands, dealer, True, S17) == came_to
+
+
+def test_insurance_without_the_hidden_card_stays_open() -> None:
+    assert result(one(10, 9), (1,), True, S17) is None
+
+
+def test_agrees_with_the_made_up_tables_own_scoring_over_thousands_of_rounds() -> None:
+    """The practice table scores its rounds by itself. Random moves give splits, doubles and busts."""
+    rules = Rules(decks=6, double_after_split=True, max_split_hands=4)
+    choose = random.Random(11)
+    table = mock.Game(
+        rules,
+        mock.HouseStyle(),
+        seats=2,
+        seed=5,
+        rounds=3000,
+        policy=lambda asked: choose.choice(asked.options),
+    )
+    worth = {"win": 1.0, "lose": -1.0, "push": 0.0, "blackjack": 1.5, "bust": -1.0}
+    seen: dict[str, int] = {}
+    for step in table.steps():
+        match step:
+            case mock.StartRound():
+                hands, doubled, dealer, hidden = [[]], [False], [], []
+            case mock.Deal(owner=mock.ME, hand=n, card=card, doubled=twice):
+                hands[n].append(card.value)
+                doubled[n] = doubled[n] or twice
+            case mock.Deal(owner=mock.DEALER, card=card, face_up=face_up):
+                (dealer if face_up else hidden).append(card.value)
+            case mock.Split(owner=mock.ME, hand=n):
+                hands[n : n + 1] = [[hands[n][0]], [hands[n][1]]]
+                doubled[n : n + 1] = [False, False]
+            case mock.Reveal():
+                dealer += hidden
+            case mock.EndRound(results=results):
+                mine = tuple(
+                    Played(tuple(cards), double, from_split=len(hands) > 1)
+                    for cards, double in zip(hands, doubled, strict=True)
+                )
+                scored = sum(
+                    worth[r] * (2 if d else 1) for r, d in zip(results[mock.ME], doubled, strict=True)
+                )
+                assert result(mine, dealer, False, rules) == scored, (mine, dealer, results[mock.ME])
+                for outcome in results[mock.ME]:
+                    seen[outcome] = seen.get(outcome, 0) + 1
+                seen["split"] = seen.get("split", 0) + (len(hands) > 1)
+                seen["double"] = seen.get("double", 0) + any(doubled)
+    assert min(seen.values()) > 20, seen
+
+
+# -- The balance --
+
+
+def won(card: int = 1) -> MyRound:
+    return MyRound((card, card + 1), one(10, 9), (10, 7))
+
+
+def lost(card: int = 1) -> MyRound:
+    return MyRound((card, card + 1), one(10, 7), (10, 9))
+
+
+def dealing(card: int = 1) -> MyRound:
+    return MyRound((card, card + 1), one(10, 7), (10,), open=True)
+
+
+def money_with(offer: float = 25.0, balance: float = 1000.0) -> Bankroll:
+    money = Bankroll(balance, min_bet=10.0)
+    money.offer(offer)
+    return money
+
+
+def test_a_round_is_played_for_the_bet_that_was_suggested() -> None:
+    money = money_with()
+    money.follow([won()], S17)
+
+    assert money.balance == 1025.0
+    assert money.last == LastRound(25.0, 25.0)
+
+
+def test_the_bet_of_a_round_is_the_one_suggested_when_it_began() -> None:
+    money = money_with()
+    money.follow([dealing()], S17)
+    money.offer(40.0)  # for the round after this one
+
+    assert money.stake == 25.0
+    money.follow([lost()], S17)
+    assert money.balance == 975.0
+    assert money.stake == 40.0
+
+
+def test_a_round_that_was_played_although_it_should_not_have_been_counts_as_the_minimum() -> None:
+    money = money_with(offer=0.0)
+    assert money.stake == 0.0
+    money.follow([lost()], S17)
+
+    assert money.balance == 990.0
+
+
+def test_what_the_user_says_they_bet_counts_for_one_round() -> None:
+    money = money_with()
+    money.say(100.0)
+    assert money.stake == 100.0
+    money.follow([won(1)], S17)
+    assert money.balance == 1100.0
+
+    money.follow([won(1), won(3)], S17)
+    assert money.balance == 1125.0
+
+
+def test_the_bet_of_the_present_round_can_still_be_changed() -> None:
+    money = money_with()
+    money.follow([dealing()], S17)
+    money.say(50.0)
+    money.follow([lost()], S17)
+
+    assert money.balance == 950.0
+
+
+def test_a_round_that_is_taken_back_is_paid_back() -> None:
+    money = money_with()
+    money.follow([won()], S17)
+    money.follow([], S17)
+
+    assert money.balance == 1000.0
+    assert money.last is None
+
+
+def test_a_round_keeps_its_bet_when_a_card_of_it_is_taken_back() -> None:
+    money = money_with()
+    money.follow([MyRound((1, 2, 3), one(10, 2, 5), (10,), open=True)], S17)
+    money.offer(40.0)
+    money.follow([MyRound((2, 3), one(10, 9), (10, 7))], S17)
+
+    assert money.balance == 1025.0
+
+
+def test_a_corrected_balance_stays_right_when_a_round_turns_out_otherwise() -> None:
+    money = money_with(offer=10.0)
+    money.follow([lost()], S17)
+    money.correct(500.0)
+    assert money.balance == 500.0
+
+    money.follow([won()], S17)  # a card was named wrong
+    assert money.balance == 520.0
+
+
+def test_rounds_of_shoes_that_are_forgotten_stay_counted() -> None:
+    money = money_with(offer=10.0)
+    money.follow([won()], S17)
+    money.follow([], S17, forgotten=[won()])
+
+    assert money.balance == 1010.0
+
+
+def test_a_round_whose_end_was_not_seen_changes_nothing_and_that_is_said() -> None:
+    money = money_with()
+    money.follow([MyRound((1, 2), one(10, 8), (10,))], S17)
+
+    assert money.balance == 1000.0
+    assert money.last == LastRound(None, 25.0)
+
+
+def test_the_last_round_is_still_the_one_before_while_the_next_is_dealt() -> None:
+    money = money_with()
+    money.follow([won(1)], S17)
+    money.follow([won(1), dealing(3)], S17)
+
+    assert money.last == LastRound(25.0, 25.0)
+
+
+def test_a_round_counts_as_soon_as_its_end_shows() -> None:
+    money = money_with()
+    money.follow([MyRound((1, 2), one(10, 9), (10, 7), open=True)], S17)
+
+    assert money.balance == 1025.0
+    assert money.last == LastRound(25.0, 25.0)
+
+
+def test_a_round_that_still_lies_on_the_table_after_a_restart_is_not_counted_twice() -> None:
+    before = money_with()
+    before.follow([won(1)], S17)
+    money = Bankroll(before.balance, min_bet=10.0, counted=before.counted)
+    money.offer(25.0)
+    money.follow([MyRound((1, 2), one(9, 10), (7, 10), open=True)], S17)  # the same cards, found lying there
+
+    assert money.balance == 1025.0 and money.last is None
+    money.follow([won(1), lost(3)], S17)
+    assert money.balance == 1000.0
+
+
+def test_only_the_first_round_after_a_restart_can_be_one_that_was_counted_before() -> None:
+    money = Bankroll(1000.0, min_bet=10.0, counted=((9, 10), (7, 10)))
+    money.offer(25.0)
+    money.follow([lost(1)], S17)
+    money.follow([lost(1), MyRound((3, 4), one(10, 9), (10, 7))], S17)
+
+    assert money.balance == 1000.0  # lost one, won one
+
+
+def test_typed_cards_are_always_counted() -> None:
+    money = Bankroll(1000.0, min_bet=10.0, counted=((9, 10), (7, 10)))
+    money.offer(25.0)
+    money.follow([MyRound((-2, -3), one(10, 9), (10, 7))], S17)
+
+    assert money.balance == 1025.0
+
+
+def test_what_was_counted_last_is_the_newest_round_that_has_ended() -> None:
+    money = money_with()
+    assert money.counted is None
+    money.follow([won(1), dealing(3)], S17)
+
+    assert money.counted == ((9, 10), (7, 10))

@@ -193,6 +193,25 @@ Choices made without asking, why, and what would change them. Newest section las
 * **Two split hands are called Left and Right.** "Hand 1" read as "the hand I play first", which at a table that plays
   from the right is the other one.
 
+## Money
+
+* **The next bet is sized from what there is now.** The balance starts at the bankroll of the settings, follows the
+  results, can be corrected, is kept between starts, and starts afresh when the bankroll in the settings is changed.
+  The limits stay the same: half Kelly, at most 2% of the balance, within the table limits.
+* **The bet is assumed.** The app cannot click and cannot see your chips. It takes the bet that it suggested when your
+  first card of the round appeared, the table minimum if it said to sit out, or what you told it, for one round.
+* **What a round came to is worked out from the cards and nothing else.** If they do not show it (the dealer's hidden
+  card never turned over, a card of yours missed), the round is left out and the panel says so. Nothing is guessed.
+  The balance is worked out anew from all rounds that the app still knows, so that Undo or naming a card right puts the
+  money right, too.
+* **Hot or cold is about the cards left, not about streaks.** Hot when the edge on the next round is above zero. We
+  simulated 10,000 bankrolls of 10,000, each over 10,000 rounds at six decks, H17, doubling after a split, late
+  surrender, up to four hands and a reshuffle at 75%, with bets of 10 to 500 and every card read right. Sizing from
+  the balance and sitting out when the edge is not positive won 0.29 per round dealt on average, and no bankroll was
+  ruined. Betting by winning and losing streaks without counting lost 0.15 per round, and 616 of the 10,000 were
+  ruined. The result of one hand says nothing about the next one, so streaks are not used.
+* **No setting to switch the balance off.** Correct it to the number you like, or change the bankroll in the settings.
+
 ## Technology
 
 * **PySide6** for the windows: real always-on-top support on all three systems, free licence, wheels.

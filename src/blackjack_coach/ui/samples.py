@@ -29,6 +29,7 @@ from ..interfaces import (
     EdgeEstimate,
     HandQuery,
     HandView,
+    LastRound,
     Level,
     Mode,
     PanelState,
@@ -138,6 +139,9 @@ class _Table:
                 "can_undo": True,
                 "decisions_logged": 42,
                 "ev_lost": 0.312,
+                "balance": 10_250.0,
+                "stake": stake or 10.0,
+                "last_round": LastRound(25.0, 25.0),
                 **fields,
             }
         )

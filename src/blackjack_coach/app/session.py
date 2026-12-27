@@ -54,6 +54,7 @@ from ..interfaces import (
     value_label,
 )
 from . import same_round
+from .money import MyRound, Played
 
 #: Ask about a missed shuffle once this much more of the shoe than expected has been dealt.
 PENETRATION_MARGIN = 0.25
@@ -201,6 +202,8 @@ class _Hand:
     reported: Action | None = None
     #: No more moves on this hand (stood, doubled, surrendered).
     closed: bool = False
+    doubled: bool = False
+    surrendered: bool = False
     #: What was known when my turn on this hand was over, if that shows before the dealer turns his card over.
     left: HandQuery | None = None
 
@@ -247,6 +250,10 @@ class _Replay:
     active: int = 0
     #: At this table split hands are played from the right, as far as has been seen.
     right_first: bool = False
+    #: The user took insurance in this round.
+    insured: bool = False
+    #: The finished rounds in which I had cards.
+    played: list[MyRound] = field(default_factory=list)
     drafts: list[Draft] = field(default_factory=list)
     #: Drafts of finished rounds by round number.
     finished: dict[int, list[Draft]] = field(default_factory=dict)
@@ -309,6 +316,17 @@ class _Replay:
 
     def open(self, hand: _Hand) -> bool:
         return self.status(hand) in ("playing", "waiting")
+
+    def rounds(self) -> list[MyRound]:
+        """The rounds in which I had cards, the present one last."""
+        return [*self.played, self._my_round(open=True)] if self.hands else list(self.played)
+
+    def _my_round(self, *, open: bool) -> MyRound:
+        hands = tuple(
+            Played(self.values(h.cards), h.doubled, h.surrendered, h.from_split) for h in self.hands
+        )
+        ids = tuple(i for h in self.hands for i in h.cards)
+        return MyRound(ids, hands, self.values(self.dealer), self.insured, open)
 
     def questions(self) -> dict[int, _Card]:
         """Unsure cards that the user can still be asked about, by id."""
@@ -382,6 +400,7 @@ class _Replay:
         self.seen[card.value - 1] += 1
         hand.cards.append(e.card_id)
         hand.reported = None
+        hand.doubled = hand.doubled or doubled
         hand.closed = hand.closed or doubled
         self._advance()
 
@@ -460,7 +479,15 @@ class _Replay:
                 hands.append(old)
                 old.from_split = split
             else:
-                hands.append(_Hand(g, from_split=split, closed=bool(old and old.closed and old.from_split)))
+                hands.append(
+                    _Hand(
+                        g,
+                        from_split=split,
+                        closed=bool(old and old.closed and old.from_split),
+                        doubled=bool(old and old.doubled),
+                        surrendered=bool(old and old.surrendered),
+                    )
+                )
         # Cards typed in by hand are not in the tracker's layout: keep them with the hand they were in.
         for number, hand in enumerate(self.hands):
             for i in hand.cards:
@@ -482,6 +509,7 @@ class _Replay:
         query = self.query(hand)
         if action is Action.INSURANCE:
             if query is not None and query.dealer_up == 1 and len(hand.cards) == 2 and not hand.from_split:
+                self.insured = True
                 self.drafts.append(
                     Draft(self.round, self.active, query, Action.INSURANCE, True, insurance=True)
                 )
@@ -490,6 +518,7 @@ class _Replay:
             return
         self._decide(hand, action, reported=True)
         hand.reported = action
+        hand.surrendered = action is Action.SURRENDER
         if action in (Action.STAND, Action.SURRENDER):
             hand.closed = True
             self._advance()
@@ -519,8 +548,10 @@ class _Replay:
             self.drafts.insert(0, Draft(self.round, 0, first.query, None, False, insurance=True))
         self.finished[self.round] = self.drafts
         self.drafts = []
+        if self.hands:
+            self.played.append(self._my_round(open=False))
         self.hands, self.dealer, self.others, self.active = [], [], [], 0
-        self.seats, self.mine_since = {}, None
+        self.seats, self.mine_since, self.insured = {}, None, False
         self.round += 1
 
 
@@ -543,6 +574,7 @@ class GameSession:
         self._covered: set[int] = set()
         self._collected: set[tuple[int, int]] = set()  # (shoe, round) whose decisions are in the outbox
         self._outbox: list[tuple[int, Draft]] = []
+        self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
         self._state = _Replay(rules, manual)
 
     # .. input ..
@@ -854,11 +886,18 @@ class GameSession:
             return
         end = shuffles[-SHOES_TO_UNDO - 1] + 1
         old, rest = self._journal[:end], self._journal[end:]
+        self._forgotten += self._rounds_of_old_shoes(old)
         # The answer that put the last of the old shuffles there cannot be taken back any more.
         self._journal = [e for e in rest if not (isinstance(e, _Answered) and e.shuffle is old[-1])]
         self._forgotten_shoes += sum(isinstance(e, _Shuffled) for e in old)
         self._manual_at_first = _mode_after(old, self._manual_at_first)
         self._collected = {(shoe, n) for shoe, n in self._collected if shoe > self._forgotten_shoes}
+
+    def _rounds_of_old_shoes(self, journal: Sequence[_Entry]) -> list[MyRound]:
+        """The rounds in which I had cards, of every shoe that ends in ``journal``."""
+        ends = (n for n, e in enumerate(journal) if isinstance(e, _Shuffled))
+        rounds = (r for n in ends for r in self._replayed(journal[:n]).rounds())
+        return [replace(r, open=False) for r in rounds]  # the shuffle ended the last one
 
     def _replay(self) -> None:
         self._state = self._replayed(self._journal)
@@ -1023,6 +1062,15 @@ class GameSession:
             return None, "", 0.0
         event = self._state.cards[card_id].event
         return event.patch, event.label, event.confidence
+
+    def my_rounds(self) -> tuple[MyRound, ...]:
+        """The rounds in which I had cards, as far back as Undo reaches, oldest first. The money follows them."""
+        return (*self._rounds_of_old_shoes(self._journal), *self._state.rounds())
+
+    def take_forgotten(self) -> tuple[MyRound, ...]:
+        """Rounds that have dropped out of ``my_rounds`` for good, each handed out once."""
+        gone, self._forgotten = tuple(self._forgotten), []
+        return gone
 
     def collect_decisions(self) -> list[tuple[int, Draft]]:
         """(shoe, decision) for every finished round, each round handed out once.

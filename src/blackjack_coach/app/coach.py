@@ -10,6 +10,7 @@ The app gives advice. It has no way to click, type or bet anywhere.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
 
 from .. import config as settings
 from .. import engine, paths
@@ -30,6 +31,7 @@ from ..interfaces import (
     AnswerShuffle,
     AppCommand,
     BetAdvice,
+    BettingConfig,
     Calibration,
     CardQuestion,
     CorrectCard,
@@ -48,6 +50,7 @@ from ..ui import GlobalHotkeys, ManualPad, SettingsDialog, SidePanel, calibrate
 from ..vision.rows import look_at
 from .brain import Brain
 from .eyes import Eyes, Sighting
+from .money import Bankroll
 from .session import Draft, GameSession, price_decisions
 from .workers import Refusal, Worker
 
@@ -68,6 +71,29 @@ _FADES = 0.3
 def choose_table(parent: QWidget) -> Calibration | None:
     """Let the user choose the table, with the boxes for cards placed around the cards that lie on it."""
     return calibrate(parent, look=look_at)
+
+
+def ask_amount(parent: QWidget, question: str, value: float) -> float | None:
+    """An amount of money, or None if the user would rather not say."""
+    amount, answered = QInputDialog.getDouble(parent, "Blackjack Coach", question, value, 0.0, 1e12, 2)
+    return amount if answered else None
+
+
+def saved_money(betting: BettingConfig) -> Bankroll:
+    """The balance when the app was closed. The bankroll of the settings, if that has changed since."""
+    balance, counted = betting.bankroll, None
+    try:
+        kept = json.loads(paths.bankroll_file().read_text(encoding="utf-8"))
+        if kept["bankroll"] == betting.bankroll and 0 <= kept["balance"] < 1e15:
+            balance = float(kept["balance"])
+        if kept["last"] is not None:
+            mine, dealer = kept["last"]
+            counted = tuple(map(int, mine)), tuple(map(int, dealer))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError):
+        log.exception("The saved balance cannot be read; starting from the bankroll of the settings.")
+    return Bankroll(balance, min_bet=betting.min_bet, counted=counted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +125,7 @@ class Coach(QObject):
         brain: Brain | None = None,
         eyes: Eyes | None = None,
         choose_table: Callable[[QWidget], Any] = choose_table,
+        ask_amount: Callable[[QWidget, str, float], float | None] = ask_amount,
     ) -> None:
         super().__init__()
         self.config = config
@@ -108,6 +135,9 @@ class Coach(QObject):
         self.panel, self.pad = SidePanel(), ManualPad()
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
+        self._ask_amount = ask_amount
+        self.money = saved_money(config.betting)
+        self._kept: str | None = None  # the money as last written
 
         self._files = ThreadPoolExecutor(1, thread_name_prefix="files")
         self._corrections: Any = None  # only touched on that thread
@@ -245,6 +275,18 @@ class Coach(QObject):
                 self._change_settings()
             case AppCommand.RETRAIN:
                 self._retrain()
+            case AppCommand.CORRECT_BALANCE:
+                if (amount := self._ask("What is your balance now?", self.money.balance)) is not None:
+                    self.money.correct(amount)
+                    self._keep_balance()
+            case AppCommand.CHANGE_BET:
+                question = (
+                    "What did you bet on the round on the table?"
+                    if self.money.on_a_round
+                    else "What will you bet on the next round?"
+                )
+                if (amount := self._ask(question, self.money.stake)) is not None:
+                    self.money.say(amount)
         self.refresh_soon()
 
     def _type_cards(self) -> None:
@@ -299,9 +341,20 @@ class Coach(QObject):
             new = replace(new, ui=replace(new.ui, panel_pos=ui.panel_pos, pad_pos=ui.pad_pos))
             self.apply(replace(new, vision=replace(new.vision, calibration=table)))
 
+    def _ask(self, question: str, value: float) -> float | None:
+        self._in_dialog = True
+        try:
+            amount = self._ask_amount(self.panel, question, value)
+        finally:
+            self._in_dialog = False
+        return None if self._closed else amount
+
     def apply(self, new: AppConfig) -> None:
         """Use other settings from now on. The cards seen so far stay counted."""
         old, self.config = self.config, new
+        self.money.min_bet = new.betting.min_bet
+        if new.betting.bankroll != old.betting.bankroll:
+            self.money.correct(new.betting.bankroll)
         if new.rules != old.rules:
             self.brain.use_rules(new.rules)
             self.session.set_rules(new.rules)
@@ -489,7 +542,21 @@ class Coach(QObject):
 
     def _something_happened(self) -> None:
         self._log_decisions()
+        self._count_money()
         self.refresh_soon()
+
+    def _count_money(self) -> None:
+        """Before the panel is shown again, so that the next bet is sized from what is left."""
+        forgotten = self.session.take_forgotten()
+        self.money.follow(self.session.my_rounds(), self.config.rules, forgotten=forgotten)
+        self._keep_balance()
+
+    def _keep_balance(self) -> None:
+        money, bankroll = self.money, self.config.betting.bankroll
+        text = json.dumps({"balance": money.balance, "bankroll": bankroll, "last": money.counted})
+        if text != self._kept:
+            self._kept = text
+            self._write("The balance could not be saved", lambda: _replace_file(paths.bankroll_file(), text))
 
     def refresh_soon(self) -> None:
         """Once, after everything that is happening right now."""
@@ -543,6 +610,9 @@ class Coach(QObject):
             decisions_logged=self._logged - self._unwritten[0],
             ev_lost=self._lost - self._unwritten[1],
             can_undo=session.can_undo,
+            balance=self.money.balance,
+            stake=self.money.stake,
+            last_round=self.money.last,
         )
 
     def _advice(self, query: HandQuery) -> Advice | None:
@@ -554,7 +624,11 @@ class Coach(QObject):
         answer = self.brain.about_next_round(self.session.unseen)
         if answer is not None:
             self._edge = answer if isinstance(answer, EdgeEstimate) else None
-        bet = engine.suggest_bet(self._edge, self.config.betting) if self._edge is not None else None
+        bet = None
+        if self._edge is not None:
+            betting = replace(self.config.betting, bankroll=max(0.0, self.money.balance))
+            bet = engine.suggest_bet(self._edge, betting)
+            self.money.offer(bet.stake)
         return self._edge, answer is None, bet
 
     def _next_card(self) -> tuple[float, ...]:
@@ -590,6 +664,13 @@ class Coach(QObject):
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
             return Level.OK, "No cards for a while. If the table has moved, choose it again in the menu."
         return Level.OK, ""
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """All of it or nothing, also when the computer goes off in the middle."""
+    fresh = path.with_suffix(".new")
+    fresh.write_text(text, encoding="utf-8")
+    fresh.replace(path)
 
 
 def on_screen(window: QWidget) -> Rect:

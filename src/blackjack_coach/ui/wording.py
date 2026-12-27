@@ -333,6 +333,33 @@ def bet_text(state: PanelState) -> str:
     return "Sit out" if state.bet.sit_out else money(state.bet.stake)
 
 
+def heat_text(state: PanelState) -> str:
+    """Hot: the cards left favour the player. It is about the shoe, not about how the last hands went."""
+    if state.edge is None:
+        return UNKNOWN
+    return "Hot" if state.edge.edge > 0 else "Cold"
+
+
+def balance_text(state: PanelState) -> str:
+    return money(round(state.balance, 2))
+
+
+def stake_text(state: PanelState) -> str:
+    return money(round(state.stake, 2)) if state.stake else UNKNOWN
+
+
+def last_text(state: PanelState) -> str:
+    """What the last round won or lost."""
+    if state.last_round is None:
+        return UNKNOWN
+    if state.last_round.net is None:
+        return "unclear"
+    net = round(state.last_round.net, 2)
+    if not net:
+        return "even"
+    return ("+" if net > 0 else MINUS) + money(abs(net))
+
+
 def decisions_text(state: PanelState) -> str:
     n = state.decisions_logged
     if n == 0:

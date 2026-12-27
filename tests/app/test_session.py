@@ -5,6 +5,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from blackjack_coach.app.money import Played
 from blackjack_coach.app.session import GameSession, price_decisions
 from blackjack_coach.interfaces import (
     LABEL_TO_VALUE,
@@ -1084,3 +1085,85 @@ class TestThinking:
         assert s.hand_views(lambda q: None)[0].pending
         assert s.hand_views(lambda q: None, lambda q: True)[0].pending
         assert not s.hand_views(lambda q: None, lambda q: False)[0].pending
+
+
+class TestMyRounds:
+    """What the money is worked out from: the rounds in which I had cards."""
+
+    def test_a_round_holds_my_hands_and_the_dealers_cards(self):
+        s = play(manual(), 10, 10, 9, ReportAction(Action.STAND), 7)
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((10, 9)),)
+        assert now.dealer == (10, 7)
+        assert now.open and not now.insured
+        assert len(now.ids) == 2
+
+        play(s, StartNewRound())
+        (before,) = s.my_rounds()
+        assert before == replace(now, open=False)
+
+    def test_a_round_without_cards_of_mine_is_none_of_mine(self):
+        s = play(manual(), SetTarget(Zone.DEALER), 10, 7, StartNewRound())
+        assert s.my_rounds() == ()
+
+    def test_a_double_is_told_by_the_report(self):
+        s = play(manual(), 5, 10, 6, ReportAction(Action.DOUBLE), 10, 7)
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((5, 6, 10), doubled=True),)
+
+    def test_a_double_is_told_by_a_card_on_its_side(self):
+        s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"), seen(4, "9", turned=True))
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((5, 6, 9), doubled=True),)
+
+    def test_a_surrender(self):
+        s = play(manual(Rules(surrender="late")), 10, 10, 6, ReportAction(Action.SURRENDER))
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((10, 6), surrendered=True),)
+
+    def test_split_hands(self):
+        s = play(manual(), 8, 10, 8, ReportAction(Action.SPLIT), 10, ReportAction(Action.STAND))
+        play(s, 3, ReportAction(Action.STAND), 7)
+        (now,) = s.my_rounds()
+        assert now.hands == (Played((8, 10), from_split=True), Played((8, 3), from_split=True))
+        assert now.dealer == (10, 7)
+
+    def test_insurance(self):
+        s = play(manual(), 10, 1, 9, ReportAction(Action.INSURANCE), ReportAction(Action.STAND), 10)
+        (now,) = s.my_rounds()
+        assert now.insured
+        assert now.dealer == (1, 10)
+
+    def test_the_insurance_of_one_round_is_not_carried_to_the_next(self):
+        s = play(manual(), 10, 1, 9, ReportAction(Action.INSURANCE), StartNewRound(), 10, 9, 8)
+        assert [r.insured for r in s.my_rounds()] == [True, False]
+
+    def test_a_shuffle_ends_the_round_and_keeps_it(self):
+        s = play(manual(), 10, 10, 9, Shuffle(), 10, 10, 8)
+        first, second = s.my_rounds()
+        assert (first.hands, first.open) == ((Played((10, 9)),), False)
+        assert (second.hands, second.open) == ((Played((10, 8)),), True)
+
+    def test_a_shuffle_that_was_missed_keeps_both_rounds(self):
+        s = play(manual(), 10, 10, 9, StartNewRound(), 10, 10, 8)
+        before = s.my_rounds()
+        play(s, ShuffleSeen(0.0, needs_confirmation=True), AnswerShuffle(True))
+        assert s.shoe == 2
+        assert s.my_rounds() == before
+
+    def test_taking_back_the_new_round_opens_it_again(self):
+        s = play(manual(), 10, 10, 9, StartNewRound(), Undo())
+        (now,) = s.my_rounds()
+        assert now.open
+
+    def test_rounds_of_shoes_that_are_forgotten_are_handed_over_once(self):
+        s = play(manual(), 10, 10, 9, Shuffle(), 10, 10, 8, Shuffle(), 10, 10, 7)
+        assert len(s.my_rounds()) == 3
+        assert s.take_forgotten() == ()
+
+        play(s, Shuffle())
+        (gone,) = s.take_forgotten()
+        assert gone.hands == (Played((10, 9)),)
+        assert not gone.open
+        assert [r.hands[0].cards for r in s.my_rounds()] == [(10, 8), (10, 7)]
+        assert s.take_forgotten() == ()

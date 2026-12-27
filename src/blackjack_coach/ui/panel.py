@@ -25,7 +25,7 @@ from .windows import ToolWindow
 from .wording import AdviceMemory, active_number, call_for, footer_status, guidance, insurance_line
 
 PANEL_WIDTH = 300
-PANEL_HEIGHT = 652
+PANEL_HEIGHT = 692
 
 
 class SidePanel(ToolWindow):
@@ -60,7 +60,7 @@ class SidePanel(ToolWindow):
         self.figures.setGeometry(0, self._middle_end, PANEL_WIDTH, Figures.HEIGHT)
         self.footer.setGeometry(0, self._middle_end + Figures.HEIGHT, PANEL_WIDTH, Footer.HEIGHT)
 
-        for source in (self.header, self.question, self.picker):
+        for source in (self.header, self.question, self.picker, self.figures):
             source.command.connect(self.command)
         self.table.picked.connect(self._open_picker)
         self.picker.closed.connect(self._close_picker)

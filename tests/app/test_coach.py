@@ -31,6 +31,7 @@ from blackjack_coach.interfaces import (
     CardSeen,
     CorrectCard,
     HandQuery,
+    LastRound,
     Level,
     Mode,
     NewRound,
@@ -38,6 +39,7 @@ from blackjack_coach.interfaces import (
     Rect,
     ReportAction,
     Rules,
+    SetTarget,
     Shuffle,
     ShuffleSeen,
     StartNewRound,
@@ -167,8 +169,8 @@ def play(qtbot, home, monkeypatch):
     monkeypatch.setattr(SameThread, "instead", {})
     coaches = []
 
-    def start(config=AppConfig(), mode=None, choose_table=lambda panel: None):  # noqa: B008
-        coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table)
+    def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
+        coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table, **more)
         coaches.append(coach)
         player = Player(qtbot, coach)
         coach.start(mode)
@@ -729,3 +731,115 @@ def test_a_newly_chosen_table_gets_its_boxes_from_the_cards_on_it(monkeypatch):
     coach_module.choose_table("panel")
     assert calls == [("panel", {"look": look_at})]
     assert inspect.signature(Coach).parameters["choose_table"].default is coach_module.choose_table
+
+
+# -- the money ---------------------------------------------------------------------------------------
+
+#: Mine 10 and 10 against a 9 that draws nothing: 20 against 17 with the 8.
+A_WIN = (AddCard(10), AddCard(9), AddCard(10), ReportAction(Action.STAND), AddCard(8))
+
+
+def told(*amounts):
+    """An ``ask_amount`` that gives these answers, one after the other."""
+    answers, asked = list(amounts), []
+
+    def ask(parent, question, value):
+        asked.append((question, value))
+        return answers.pop(0)
+
+    ask.asked = asked
+    return ask
+
+
+def test_the_balance_starts_at_the_bankroll_and_follows_the_rounds(play):
+    player = play()
+    assert player.states[-1].balance == 10_000 and player.states[-1].last_round is None
+
+    state = player.do(*A_WIN)
+
+    assert state.balance == 10_010  # the shoe was new, so the table minimum
+    assert state.last_round == LastRound(10.0, 10.0)
+
+
+def test_the_next_bet_is_sized_from_the_balance(play):
+    player = play(ask_amount=told(3_000.0))
+    player.do(AppCommand.CORRECT_BALANCE)
+    state = player.do(SetTarget(Zone.OTHER), *[AddCard(value) for value in (5, 6, 4) * 20])
+
+    expected = engine.suggest_bet(state.edge, replace(player.coach.config.betting, bankroll=3_000.0))
+    assert expected.stake > 0  # a shoe without its small cards is worth betting on
+    assert state.bet == expected and state.stake == expected.stake
+
+
+def test_taking_back_the_end_of_a_round_takes_back_the_money(play):
+    player = play()
+    player.do(*A_WIN)
+    state = player.do(Undo())
+
+    assert state.balance == 10_000 and state.last_round is None
+
+
+def test_the_balance_can_be_corrected_and_is_kept(play):
+    ask = told(512.5)
+    player = play(ask_amount=ask)
+    state = player.do(AppCommand.CORRECT_BALANCE)
+
+    assert state.balance == 512.5
+    assert ask.asked[0][1] == 10_000
+    player.coach.close()
+    assert play().states[-1].balance == 512.5
+
+
+def test_the_bet_of_the_present_round_can_be_named(play):
+    player = play(ask_amount=told(40.0))
+    player.do(AddCard(10), AddCard(9), AddCard(10))
+    state = player.do(AppCommand.CHANGE_BET)
+    assert state.stake == 40
+
+    state = player.do(ReportAction(Action.STAND), AddCard(8))
+    assert state.balance == 10_040
+
+
+def test_the_question_says_which_round_the_bet_is_for(play):
+    ask = told(None, None)
+    player = play(ask_amount=ask)
+    player.do(AppCommand.CHANGE_BET)
+    player.do(AddCard(10), AppCommand.CHANGE_BET)
+
+    assert [question for question, _ in ask.asked] == [
+        "What will you bet on the next round?",
+        "What did you bet on the round on the table?",
+    ]
+
+
+def test_closing_the_question_changes_nothing(play):
+    player = play(ask_amount=told(None, None))
+    state = player.do(AppCommand.CORRECT_BALANCE, AppCommand.CHANGE_BET)
+
+    assert state.balance == 10_000 and state.stake == 0
+
+
+def test_another_bankroll_in_the_settings_starts_the_balance_afresh(play):
+    player = play()
+    player.do(*A_WIN, StartNewRound())
+    config = player.coach.config
+    player.coach.apply(replace(config, betting=replace(config.betting, bankroll=3_000.0)))
+
+    assert player.settled().balance == 3_000
+
+
+def test_an_unreadable_balance_file_is_the_same_as_none(play, home):
+    paths.bankroll_file().write_text("{half a")
+
+    assert play().states[-1].balance == 10_000
+
+
+def test_a_round_left_on_the_table_is_not_counted_again_after_a_restart(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    a_win = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "10"), seen(4, "7", Zone.DEALER))
+    player = play(config, Mode.SCREEN)
+    assert player.sees(*a_win).balance == 10_010
+    player.coach.close()
+
+    again = play(config, Mode.SCREEN)
+    assert again.sees(*a_win, first_look=True).balance == 10_010

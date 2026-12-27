@@ -17,7 +17,7 @@ card and shows the best move, what it is worth, the chances of the next card, th
 
 **Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
 [Choose the table](#choose-the-table-on-the-screen) · [Splits and other players](#splits-doubles-and-other-players) ·
-[Read the panel](#read-the-panel) · [Manual mode](#manual-mode) · [Settings](#settings) ·
+[Read the panel](#read-the-panel) · [Your bankroll](#your-bankroll) · [Manual mode](#manual-mode) · [Settings](#settings) ·
 [Make it better](#teach-it-your-simulator) ·
 [What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
 
@@ -197,6 +197,8 @@ From top to bottom:
 * **The count.** The running count goes up when small cards leave the shoe and down when tens and aces do. The true
   count is the same per deck that is left. High is good for you.
 * **The next round:** who has the edge, and how much to bet. When the house has the edge, the advice is to sit out.
+* **Your money:** your balance, what you are taken to have bet, what the last round won or lost, and whether the table
+  is **Hot** or **Cold**. See [Your bankroll](#your-bankroll).
 
 Sometimes the panel asks something, right where you are looking:
 
@@ -207,6 +209,28 @@ shuffled?** comes up when the app is not sure about a shuffle. **Is it still the
 chosen the table again, or it was out of sight, and the cards on it are not quite the ones from before.
 
 <br clear="right">
+
+## Your bankroll
+
+The app keeps count of your play money and sizes each bet from what you have now. It starts from the bankroll in the
+settings.
+
+* **After each round** it works out from the cards what you won or lost, including blackjacks, doubles, splits,
+  surrender and insurance.
+* **It cannot see your chips and it never places a bet.** It takes the bet that it suggested when your first card came.
+  If it said to sit out and you played anyway, it counts the smallest bet. If you bet something else, click **Your
+  bet** on the panel (or **···** → **I bet something else**) and type the amount. That is for one round.
+* **To put the balance right**, click **Balance** (or **···** → **Correct the balance**). Do that between rounds: many
+  simulators take the bet off the moment you place it.
+* **Unclear** under **Last round** means that the cards did not show how the round ended, for example because the
+  dealer's hidden card was never turned over. That round is left out. Correct the balance if you like.
+* **Surrender, insurance and a double with an upright card** are counted only if you press **I did** on the pad, or its
+  hotkey. A double whose card lies on its side is seen by itself.
+* **Hot** means that the cards left in the shoe favour you, and **Cold** that they favour the dealer. It says nothing
+  about any one hand, and it has nothing to do with winning or losing streaks. When the table is hot the app suggests
+  more, and when it is cold it says to sit out.
+
+The balance is kept when you close the app. If you change the bankroll in the settings, it starts again from there.
 
 ## Manual mode
 

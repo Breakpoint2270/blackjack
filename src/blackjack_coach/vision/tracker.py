@@ -215,6 +215,8 @@ class _Card:
     under: bool = False
     #: It went under something while it moved, so where it lies now is not known. See ``_parted_unseen``.
     buried: bool = False
+    #: When it was last seen to move.
+    moved_at: float = -math.inf
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
@@ -963,7 +965,10 @@ class Tracker:
         if card.hidden >= self._confirm:
             card.there_since = t
         card.shown += 1
-        card.still = card.still + 1 if _is_still(card.box, place.box) else 0
+        if _is_still(card.box, place.box):
+            card.still += 1
+        else:
+            card.still, card.moved_at = 0, t
         card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
         card.confidence = max(card.confidence, place.confidence)
         card.latest, card.hidden, card.seen_at, card.buried = place, 0, t, False
@@ -981,6 +986,7 @@ class Tracker:
                 _take(cards, [card])
             else:
                 reading.missed += 1
+        out_of_nowhere = []
         for card, before in zip(cards, self._read_before(cards), strict=True):
             # One that was here a moment ago has made room for another card. It has to come to rest again, but it
             # does not lose its turn.
@@ -990,8 +996,36 @@ class Tracker:
                 reading.start = before.start
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
+            else:
+                out_of_nowhere.append(reading)
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
+        self._hand_on_flights(out_of_nowhere, t)
+
+    def _hand_on_flights(self, turned_up: list[_Reading], t: float) -> None:
+        """A card that has flown in lies on top. If an equal one is read on top of it a moment later, out of nowhere,
+        that one is the card that flew in. The flight had been followed to what is left to see of the covered card,
+        because it was nearer, or because the card itself was not read just then.
+        """
+        for reading in turned_up:
+            top = reading.latest
+            beneath = [
+                r
+                for r in self._readings
+                if r.flown
+                and not r.missed
+                and t - r.since <= _HITCH
+                and (r.latest.label, r.latest.zone) == (top.label, top.zone)
+                and self._lies_on(top.box, r.latest.box)
+            ]
+            if beneath:
+                under = min(beneath, key=lambda r: _distance(r.latest.box, top.box))
+                reading.flown, reading.start, reading.appeared = under.flown, under.start, under.appeared
+                under.flown, under.start, under.appeared = 0, under.first.box, under.since
+
+    def _lies_on(self, upper: Rect, lower: Rect) -> bool:
+        """Cards are laid on each other from the left to the right."""
+        return abs(upper.y - lower.y) <= _room(lower) and 0 < upper.x - lower.x < self._width(lower)
 
     def _read_before(self, cards: list[DetectedCard]) -> list[_Reading | None]:
         """For each card, the reading of it from the last picture, which was somewhere else, or None.
@@ -1035,24 +1069,23 @@ class Tracker:
             return False  # it is what is left to see of the card
         # Its flight may not have been seen. A fan that has no room left puts the next card where the last one lay,
         # which takes at least three cards. That one gives way, from one picture to the next, to something that lies
-        # further right than a card that lies still may seem to move.
+        # further right than a card that lies still may seem to move. And to make room, the others move over or go
+        # out of sight: in a hand that has not stirred, nothing was dealt.
         hand = self._hand_of(card)
         last = card is max(hand.cards, key=lambda c: c.box.x)
         at_once = card.hidden <= reading.pictures + 1
-        return len(hand.cards) >= 3 and last and at_once and place.box.x - card.box.x > _give(card.box)
+        made_room = any(
+            c.hidden or c.moved_at >= reading.since - _MAKING_ROOM for c in hand.cards if c is not card
+        )
+        shifted = place.box.x - card.box.x > _give(card.box)
+        return len(hand.cards) >= 3 and last and at_once and made_room and shifted
 
     def _lies_under_another(self, place: DetectedCard, picture: Sequence[DetectedCard]) -> bool:
-        """Does a card lie over this one? Cards are laid on each other from the left to the right."""
-        width = self._width(place.box)
+        """Does a card lie over this one?"""
         # One that was not found just this once lies there all the same.
         missed = [c.latest for c in self._cards() if c.hidden == 1]
         missed += [r.latest for r in self._readings if r.missed == 1 and not r.followed]
-        return any(
-            d.zone is place.zone
-            and abs(d.box.y - place.box.y) <= _room(place.box)
-            and 0 < d.box.x - place.box.x < width
-            for d in (*picture, *missed)
-        )
+        return any(d.zone is place.zone and self._lies_on(d.box, place.box) for d in (*picture, *missed))
 
     @staticmethod
     def _has_flown_in(reading: _Reading, card: _Card) -> bool:

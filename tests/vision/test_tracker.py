@@ -1579,11 +1579,20 @@ def test_what_is_left_to_see_of_a_card_under_another_is_not_another_card():
     assert labels(table.events) == ["8", "9", "10", "A"]
 
 
-def test_the_card_that_covers_a_remnant_may_be_missed_for_a_picture():
+def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card_in_a_longer_hand():
+    """The other cards have not stirred, so the hand has not made room for a new one."""
+    table = Table()
+    table.show("8p@370,507 2p@400,507 10p@430,507 9d@500,100", pictures=30)
+    table.show("8p@370,507 2p@400,507 Kp@434,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["8", "9", "2", "10"]
+
+
+@pytest.mark.parametrize("missed", [1, 2, 3])
+def test_the_card_that_covers_a_remnant_may_be_missed_for_a_picture(missed):
     table = Table()
     table.show("8p@340,507 2p@370,507 10p@430,507 9d@500,100", pictures=30)
     table.show("8p@340,507 2p@370,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=2)
-    table.show("8p@340,507 2p@370,507 Kp@434,507 9d@500,100")  # the ace is not found
+    table.show("8p@340,507 2p@370,507 Kp@434,507 9d@500,100", pictures=missed)  # the ace is not found
     table.show("8p@340,507 2p@370,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=30)
     assert labels(table.events) == ["8", "9", "2", "10", "A"]
 
@@ -1686,6 +1695,31 @@ def test_a_card_dealt_onto_the_place_of_a_covered_one_is_not_taken_for_its_remna
     table.show(f"{ROUND} 6o@441,400", pictures=30)  # the hand moves over, and the ten goes along
     table.show(f"{ROUND} 6o@441,400 Ko@474,400", pictures=30)
     assert count(table.events) == sorted(["10", "6", "9", "10", "6", "K"])
+
+
+@pytest.mark.parametrize(
+    "flight, unread",
+    [
+        (("480,440", "450,480"), 1),  # not read as it touches down
+        (("480,440", "450,480"), 2),
+        (
+            ("320,570", "360,540"),
+            0,
+        ),  # it comes from the lower left, and the remnant is nearer to where it was
+    ],
+)
+@pytest.mark.parametrize("zone", ["p", "o"])
+def test_a_remnant_does_not_keep_the_flight_of_the_card_that_landed_on_it(zone, flight, unread):
+    """A king lands on a ten, and what can still be seen of the ten reads as a king too. The flight is followed to
+    the remnant first. When the king turns up on top of it, it is the king that flew in."""
+    table = Table()
+    table.show(f"10{zone}@400,507 9d@500,100", pictures=14)
+    for place in flight:
+        table.show(f"10{zone}@400,507 K{zone}@{place} 9d@500,100")
+    if unread:
+        table.show(f"K{zone}@400,507 9d@500,100", pictures=unread)
+    table.show(f"K{zone}@400,507 K{zone}@432,507 9d@500,100", pictures=30)
+    assert sorted(labels(table.events)) == ["10", "9", "K"]
 
 
 def test_another_players_card_is_followed_when_it_is_seen_sliding_a_long_step_over():

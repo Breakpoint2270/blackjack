@@ -463,7 +463,11 @@ class _Replay:
             return
         placed = {i for g in known for i in g}
         first_two = sorted(mine)[:2]
-        pair = len(first_two) == 2 and len(set(self.values(first_two))) == 1
+        # A pair is one as it was read or as it is known now: a card may have been corrected since.
+        pair = len(first_two) == 2 and (
+            len(set(self.values(first_two))) == 1
+            or len({LABEL_TO_VALUE[self.cards[i].event.label] for i in first_two}) == 1
+        )
         if len(known) > 1 and not pair:
             # Cards laid out with gaps, not a split.
             known = [[i for h in self.hands for i in h.cards if i in placed]]

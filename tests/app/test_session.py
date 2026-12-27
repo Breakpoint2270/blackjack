@@ -249,6 +249,11 @@ class TestScreenHands:
         s = play(screen(), seen(1, "K"), seen(2, "6", Zone.DEALER), seen(3, "J"), HandsLayout(((1,), (3,))))
         assert cards_of(s) == [("K",), ("J",)]
 
+    def test_split_hands_stay_apart_when_a_card_of_the_pair_is_read_again(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1,), (3,))))
+        play(s, CardRelabelled(1, "4"), seen(4, "K", joins=3), HandsLayout(((1,), (3, 4))))
+        assert cards_of(s) == [("4",), ("8", "K")]
+
     def test_events_from_before_a_shuffle_are_ignored(self):
         s = play(screen(), seen(1, "8"), ShuffleSeen(2.0))
         play(s, CardRelabelled(1, "9"), CardRetracted(1), HandsLayout(((1,),)), NewRound(3.0))

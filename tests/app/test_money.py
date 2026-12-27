@@ -438,3 +438,42 @@ def test_a_new_round_with_the_same_cards_and_less_of_the_dealer_is_counted_after
     money.follow([MyRound((1, 2), one(10, 9), (10, 8))], S17)
 
     assert money.balance == 1025.0
+
+
+# -- Rounds that are put right after they ended --
+
+
+def filled_in(*cards: int, ids: tuple[int, ...], dealer: tuple[int, ...] = (10, 7)) -> MyRound:
+    """A round that is over, in which all of my cards were entered afterwards."""
+    return MyRound(ids, one(*cards), dealer, added_later=True)
+
+
+def test_a_named_bet_is_for_the_next_round_not_for_an_old_one_that_is_filled_in() -> None:
+    money = money_with(offer=0.0)
+    money.say(200.0)
+    money.follow([filled_in(10, 9, ids=(-1, -2))], S17)
+
+    assert money.stake == 200.0
+    assert money.balance == 1010.0  # the old one counts as the smallest bet
+
+
+def test_the_bet_of_a_round_stays_when_my_cards_in_it_are_put_right_afterwards() -> None:
+    money = money_with(offer=100.0)
+    money.follow([won(1)], S17)
+    money.offer(10.0)
+    money.follow([], S17)  # both cards of mine taken away
+    money.follow([filled_in(10, ids=(-6,))], S17)  # the right ones, one by one
+    money.follow([filled_in(10, 10, ids=(-6, -7))], S17)
+
+    assert money.balance == 1100.0 and money.last == LastRound(100.0, 100.0)
+
+
+def test_and_so_does_a_bet_that_was_named() -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    money.say(100.0)
+    money.follow([won(1)], S17)
+    money.follow([], S17)
+    money.follow([filled_in(10, 10, ids=(-6, -7))], S17)
+
+    assert money.balance == 1100.0 and money.stake == 25.0

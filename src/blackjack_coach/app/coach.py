@@ -636,6 +636,7 @@ class Coach(QObject):
             added=session.typed_cards[-_LISTED:],
             past=session.past_rounds(),
             round_done=session.round_done,
+            shoe=session.shoe,
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,

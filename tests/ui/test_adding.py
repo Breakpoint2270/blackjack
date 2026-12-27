@@ -296,6 +296,21 @@ class TestTheRoundsThatAreOver:
         assert panel.options.isVisible() and panel.table.isVisible()
         assert not panel.adding.isVisible()
 
+    def test_a_new_shoe_closes_the_picker(self, panel):
+        """What was being added belongs to the old shoe. It must not go into the new one."""
+        panel.render(sixteen_against_ten())
+        click(panel, "Add a card to Dealer")
+        panel.render(sixteen_against_ten(shoe=2))
+        assert not panel.adding.isVisible() and panel.odds.isVisible()
+        QTest.keyClick(panel, Qt.Key.Key_5)
+        assert panel.got == [AddCard(5)]  # an ordinary key again, and no longer the dealer's
+
+    def test_a_new_shoe_closes_the_card_being_changed(self, panel):
+        panel.render(sixteen_against_ten())
+        click(panel, "You: 6")
+        panel.render(sixteen_against_ten(shoe=2))
+        assert not panel.picker.isVisible()
+
     def test_a_round_that_ends_while_adding_is_still_the_one_added_to(self, panel):
         """The table moves on quickly. The card goes where it was meant to, not into the next round."""
         panel.render(sixteen_against_ten())

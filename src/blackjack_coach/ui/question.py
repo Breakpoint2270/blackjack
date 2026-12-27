@@ -127,9 +127,11 @@ class QuestionCard(_Paper):
             self._ask_yes_or_no("Is it still the same round?", question.reason, "Yes, the same", "No, new")
         elif isinstance(question, SameCardQuestion):
             article = "an" if question.label in ("A", "8") else "a"
+            # Several hands lie among the others, so there it is more likely another player's card.
+            counted = "Both count until you say so." if question.zone is Zone.OTHER else "It is counted once."
             reason = (
                 f"You added {article} {question.label} {_TO_WHOM[question.zone]}, and now the screen shows one "
-                "there. It is counted once."
+                f"there. {counted}"
             )
             self._ask_yes_or_no("The card you added?", reason, "Yes, the same", "No, another")
         self._arrange()

@@ -664,7 +664,9 @@ class RoundQuestion:
 
 @dataclass(frozen=True, slots=True)
 class SameCardQuestion:
-    """A card added by hand seems to have turned up on the screen. It counts once unless the user says otherwise."""
+    """A card added by hand seems to have turned up on the screen. In a hand of the user's or of the dealer it counts
+    once unless they say otherwise; among the other players both count until they say that it is one card.
+    """
 
     card_id: int  # of the card seen on the screen
     label: str
@@ -715,6 +717,8 @@ class PanelState:
     past: tuple[RoundView, ...] = ()
     #: In manual mode: the dealer can take no more, so the next card from the pad starts the next round.
     round_done: bool = False
+    #: Which shoe this is, counted from 1.
+    shoe: int = 1
     #: What there is to bet with.
     balance: float = 0.0
     #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.

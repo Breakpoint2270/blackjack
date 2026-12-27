@@ -132,6 +132,15 @@ def test_same_card_says_where_it_turned_up(panel, zone, place):
     assert overflow(panel) == []
 
 
+def test_among_the_others_both_count_until_it_is_said(panel):
+    panel.ask(SameCardQuestion(7, "8", Zone.OTHER))
+    said = " ".join(texts(panel))
+    assert "an 8" in said and "Both count" in said and "counted once" not in said
+    assert overflow(panel) == [] and hard_to_read(panel) == []
+    panel.ask(SameCardQuestion(8, "8", Zone.DEALER))
+    assert any("counted once" in text for text in texts(panel))
+
+
 def test_by_keyboard(panel):
     panel.ask(UNSURE)
     guess = key(panel.question, "8, 16%")

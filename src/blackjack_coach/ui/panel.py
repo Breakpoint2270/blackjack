@@ -55,6 +55,7 @@ class SidePanel(ToolWindow):
         self._adding = False  # the picker for cards that were missed is open
         self._viewing: int | None = None  # number of the round that is over and on show
         self._newest: int | None = None  # number of the round that ended last
+        self._shoe = 1
         self._unreported: int | None = None  # version rendered but not painted yet
 
         self.header = Header(self)
@@ -198,7 +199,10 @@ class SidePanel(ToolWindow):
         newest = state.past[0].number if state.past else None
         ended = newest is not None and (self._newest is None or newest > self._newest)
         self._newest = newest
-        if self._viewing is not None:
+        if state.shoe != self._shoe:  # what was open belongs to the old cards
+            self._shoe = state.shoe
+            self._viewing, self._adding, self._correcting = None, False, None
+        elif self._viewing is not None:
             if all(r.number != self._viewing for r in state.past):  # the shoe was shuffled, or Undo
                 self._viewing, self._adding, self._correcting = None, False, None
         elif ended:

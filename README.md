@@ -234,9 +234,9 @@ watched as well as in manual mode:
    click on a card changes it or removes it. The arrows go further back. The count, your balance and the next bet are
    worked out again. **Back** returns to the round being played.
 
-**You will not count a card twice by doing this.** If the screen then shows a card that you have just added, it is counted
-once and the panel asks **The card you added?** Click **No, another** if there really are two. That works for a card in
-the same place in the round being played.
+**What if the screen finds the card after all?** The panel asks **The card you added?** In your own hand or the dealer's
+it is counted once, unless you click **No, another**. Among the others, where several hands lie side by side, both are
+counted until you click **Yes, the same**. This works for a card in the same place in the round being played.
 
 If the screen could not see the table for a while, filling in what you missed puts the count right. The log of your
 decisions is the one thing that stays as it was written.
@@ -280,8 +280,9 @@ the other players as well. Every card makes the numbers more exact.
    right hand first, press **Next hand** before you enter the first card: the app remembers that for the next split.
 3. Enter the dealer's other cards, and those of other players under **Other**.
 4. Once the dealer has finished, just enter your next card: it starts the new round, and the pad says **Done** until
-   then. If the dealer's last card is never turned over, press **New round** first. When the simulator shuffles, press
-   **Shuffle**.
+   then. Did you forget a card of the round that has just ended? Press **Player**, **Dealer** or **Other** first and it
+   goes into that round. That is for one card: press the button again for each further one. If the dealer's last card
+   is never turned over, press **New round** first. When the simulator shuffles, press **Shuffle**.
 
 **Undo** takes back the last thing, as often as you like. A card that you forgot goes in with the **+** on the panel, also
 after the round is over: see [Cards the screen misses](#cards-the-screen-misses).

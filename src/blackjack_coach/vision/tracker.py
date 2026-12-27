@@ -1015,6 +1015,13 @@ class Tracker:
             return False
         return abs(reading.start.center[1] - card.box.center[1]) > _room(card.box)
 
+    def _has_slid_from(self, reading: _Reading, card: _Card) -> bool:
+        """Was it seen on its way from where the card lay? It set off in the same row, a short way from there."""
+        if not reading.flown or reading.start is None:
+            return False
+        level = abs(reading.start.center[1] - card.box.center[1]) <= _room(card.box)
+        return level and _distance(card.box, reading.start) <= _SMALL_SHIFT * self._width(card.box)
+
     def _is_ready(self, reading: _Reading) -> bool:
         if reading.missed:
             return False
@@ -1226,8 +1233,9 @@ class Tracker:
 
         if hand.zone is Zone.OTHER:
             # Other players do not change seats. Their hands may be mixed up here, so the rest of the hand says
-            # nothing.
-            return far <= (_ONE_SEAT if len(hand.cards) <= 2 else _SMALL_SHIFT) * width
+            # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place.
+            short = len(hand.cards) > 2 and not self._has_slid_from(reading, card)
+            return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
         # The cards that came later, and only just now, say nothing about its place. It may make room for them.
         settled = max(card.counted_at, card.seen_at - _MAKING_ROOM)
         mates = [c for c in hand.cards if c is not card and c.counted_at <= settled]

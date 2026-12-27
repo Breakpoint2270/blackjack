@@ -1572,6 +1572,19 @@ def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card():
     assert labels(table.events) == ["8", "9", "10"]
 
 
+def test_another_players_card_is_followed_when_it_is_seen_sliding_a_long_step_over():
+    """When I split, the seats beside me are moved along. Their covered cards say nothing about where to."""
+    table = Table()
+    table.seconds(1, "10o@300,400")
+    table.seconds(1, "10o@300,400 9o@322,400")
+    table.seconds(1, "10o@300,400 9o@322,400 5o@329,400")
+    table.seconds(1, "5o@329,400")
+    for x in (310, 290, 270):
+        table.show(f"5o@{x},400")
+    table.seconds(1, "5o@265,400")
+    assert sorted(labels(table.events)) == ["10", "5", "9"]
+
+
 def test_the_top_card_of_a_tight_fan_is_followed_when_the_fan_is_moved_over_at_once():
     """It landed on the others a moment before, so it was never seen to leave the table with them."""
     table = Table()

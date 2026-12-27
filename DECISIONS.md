@@ -74,6 +74,22 @@ Choices made without asking, why, and what would change them. Newest section las
   the old one without a question in 3.1%, or in 0.6% if the user had pressed **New round** before (after typed cards
   5.7% and 0.7%). `python -m blackjack_coach.verify.look_again` measures this; its output is in `evidence/look-again.txt`. A higher bar than 90% would mean more questions. The first version began a new round at the slightest difference, and then every card counted twice.
 
+## Your money
+
+* **The bet written down is the one on the panel at the deal**, not the one suggested after other players' cards
+  have come. A table that takes the old cards away as it deals the new ones is never seen empty, so the bet is also
+  taken at the moment the app sees that the old round is over.
+* **The balance is worked out from the cards**, so it is only as right as they are. A round whose result the cards
+  do not show is left out and marked unclear, never guessed.
+* **A bet that you typed stays with its round**, also when a card of it is taken back and entered again, or the
+  table is looked at afresh. A typed 0 stays 0.
+* **Split hands may leave your box.** At a table that draws other players' cards smaller, size tells them apart.
+  Otherwise a card beyond the box is yours only if nobody else has had a card for three rounds, you hold two cards
+  already, and it lies in their row.
+* **A J or a Q reads taller than other ranks** because of its tail, so its size is compared accordingly. Without
+  this, a hand with a J or Q could be given to another player.
+* **Which split hand is played first** is learned from the table and kept over shuffles and restarts.
+
 ## Reading the screen
 
 * **A card counts after three equal pictures** (0.2 seconds at 15 pictures per second), never while it still

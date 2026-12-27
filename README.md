@@ -136,7 +136,8 @@ The screen freezes, and you draw three boxes with the mouse. After each one pres
 3. **Your own cards.** Leave room for your hands beside each other, in case you split. Cards outside both boxes count
    as those of other players. So do cards that are clearly smaller than yours and the dealer's, wherever they lie, as
    the other players' cards are at many simulators. At such a table, a card as large as yours that lies in one row with
-   yours counts as yours even beyond the box, where your split hands may reach.
+   yours counts as yours even beyond the box, where your split hands may reach. At a table that draws all cards the
+   same size, this holds as long as nobody else has had a card for three rounds.
 
    <img src="docs/images/choose-3-my-cards.png" width="560" alt="A box around the place of your own cards">
 
@@ -217,8 +218,8 @@ settings.
 
 * **After each round** it works out from the cards what you won or lost, including blackjacks, doubles, splits,
   surrender and insurance.
-* **It cannot see your chips and it never places a bet.** It takes the bet that it suggested when your first card came.
-  If it said to sit out and you played anyway, it counts the smallest bet. If you bet something else, click **Your
+* **It cannot see your chips and it never places a bet.** It takes the bet that the panel showed when the round was
+  dealt. If it said to sit out and you played anyway, it counts the smallest bet. If you bet something else, click **Your
   bet** on the panel (or **···** → **I bet something else**) and type the amount. That is for one round.
 * **To put the balance right**, click **Balance** (or **···** → **Correct the balance**). Do that between rounds: many
   simulators take the bet off the moment you place it.

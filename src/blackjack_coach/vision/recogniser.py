@@ -118,6 +118,9 @@ class Recogniser:
         overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
         found = _without_repeats(clear + _likelier(doubtful, overlooked))
         turned = self._turned(frame, frozenset((find.symbol.face.h, find.symbol.box.h) for find in found))
+        # What shows of a card under the next one of a column has the shape of a card that lies down, and turned,
+        # its rank may read as another one. A rank that is read clearly as it stands is not on its side.
+        turned = [card for card in turned if not _reads_upright(card, found)]
         faces = [find.symbol.face for find in found] + [card.face for card in turned]
         cards = [self._card(frame, find, faces) for find in found]
         cards = [card for card in cards if not any(_meet(card.box, other.box) for other in turned)]
@@ -262,6 +265,12 @@ class Recogniser:
             whole=whole,
             laid_on=tuple((f.x - left, f.y - top) for f in faces if _lies_on(f, symbol.face)),
         )
+
+
+def _reads_upright(card: ReadCard, found: list[Find]) -> bool:
+    """Is what is taken for a card on its side read at least as clearly without turning it?"""
+    enough = max(card.confidence, _DOUBTFUL)
+    return any(find.chance >= enough and _meet(card.box, find.symbol.box) for find in found)
 
 
 def _from_clockwise(part: Rect, shape: tuple[int, ...]) -> Rect:

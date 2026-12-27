@@ -217,6 +217,9 @@ class _Card:
     buried: bool = False
     #: When it was last seen to move.
     moved_at: float = -math.inf
+    #: The highest that its rank has been read, and how wide the card was then. See ``full_height``.
+    tallest: int = 0
+    widest: int = 0
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
@@ -236,8 +239,34 @@ class _Card:
 
     @property
     def height(self) -> int:
-        """Of the rank, as printed."""
+        """Of the rank, as it was last read."""
         return self.latest.rank_height
+
+    @property
+    def full_height(self) -> int:
+        """Of the rank, as printed. Something that covers the upper part of a card makes its rank look lower, but
+        leaves the card as wide as it was. A table that draws its cards smaller makes them narrower too.
+        """
+        face = getattr(self.latest, "face", None)
+        if face is None or not self.widest:
+            return self.height
+        return max(self.height, round(self.tallest * min(1.0, face.w / self.widest)))
+
+    def measure(self) -> None:
+        """Notes the size of the rank as it was last read, if that is the best so far."""
+        face = getattr(self.latest, "face", None)
+        if face is not None and self.height >= self.tallest:
+            self.tallest, self.widest = self.height, face.w
+
+    @property
+    def at_its_best(self) -> DetectedCard:
+        """As it was last read, with a rank as high as it has ever been read. For telling whose card it is."""
+        card, more = self.latest, self.full_height - self.height
+        if not more:
+            return card
+        box = card.box
+        wide, high = (more, 0) if card.turned else (0, more)
+        return replace(card, box=Rect(box.x, box.y, box.w + wide, box.h + high))
 
     @property
     def in_my_box(self) -> bool:
@@ -544,7 +573,7 @@ class Tracker:
         """A tail makes a J or a Q look higher, never lower: they can show that a card of another player is small,
         but not how high mine are. ``new`` are heights and labels of cards that are about to be counted.
         """
-        cards = [(c.height, c.label) for c in self._cards() if c.in_my_box and not (c.odd or c.hidden)]
+        cards = [(c.full_height, c.label) for c in self._cards() if c.in_my_box and not (c.odd or c.hidden)]
         cards += new
         high = [height for height, label in cards if self._tells_height(height, label)]
         if high and self._is_much_lower(min(height for height, _ in cards), max(high)):
@@ -584,7 +613,7 @@ class Tracker:
             for c in self._cards()
             if c.in_my_box
             and c.label not in _TAILED
-            and c.latest.small != self._is_anothers(c.latest, c.label)
+            and c.latest.small != self._is_anothers(c.at_its_best, c.label)
         ]
         for card in sorted(wrong, key=lambda c: c.counted_at):
             events += self._change_seat(card)
@@ -597,7 +626,7 @@ class Tracker:
                 waiting, key=lambda c: min((_distance(c.box, s.box) for s in settled), default=math.inf)
             )
             waiting.remove(card)
-            if card.latest.small != self._is_anothers(card.latest, card.label, settled):
+            if card.latest.small != self._is_anothers(card.at_its_best, card.label, settled):
                 events += self._change_seat(card)
             settled.append(card)
         if events and len(self._my_hands()) > 1:
@@ -971,6 +1000,7 @@ class Tracker:
             card.still, card.moved_at = 0, t
         card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
         card.confidence = max(card.confidence, place.confidence)
+        card.measure()  # as it was read so far, before that gives way to this reading
         card.latest, card.hidden, card.seen_at, card.buried = place, 0, t, False
 
     # .. readings ..

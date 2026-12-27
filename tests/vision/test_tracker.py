@@ -1433,6 +1433,33 @@ def test_a_lone_upcard_that_is_covered_for_a_moment_does_not_end_the_round():
     assert table.seconds(1.0, "9d@500,100") == []
 
 
+def test_my_cards_that_are_covered_at_the_top_stay_mine():
+    """A badge or a chip over the upper part of some of my cards cuts their ranks short, as short as the ranks of
+    other players' small cards. It is still my cards that lie there, and they are counted once.
+    """
+    table = Table()
+    mine = [card("6p@420,400"), card("10p@500,400"), card("Ap@580,400")]
+    dealer = card("9d@500,100")
+    table.look([*mine, dealer], 5)
+    low = [replace(c, box=Rect(c.box.x, c.box.y + 4, c.box.w, c.box.h - 4)) for c in mine[1:]]
+    table.look([mine[0], *low, dealer], 10)
+    table.look([*mine, dealer], 10)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert sorted(labels(table.events)) == ["10", "6", "9", "A"]
+
+
+def test_my_covered_cards_stay_mine_where_other_players_have_small_ones():
+    table = Table()
+    mine = [card("6p@420,400"), card("10p@500,400"), card("Ap@580,400")]
+    rest = [card("9d@500,100"), card("5o@100,400~"), card("8o@120,400~")]
+    table.look([*mine, *rest], 5)
+    low = [replace(c, box=Rect(c.box.x, c.box.y + 4, c.box.w, c.box.h - 4)) for c in mine[1:]]
+    table.look([mine[0], *low, *rest], 10)
+    table.look([*mine, *rest], 10)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert sorted(labels(table.events)) == ["10", "5", "6", "8", "9", "A"]
+
+
 def test_another_players_card_says_in_which_hand_it_lies():
     """Then the app can tell whether that player acts before me or after me."""
     table = Table()

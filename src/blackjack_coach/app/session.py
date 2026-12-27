@@ -300,6 +300,19 @@ class _Replay:
             return None
         return HandQuery(self.values(hand.cards), up, self.unseen, hand.from_split, max(1, len(self.hands)))
 
+    def query_before(self, hand: _Hand, e: CardSeen) -> HandQuery | None:
+        """The hand's question as it was when I made the move that brought this card. The other cards that turned
+        up in the same picture were not there then, whichever of them was reported first.
+        """
+        query = self.query(hand)
+        if query is None or e.source is Source.MANUAL:  # typed cards carry no time
+            return query
+        unseen = list(query.unseen)
+        for card in (self.cards[i] for i in self.on_the_table()):
+            if card.event.source is not Source.MANUAL and card.event.t >= e.t:
+                unseen[card.value - 1] += 1
+        return replace(query, unseen=tuple(unseen))
+
     def status(self, hand: _Hand) -> str:
         cards = self.values(hand.cards)
         total, _ = hand_total(cards)
@@ -396,9 +409,9 @@ class _Replay:
         played_before = self.hands[self.active + 1 :] if self.right_first else self.hands[: self.active]
         for earlier in played_before:
             if len(earlier.cards) > 2 or not at_once:
-                self._turn_is_over(earlier)
+                self._turn_is_over(earlier, e)
         if len(hand.cards) >= 2 and self.status(hand) == "playing":
-            self._decide(hand, Action.DOUBLE if double else Action.HIT)
+            self._decide(hand, Action.DOUBLE if double else Action.HIT, drawn=e)
         hand.left = None  # it was not over after all
         self.cards[e.card_id] = card
         self.seen[card.value - 1] += 1
@@ -428,11 +441,12 @@ class _Replay:
         his_turn = seat.after_me and seat.cards > 2  # the first two are dealt to everybody
         for hand in self.hands if since_mine else ():
             if his_turn or len(self.hands) > 1 or len(hand.cards) > 2:
-                self._turn_is_over(hand)
+                self._turn_is_over(hand, e)
 
-    def _turn_is_over(self, hand: _Hand) -> None:
+    def _turn_is_over(self, hand: _Hand, e: CardSeen) -> None:
+        """This card shows that I have stood on the hand: it was not there when I did."""
         if hand.left is None and self.status(hand) == "playing":
-            hand.left = self.query(hand)
+            hand.left = self.query_before(hand, e)
 
     def _advance(self) -> None:
         """After a split, move to the next hand that still needs cards."""
@@ -536,11 +550,18 @@ class _Replay:
             self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand([second], from_split=True)]
             self.active = here + 1 if self.right_first else here
 
-    def _decide(self, hand: _Hand, action: Action, *, reported: bool = False) -> None:
-        """Write down a decision, unless the user has already reported it for these cards."""
+    def _decide(
+        self, hand: _Hand, action: Action, *, reported: bool = False, drawn: CardSeen | None = None
+    ) -> None:
+        """Write down a decision, unless the user has already reported it for these cards. ``drawn`` is the card
+        that shows it.
+        """
         if hand.reported is not None:
             return
-        query = hand.left if action is Action.STAND and not reported and hand.left else self.query(hand)
+        if action is Action.STAND and not reported and hand.left:
+            query = hand.left
+        else:
+            query = self.query(hand) if drawn is None else self.query_before(hand, drawn)
         if query is not None:
             self.drafts.append(Draft(self.round, self.hands.index(hand), query, action, reported))
 

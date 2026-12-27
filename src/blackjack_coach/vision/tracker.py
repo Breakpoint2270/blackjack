@@ -363,8 +363,9 @@ class Tracker:
         events = self._follow(explained, t)
         self._read([*explained.rest, *explained.doubted.values()], t)
         for card, place in list(explained.doubted.items()):
-            if any(r.latest is place and self._has_flown_in(r, card) for r in self._readings):
-                del explained.doubted[card]  # another card, which has been dealt on top of it
+            reading = next((r for r in self._readings if r.latest is place), None)
+            if reading is not None and self._is_dealt_on_top(reading, card, seen.cards):
+                del explained.doubted[card]
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
         events += self._take_back_the_unarrived(ready, still_there, alike)
@@ -1007,6 +1008,29 @@ class Tracker:
             count[zone] += 1
             turns[reading] = (reading.appeared, (0 if first else 2) + dealers, reading.latest.box.x)
         return sorted(new, key=lambda r: turns[r])
+
+    def _is_dealt_on_top(self, reading: _Reading, card: _Card, picture: Sequence[DetectedCard]) -> bool:
+        """Is what is read at the place of a card that cannot be seen another card, which has been laid on it?"""
+        place = reading.latest
+        if self._lies_under_another(place, picture):
+            return False  # it is what is left to see of the card
+        if self._has_flown_in(reading, card):
+            return True
+        # Its flight may not have been seen. The last card of a hand gives way, from one picture to the next, to
+        # something that lies further right than a card that lies still may seem to move.
+        last = card is max(self._hand_of(card).cards, key=lambda c: c.box.x)
+        at_once = card.hidden <= reading.pictures + 1
+        return last and at_once and place.box.x - card.box.x > _give(card.box)
+
+    def _lies_under_another(self, place: DetectedCard, picture: Sequence[DetectedCard]) -> bool:
+        """Does a card lie over this one? Cards are laid on each other from the left to the right."""
+        width = self._width(place.box)
+        return any(
+            d.zone is place.zone
+            and abs(d.box.y - place.box.y) <= _room(place.box)
+            and 0 < d.box.x - place.box.x < width
+            for d in picture
+        )
 
     @staticmethod
     def _has_flown_in(reading: _Reading, card: _Card) -> bool:
@@ -1954,8 +1978,13 @@ def _touch(a: Rect, b: Rect) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
+def _give(box: Rect) -> float:
+    """How far the rank of a card that lies still may seem to move from picture to picture."""
+    return max(3.0, 0.1 * box.h)
+
+
 def _is_still(a: Rect, b: Rect) -> bool:
-    return _distance(a, b) <= max(3.0, 0.1 * a.h)
+    return _distance(a, b) <= _give(a)
 
 
 def _moved(box: Rect, shift: tuple[float, float]) -> Rect:

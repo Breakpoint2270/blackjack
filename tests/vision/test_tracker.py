@@ -1568,8 +1568,32 @@ def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card():
     """It reads as another rank, and its corner seems to lie a little further right. Nothing has flown in."""
     table = Table()
     table.show("8p@400,507 10p@430,507 9d@500,100", pictures=30)
-    table.show("8p@400,507 Kp@434,507 9d@500,100", pictures=30)
-    assert labels(table.events) == ["8", "9", "10"]
+    table.show("8p@400,507 Kp@434,507 Ap@460,507 9d@500,100", pictures=30)  # an ace lies over the ten now
+    assert labels(table.events) == ["8", "9", "10", "A"]
+
+
+def test_a_card_laid_on_the_last_one_of_a_closed_up_hand_is_a_new_card():
+    """Its flight was not seen. The rest of the hand is out of sight, so the hand has closed up, and the card lies
+    a little further right than the one it covers."""
+    table = Table()
+    table.show("8p@400,507 8p@424,507 9d@500,100", pictures=8)
+    table.show("8p@300,507 8p@500,507 9d@500,100", pictures=10)
+    table.show("8p@300,507 8p@500,507 6p@530,507 5p@560,507 9d@500,100", pictures=30)
+    table.show("8p@300,507 2p@564,507 9d@500,100", pictures=30)
+    assert labels(table.events)[-1] == "2"
+    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+
+
+@pytest.mark.parametrize("zone", ["p", "o"])
+def test_what_is_left_to_see_of_a_covered_card_does_not_take_over_the_flight_of_the_card_on_it(zone):
+    """A king lands on a ten, and what can still be seen of the ten reads as a king too."""
+    table = Table()
+    table.show(f"10{zone}@400,507 9d@500,100", pictures=14)
+    for place in ("480,440", "450,480"):
+        table.show(f"10{zone}@400,507 K{zone}@{place} 9d@500,100")
+    table.show(f"10{zone}@400,507 K{zone}@432,507 9d@500,100")
+    table.show(f"K{zone}@400,507 K{zone}@430,507 9d@500,100", pictures=30)
+    assert sorted(labels(table.events)) == ["10", "9", "K"]
 
 
 def test_another_players_card_is_followed_when_it_is_seen_sliding_a_long_step_over():

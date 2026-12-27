@@ -289,6 +289,8 @@ class Tracker:
         self._last_round: list[_Hand] = []
         #: The round before this one, in case all of it turns up once more.
         self._before: list[_Hand] = []
+        #: So many rounds have passed since another player's card was last on the table.
+        self._rounds_alone = _ROUNDS
         #: Since when the dealer's cards and mine have been gone, and whether nothing of them was left at one time.
         self._bare_since: float | None = None
         self._nothing_left = False
@@ -489,11 +491,29 @@ class Tracker:
             return replace(card, zone=Zone.PLAYER)
         return card
 
+    def _has_run_over(self, card: DetectedCard) -> bool:
+        """Where nobody else sits, a card in one row with my hands and not far from them is mine: split, or grown long,
+        they may reach beyond the box that was drawn for them. Who else sits at the table has shown by the time I
+        hold two cards, as they are dealt in between.
+        """
+        held = [c for c in self._cards(Zone.PLAYER) if not c.odd]
+        if len(held) < 2 or self._leftovers or self._rounds_alone < _ROUNDS or any(self._cards(Zone.OTHER)):
+            return False
+        if self._is_much_lower(card.rank_height, max(c.height for c in held)):
+            return False
+        far = _FARTHEST * self._width(card.box)
+        return any(
+            abs(c.box.y - card.box.y) <= max(c.box.h, card.box.h) and _distance(c.box, card.box) <= far
+            for c in held
+        )
+
     def _is_mine_outside(self, card: DetectedCard) -> bool:
         """Is a card beside my box one of mine? Where other players' cards are smaller, one as large as mine that lies
         in one row with mine can be no one else's. Split into three or four, my hands may reach that far."""
+        if not self._two_sizes:
+            return self._has_run_over(card)
         mine = self._my_size()
-        if not self._two_sizes or mine is None:
+        if mine is None:
             return False
         if self._is_much_lower(self._level(card.rank_height, card.label), mine):
             return False
@@ -815,11 +835,16 @@ class Tracker:
 
     def _find_misread(self, hand: _Hand, out: _Explained) -> None:
         """Something else is read exactly where a known card must be."""
+        last = max(hand.cards, key=lambda c: c.box.x, default=None)
         for card in hand.cards:
             if card in out.seen or card.buried:
                 continue
             box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
             near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
+            if card is last and card.gone:
+                # A new card is laid on the last one, a little further on. In a long hand that has moved closer
+                # together for it, that is almost the same place.
+                near = [d for d in near if d.box.x - box.x <= _tolerance(box)]
             if near:
                 out.doubted[card] = min(near, key=lambda d: _distance(box, d.box))
                 _take(out.rest, [out.doubted[card]])
@@ -1304,8 +1329,14 @@ class Tracker:
             near = _NEIGHBOURS * self._width(card.box)
             hands = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
         # The dealer has one hand. Mine is one, however far apart its cards lie, until a pair is split. Of two, one
-        # that was taken off the table gets no more cards.
-        hands = [h for h in hands if not h.away] or hands
+        # that was taken off the table gets no more cards. But one that the new card lies beside, and none of the others
+        # does, is still there: the card hides it.
+        present = [h for h in hands if not h.away]
+        near = _NEIGHBOURS * self._width(card.box)
+        beside = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
+        if not any(h in present for h in beside):
+            present += beside
+        hands = present or hands
         if not hands:
             self._hands.append(_Hand(card.zone, [card]))
             return None
@@ -1565,6 +1596,7 @@ class Tracker:
         # The first cards of the next deal may have been counted as some of the last round.
         early = self._came_too_early()
         self._remember_sizes([c for c in self._cards() if c not in early])
+        self._rounds_alone = 0 if any(self._cards(Zone.OTHER)) else self._rounds_alone + 1
         events: list[TableEvent] = [CardRetracted(c.id) for c in early]
         for hand in self._hands:
             for card in hand.cards:

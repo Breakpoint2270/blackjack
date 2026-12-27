@@ -1484,6 +1484,17 @@ def test_a_split_is_reported_before_the_cards_dealt_to_the_new_hands():
     assert (three.joins, ten.joins, two.joins) == (first, second, three.card_id)
 
 
+def test_a_card_that_covers_all_of_one_split_hand_belongs_to_that_hand():
+    """Three and four hands stand so close that a new card can hide every other rank of its hand."""
+    table = split_table()
+    table.show("8p@300,400 8p@620,400 9d@500,100", pictures=6)
+    table.show("8p@300,400 3p@340,400 8p@620,400 9d@500,100", pictures=6)
+    [two] = table.show("8p@300,400 3p@340,400 8p@620,400 2p@660,400 9d@500,100", pictures=6)
+    events = table.show("8p@300,400 3p@340,400 10p@690,400 9d@500,100", pictures=8)  # over the 8 and the 2
+    [ten] = [e for e in events if isinstance(e, CardSeen)]
+    assert ten.joins == two.card_id
+
+
 def test_a_split_pair_whose_first_card_goes_under_another_players_card():
     """After a third split the hands of the made-up simulator reach the other seats, whose cards cover mine."""
     table = split_table()
@@ -1837,6 +1848,65 @@ def test_two_cards_with_tails_of_another_player_go_together():
     table.look([*theirs, mine, dealer], pictures=15)
     table.look([*theirs, mine, dealer, card("4p@400,400~")], pictures=15)
     assert counted(table.events) == {"J": "other", "Q": "other", "4": "other", "10": "player", "9": "dealer"}
+
+
+# Hands that reach beyond my box where nobody else sits
+# --------------------------------------------------------------------------------------------------
+
+PAIR = "8p@500,400 8p@520,400 9d@500,100"
+SPLIT = "8o@300,400 8p@700,400 9d@500,100"  # one of the two hands has left the box
+
+
+def test_my_split_hands_may_leave_my_box_when_nobody_else_sits_at_the_table():
+    table = Table()
+    table.seconds(1, PAIR)
+    later = table.seconds(2, SPLIT)
+    assert not labels(later) and not rounds(later)  # the same two cards, not a third one
+    drawn = table.seconds(2, "8o@300,400 3o@320,400 8p@700,400 10p@720,400 9d@500,100")
+    assert [(e.label, str(e.zone)) for e in drawn if isinstance(e, CardSeen)] == [
+        ("3", "player"),
+        ("10", "player"),
+    ]
+
+
+def test_a_card_beside_my_box_is_another_players_while_others_sit_at_the_table():
+    table = Table()
+    table.seconds(1, f"5o@900,400 {PAIR}")
+    later = table.seconds(1, f"5o@900,400 {PAIR} 3o@640,400")
+    assert [str(e.zone) for e in later if isinstance(e, CardSeen)] == ["other"]
+    table.seconds(2)  # cleared; they have no cards yet in the next round
+    mine = "6p@500,400 2p@520,400 Kd@500,100"
+    table.seconds(1, mine)
+    later = table.seconds(1, f"{mine} 4o@640,400")
+    assert [str(e.zone) for e in later if isinstance(e, CardSeen)] == ["other"]
+
+
+def test_a_card_beside_my_box_is_another_players_before_i_hold_two():
+    """Those dealt after me get their first card before I get my second."""
+    table = Table()
+    table.seconds(1, "8p@500,400")
+    later = table.seconds(1, "8p@500,400 3o@580,400")
+    assert [str(e.zone) for e in later if isinstance(e, CardSeen)] == ["other"]
+
+
+@pytest.mark.parametrize("place", ["3o@640,250", "3o@1100,400"])
+def test_a_card_of_another_row_or_far_off_is_not_mine_although_i_sit_alone(place):
+    table = Table()
+    table.seconds(1, PAIR)
+    later = table.seconds(1, f"{PAIR} {place}")
+    assert [str(e.zone) for e in later if isinstance(e, CardSeen)] == ["other"]
+
+
+@pytest.mark.parametrize("sure", ["", "?"])
+def test_a_card_laid_on_a_squeezed_hand_counts_although_it_lands_where_the_last_one_lay(sure):
+    """A long hand moves closer together for the next card, which then lies almost where the last one was."""
+    table = Table(still_there=lambda found: found.box.x < 828)  # the covered cards are not gone
+    stay = "9d@500,100 10o@1100,400 4o@1120,400 8o@1300,400 Ko@1320,400"
+    table.seconds(1, f"2p@660,400 6p@700,400 3p@740,400 2p@780,400 {stay}")
+    table.seconds(1, f"2p@660,400 6p@700,400 3p@740,400 2p@780,400 5p@820,400 {stay}")
+    events = table.seconds(2, f"Jp@828,400{sure} {stay}")  # all other ranks are covered now
+    assert labels(events) == ["J"]
+    assert not [e for e in events if isinstance(e, CardRelabelled)]
 
 
 def test_a_covered_card_that_reads_vaguely_is_not_renamed_by_the_one_that_slides_onto_it():

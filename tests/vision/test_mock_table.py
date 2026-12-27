@@ -226,7 +226,7 @@ KEYS = {
     "hole": {"shoe", "round"},
     "split": {"shoe", "round"},
     "decision": {"hand", "cards", "dealer", "action", "shoe", "round"},
-    "round_end": {"shoe", "round"},
+    "round_end": {"shoe", "round", "units", "doubled", "turned"},
     "shuffle": {"shoe"},
     "exit": set(),
 }
@@ -260,6 +260,15 @@ def test_the_truth_file_has_the_format_of_the_spec(facts):
         extra = {"theme", "seed", "seats", "decks"} if fact["type"] == "window" else set()
         assert set(fact) == {"type"} | KEYS[fact["type"]] | extra
     assert facts[0]["type"] == "window" and facts[-1] == {"type": "exit"}
+    for end in (f for f in facts if f["type"] == "round_end"):
+        hands = len(end["units"])
+        assert hands >= 1 and len(end["doubled"]) == len(end["turned"]) == hands
+        assert all(isinstance(flag, bool) for flag in end["doubled"] + end["turned"])
+        # A hand wins or loses one bet, one and a half for a blackjack or half of one, and twice that when doubled.
+        assert all(
+            abs(u) in ((0, 2) if d else (0, 0.5, 1, 1.5))
+            for u, d in zip(end["units"], end["doubled"], strict=True)
+        )
     window = facts[0]
     assert (window["w"], window["h"]) == (900, 640)
     for zone in (window["dealer_zone"], window["player_zone"]):

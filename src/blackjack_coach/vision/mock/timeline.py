@@ -251,6 +251,8 @@ class Timeline:
         self.shoe = self.round = 1
         self._dealt: list[tuple[float, int]] = [(-NEVER, 0)]
         self._hands: dict[tuple[int, int], list[CardSprite]] = {}
+        #: My hands that were taken away before the round ended: was one of their cards laid on its side?
+        self._turned_gone: dict[int, bool] = {}
         self._steps = game.steps()
         self._queue: list[g.Step] = []
         self._answer: Action | None = None
@@ -352,6 +354,10 @@ class Timeline:
             case g.Split():
                 self._split(step)
             case g.ClearHand(owner=owner, hand=hand):
+                if owner == g.ME:
+                    self._turned_gone[hand] = any(
+                        card.dealt_sideways for card in self._hands.get((owner, hand), [])
+                    )
                 self._clock += self._time(0.45)
                 self._clear([(owner, hand)], self._clock)
                 self._clock += self._time(0.4)
@@ -468,6 +474,8 @@ class Timeline:
         mine = sorted(h for owner, h in self._hands if owner == step.owner)
         for n in reversed([h for h in mine if h > step.hand]):
             self._rename((step.owner, n), (step.owner, n + 1))
+        if step.owner == g.ME:
+            self._turned_gone = {n + (n > step.hand): flag for n, flag in self._turned_gone.items()}
         first, second = self._hands[(step.owner, step.hand)]
         second.hand = step.hand + 1
         self._hands[(step.owner, step.hand)] = [first]
@@ -498,8 +506,14 @@ class Timeline:
         if following is not None:
             self._queue.append(following)
         owners = sorted(self._hands)
-        my_hands = [self._hands[key] for key in owners if key[0] == g.ME]
-        turned = [any(card.dealt_sideways for card in hand) for hand in my_hands]
+        present = {
+            n: any(card.dealt_sideways for card in hand)
+            for (who, n), hand in self._hands.items()
+            if who == g.ME
+        }
+        sideways = self._turned_gone | present
+        turned = [sideways.get(n, False) for n in range(len(step.units[g.ME]))]
+        self._turned_gone = {}
         gone = self._clear(owners, end)
         paid = {"units": list(step.units[g.ME]), "doubled": list(step.doubled[g.ME]), "turned": turned}
         self._tell(gone, {"type": "round_end"} | paid)

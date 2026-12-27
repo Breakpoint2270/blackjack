@@ -1553,6 +1553,17 @@ def test_a_pair_split_as_soon_as_it_was_counted_is_two_hands():
     assert [[c.label for c in h.cards] for h in table.tracker._my_hands()] == [["8", "3"], ["8"]]
 
 
+def test_a_card_where_a_moved_and_covered_one_was_last_seen_is_a_new_card():
+    """The next card of its hand has landed left of that place, so it does not lie there any more."""
+    table = Table()
+    table.show("10p@500,507 9d@500,100", pictures=8)
+    table.show("9d@500,100", pictures=20)
+    table.show("3p@460,507 9d@500,100", pictures=8)
+    table.show("3p@460,507 4p@504,507 9d@500,100", pictures=30)
+    assert labels(table.events) == ["10", "9", "3", "4"]
+    assert not any(isinstance(e, CardRelabelled) for e in table.events)
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

@@ -1425,8 +1425,14 @@ class Tracker:
         neighbour = min(hand.cards, key=lambda c: _step(c.box, card.box))
         near = _NEIGHBOURS * self._width(card.box)
         for under in hand.cards:
+            # Each card of mine lies right of those before it. So one that is out of sight and was last seen right of
+            # this new one does not lie there any more.
+            right, down = _shift(card.box, under.box)
+            stale = card.zone is Zone.PLAYER and right > _room(card.box) and abs(down) <= _room(card.box)
+            if under.hidden and stale:
+                under.buried = True
             # Covered before anything lay beside it, it goes where this card goes from now on.
-            if under.hidden and under.neighbour is None and _distance(under.box, card.box) <= near:
+            elif under.hidden and under.neighbour is None and _distance(under.box, card.box) <= near:
                 under.neighbour, under.offset = card, _shift(card.box, under.box)
         hand.cards.append(card)
         return neighbour

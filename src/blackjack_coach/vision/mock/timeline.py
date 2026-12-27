@@ -497,7 +497,8 @@ class Timeline:
             self._queue.append(following)
         owners = sorted(self._hands)
         gone = self._clear(owners, end)
-        self._tell(gone, {"type": "round_end"})
+        paid = {"units": list(step.units[g.ME]), "doubled": list(step.doubled[g.ME])}
+        self._tell(gone, {"type": "round_end"} | paid)
         self.badges.clear()
         self._changes.add(end)
         self._clock = gone + self._time(motion.empty_time)

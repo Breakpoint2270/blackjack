@@ -1,5 +1,6 @@
 """The game behind the mock table must be real blackjack: right cards, right rules, right order."""
 
+import random
 from collections import Counter
 from dataclasses import replace
 
@@ -300,3 +301,33 @@ def test_results_match_the_cards():
             assert best >= total
         wins += result in ("win", "blackjack")
     assert 0.35 < wins / len(parts) < 0.52
+
+
+@pytest.mark.parametrize("right_first", [False, True])
+def test_a_round_ends_with_what_each_hand_won_in_bets(right_first):
+    rules = Rules(decks=6, blackjack_payout=1.2, double_after_split=True, max_split_hands=4)
+    worth = {"win": 1.0, "lose": -1.0, "push": 0.0, "blackjack": 1.2, "bust": -1.0}
+    choose = random.Random(11)
+    steps = steps_of(
+        seed=5,
+        rounds=1500,
+        seats=1,
+        rules=rules,
+        policy=lambda asked: choose.choice(asked.options),
+        right_hand_first=right_first,
+    )
+    doubled_splits = 0
+    for part in rounds_of(steps):
+        doubled = [False]
+        for step in part:
+            match step:
+                case g.Split(owner=g.ME, hand=n):
+                    doubled[n : n + 1] = [False, False]
+                case g.Deal(owner=g.ME, hand=n, doubled=True):
+                    doubled[n] = True
+        results = part[-1].results[g.ME]
+        won = tuple(worth[r] * (2 if d else 1) for r, d in zip(results, doubled, strict=True))
+        assert part[-1].units[g.ME] == pytest.approx(won), (results, doubled)
+        assert part[-1].doubled[g.ME] == tuple(doubled), results
+        doubled_splits += len(results) > 1 and any(doubled)
+    assert doubled_splits > 5

@@ -338,7 +338,8 @@ class Typist:
                     self._note("split")
                 case g.EndRound():
                     wait_until(lambda: not self._sees.edge_pending, "the next bet", 5)
-                    self._note("round_end")
+                    mine = list(step.units[g.ME]), list(step.doubled[g.ME])
+                    self._note("round_end", units=mine[0], doubled=mine[1])
                     self._press_or_click("N", self._pad.new_round)
                 case g.Shuffle():
                     self._note("shuffle")

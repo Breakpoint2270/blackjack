@@ -51,6 +51,16 @@ def nth(facts, kind: str, n: int) -> int:
 
 
 class TestItWouldNotice:
+    def test_a_balance_that_did_not_follow_what_the_table_paid(self, session):
+        facts, painted, *rest = session
+        richer = [replace(p, state=replace(p.state, balance=p.state.balance + 1000)) for p in painted]
+        assert "balance" in failed(facts, richer, *rest)
+
+    def test_a_bet_that_was_not_the_one_on_the_panel(self, session):
+        facts, painted, *rest = session
+        other = [replace(p, state=replace(p.state, stake=p.state.stake + 5)) for p in painted]
+        assert failed(facts, other, *rest) == {"balance"}
+
     def test_a_card_that_was_counted_twice_or_never_dealt(self, session):
         facts, *rest = session
         fewer = facts.copy()

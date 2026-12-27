@@ -13,6 +13,7 @@ import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,8 @@ class Moment:
     query: HandQuery | None = None  # for "decision"
     action: Action | None = None  # what the player did
     last_card: float = 0.0  # when the last card before it could be seen
+    units: tuple[float, ...] = ()  # for "cleared": what each hand of mine won, in bets of one hand
+    doubled: tuple[bool, ...] = ()  # for "cleared": which of my hands were doubled
 
 
 def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
@@ -81,9 +84,12 @@ def moments(facts: Iterable[Mapping[str, Any]], decks: int) -> list[Moment]:
                 cards = tuple(LABEL_TO_VALUE[label] for label in fact["cards"])
                 query = HandQuery(cards, LABEL_TO_VALUE[fact["dealer"]], tuple(unseen), hands > 1, hands)
                 note("decision", mono, query=query, action=Action(fact["action"]))
-            case "round_end" if table:  # after a shuffle with the cards still there it has already been noted
-                note("cleared", mono)
+            case "round_end" if table:
+                note("cleared", mono, units=tuple(fact["units"]), doubled=tuple(fact["doubled"]))
                 table, hands, number = Counter(), 1, number + 1
+            case "round_end" if out:  # noted already, when the cards were shuffled with these still there
+                n = max(n for n, m in enumerate(out) if m.kind == "cleared")
+                out[n] = replace(out[n], units=tuple(fact["units"]), doubled=tuple(fact["doubled"]))
             case "shuffle":
                 if table:
                     note("cleared", mono)
@@ -176,6 +182,7 @@ def judge(
         _cards(happened, painted, config, typed),
         _shuffles(happened, painted),
         *_advice(happened, painted, config),
+        _balance(happened, painted, config, typed),
         _next_bet(happened, painted, config),
         _decisions(happened, log, config, typed),
     ]
@@ -259,13 +266,60 @@ def in_any_order(query: HandQuery) -> HandQuery:
     return replace(query, cards=(*query.cards[:first], *sorted(query.cards[first:])))
 
 
+def _balance(happened: Sequence[Moment], painted: Sequence[Painted], config: AppConfig, typed: bool) -> Check:
+    """The bet of every round must be the one the panel showed when it was dealt, and the balance must follow
+    from these bets and from what the table paid.
+
+    What was painted is told apart by the cards that were left unseen, not by when it was painted.
+    """
+    deal: dict[tuple[int, Counts], PanelState] = {}  # the last with these cards left and none of mine dealt
+    done: dict[tuple[int, Counts], PanelState] = {}  # the last with these cards left and mine on the table
+    for p in painted:
+        if p.state.hands and p.state.hands[0].cards:
+            done[p.shoe, p.unseen] = p.state
+        elif p.state.bet is not None and not p.state.edge_pending:
+            deal[p.shoe, p.unseen] = p.state
+    notes: list[str] = []
+    balance, unseen = config.betting.bankroll, tuple(full_shoe(config.rules.decks))
+    rounds, unseen_doubles = 0, 0
+    for m in happened:
+        if m.kind == "shuffle":
+            unseen = m.unseen
+        if m.kind != "cleared":
+            continue
+        rounds += 1
+        what = f"shoe {m.shoe}, round {m.round}"
+        before, unseen = deal.get((m.shoe, unseen)), m.unseen
+        shown = done.get((m.shoe, m.unseen))
+        if shown is None:
+            notes.append(f"{what}: the panel never showed it in full")
+            continue
+        if before is not None and before.bet is not None:
+            suggested = before.bet.stake or config.betting.min_bet  # dealt in although sitting out
+            if shown.stake != suggested:
+                notes.append(f"{what}: {shown.stake:g} was taken as the bet, not {suggested:g}")
+        # On the screen a double may look like a hit and nothing more. Then the app counts that hand once.
+        choices = [(u, u / 2) if d and not typed else (u,) for u, d in zip(m.units, m.doubled, strict=True)]
+        allowed = [balance + shown.stake * sum(chosen) for chosen in product(*choices)]
+        matching = [n for n, right in enumerate(allowed) if abs(shown.balance - right) < 0.005]
+        if not matching:
+            notes.append(f"{what}: the balance is {shown.balance:.2f}, not {allowed[0]:.2f}")
+        else:
+            unseen_doubles += matching[0] > 0
+        balance = shown.balance  # one mistake is one note
+    says = f"{rounds - len(notes)} of {rounds} rounds, ending at {balance:.2f}"
+    if unseen_doubles:
+        says += f"; in {unseen_doubles} a double was not seen"
+    return Check("balance", bool(rounds) and not notes, says, notes)
+
+
 def _next_bet(happened: Sequence[Moment], painted: Sequence[Painted], config: AppConfig) -> Check:
     """After the last card of every round: the edge and the bet for the next one, for exactly the cards left."""
     notes, waits, rounds = [], [], 0
-    first: dict[tuple[int, Counts], tuple[float, Any, Any]] = {}
+    first: dict[tuple[int, Counts], tuple[float, Any, Any, float]] = {}
     for p in painted:
         if not p.state.edge_pending and p.state.edge is not None:
-            first.setdefault((p.shoe, p.unseen), (p.mono, p.state.edge, p.state.bet))
+            first.setdefault((p.shoe, p.unseen), (p.mono, p.state.edge, p.state.bet, p.state.balance))
     for m, following in zip(happened, [*happened[1:], None], strict=True):
         if m.kind != "cleared" or (following is not None and following.kind == "shuffle"):
             continue
@@ -273,12 +327,13 @@ def _next_bet(happened: Sequence[Moment], painted: Sequence[Painted], config: Ap
         if (m.shoe, m.unseen) not in first:
             notes.append(f"shoe {m.shoe}, after round {m.round}: no bet for exactly these cards")
             continue
-        mono, edge, bet = first[m.shoe, m.unseen]
+        mono, edge, bet, balance = first[m.shoe, m.unseen]
         waits.append(mono - m.last_card)
         if waits[-1] >= ADVICE_LIMIT:
             notes.append(f"shoe {m.shoe}, after round {m.round}: only after {waits[-1]:.2f} s")
         right = engine.next_round_edge(m.unseen, config.rules)
-        if edge.edge != right.edge or bet != engine.suggest_bet(right, config.betting):
+        betting = replace(config.betting, bankroll=max(0.0, balance))  # the bet is sized from what is left
+        if edge.edge != right.edge or bet != engine.suggest_bet(right, betting):
             notes.append(f"shoe {m.shoe}, after round {m.round}: {edge.edge:+.3%} is not {right.edge:+.3%}")
     says = f"right after {rounds - len(notes)} of {rounds} rounds, {_spread(waits)} after the last card"
     return Check("next bet", bool(waits) and not notes, says, notes)

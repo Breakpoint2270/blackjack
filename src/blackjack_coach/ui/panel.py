@@ -85,6 +85,8 @@ class SidePanel(ToolWindow):
         self.past.older.connect(lambda: self._step(1))
         self.past.newer.connect(lambda: self._step(-1))
         self.past.back.connect(self._close_past)
+        self.past.command.connect(self.command)
+        self.figures.past_wanted.connect(self._open_past)
         self.odds.past_wanted.connect(self._open_past)
         self.picker.closed.connect(self._close_picker)
         self.adding.closed.connect(self._close_adding)
@@ -153,7 +155,8 @@ class SidePanel(ToolWindow):
         else:
             view = self.past
             ago, rounds = self._state.past.index(past), len(self._state.past)
-            height = self.past.show_round(past, ago=ago, rounds=rounds, chosen=chosen)
+            busy = self._adding or card is not None  # the pickers need the room
+            height = self.past.show_round(past, ago=ago, rounds=rounds, chosen=chosen, moves=not busy)
         view.setGeometry(0, y, PANEL_WIDTH, height)
         y += height
         parts = (self.odds, self.question, self.picker, self.adding)

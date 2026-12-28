@@ -169,6 +169,9 @@ class Coach(QObject):
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
+        #: What is on file for each round, to be taken out again if the round turns out otherwise: the time it was
+        #: recorded with, how many decisions, and what they cost.
+        self._written: dict[tuple[int, int], tuple[float, int, float]] = {}
         self._edge: EdgeEstimate | None = None
         self._version = 0
         self._due = self._in_dialog = self._closed = False
@@ -485,6 +488,9 @@ class Coach(QObject):
     def _log_decisions(self) -> None:
         """Write down every finished round for which the engine has worked out what the moves were worth."""
         self._drafts += self.session.collect_decisions()
+        for shoe, number, drafts in self.session.take_rewrites():
+            self._unwrite(shoe, number)
+            self._drafts += [(shoe, d) for d in drafts]
         if not self.config.learning.log_decisions:
             self._drafts.clear()
         waiting = []
@@ -495,11 +501,23 @@ class Coach(QObject):
                 waiting += drafts
                 continue
             known = [d for _, d in drafts if isinstance(answers[d.query], Advice)]
-            for record in price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time()):
+            records = price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time())
+            for record in records:
                 self._decisions.record(record)
                 self._logged += 1
                 self._lost += record.ev_loss
+            if records:
+                self._written[shoe, number] = records[0].t, len(records), sum(r.ev_loss for r in records)
         self._drafts = waiting
+
+    def _unwrite(self, shoe: int, number: int) -> None:
+        """A round has turned out otherwise: what is known of it so far is to be replaced."""
+        self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
+        if written := self._written.pop((shoe, number), None):
+            t, count, lost = written
+            self._decisions.forget(t, shoe, number)
+            self._logged -= count
+            self._lost = max(0.0, self._lost - lost)
 
     @property
     def _unwritten(self) -> tuple[int, float]:

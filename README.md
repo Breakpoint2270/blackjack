@@ -182,8 +182,8 @@ rounds: cards that change their colour on the table can be taken for new ones.
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
   dealt to.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
-  and if it is the third card of a hand the app takes it for a double. With three or four hands some tables, the
-  practice table among them, have no room to turn the card. Press **I did: Double** then, so that your balance is right.
+  and if it is the third card of a hand the app takes it for a double. Where the card lies upright, see
+  [Surrender and double](#surrender-and-double).
 * **Other players.** Their cards are counted too, because every card that has left the shoe changes the chances of the
   next one. A card that lies on its side is read only in your box.
 * **One place.** The app follows your hand and the hands that you split it into. Playing two places at the same table
@@ -240,7 +240,7 @@ it is counted once, unless you click **No, another**. Among the others, where se
 counted until you click **Yes, the same**. This works for a card in the same place in the round being played.
 
 If the screen could not see the table for a while, filling in what you missed puts the count right. The log of your
-decisions is the one thing that stays as it was written.
+decisions stays as it was written, unless you [say what you did](#surrender-and-double).
 
 <br clear="right">
 
@@ -258,13 +258,28 @@ settings.
   simulators take the bet off the moment you place it.
 * **Unclear** under **Last round** means that the cards did not show how the round ended, for example because the
   dealer's hidden card was never turned over. That round is left out. Correct the balance if you like.
-* **Surrender, insurance and a double with an upright card** are counted only if you press **I did** on the pad, or its
-  hotkey. A double whose card lies on its side is seen by itself.
+* **Insurance** is counted only if you press **I did** on the pad, or its hotkey. For surrender and double, see below.
 * **Hot** means that the cards left in the shoe favour you, and **Cold** that they favour the dealer. It says nothing
   about any one hand, and it has nothing to do with winning or losing streaks. When the table is hot the app suggests
   more, and when it is cold it says to sit out.
 
 The balance is kept when you close the app. If you change the bankroll in the settings, it starts again from there.
+
+### Surrender and double
+
+The cards do not always show what you did. A surrender looks like a stand, and a double whose card lies upright looks
+like a hit. Where both are possible, the app goes by the first of these that it has:
+
+1. What you say, with **I did** on the pad or its hotkey.
+2. What the cards prove. A dealer who stops below 17 while your hand is still in had nobody to play against, so you
+   surrendered. A table that has shown a double card on its side would have done that again, so an upright card was a
+   hit.
+3. What the panel advised, which is what you usually do.
+
+When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
+**Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
+the other move: **I only hit**, **I stood**, **I doubled** or **I surrendered**. One click puts the balance and the log
+of your decisions right.
 
 ## Manual mode
 

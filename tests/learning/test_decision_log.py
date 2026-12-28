@@ -280,6 +280,56 @@ class TestThreads:
             assert log.summary().ev_lost == pytest.approx(0.3)
 
 
+class TestARoundThatTurnedOutOtherwise:
+    """The user can set a move right after the round was written down. Its records are then replaced."""
+
+    def test_its_records_go(self, log, path):
+        log.record(decision(t=100.0, round=1))
+        log.record(decision(t=100.0, round=1, hand=1))
+        log.record(decision(t=101.0, round=2))
+        log.forget(100.0, shoe=2, round=1)
+        assert log.summary().decisions == 1
+        assert rows(path) == 1
+
+    def test_those_of_an_earlier_start_of_the_app_stay(self, log):
+        log.record(decision(t=50.0, round=1))  # shoes and rounds are counted anew at every start
+        log.record(decision(t=100.0, round=1))
+        log.forget(100.0, shoe=2, round=1)
+        assert log.summary().decisions == 1
+
+    def test_what_takes_their_place_stays(self, log, path):
+        log.record(decision(t=100.0, round=1))
+        log.forget(100.0, shoe=2, round=1)
+        log.record(decision(t=200.0, round=1, chosen=H))
+        assert log.summary().decisions == 1
+        assert rows(path) == 1
+
+    def test_records_that_still_wait_for_the_disk_are_never_written(self, path, impatient):
+        make_empty_log(path)
+        with closing(sqlite3.connect(path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            log = DecisionLog(path)
+            log.record(costing(0.1, t=100.0, round=1))
+            wait_until(lambda: log.waiting[0] == 1)
+            log.forget(100.0, shoe=2, round=1)
+            wait_until(lambda: log.waiting == (0, 0.0))
+            other.execute("COMMIT")
+        log.close()
+        assert rows(path) == 0
+
+    def test_a_locked_file_does_not_lose_the_removal(self, path, impatient):
+        log = DecisionLog(path)
+        log.record(decision(t=100.0, round=1))
+        assert log.summary().decisions == 1  # it is on file
+        with closing(sqlite3.connect(path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            log.forget(100.0, shoe=2, round=1)
+            time.sleep(3 * decision_log.RETRY_S)
+            other.execute("COMMIT")
+        log.close()
+        assert rows(path) == 0
+
+
 @pytest.fixture
 def impatient(monkeypatch):
     """Do not keep the test waiting as long as a user's disk deserves."""

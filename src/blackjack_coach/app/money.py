@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ..interfaces import LastRound, Rules, SurrenderRule, hand_total
+from ..interfaces import Action, LastRound, Rules, SurrenderRule, hand_total
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +44,8 @@ class MyRound:
     open: bool = False
     #: All of my cards in it were entered after it had ended.
     added_later: bool = False
+    #: A surrender or a double that is taken for granted: the cards do not show it, and the user has not said.
+    assumed: Action | None = None
 
 
 # -- What a round came to --
@@ -187,7 +189,7 @@ class Bankroll:
             if units is None and played.open:
                 continue
             stake = self._stake(played)
-            return LastRound(None if units is None else units * stake, stake)
+            return LastRound(None if units is None else units * stake, stake, played.assumed)
         return None
 
     @property

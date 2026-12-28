@@ -532,6 +532,15 @@ class ReportAction:
 
 
 @dataclass(frozen=True, slots=True)
+class SayMove:
+    """The user says what they did in a round that is over, where its cards leave two moves open."""
+
+    round: int
+    hand: int
+    action: Action  # STAND or SURRENDER, HIT or DOUBLE
+
+
+@dataclass(frozen=True, slots=True)
 class CorrectCard:
     """The user names a card already on the table; label None means "that is not a card"."""
 
@@ -582,6 +591,7 @@ type UserCommand = (
     | StartNewRound
     | Shuffle
     | ReportAction
+    | SayMove
     | CorrectCard
     | AnswerShuffle
     | AnswerRound
@@ -616,6 +626,17 @@ class CardView:
 
 
 @dataclass(frozen=True, slots=True)
+class MoveView:
+    """A hand of a finished round whose cards leave two moves open: stand or surrender, hit or double."""
+
+    hand: int
+    counted: Action
+    other: Action
+    #: Taken from the cards or from the advice; the user has not said.
+    assumed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class RoundView:
     """The cards of a round that is over."""
 
@@ -623,6 +644,7 @@ class RoundView:
     dealer: tuple[CardView, ...]
     hands: tuple[tuple[CardView, ...], ...]
     others: tuple[CardView, ...]
+    moves: tuple[MoveView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,6 +700,8 @@ class LastRound:
     #: What was won or lost, in money. None: the cards did not show how the round ended.
     net: float | None
     stake: float
+    #: A surrender or a double that was taken for granted, because the cards do not show it.
+    assumed: Action | None = None
 
 
 @dataclass(frozen=True, slots=True)

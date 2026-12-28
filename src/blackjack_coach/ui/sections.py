@@ -23,8 +23,10 @@ from ..interfaces import (
     HandView,
     Level,
     Mode,
+    MoveView,
     PanelState,
     RoundView,
+    SayMove,
     Zone,
     hand_total,
 )
@@ -491,11 +493,57 @@ class TableView(QWidget):
         row.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, height)
 
 
+#: What a move is called once it has been made.
+_DONE = {
+    Action.STAND: "stood",
+    Action.SURRENDER: "surrendered",
+    Action.HIT: "hit",
+    Action.DOUBLE: "doubled",
+}
+_OFFERED = {
+    Action.STAND: "I stood",
+    Action.SURRENDER: "I surrendered",
+    Action.HIT: "I only hit",
+    Action.DOUBLE: "I doubled",
+}
+
+
+class MoveLine(QWidget):
+    """Under a hand of a finished round whose cards leave two moves open: which one was taken, and a key for the
+    other."""
+
+    HEIGHT = 22
+    said = Signal(object)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._say: SayMove | None = None
+        self.text = Text(self, 12, ink=theme.DUST)
+        self.key = Key(self, "", size=12, look=Looks.QUIET)
+        self.key.clicked.connect(self._clicked)
+
+    def show_move(self, round_: int, move: MoveView, hand: str) -> None:
+        """``hand``: the name of the hand, if I have more than one."""
+        self._say = SayMove(round_, move.hand, move.other)
+        self.text.setText(f"{'Counted as' if move.assumed else 'You'} {_DONE[move.counted]}")
+        self.text.put(LEFT_EDGE, 15, 160)
+        self.key.setText(_OFFERED[move.other])
+        self.key.setAccessibleName(f"{hand}: {self.key.text()}" if hand else self.key.text())
+        wide = int(self.key.label_width()) + 18
+        self.key.setGeometry(RIGHT_EDGE - wide, 1, wide, 20)
+        self.key.update()
+
+    def _clicked(self) -> None:
+        if self._say is not None:
+            self.said.emit(self._say)
+
+
 class PastView(TableView):
     """A round that is over, shown where the present one stands, so that a card that was missed or misread can
     still be put right after the table has moved on. The cards work as they do in the present round."""
 
     HEADER = 30
+    command = Signal(object)
     older = Signal()
     newer = Signal()
     back = Signal()
@@ -511,8 +559,13 @@ class PastView(TableView):
         self.older_key.clicked.connect(self.older)
         self.newer_key.clicked.connect(self.newer)
         self.back_key.clicked.connect(self.back)
+        self.lines = [MoveLine(self) for _ in self.mine]
+        for line in self.lines:
+            line.said.connect(self.command)
 
-    def show_round(self, past: RoundView, *, ago: int, rounds: int, chosen: int | None) -> int:
+    def show_round(
+        self, past: RoundView, *, ago: int, rounds: int, chosen: int | None, moves: bool = True
+    ) -> int:
         """Show ``past``, which ended ``ago`` rounds before the last one; return the height taken."""
         self.title.setText("Last round" if not ago else f"{ago + 1} rounds ago")
         self.title.put(LEFT_EDGE, 20, 140)
@@ -530,8 +583,10 @@ class PastView(TableView):
             "Dealer", past.dealer, total=_total_text(past.dealer), chip=chip, chosen=chosen
         )
         y += high
-        for n, row in enumerate(self.mine):
+        offered = {move.hand: move for move in past.moves} if moves else {}
+        for n, (row, line) in enumerate(zip(self.mine, self.lines, strict=True)):
             row.setVisible(n < max(1, len(past.hands)))
+            line.setVisible(n in offered)
             if not row.isHidden():
                 mine = past.hands[n] if n < len(past.hands) else ()
                 self._row(row, y, high)
@@ -543,6 +598,10 @@ class PastView(TableView):
                     chosen=chosen,
                 )
                 y += high
+                if n in offered:
+                    line.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, MoveLine.HEIGHT)
+                    line.show_move(past.number, offered[n], hand_name(n, len(past.hands)) if split else "")
+                    y += MoveLine.HEIGHT
         lines = 2 if len(past.others) > 12 else 1
         self._row(self.others, y, 46 if lines == 2 else 24)
         self.others.show_cards("Others", past.others, chip=(17, 20), lines=lines, chosen=chosen)
@@ -657,11 +716,12 @@ def _hatch(painter: QPainter, box: QRectF) -> None:
 class Figures(QWidget):
     """The count, the edge, the next bet and the money: what matters between two rounds.
 
-    A click on the balance or on the bet asks for what it really is.
+    A click on the balance or on the bet asks for what it really is, and one on the last round shows its cards.
     """
 
     HEIGHT = 128
     command = Signal(object)
+    past_wanted = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -674,6 +734,9 @@ class Figures(QWidget):
         self.balance = self._figure("Balance", LEFT_EDGE, 98, 96)
         self.stake = self._figure("Your bet", LEFT_EDGE + 100, 98, 54)
         self.last = self._figure("Last round", LEFT_EDGE + 158, 98, 66)
+        self.last_name = self.findChildren(Text)[-2]  # the words above it
+        self.last.installEventFilter(self)
+        self._past = False
         self.heat = self._figure("Table", LEFT_EDGE + 228, 98, 44)
         self.edge.setToolTip("Your edge on the next round, from the cards left in the shoe")
         self.heat.setToolTip(
@@ -686,7 +749,10 @@ class Figures(QWidget):
 
     def eventFilter(self, thing: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.MouseButtonRelease and event.button() is Qt.MouseButton.LeftButton:
-            self.command.emit(self._asks[thing])
+            if thing is not self.last:
+                self.command.emit(self._asks[thing])
+            elif self._past:
+                self.past_wanted.emit()
         return super().eventFilter(thing, event)
 
     def _figure(self, name: str, x: int, baseline: int, room: int) -> Text:
@@ -714,9 +780,18 @@ class Figures(QWidget):
         self.stake.setToolTip("What you are taken to have bet. Click if you bet something else.")
         _fit(self.last, last_text(state))
         unseen = state.last_round is not None and state.last_round.net is None
+        assumed = state.last_round.assumed if state.last_round else None
+        self.last_name.setText(
+            {Action.DOUBLE: "Doubled", Action.SURRENDER: "Surrender"}.get(assumed, "Last round")
+        )
+        self._past = bool(state.past)
+        self.last.setCursor(Qt.CursorShape.PointingHandCursor if self._past else Qt.CursorShape.ArrowCursor)
         self.last.setToolTip(
             "The cards did not show how the round ended, so it is not counted."
             if unseen
+            else f"Counted as a {'double' if assumed is Action.DOUBLE else 'surrender'}. Click to see the round,"
+            " and to change it if you did not."
+            if assumed
             else "Won or lost in the last round, worked out from the cards"
         )
 

@@ -38,6 +38,7 @@ from blackjack_coach.interfaces import (
     LastRound,
     Level,
     Mode,
+    MoveView,
     NewRound,
     NextHand,
     PanelState,
@@ -45,6 +46,7 @@ from blackjack_coach.interfaces import (
     ReportAction,
     Rules,
     SameCardQuestion,
+    SayMove,
     SetTarget,
     Shuffle,
     ShuffleSeen,
@@ -283,6 +285,23 @@ def test_a_finished_round_is_priced_and_written_down(play, home):
     hit, stand = decisions(home)
     assert (hit["situation"], hit["best"], hit["chosen"]) == ("hard 16", "stand", "hit")
     assert hit["ev_loss"] == pytest.approx(loss) and stand["ev_loss"] == 0
+
+
+def test_a_round_that_is_set_right_afterwards_is_logged_again(play, home):
+    player = play()
+    player.do(AddCard(6), AddCard(6), AddCard(5))  # 11 against a 6, and the panel says to double
+    state = player.do(AddCard(9), AddCard(10, Zone.DEALER), AddCard(7, Zone.DEALER), StartNewRound())
+    assert state.decisions_logged == 1 and state.ev_lost == 0
+    assert state.last_round.assumed is Action.DOUBLE
+    assert state.past[0].moves == (MoveView(0, Action.DOUBLE, Action.HIT, assumed=True),)
+    state = player.do(SayMove(1, 0, Action.HIT))
+    assert state.decisions_logged == 2 and state.ev_lost > 0.25
+    assert state.last_round.assumed is None
+    player.coach.close()
+    assert [(row["cards"], row["chosen"], row["chosen_from"]) for row in decisions(home)] == [
+        ("6,5", "hit", "reported"),
+        ("6,5,9", "stand", "inferred"),
+    ]
 
 
 def test_decisions_are_not_kept_if_the_user_does_not_want_it(play, home):

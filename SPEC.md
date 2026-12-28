@@ -288,8 +288,9 @@ apply_theme(app: QApplication)
 * **Missed cards:** every row (dealer, each of my hands, others) ends in a **+** that opens a picker with a key
   for every value; it stays open, the number keys add to the same place, **Take back** removes the last one and
   **Off table** only counts. **Last round** shows the finished rounds of the shoe, where cards can be added,
-  changed and removed; the count, the balance and the next bet are worked out again, the decision log is not
-  rewritten. A card added by hand to my hand or the dealer's and then seen in the same place counts once, and the
+  changed and removed; the count, the balance and the next bet are worked out again, and the logged decisions of
+  that round are replaced if they turn out otherwise. Where the cards leave two moves open (stand or surrender,
+  hit or double), the view says which one was counted and has a key for the other (`SayMove`). A card added by hand to my hand or the dealer's and then seen in the same place counts once, and the
   panel asks; among the other players both count until the user says they are one. A new shoe closes the picker.
 * **Question:** shown inside the panel, never as a pop-up that steals focus: the picture, the best guesses
   as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?", "Is it still

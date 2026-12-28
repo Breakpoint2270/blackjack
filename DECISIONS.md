@@ -57,9 +57,13 @@ Choices made without asking, why, and what would change them. Newest section las
 * Tens and faces are one value for the maths ("10" on the pad) but 13 separate symbols for recognition.
 * An unsure card counts at once with the best guess and is marked, so the count is never silently behind. Your
   answer then corrects it.
-* **Inferred moves.** In screen mode the app cannot see whether you doubled. If two cards became three and then
-  the dealer played, it assumes the reading that costs less EV (hit then stand, or double) and marks the log
-  entry "inferred". Press the button on the pad to record it exactly.
+* **Moves that the cards do not show.** A surrender looks like a stand, and a double whose card lies upright like a
+  hit. Where both are possible, what you say counts (**I did** on the pad). Without that the cards may prove it: a
+  dealer who stops below 17 had nobody left to play against, unless a card of his was missed, so this is not assumed
+  where Stand was advised. A table that has laid a double card on its side would do so again. Failing all that, the app
+  takes the move it advised, as it does for insurance: you follow it as a rule, and taking the other one would leave
+  the balance and the log wrong more often. A surrender or double taken this way is named above the last result, and
+  **Last round** has a key for the other reading, which rewrites the balance and the log.
 * **A decision is priced with what you could know.** If other players draw after you, their cards do not count
   for the decision you made before.
 * **Whose word counts.** You know better than the recogniser: once you have named a card, a second reading does not
@@ -86,8 +90,9 @@ Choices made without asking, why, and what would change them. Newest section las
   hands lie there, so an equal card is quite likely another player's, and dropping it would leave the count short.
 * **A round that is over can be put right,** because a table can change hands before a wrong card is noticed.
   The finished rounds of the shoe can be opened; their cards can be added, changed and removed. The count, the
-  balance and the next bet follow. The decision log is written when a round ends and is not rewritten; only
-  decisions that wait for a "same card?" answer are held back.
+  balance and the next bet follow. The decision log is written when a round ends. It is rewritten only when the
+  decisions themselves turn out otherwise, as when you say that a double was none. Decisions that wait for a "same
+  card?" answer are held back.
 * **A round that ends while you are adding keeps your cards.** The picker moves to that round with you instead
   of putting the next card into the new one. A new shoe closes the picker: what was being added is not in it.
 * **A window over the table does not double your cards.** If the screen reported a round over and then finds its

@@ -2175,6 +2175,15 @@ class TestLookingAgainWithCardsThatTheScreenCannotSee:
         play(s, AnswerRound(same))
         assert s.cards_seen == counted
 
+    def test_a_card_that_cannot_be_seen_is_not_taken_for_one_that_has_just_been_dealt(self):
+        s = play(screen(), seen(1, "10"), AddCard(7, Zone.PLAYER), AddCard(9, Zone.DEALER))
+        s.first_look([seen(1, "10"), seen(2, "4")])
+        assert s.cards_seen == 4  # also before the question is answered
+        if self.asked(s):
+            play(s, AnswerRound(True))
+        assert [sorted(hand) for hand in cards_of(s)] == [["10", "4", "7"]]
+        assert labels(s.dealer_cards) == ["9"] and s.cards_seen == 4
+
     def test_two_found_cards_are_proof_enough(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
         s.first_look([seen(1, "10"), seen(2, "6", Zone.DEALER)])

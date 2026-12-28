@@ -70,6 +70,19 @@ These come from 4,000 simulated rounds in which the reading itself was perfect, 
 * **With three or four hands of your own**, about 6 such rounds in 100 end with a card in the wrong hand or missing.
   With one or two hands it is less than 1 in 1,000.
 
+## Version 1.2.0: cards added by hand
+
+A reviewer that had written none of it went over this part three times, with made-up tables, random sequences and
+the real tracker. The first two passes found faults that changed the count or the bet; they are fixed, each with a
+test. The third found one (choosing the table again could lose a typed card), fixed the same way. Left as they are:
+
+* After a window has covered the table, a typed card and an equal card that lay completely under another can be
+  counted once too often. It takes three coincidences.
+* The question "The card you added?" about another player's card can be lost if the screen counts the table anew
+  over several pictures before it takes the old cards back. If the two were one card, the count is one high.
+* Answering "which card is this?" can take in a card that was typed separately. The panel asks about it.
+* The first Undo after a typed card was found on the screen takes back the screen's card, so nothing seems to change.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

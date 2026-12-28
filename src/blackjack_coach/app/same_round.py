@@ -90,9 +90,14 @@ def pair_up(known: Sequence[Counted], shown: Sequence[Shown]) -> dict[int, Shown
     # A king read as a queen, and then a slip of the finger.
     match(cards, lambda card, s: s.zone is card.zone and _value(card.label) == _value(s.label))
     # What is left over on both sides is the same card, mistyped or misread then or now. That a card is covered and at
-    # the same time a new one has come is much rarer.
+    # the same time a new one has come is much rarer. Not so for a card that was typed in because the screen cannot
+    # see it: a card of another value beside it is a new one.
     for zone in Zone:
-        before = [(n, c) for n, c in enumerate(c for c in cards if c.zone is zone) if c.id not in pairs]
+        before = [
+            (n, c)
+            for n, c in enumerate(c for c in cards if c.zone is zone)
+            if c.id not in pairs and not c.unseen_by_screen
+        ]
         now = [(n, s) for n, s in enumerate(s for s in shown if s.zone is zone) if s in left]
         while before and now:
             one, other = min(product(before, now), key=lambda pair: abs(pair[0][0] - pair[1][0]))

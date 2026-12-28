@@ -97,7 +97,8 @@ Choices made without asking, why, and what would change them. Newest section las
 * **Split hands stay split** when you add a card. For a first split the pair is read from the first two cards that
   the screen counted, or from a card you typed, since nothing says when a typed card was dealt.
 * **Choosing the table again** after adding cards: a typed card that is not to be seen there is no proof of a new
-  round if the screen finds others of the old one. The panel asks whether it is the same round.
+  round if the screen finds others of the old one. The panel asks whether it is the same round. A card of another
+  value that now shows in the same place is not taken for it, mistyped: it has just been dealt.
 * **A round that you empty by hand keeps its number,** so the older ones are not renumbered under your finger.
 * **Bets and late cards.** A bet that you named for the next round stays for the next round when you fill in an
   older one. If you take your cards out of a finished round and put the right ones in, its bet stays.

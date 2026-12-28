@@ -64,6 +64,11 @@ def seen(card_id, label, zone=Zone.PLAYER, **kw):
     return CardSeen(card_id, label, zone, t=float(card_id), **kw)
 
 
+def again(card_id, label, t, zone=Zone.PLAYER, **kw):
+    """A card that the screen counted before, under a new number but with the time of its first counting."""
+    return CardSeen(card_id, label, zone, t=float(t), **kw)
+
+
 def cards_of(session):
     return [tuple(c.label for c in h.cards) for h in session.hand_views(lambda q: None)]
 
@@ -1629,13 +1634,23 @@ class TestNewRoundByItself:
         play(s, SetTarget(Zone.PLAYER), 9)
         assert cards_of(s) == [("9",)]
 
-    def test_when_i_sat_out_a_chosen_place_is_in_the_next_round(self):
+    def test_when_i_sat_out_my_next_card_is_in_the_next_round(self):
         s = play(manual(), AddCard(10, Zone.DEALER), AddCard(9, Zone.DEALER))
-        play(s, SetTarget(Zone.DEALER))
-        assert s.target is Zone.DEALER
+        play(s, SetTarget(Zone.PLAYER))
+        assert s.target is Zone.PLAYER
         play(s, 6)
         assert s.round == 2
-        assert labels(s.dealer_cards) == ["6"]
+        assert cards_of(s) == [("6",)] and not s.dealer_cards
+
+    def test_when_i_sat_out_a_dealers_card_is_still_a_forgotten_one(self):
+        """In the next round it would pass for the up card, and every advice would be about the wrong one."""
+        s = play(manual(), AddCard(10, Zone.DEALER), AddCard(9, Zone.DEALER))
+        play(s, SetTarget(Zone.DEALER), 2)
+        assert s.round == 1
+        assert labels(s.dealer_cards) == ["10", "9", "2"]
+        play(s, 5)
+        assert s.round == 2
+        assert cards_of(s) == [("5",)] and not s.dealer_cards
 
     def test_a_card_added_to_a_row_stays_in_this_round(self):
         s = self.finished()
@@ -1963,12 +1978,18 @@ class TestACoveredTableAndCardsThatWereTyped:
     50). What it sees for the first time comes later.
     """
 
-    def over_and_back(self, session, old, *again):
-        play(session, NewRound(50.0), *(CardRetracted(i) for i in old), *again)
+    def over_and_back(self, session, old, *cards):
+        play(session, NewRound(50.0), *(CardRetracted(i) for i in old), *cards)
+
+    def counted_first(self, session, old, *cards):
+        """The other way in which the screen notices: it counts the table anew, and then takes the old cards back."""
+        play(session, NewRound(50.0), *cards, *(CardRetracted(i) for i in old))
 
     def test_the_typed_card_goes_along_with_its_round(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
-        self.over_and_back(s, (1, 2), seen(3, "10"), seen(4, "6", Zone.DEALER), seen(60, "9", joins=3))
+        self.over_and_back(
+            s, (1, 2), again(3, "10", 1), again(4, "6", 2, Zone.DEALER), seen(60, "9", joins=3)
+        )
         assert s.cards_seen == 3
         assert [sorted(hand) for hand in cards_of(s)] == [["10", "9"]]
         assert not s.past_rounds()
@@ -1989,8 +2010,112 @@ class TestACoveredTableAndCardsThatWereTyped:
     def test_a_typed_card_that_had_been_found_is_not_counted_twice(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
         play(s, seen(3, "9", joins=1))
-        self.over_and_back(s, (1, 2, 3), seen(4, "10"), seen(5, "6", Zone.DEALER), seen(6, "9", joins=4))
+        self.over_and_back(
+            s, (1, 2, 3), again(4, "10", 1), again(5, "6", 2, Zone.DEALER), again(6, "9", 3, joins=4)
+        )
         assert s.cards_seen == 3
+
+    def test_counted_anew_first_the_hidden_card_that_now_shows_is_the_typed_one(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"), AddCard(3, Zone.PLAYER))
+        new = seen(4, "3"), seen(5, "9", Zone.DEALER), seen(6, "10"), seen(7, "5")
+        # What is counted anew has the time of this second counting.
+        self.counted_first(s, (1, 3, 2), *(replace(card, t=60.0 + card.card_id) for card in new))
+        assert [sorted(hand) for hand in cards_of(s)] == [["10", "3", "5"]]
+        assert s.cards_seen == 4 and not s.past_rounds()
+
+    def test_counted_anew_first_a_card_that_showed_all_along_is_not_the_typed_one(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"), AddCard(5, Zone.PLAYER))
+        new = seen(4, "9", Zone.DEALER), seen(5, "10"), seen(6, "5")
+        self.counted_first(s, (1, 3, 2), *(replace(card, t=60.0 + card.card_id) for card in new))
+        assert [sorted(hand) for hand in cards_of(s)] == [["10", "5", "5"]]
+        assert s.cards_seen == 4
+
+    def test_counted_anew_first_a_typed_card_that_had_been_found_is_found_again(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), AddCard(5, Zone.PLAYER), seen(3, "5"))
+        new = seen(4, "5"), seen(5, "9", Zone.DEALER), seen(6, "10")
+        self.counted_first(s, (1, 3, 2), *(replace(card, t=60.0 + card.card_id) for card in new))
+        assert [sorted(hand) for hand in cards_of(s)] == [["10", "5"]]
+        assert s.cards_seen == 3
+
+    def test_a_card_of_the_others_that_was_said_to_be_one_stays_one(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), AddCard(8, Zone.OTHER))
+        play(s, seen(3, "8", Zone.OTHER))
+        (question,) = [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+        play(s, AnswerSameCard(question.card_id, True))
+        self.over_and_back(
+            s,
+            (1, 2, 3),
+            again(4, "10", 1),
+            again(5, "9", 2, Zone.DEALER),
+            again(6, "8", 3, Zone.OTHER),
+        )
+        assert s.cards_seen == 3
+        assert not [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+
+    def test_a_question_about_the_others_is_asked_again_until_it_is_answered(self):
+        s = play(screen(), seen(1, "10"), seen(2, "9", Zone.DEALER), AddCard(8, Zone.OTHER))
+        play(s, seen(3, "8", Zone.OTHER))
+        self.over_and_back(
+            s,
+            (1, 2, 3),
+            again(4, "10", 1),
+            again(5, "9", 2, Zone.DEALER),
+            again(6, "8", 3, Zone.OTHER),
+        )
+        assert s.cards_seen == 4
+        (question,) = [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+        play(s, AnswerSameCard(question.card_id, True))
+        assert s.cards_seen == 3
+
+    def test_of_two_equal_cards_the_typed_one_stays_the_one_that_it_was(self):
+        s = play(screen(), seen(1, "5", Zone.DEALER), AddCard(5, Zone.DEALER), seen(2, "5", Zone.DEALER))
+        (question,) = [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+        play(s, AnswerSameCard(question.card_id, True))
+        self.over_and_back(s, (1, 2), again(3, "5", 1, Zone.DEALER), again(4, "5", 2, Zone.DEALER))
+        assert s.cards_seen == 2
+        assert not [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+
+    def test_a_card_seen_the_moment_the_table_seemed_clear_may_be_the_typed_one(self):
+        s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
+        self.over_and_back(s, (1, 2), again(3, "10", 1), again(4, "6", 2, Zone.DEALER), again(5, "9", 50))
+        assert s.cards_seen == 3
+
+    def test_also_after_the_table_was_chosen_again(self):
+        """The new watch keeps the time at which it first saw a card, and that is what it reports again."""
+        s = play(screen(), seen(1, "9"), AddCard(2, Zone.PLAYER), seen(2, "2"))
+        (question,) = [q for q in s.questions() if isinstance(q, SameCardQuestion)]
+        play(s, AnswerSameCard(question.card_id, True))
+        s.first_look([again(1, "9", 11), again(2, "2", 11)])
+        self.over_and_back(s, (1, 2), again(3, "9", 11), again(4, "2", 11))
+        assert s.cards_seen == 2
+        assert [sorted(hand) for hand in cards_of(s)] == [["2", "9"]]
+
+    def test_and_for_a_card_that_came_back_into_sight_after_that(self):
+        s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
+        play(s, seen(3, "9", joins=1))
+        s.first_look([again(1, "10", 11), again(2, "6", 11, Zone.DEALER)])
+        play(s, again(3, "9", 15, joins=1))  # the 9 was covered when the table was chosen
+        self.over_and_back(
+            s, (1, 2, 3), again(4, "10", 11), again(5, "6", 11, Zone.DEALER), again(6, "9", 15, joins=4)
+        )
+        assert s.cards_seen == 3
+
+    def test_a_card_added_to_a_split_hand_stays_in_it(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1,), (3,))))
+        play(s, seen(4, "3", joins=1), seen(5, "10", joins=3), HandsLayout(((1, 4), (3, 5))))
+        play(s, AddCard(2, Zone.PLAYER, hand=1))
+        self.over_and_back(
+            s,
+            (1, 2, 3, 4, 5),
+            again(6, "8", 1),
+            again(7, "6", 2, Zone.DEALER),
+            again(8, "8", 3),
+            again(9, "3", 4, joins=6),
+            again(10, "10", 5, joins=8),
+            HandsLayout(((6, 9), (8, 10))),
+        )
+        assert cards_of(s) == [("8", "3"), ("8", "10", "2")]
+        assert s.cards_seen == 6 and len(s.my_rounds()) == 1
 
     def test_a_typed_hole_card_does_not_become_the_up_card(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "9"), AddCard(10, Zone.DEALER))
@@ -2030,6 +2155,57 @@ class TestACoveredTableAndCardsThatWereTyped:
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER), StartNewRound())
         play(s, CardRetracted(1))
         assert [round_labels(r) for r in s.past_rounds()] == [(["6"], [["9"]], [])]
+
+
+class TestLookingAgainWithCardsThatTheScreenCannotSee:
+    """The screen misses cards, the user types them in, and then the table is chosen again. That those cards are
+    not there to be seen is no sign that it is another round.
+    """
+
+    HIDDEN = (AddCard(1, Zone.DEALER), AddCard(4, Zone.DEALER), AddCard(5, Zone.DEALER))
+
+    def asked(self, session):
+        return [q for q in session.questions() if isinstance(q, RoundQuestion)]
+
+    @pytest.mark.parametrize(("same", "counted"), [(True, 4), (False, 5)])
+    def test_it_is_asked_and_until_then_nothing_counts_twice(self, same, counted):
+        s = play(screen(), seen(1, "6", Zone.OTHER), *self.HIDDEN)
+        s.first_look([seen(1, "6", Zone.OTHER)])
+        assert self.asked(s) and s.cards_seen == 4
+        play(s, AnswerRound(same))
+        assert s.cards_seen == counted
+
+    def test_two_found_cards_are_proof_enough(self):
+        s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
+        s.first_look([seen(1, "10"), seen(2, "6", Zone.DEALER)])
+        assert not self.asked(s) and s.cards_seen == 3
+
+    def test_cards_that_were_typed_because_it_was_manual_mode_say_what_they_did_before(self):
+        s = play(manual(), 10, AddCard(6, Zone.DEALER), 9)
+        s.set_manual(False)
+        s.first_look([seen(1, "2"), seen(2, "3", Zone.DEALER)])
+        assert not self.asked(s) and s.cards_seen == 5
+
+
+class TestAddedCardsAndASplit:
+    def split(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"))
+        return play(s, HandsLayout(((1,), (3,))))
+
+    def test_a_card_added_to_the_hand_being_played_does_not_join_the_hands(self):
+        s = play(self.split(), AddCard(5))
+        play(s, seen(4, "9", joins=3), HandsLayout(((1,), (3, 4))))
+        assert cards_of(s) == [("8", "5"), ("8", "9")]
+
+    def test_nor_does_one_added_to_the_other_hand(self):
+        s = play(self.split(), AddCard(2, Zone.PLAYER, hand=1))
+        play(s, seen(4, "9", joins=1), HandsLayout(((1, 4), (3,))))
+        assert cards_of(s) == [("8", "9"), ("8", "2")]
+
+    def test_a_card_of_the_pair_that_was_typed_in_does_not_stop_the_split(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), AddCard(8, Zone.PLAYER))
+        play(s, seen(3, "3", joins=1), HandsLayout(((1,), (3,))))
+        assert len(cards_of(s)) == 2
 
 
 class TestARoundThatWasEmptiedByHand:

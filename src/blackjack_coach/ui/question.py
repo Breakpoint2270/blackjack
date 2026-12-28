@@ -292,6 +292,7 @@ class AddPicker(_Paper):
         self.zone: Zone | None = Zone.PLAYER
         self.hand: int | None = None
         self._hands = 1
+        self._fresh = False  # nothing lies on the table yet, and a round has just ended
         self._floor = 0  # typed cards have falling ids: those below this were added with this picker
         self._newest: int | None = None
         self.hand_keys = [
@@ -325,9 +326,11 @@ class AddPicker(_Paper):
         self.zone, self.hand, self.round = zone, hand, round
         self._floor = min((card.card_id for card in added), default=0)
 
-    def show_state(self, hands: int, active: int, added: Sequence[CardView]) -> None:
-        """``hands`` of mine are on the table (of the round in question), ``active`` is the one being played."""
-        self._hands = hands
+    def show_state(self, hands: int, active: int, added: Sequence[CardView], *, fresh: bool = False) -> None:
+        """``hands`` of mine are on the table (of the round in question), ``active`` is the one being played.
+        ``fresh``: the table is clear after a round, so what is added now begins a new one.
+        """
+        self._hands, self._fresh = hands, fresh
         if self.zone is Zone.PLAYER:
             if hands < 2:
                 self.hand = None
@@ -387,13 +390,15 @@ class AddPicker(_Paper):
         match self.zone:
             case Zone.PLAYER:
                 where = "your hand" if self.hand is None else f"hand {self.hand + 1}"
-                self.title.setText(f"Add to {where}")
             case Zone.DEALER:
-                self.title.setText("Add to the dealer")
+                where = "the dealer"
             case Zone.OTHER:
-                self.title.setText("Add to the others")
+                where = "the others"
             case None:
                 self.title.setText("Count a card off the table")
+                return
+        new = ", new round" if self._fresh else ""
+        self.title.setText(f"Add to {where}{new}")
 
     # .. looks ..
 

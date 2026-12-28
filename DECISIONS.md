@@ -91,14 +91,22 @@ Choices made without asking, why, and what would change them. Newest section las
 * **A round that ends while you are adding keeps your cards.** The picker moves to that round with you instead
   of putting the next card into the new one. A new shoe closes the picker: what was being added is not in it.
 * **A window over the table does not double your cards.** If the screen reported a round over and then finds its
-  cards again, the cards you had typed into it come along. A round that you end with **New round** stays ended.
+  cards again, the cards you had typed into it come along, each to the hand it was in. A card on the screen is the
+  typed one only if it can be: the one it was before (the screen reports it with the time of its first counting), or
+  one that was not there before. A round that you end with **New round** stays ended.
+* **Split hands stay split** when you add a card. For a first split the pair is read from the first two cards that
+  the screen counted, or from a card you typed, since nothing says when a typed card was dealt.
+* **Choosing the table again** after adding cards: a typed card that is not to be seen there is no proof of a new
+  round if the screen finds others of the old one. The panel asks whether it is the same round.
 * **A round that you empty by hand keeps its number,** so the older ones are not renumbered under your finger.
 * **Bets and late cards.** A bet that you named for the next round stays for the next round when you fill in an
   older one. If you take your cards out of a finished round and put the right ones in, its bet stays.
 * **"Off table"** is for a card that was seen but belongs to nobody any more. It counts against the shoe only.
-* **In manual mode a round starts by itself** with the first card after the dealer can take no more. A place
-  that you choose on the pad after that is for one forgotten card of the finished round; the card after it starts
-  the new one. A choice that stayed would put the whole next round into the old one.
+* **In manual mode a round starts by itself** with the first card after the dealer can take no more. **Player** or
+  **Dealer** chosen on the pad after that is for one forgotten card of the finished round; a choice that stayed would
+  put the whole next round into the old one. **Other** stays chosen, as everywhere: at many seats the other players
+  are dealt first, so their cards of the next round follow. If you sat the round out, only a dealer's card goes back
+  to it, because in the next round it would pass for the up card.
 
 ## Your money
 

@@ -297,8 +297,8 @@ apply_theme(app: QApplication)
 * **Pad:** compact, sits in a corner. Rank buttons A to 10, target Player/Dealer/Other, Undo, New round,
   Shuffle. A thin row reports what I did (Hit, Stand, Double, Split, plus Surrender when the rules have it);
   Split also separates the pair and "Next hand" moves between split hands. Once the dealer can take no more
-  cards, the next card typed starts a new round without **New round**; a target chosen after that is for one
-  forgotten card of the finished round.
+  cards, the next card typed starts a new round without **New round**; Player or Dealer chosen after that is for
+  one forgotten card of the finished round.
 * **Hotkeys while pad or panel has the keyboard:** `A`/`1` ace, `2`-`9`, `0`/`T`/`J`/`Q`/`K` ten; `P`/`D`/`O` target;
   `U` or `Backspace` undo; `N` or `Enter` new round; `S` shuffle; `F1` hit, `F2` stand, `F3` double, `F4` split, `F5`
   surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.

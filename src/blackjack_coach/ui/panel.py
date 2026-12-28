@@ -164,7 +164,9 @@ class SidePanel(ToolWindow):
         if self._adding:
             hands = len(past.hands) if past else len(self._state.hands)
             active = 0 if past else active_number(self._state)
-            self.adding.show_state(hands, active, self._state.added)
+            table = (*(h.cards for h in self._state.hands), self._state.dealer, self._state.others)
+            fresh = past is None and bool(self._state.past) and not any(table)
+            self.adding.show_state(hands, active, self._state.added, fresh=fresh)
         self.question.ask(self._state.question, self._state.questions_waiting)
         front = (
             self.adding

@@ -296,6 +296,15 @@ class TestTheRoundsThatAreOver:
         assert panel.options.isVisible() and panel.table.isVisible()
         assert not panel.adding.isVisible()
 
+    def test_says_that_the_cards_go_into_a_new_round_when_the_table_is_clear(self, panel):
+        """Just after a round has ended, the row looks like the place for the card that was missed in it."""
+        panel.render(PanelState(past=(a_round(1),)))
+        click(panel, "Add a card to Dealer")
+        assert "Add to the dealer, new round" in texts(panel)
+        assert overflow(panel) == [] and hard_to_read(panel) == []
+        panel.render(sixteen_against_ten(past=(a_round(1),)))
+        assert "Add to the dealer" in texts(panel)
+
     def test_a_new_shoe_closes_the_picker(self, panel):
         """What was being added belongs to the old shoe. It must not go into the new one."""
         panel.render(sixteen_against_ten())

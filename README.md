@@ -232,7 +232,8 @@ watched as well as in manual mode:
    nobody any more: it only changes the count.
 3. **Has the table already moved on?** Click **Last round** below the cards. There, **+** adds a card to that round, and a
    click on a card changes it or removes it. The arrows go further back. The count, your balance and the next bet are
-   worked out again. **Back** returns to the round being played.
+   worked out again. **Back** returns to the round being played. A **+** used after the table has been cleared says
+   **new round** at the top, so that a card does not go into the wrong one by accident.
 
 **What if the screen finds the card after all?** The panel asks **The card you added?** In your own hand or the dealer's
 it is counted once, unless you click **No, another**. Among the others, where several hands lie side by side, both are
@@ -281,8 +282,10 @@ the other players as well. Every card makes the numbers more exact.
 3. Enter the dealer's other cards, and those of other players under **Other**.
 4. Once the dealer has finished, just enter your next card: it starts the new round, and the pad says **Done** until
    then. Did you forget a card of the round that has just ended? Press **Player**, **Dealer** or **Other** first and it
-   goes into that round. That is for one card: press the button again for each further one. If the dealer's last card
-   is never turned over, press **New round** first. When the simulator shuffles, press **Shuffle**.
+   goes into that round. **Player** and **Dealer** are for that one card. **Other** stays chosen, as during the round,
+   so press **Player** before your next card. If you sat the round out, only **Dealer** goes back to it. If the
+   dealer's last card is never turned over, press **New round** first. When the simulator shuffles, press
+   **Shuffle**.
 
 **Undo** takes back the last thing, as often as you like. A card that you forgot goes in with the **+** on the panel, also
 after the round is over: see [Cards the screen misses](#cards-the-screen-misses).

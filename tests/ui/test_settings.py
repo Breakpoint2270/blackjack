@@ -10,7 +10,13 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QScrollArea
 
-from blackjack_coach.config import AppConfig, LearningConfig, UiConfig, VisionConfig
+from blackjack_coach.config import (
+    AppConfig,
+    LearningConfig,
+    UiConfig,
+    VisionConfig,
+    for_blackjacktrainer,
+)
 from blackjack_coach.interfaces import (
     BettingConfig,
     Calibration,
@@ -351,3 +357,34 @@ class TestLooks:
     def test_every_system_has_its_own_explanation(self, platform, wording):
         note = hotkey_note(platform)
         assert all(part in note for part in (*wording, "only listens"))
+
+
+class TestTheTrainersTable:
+    def test_one_click_fills_in_its_rules(self, dialog):
+        box = dialog()
+        box.trainer.click()
+        config, problems = box.read()
+        assert problems == {}
+        assert config == for_blackjacktrainer(AppConfig())
+
+    def test_nothing_is_kept_until_save(self, dialog):
+        box = dialog()
+        box.trainer.click()
+        box.cancel.click()
+        assert box.result_config() is None
+
+    def test_save_keeps_them_and_what_else_was_typed(self, dialog):
+        box = dialog()
+        enter(box, "betting.bankroll", "2500")
+        box.trainer.click()
+        box.save.click()
+        saved = box.result_config()
+        assert saved.rules == for_blackjacktrainer(AppConfig()).rules
+        assert (saved.betting.bankroll, saved.betting.max_bet) == (2500, 1000)
+
+    def test_what_was_wrong_is_mended_by_it(self, dialog):
+        box = dialog()
+        enter(box, "betting.max_bet", "1")
+        assert box.rows["betting.max_bet"].message.text()
+        box.trainer.click()
+        assert not box.rows["betting.max_bet"].message.text()

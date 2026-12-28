@@ -19,6 +19,12 @@ Choices made without asking, why, and what would change them. Newest section las
 | Bankroll and limits | 10,000, bets 10 to 500 in steps of 5 | Round numbers for play money | Settings |
 | Kelly | Half Kelly, at most 2% of the bankroll | Full Kelly swings hard and assumes the edge is known exactly | Settings |
 
+**One click for blackjacktrainer.fyi.** Its sign says "6D · H17 · DAS · Late surrender · 3:2 · Peek" and bets of 10
+to 1,000, and that is what "Set up for blackjacktrainer.fyi" fills in. Two things the sign does not say are assumed: a
+shuffle after about three quarters of the shoe (only used to decide when to ask "was it shuffled?") and up to four hands
+after splitting. The defaults stay as you wrote them, so another simulator is not given these rules by accident; on a
+computer without settings the app asks once which it is to be.
+
 ## Which house edge is "cited"
 
 * Wizard of Odds, [appendix 9, 8 decks S17](https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/): overall

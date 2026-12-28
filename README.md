@@ -339,8 +339,15 @@ Press **···** and then **Settings**. Set the rules of your simulator first, b
 | Screen | How often the app looks at the table, and how sure it must be of a card |
 | App | How it starts, hotkeys, log |
 
-Many simulators print their rules above the table. For one that says **6D · H17 · DAS · Late surrender · 3:2**, set
-six decks, the dealer **hits** on soft 17, doubling after a split on, surrender **late**, and 3 to 2.
+**If you play at blackjacktrainer.fyi**, one click sets it up: press **···** and then **Set up for
+blackjacktrainer.fyi**. The app takes its table (6 decks, the dealer **hits** on soft 17, doubling after a split,
+**late** surrender, 3 to 2, bets from 10 to 1,000, up to 4 hands), asks what your balance is there, and, if you have
+not chosen a table yet, lets you choose it. The settings window has the same as a button, which fills in the fields and
+keeps nothing until you press **Save**. On a computer that has no settings yet, the app asks once, when it first starts.
+
+The site does not say when it shuffles. The app expects three quarters of the shoe, and notices the real shuffles.
+
+For any other simulator: many print their rules above the table. Set the same here.
 
 At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
 that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.

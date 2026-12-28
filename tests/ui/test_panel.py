@@ -309,6 +309,7 @@ class TestHeader:
             AppCommand.CALIBRATE,
             AppCommand.RETRAIN,
             AppCommand.SETTINGS,
+            AppCommand.TRAINER_RULES,
             AppCommand.CORRECT_BALANCE,
             AppCommand.CHANGE_BET,
             AppCommand.QUIT,

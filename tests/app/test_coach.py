@@ -51,6 +51,7 @@ from blackjack_coach.interfaces import (
     Shuffle,
     ShuffleSeen,
     StartNewRound,
+    SurrenderRule,
     Undo,
     Zone,
     full_shoe,
@@ -569,6 +570,58 @@ def test_new_rules_count_at_once_and_the_cards_stay(play):
     assert after.edge.edge != before.edge.edge
     player.files_written()
     assert load(paths.config_file()).rules.decks == 2
+
+
+def test_one_click_sets_up_the_trainers_table(play):
+    player = play(ask_amount=lambda *_: None)
+    player.do(AddCard(10), AddCard(7), AddCard(10))
+    after = player.do(AppCommand.TRAINER_RULES)
+    rules = player.coach.config.rules
+    assert (rules.decks, rules.hit_soft_17, rules.surrender) == (6, True, SurrenderRule.LATE)
+    assert after.cards_seen == 3 and after.cards_left == 6 * 52 - 3
+    assert after.status == "Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender."
+    assert "surrender" in [action.value for action in after.hands[0].advice.evs]
+    player.files_written()
+    assert load(paths.config_file()).rules == rules
+    assert load(paths.config_file()).betting.max_bet == 1000
+
+
+def test_setting_up_asks_for_the_balance_and_then_for_the_table(play):
+    asked, chosen = [], []
+
+    def amount(panel, question, value):
+        asked.append((question, value))
+        return 2500.0
+
+    player = play(ask_amount=amount, choose_table=lambda panel: chosen.append(True))
+    after = player.do(AppCommand.TRAINER_RULES)
+    assert asked == [("What is your balance at the table?", 10_000.0)]
+    assert after.balance == 2500 and chosen == [True]
+
+
+def test_a_table_that_is_chosen_already_is_not_asked_for_again(play):
+    chosen = []
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, ask_amount=lambda *_: None, choose_table=lambda panel: chosen.append(True))
+    player.do(AppCommand.TRAINER_RULES)
+    assert chosen == [] and player.coach.config.vision.calibration == TABLE
+
+
+@pytest.mark.parametrize(("answer", "decks"), [(True, 6), (False, 8)])
+def test_on_a_new_computer_the_trainers_table_is_offered_once(play, answer, decks):
+    asked = []
+
+    def yes(panel, question):
+        asked.append(question)
+        return answer
+
+    player = play(ask_yes=yes, ask_amount=lambda *_: None)
+    player.coach.first_start()
+    player.settled()
+    player.files_written()
+    assert len(asked) == 1 and "blackjacktrainer.fyi" in asked[0]
+    assert player.coach.config.rules.decks == decks
+    assert load(paths.config_file()).rules.decks == decks  # there are settings now, so it is not asked again
 
 
 def test_other_ways_of_watching_start_it_anew(watching):

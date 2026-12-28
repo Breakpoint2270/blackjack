@@ -7,7 +7,15 @@ from hypothesis import strategies as st
 
 from blackjack_coach import config, paths
 from blackjack_coach.config import AppConfig, ConfigError, UiConfig, VisionConfig
-from blackjack_coach.interfaces import BettingConfig, Calibration, Mode, Rect, Rules, SurrenderRule
+from blackjack_coach.interfaces import (
+    BettingConfig,
+    Calibration,
+    DoubleRule,
+    Mode,
+    Rect,
+    Rules,
+    SurrenderRule,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -126,3 +134,36 @@ def test_no_settings_file_whatsoever_is_worse_than_a_config_error(data):
     except ConfigError:
         return
     assert config.from_dict(json.loads(json.dumps(config.to_dict(read), allow_nan=False))) == read
+
+
+class TestTheTrainersTable:
+    """blackjacktrainer.fyi shows "6D · H17 · DAS · Late surrender · 3:2 · Peek", bets from 10 to 1,000."""
+
+    def test_its_rules_and_limits(self):
+        chosen = config.for_blackjacktrainer(AppConfig())
+        rules = chosen.rules
+        assert (rules.decks, rules.hit_soft_17, rules.double_after_split) == (6, True, True)
+        assert rules.surrender is SurrenderRule.LATE
+        assert (rules.blackjack_payout, rules.dealer_peeks, rules.max_split_hands) == (1.5, True, 4)
+        assert rules.double_rule is DoubleRule.ANY
+        assert (chosen.betting.min_bet, chosen.betting.max_bet) == (10, 1000)
+
+    def test_when_it_reshuffles_is_only_what_to_expect(self):
+        assert config.for_blackjacktrainer(AppConfig()).rules.penetration == 0.75
+
+    def test_everything_else_stays_as_it_was(self):
+        mine = AppConfig(
+            betting=BettingConfig(bankroll=1234.0, kelly_fraction=0.25, can_sit_out=False),
+            ui=UiConfig(start_mode=Mode.SCREEN, opacity=0.5),
+        )
+        chosen = config.for_blackjacktrainer(mine)
+        assert (chosen.betting.bankroll, chosen.betting.kelly_fraction, chosen.betting.can_sit_out) == (
+            1234.0,
+            0.25,
+            False,
+        )
+        assert (chosen.ui, chosen.vision, chosen.learning) == (mine.ui, mine.vision, mine.learning)
+
+    def test_it_can_be_saved_and_read_again(self):
+        config.save(config.for_blackjacktrainer(AppConfig()))
+        assert config.load() == config.for_blackjacktrainer(AppConfig())

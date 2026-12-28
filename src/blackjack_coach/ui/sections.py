@@ -108,6 +108,7 @@ class Header(QWidget):
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
         self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)
         self._add(menu, "Settings", AppCommand.SETTINGS)
+        self._add(menu, "Set up for blackjacktrainer.fyi", AppCommand.TRAINER_RULES)
         menu.addSeparator()
         self._add(menu, "Correct the balance", AppCommand.CORRECT_BALANCE)
         self._add(menu, "I bet something else", AppCommand.CHANGE_BET)

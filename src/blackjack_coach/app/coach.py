@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
 from .. import config as settings
 from .. import engine, paths
-from ..config import AppConfig
+from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import (
     Advice,
     AnswerShuffle,
@@ -80,6 +80,14 @@ def ask_amount(parent: QWidget, question: str, value: float) -> float | None:
     """An amount of money, or None if the user would rather not say."""
     amount, answered = QInputDialog.getDouble(parent, "Blackjack Coach", question, value, 0.0, 1e12, 2)
     return amount if answered else None
+
+
+def ask_yes(parent: QWidget, question: str) -> bool:
+    """A yes or a no. Closing the question is a no."""
+    buttons = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+    box = QMessageBox(QMessageBox.Icon.Question, "Blackjack Coach", question, buttons, parent)
+    box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    return box.exec() == QMessageBox.StandardButton.Yes
 
 
 def saved_money(betting: BettingConfig) -> Bankroll:
@@ -137,6 +145,7 @@ class Coach(QObject):
         eyes: Eyes | None = None,
         choose_table: Callable[[QWidget], Any] = choose_table,
         ask_amount: Callable[[QWidget, str, float], float | None] = ask_amount,
+        ask_yes: Callable[[QWidget, str], bool] = ask_yes,
     ) -> None:
         super().__init__()
         self.config = config
@@ -149,6 +158,7 @@ class Coach(QObject):
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
         self._ask_amount = ask_amount
+        self._ask_yes = ask_yes
         self.money = saved_money(config.betting)
         self._kept: str | None = None  # the money as last written
 
@@ -291,6 +301,8 @@ class Coach(QObject):
                 self._calibrate()
             case AppCommand.SETTINGS:
                 self._change_settings()
+            case AppCommand.TRAINER_RULES:
+                self._set_up_the_trainers_table()
             case AppCommand.RETRAIN:
                 self._retrain()
             case AppCommand.CORRECT_BALANCE:
@@ -360,6 +372,36 @@ class Coach(QObject):
             ui, table = self.config.ui, self.config.vision.calibration
             new = replace(new, ui=replace(new.ui, panel_pos=ui.panel_pos, pad_pos=ui.pad_pos))
             self.apply(replace(new, vision=replace(new.vision, calibration=table)))
+
+    def first_start(self) -> None:
+        """On a computer that has no settings yet, offer the trainer's table, once."""
+        self._in_dialog = True
+        try:
+            yes = self._ask_yes(
+                self.panel,
+                "Do you play at blackjacktrainer.fyi?\n\nYes fills in its table: 6 decks, the dealer hits soft 17, "
+                "double after split, late surrender. No keeps 8 decks and a dealer who stands. All of it can be "
+                "changed under Settings.",
+            )
+        finally:
+            self._in_dialog = False
+        if self._closed:
+            return
+        if yes:
+            self._set_up_the_trainers_table()
+        self._save_settings()  # there are settings now
+
+    def _set_up_the_trainers_table(self) -> None:
+        """Its rules, then what there is to bet with, then where its table is, as far as that is not known."""
+        self.apply(for_blackjacktrainer(self.config))
+        if (amount := self._ask("What is your balance at the table?", self.money.balance)) is not None:
+            self.money.correct(amount)
+            self._keep_balance()
+        if self._closed:
+            return
+        self.notice("Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender.")
+        if self.config.vision.calibration is None:
+            self._calibrate()
 
     def _ask(self, question: str, value: float) -> float | None:
         self._in_dialog = True

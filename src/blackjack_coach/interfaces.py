@@ -572,6 +572,7 @@ class AppCommand(StrEnum):
     TOGGLE_PAUSE = "toggle_pause"
     CALIBRATE = "calibrate"
     SETTINGS = "settings"
+    TRAINER_RULES = "trainer_rules"  # the table of blackjacktrainer.fyi, in one click
     SHOW_PAD = "show_pad"
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"

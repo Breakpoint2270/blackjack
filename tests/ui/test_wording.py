@@ -34,6 +34,7 @@ from blackjack_coach.ui.wording import (
     signed_percent,
     stake_text,
     status_text,
+    why_line,
 )
 
 from .builders import advice, cards, hand, sixteen_against_ten
@@ -334,3 +335,31 @@ class TestTheRest:
         for state in states:
             text = f"{call(state).word} {call(state).detail}".lower()
             assert "predict" not in text and "will be" not in text
+
+
+class TestWhyTheMoveIsNotTheBooks:
+    """The line says so when the best move here is not what basic strategy does, and what makes the difference."""
+
+    def answer(self, basic):
+        stand_is_best = {Action.STAND: -0.50, Action.HIT: -0.52}
+        return replace(advice(("10", "6"), "10", stand_is_best), basic=basic)
+
+    def test_a_high_or_low_count(self):
+        assert why_line(self.answer(Action.HIT), 3.21) == "Basic strategy: hit. Count +3.2: stand."
+        assert why_line(self.answer(Action.HIT), -1.0) == "Basic strategy: hit. Count −1.0: stand."
+
+    def test_near_zero_it_is_the_cards_themselves(self):
+        assert why_line(self.answer(Action.HIT), 0.4) == "Basic strategy: hit. These cards: stand."
+
+    def test_nothing_where_both_agree_or_nothing_is_known(self):
+        assert why_line(self.answer(Action.STAND), 3.0) == ""
+        assert why_line(self.answer(None), 3.0) == ""
+        assert why_line(None, 3.0) == ""
+
+
+class TestShuffleNow:
+    def test_it_takes_the_place_of_the_bet(self):
+        state = PanelState(shuffle_now=True, true_count=-1.4, mode=Mode.MANUAL)
+        got = call(state)
+        assert (got.word, got.tone) == ("Shuffle", Tone.ACT)
+        assert got.detail == "Count −1.4 and you are alone. Start a new shoe, then press Shuffle."

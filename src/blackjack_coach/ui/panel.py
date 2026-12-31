@@ -33,7 +33,15 @@ from .sections import (
     TableView,
 )
 from .windows import ToolWindow
-from .wording import AdviceMemory, active_number, call_for, footer_status, guidance, insurance_line
+from .wording import (
+    AdviceMemory,
+    active_number,
+    call_for,
+    footer_status,
+    guidance,
+    insurance_line,
+    why_line,
+)
 
 PANEL_WIDTH = 300
 PANEL_HEIGHT = 692
@@ -112,6 +120,7 @@ class SidePanel(ToolWindow):
             stale=stale,
             source=state.advice_source,
             guidance=guidance(state),
+            why=why_line(advice, state.true_count),
         )
         self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)

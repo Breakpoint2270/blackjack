@@ -242,10 +242,12 @@ class OptionList(QWidget):
     #: Room for this many is always kept, so that nothing below moves from hand to hand.
     USUAL = 4
 
+    _CAPTION = "Average result of each option, in bets"
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.caption = Text(self, 12, ink=theme.DUST)
-        self.caption.setText("Average result of each option, in bets")
+        self.caption.setText(self._CAPTION)
         self.caption.put(LEFT_EDGE, 20, 200)
         self.note = Text(self, 12, ink=theme.DUST, align=RIGHT)
         self.note.put(RIGHT_EDGE - 72, 20, 72)
@@ -260,9 +262,12 @@ class OptionList(QWidget):
         return self._TOP + max(self.USUAL, self.count) * OptionRow.HEIGHT + 5
 
     def show_advice(
-        self, advice: Advice | None, *, pending: bool, stale: bool, source: str, guidance: str
+        self, advice: Advice | None, *, pending: bool, stale: bool, source: str, guidance: str, why: str = ""
     ) -> None:
-        """While the engine is ``pending`` the caption stays, so that only the numbers come and go."""
+        """While the engine is ``pending`` the caption stays, so that only the numbers come and go.
+
+        ``why`` takes the caption's place where the best move is not basic strategy, so that nothing moves.
+        """
         found = options(advice) if advice is not None else ()
         self.count = len(found)
         for row, option in zip(self.rows, found, strict=False):
@@ -272,7 +277,11 @@ class OptionList(QWidget):
         self.guidance.setText(guidance)
         self.guidance.setVisible(bool(guidance))
         self.caption.setVisible(bool(found) or pending)
-        self.note.setVisible(bool(found))
+        why = why if found else ""
+        self.caption.setText(why or self._CAPTION)
+        self.caption.set_ink(theme.CHALK if why else theme.DUST)
+        self.caption.put(LEFT_EDGE, 20, WIDTH if why else 200)
+        self.note.setVisible(bool(found) and not why)
         self.note.setText("updating" if stale else SOURCES.get(source, source))
 
 

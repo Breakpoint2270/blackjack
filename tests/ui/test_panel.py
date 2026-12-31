@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton
 
 from blackjack_coach.interfaces import (
+    Action,
     AddCard,
     AppCommand,
     BetAdvice,
@@ -30,7 +31,7 @@ from blackjack_coach.ui.parts import CardChip
 from blackjack_coach.ui.samples import FIRST_START, LONG_WARNING, MISSED_SHUFFLE, SAME_ROUND, panel_samples
 from blackjack_coach.ui.sections import PLAY_MONEY_NOTE
 
-from .builders import cards, hand, sixteen_against_ten
+from .builders import advice, cards, hand, sixteen_against_ten
 from .inspection import hard_to_read, key, overflow, texts, unnamed, visible
 
 LEFT_BUTTON = Qt.MouseButton.LeftButton
@@ -507,3 +508,33 @@ def test_the_four_split_hands_show_their_own_advice(panel, samples):
 
     lit = [edge(row) != edge(panel.table.dealer) for row in rows]
     assert lit == [False, True, False, False], "only the hand being played has the bar at its left"
+
+
+class TestWhyTheMoveIsNotTheBooks:
+    def state(self, basic, true_count=3.0):
+        ready = sixteen_against_ten()
+        view = ready.hands[0]
+        answer = replace(view.advice, basic=basic)
+        return replace(ready, hands=(replace(view, advice=answer),), true_count=true_count)
+
+    def test_it_stands_above_the_options(self, panel, qapp):
+        panel.render(self.state(Action.STAND))
+        qapp.processEvents()
+        assert "Basic strategy: stand. Count +3.0: hit." in texts(panel)
+        assert "Average result of each option, in bets" not in texts(panel)
+        assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
+
+    def test_and_goes_when_there_is_nothing_to_say(self, panel, qapp):
+        panel.render(self.state(Action.STAND))
+        panel.render(self.state(Action.HIT))
+        qapp.processEvents()
+        assert "Average result of each option, in bets" in texts(panel)
+        assert not any(t.startswith("Basic strategy") for t in texts(panel))
+
+    def test_the_longest_line_fits(self, panel, qapp):
+        answer = advice(("8", "8"), "10", {Action.HIT: -0.4, Action.SURRENDER: -0.5}, source="engine")
+        view = hand("8", "8", advice=replace(answer, basic=Action.SURRENDER))
+        panel.render(PanelState(hands=(view,), dealer=cards("K", first_id=90), true_count=-12.5))
+        qapp.processEvents()
+        assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
+        assert any(t.endswith(": hit.") for t in texts(panel))

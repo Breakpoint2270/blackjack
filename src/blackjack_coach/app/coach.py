@@ -697,9 +697,21 @@ class Coach(QObject):
             past=session.past_rounds(),
             round_done=session.round_done,
             shoe=session.shoe,
+            shuffle_now=self._should_shuffle(),
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,
+        )
+
+    def _should_shuffle(self) -> bool:
+        """Alone at a shoe that has turned against the player, between two rounds."""
+        betting, session = self.config.betting, self.session
+        return (
+            betting.advise_shuffle
+            and not session.cards_on_table
+            and session.alone
+            and session.cards_seen > 0
+            and session.true_count < betting.shuffle_below
         )
 
     def _advice(self, query: HandQuery) -> Advice | None:
@@ -761,6 +773,8 @@ class Coach(QObject):
             return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
             return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
+        if doubt := self.session.rules_doubt():
+            return Level.WARN, doubt
         if self._teacher is not None:
             return Level.OK, "Retraining card recognition. You can go on playing."
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:

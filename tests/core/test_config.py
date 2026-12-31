@@ -167,3 +167,9 @@ class TestTheTrainersTable:
     def test_it_can_be_saved_and_read_again(self):
         config.save(config.for_blackjacktrainer(AppConfig()))
         assert config.load() == config.for_blackjacktrainer(AppConfig())
+
+
+@pytest.mark.parametrize("wrong", [1.0, -21.0])
+def test_the_count_to_shuffle_at_has_limits(wrong):
+    with pytest.raises(ValueError, match="shuffle"):
+        BettingConfig(shuffle_below=wrong)

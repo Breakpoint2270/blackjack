@@ -102,6 +102,18 @@ class InsuranceLine:
     take: bool
 
 
+#: From this true count on, either way, it is the count that makes the difference to basic strategy.
+_COUNT_SPEAKS = 1.0
+
+
+def why_line(advice: Advice | None, true_count: float) -> str:
+    """Why the best move here is not what basic strategy does with this hand. Nothing where the two agree."""
+    if advice is None or advice.basic is None or advice.basic is advice.best:
+        return ""
+    reason = f"Count {signed(true_count, 1)}" if abs(true_count) >= _COUNT_SPEAKS else "These cards"
+    return f"Basic strategy: {MOVE_NAMES[advice.basic].lower()}. {reason}: {MOVE_NAMES[advice.best].lower()}."
+
+
 def insurance_line(advice: Advice | None) -> InsuranceLine | None:
     """The side bet, only when it is on offer."""
     if advice is None or advice.insurance_ev is None:
@@ -234,6 +246,9 @@ def _call_between_rounds(state: PanelState) -> Call:
         return Call("Needs attention", status_text(state), says_status=True)
     if state.level is Level.BUSY:
         return Call("Getting ready", status_text(state), says_status=True)
+    if state.shuffle_now:
+        reason = f"Count {signed(state.true_count, 1)} and you are alone."
+        return Call("Shuffle", f"{reason} Start a new shoe, then press Shuffle.", Tone.ACT)
     if state.bet is not None:
         if state.bet.sit_out:
             return Call("Sit out", _reason(state.bet))

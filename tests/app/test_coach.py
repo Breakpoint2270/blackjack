@@ -179,6 +179,9 @@ def play(qtbot, home, monkeypatch):
     coaches = []
 
     def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
+        # A question nobody answers would wait for ever: unless a test says otherwise, it is closed unanswered.
+        more.setdefault("ask_amount", lambda *_: None)
+        more.setdefault("ask_yes", lambda *_: False)
         coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table, **more)
         coaches.append(coach)
         player = Player(qtbot, coach)
@@ -573,7 +576,7 @@ def test_new_rules_count_at_once_and_the_cards_stay(play):
 
 
 def test_one_click_sets_up_the_trainers_table(play):
-    player = play(ask_amount=lambda *_: None)
+    player = play()
     player.do(AddCard(10), AddCard(7), AddCard(10))
     after = player.do(AppCommand.TRAINER_RULES)
     rules = player.coach.config.rules
@@ -602,7 +605,7 @@ def test_setting_up_asks_for_the_balance_and_then_for_the_table(play):
 def test_a_table_that_is_chosen_already_is_not_asked_for_again(play):
     chosen = []
     config = AppConfig(vision=VisionConfig(calibration=TABLE))
-    player = play(config, ask_amount=lambda *_: None, choose_table=lambda panel: chosen.append(True))
+    player = play(config, choose_table=lambda panel: chosen.append(True))
     player.do(AppCommand.TRAINER_RULES)
     assert chosen == [] and player.coach.config.vision.calibration == TABLE
 
@@ -615,13 +618,55 @@ def test_on_a_new_computer_the_trainers_table_is_offered_once(play, answer, deck
         asked.append(question)
         return answer
 
-    player = play(ask_yes=yes, ask_amount=lambda *_: None)
+    player = play(ask_yes=yes)
     player.coach.first_start()
     player.settled()
     player.files_written()
     assert len(asked) == 1 and "blackjacktrainer.fyi" in asked[0]
     assert player.coach.config.rules.decks == decks
     assert load(paths.config_file()).rules.decks == decks  # there are settings now, so it is not asked again
+
+
+def test_the_panel_says_when_the_cards_do_not_fit_the_settings(play):
+    player = play()
+    mine = AddCard(10, Zone.PLAYER), AddCard(9, Zone.PLAYER)
+    theirs = AddCard(6, Zone.DEALER), AddCard(1, Zone.DEALER), AddCard(5, Zone.DEALER)
+    after = player.do(*mine, *theirs, StartNewRound())
+    assert after.level is Level.WARN
+    assert after.status == "Round 1: the dealer hit a soft 17. Your settings say the dealer stands on it."
+    after = player.do(AppCommand.TRAINER_RULES)
+    assert "soft 17." not in after.status  # its table hits a soft 17
+
+
+def bad_shoe(rounds=3):
+    """Rounds in which only tens are dealt, to me alone: the true count falls below -1."""
+    cards = (
+        AddCard(10, Zone.PLAYER),
+        AddCard(10, Zone.DEALER),
+        AddCard(10, Zone.PLAYER),
+        AddCard(10, Zone.DEALER),
+    )
+    return [command for _ in range(rounds) for command in (*cards, StartNewRound())]
+
+
+def test_alone_at_a_bad_shoe_the_panel_says_to_shuffle(play):
+    player = play()
+    assert not player.do(*bad_shoe(1)).shuffle_now  # not bad enough yet
+    state = player.do(*bad_shoe(2))
+    assert state.true_count < -1 and state.shuffle_now
+    assert player.coach.panel.band.word.text() == "Shuffle"
+    assert not player.do(Shuffle()).shuffle_now
+
+
+def test_not_with_others_at_the_table(play):
+    player = play()
+    state = player.do(*bad_shoe(2), AddCard(10, Zone.OTHER), *bad_shoe(1))
+    assert state.true_count < -1 and not state.shuffle_now
+
+
+def test_nor_when_it_is_not_wanted(play):
+    player = play(AppConfig(betting=BettingConfig(advise_shuffle=False)))
+    assert not player.do(*bad_shoe()).shuffle_now
 
 
 def test_other_ways_of_watching_start_it_anew(watching):

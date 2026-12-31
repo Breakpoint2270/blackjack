@@ -60,11 +60,13 @@ from ..interfaces import (
     true_count,
     value_label,
 )
-from . import same_round
+from . import rules_check, same_round
 from .money import MyRound, Played
 
 #: Ask about a missed shuffle once this much more of the shoe than expected has been dealt.
 PENETRATION_MARGIN = 0.25
+#: After this many rounds without their cards, the others are taken to have left the table.
+_ALONE_AFTER = 3
 #: Questions about cards older than this many rounds are dropped; the best guess stays.
 QUESTION_LIFETIME = 2
 #: Undo reaches back through the present shoe and so many before it. What is older is forgotten.
@@ -352,6 +354,8 @@ class _Past:
     hands: tuple[tuple[int, ...], ...]
     others: tuple[int, ...]
     moves: tuple[MoveView, ...] = ()
+    #: What the round showed about the rules of the table.
+    signs: rules_check.Signs = field(default_factory=rules_check.Signs)
 
 
 @dataclass(slots=True)
@@ -1026,7 +1030,15 @@ class _Replay:
             taken = (m.counted for m in moves if m.assumed and m.counted in (Action.SURRENDER, Action.DOUBLE))
             self.played.append(self._my_round(open=False, assumed=next(taken, None)))
         hands = tuple(tuple(h.cards) for h in self.hands)
-        self.history.append(_Past(self.round, ends, tuple(self.dealer), hands, tuple(self.others), moves))
+        signs = rules_check.signs(
+            self.values(self.dealer),
+            [
+                rules_check.Hand(self.values(h.cards), h.from_split, h.doubled, h.surrendered)
+                for h in self.hands
+            ],
+        )
+        past = _Past(self.round, ends, tuple(self.dealer), hands, tuple(self.others), moves, signs)
+        self.history.append(past)
         self.awaited.clear()
         self.hands, self.dealer, self.others, self.active = [], [], [], 0
         self.seats, self.mine_since, self.insured = {}, None, False
@@ -1068,6 +1080,8 @@ class GameSession:
         self._table_shows = _Table()
         #: The decisions of each round that was handed out, and those of rounds that have turned out otherwise.
         self._handed: dict[tuple[int, int], tuple[Draft, ...]] = {}
+        #: What the rounds of this and earlier shoes showed about the table's rules, by (shoe, round).
+        self._signs: dict[tuple[int, int], rules_check.Signs] = {}
         self._rewrites: dict[tuple[int, int], tuple[Draft, ...]] = {}
         self._state = _Replay(
             rules, manual, right_first=right_first, advised=self._advised, table=self._table_shows
@@ -1971,7 +1985,26 @@ class GameSession:
         ready, self._outbox = self._outbox, []
         return ready
 
+    def _note_the_signs(self) -> None:
+        """The present shoe as it stands now, which may be less than before: Undo takes rounds back."""
+        shoe = self.shoe
+        earlier = {key: found for key, found in self._signs.items() if key[0] < shoe}
+        self._signs = earlier | {(shoe, p.number): p.signs for p in self._state.history}
+
+    @property
+    def alone(self) -> bool:
+        """Nobody else has been seen at the table for a while."""
+        recent = self._state.history[-_ALONE_AFTER:]
+        return not self._state.others and not any(p.others for p in recent)
+
+    def rules_doubt(self) -> str:
+        """A sentence for the panel when the cards do not fit the settings, or nothing."""
+        if self._look is None:  # or else the last round may not be over
+            self._note_the_signs()
+        return rules_check.doubt(self._signs, self.rules, self.shoe)
+
     def _gather_decisions(self, *, all_of_them: bool = False) -> None:
+        self._note_the_signs()  # before a shuffle puts the shoe out of reach
         shoe = self.shoe
         open_ = (*self._state.questions().values(), *self._state.twins_in_doubt().values())
         doubtful = set() if all_of_them else {card.round for card in open_}

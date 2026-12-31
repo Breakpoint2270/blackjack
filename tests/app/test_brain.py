@@ -9,6 +9,7 @@ from blackjack_coach import engine, learning
 from blackjack_coach.app import brain as brain_module
 from blackjack_coach.app.brain import AboutHand, AboutNextRound, Brain, WarmUp
 from blackjack_coach.app.workers import Refusal
+from blackjack_coach.engine.strategy import basic_strategy
 from blackjack_coach.interfaces import Advice, HandQuery, Rules, full_shoe
 
 
@@ -206,3 +207,11 @@ def test_a_challenger_that_cannot_be_loaded_leaves_the_advice_to_the_engine(
         assert AboutHand(query, Rules(), tmp_path).answer().evs == engine.advise(query, Rules()).evs
     assert tried == [tmp_path], "once is enough"
     assert "challenger" in caplog.text and BLOCKED in caplog.text
+
+
+def test_the_advice_says_what_basic_strategy_would_do(tmp_path):
+    rules = Rules(decks=6, hit_soft_17=True, surrender="late")
+    assert WarmUp(rules).answer()
+    answer = AboutHand(SIXTEEN, rules).answer()
+    assert answer.basic is basic_strategy(rules).choose(SIXTEEN)
+    assert answer.basic in answer.evs

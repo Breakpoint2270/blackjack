@@ -147,6 +147,10 @@ class BettingConfig:
     max_bankroll_fraction: float = 0.02
     #: False: at a negative edge suggest the table minimum instead of sitting out.
     can_sit_out: bool = True
+    #: Nobody else at the table: say when to leave a bad shoe by starting a new one.
+    advise_shuffle: bool = True
+    #: The true count below which that is said.
+    shuffle_below: float = -1.0
 
     def __post_init__(self) -> None:
         if self.bankroll < 0:
@@ -163,6 +167,8 @@ class BettingConfig:
             raise ValueError("Kelly fraction must be above 0 and at most 1")
         if not 0 < self.max_bankroll_fraction <= 1:
             raise ValueError("bankroll cap must be above 0 and at most 1")
+        if not -20 <= self.shuffle_below <= 0:
+            raise ValueError("the shuffle count must be between -20 and 0")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -269,6 +275,8 @@ class Advice:
     insurance_ev: float | None = None
     source: str = "engine"
     compute_ms: float = 0.0
+    #: What basic strategy, which does not count cards, does with this hand. None where that was not asked.
+    basic: Action | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -727,6 +735,8 @@ class PanelState:
     cards_left: int = 0
     running_count: int = 0
     true_count: float = 0.0
+    #: Between two rounds, alone at a bad shoe: start a new one.
+    shuffle_now: bool = False
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None

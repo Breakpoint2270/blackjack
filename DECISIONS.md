@@ -25,6 +25,20 @@ shuffle after about three quarters of the shoe (only used to decide when to ask 
 after splitting. The defaults stay as you wrote them, so another simulator is not given these rules by accident; on a
 computer without settings the app asks once which it is to be.
 
+**Cards that do not fit the settings.** Only what a card can prove is taken up, over every round of the session. A
+dealer who draws on a soft 17 shows it by the card. One who stops on it only shows that no card came, which a missed
+card does too, so it is said the second time, and a round in which he drew on one weighs twice as much. Nothing is
+changed by itself.
+
+**Leaving a cold shoe.** Where nobody else gets cards, sitting out changes nothing, so the advice is to start a new shoe.
+"Alone" means no card of anybody else in this round or the three before. The count to leave at is -1: in a simulation
+with blackjacktrainer's rules (10,000 players, 10,000 rounds, half Kelly, shuffles taken to be free, reshuffle at three
+quarters) leaving below -1 won 42.5 per 100 rounds against 20.4 with the smallest bet and playing on, at 3.4 extra
+shuffles per 100 rounds. Below 0 it won 53.9, at 11.9 extra shuffles. It is a setting.
+
+**Why a move is not basic strategy's.** The line names the count when it is at least 1 either way, and otherwise the
+cards, because near zero the difference comes from which cards are left, not from how many high or low ones.
+
 ## Which house edge is "cited"
 
 * Wizard of Odds, [appendix 9, 8 decks S17](https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/): overall

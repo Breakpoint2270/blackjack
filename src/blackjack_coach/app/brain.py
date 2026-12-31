@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -42,8 +42,10 @@ class WarmUp:
 
     def answer(self) -> bool:
         from .. import engine
+        from ..engine.strategy import basic_strategy
 
         engine.warm_up(self.rules)
+        basic_strategy(self.rules)
         if self.models is not None:
             _challenger(self.models, self.rules)
         return True
@@ -61,9 +63,11 @@ class AboutHand:
 
     def answer(self) -> Advice:
         from .. import engine
+        from ..engine.strategy import basic_strategy
 
         advisor = _challenger(self.models, self.rules) if self.models is not None else None
-        return (advisor or engine).advise(self.query, self.rules)
+        advice = (advisor or engine).advise(self.query, self.rules)
+        return replace(advice, basic=basic_strategy(self.rules).choose(self.query))
 
 
 @dataclass(frozen=True, slots=True)

@@ -198,6 +198,9 @@ From top to bottom:
 * **The best move** in large letters, with its value (EV). EV is what the hand brings on average, measured in bets:
   +0.737 means that on average you win 74% of your bet. It is an average over many hands. A good move can still lose.
 * **Every option** with its value. The bar shows how much worse it is than the best one.
+* **Why it is not the usual move.** Above the options, where the best move is not what basic strategy (the chart for
+  people who do not count) does: *Basic strategy: hit. Count +3.2: stand.* Near a count of zero it says **These cards**
+  instead, because then it is the exact cards left that make the difference.
 * **The cards** of this round. Click a card if it is wrong, and pick the right one. A card with a question mark is one
   that the app is not sure about. The **+** at the end of each row adds a card that was
   [missed](#cards-the-screen-misses).
@@ -262,6 +265,10 @@ settings.
 * **Hot** means that the cards left in the shoe favour you, and **Cold** that they favour the dealer. It says nothing
   about any one hand, and it has nothing to do with winning or losing streaks. When the table is hot the app suggests
   more, and when it is cold it says to sit out.
+* **Alone at the table, a cold shoe is left** instead: when the true count is below -1 and nobody else has had cards for
+  a few rounds, the panel says **Shuffle**. Start a new shoe in your simulator and, if the panel does not notice, press
+  **Shuffle** on the pad. In a simulation with the rules of blackjacktrainer.fyi this won about twice as much as playing
+  through the cold shoes with the smallest bet. Turn it off under **Settings** → **Money**, or change the count there.
 
 The balance is kept when you close the app. If you change the bankroll in the settings, it starts again from there.
 
@@ -348,6 +355,11 @@ keeps nothing until you press **Save**. On a computer that has no settings yet, 
 The site does not say when it shuffles. The app expects three quarters of the shoe, and notices the real shuffles.
 
 For any other simulator: many print their rules above the table. Set the same here.
+
+**The panel tells you when the cards do not fit the rules**: a dealer who takes a card on a soft 17 where the settings
+say he stands, or stops on one twice where they say he hits, a doubled card on a split hand where that is not allowed,
+more hands than you may split to, or a split ace that takes another card. Check the settings then, or the card in the
+round it names.
 
 At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
 that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.

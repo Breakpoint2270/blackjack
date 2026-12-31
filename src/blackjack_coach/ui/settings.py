@@ -127,6 +127,12 @@ MONEY: tuple[Field, ...] = (
         "I can sit out a round",
         note="Otherwise the smallest bet is suggested when the house has the edge.",
     ),
+    Switch(
+        "betting.advise_shuffle",
+        "When I play alone, tell me to leave a bad shoe",
+        note="Sitting out does not help where nobody else gets cards. A new shoe does.",
+    ),
+    Number("betting.shuffle_below", "Leave it when the true count is below"),
 )
 
 SCREEN: tuple[Field, ...] = (

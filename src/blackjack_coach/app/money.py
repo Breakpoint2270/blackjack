@@ -103,7 +103,8 @@ def _hand_result(hand: Played, dealer: Sequence[int], rules: Rules) -> float | N
 
 
 def _dealer_has_blackjack(dealer: Sequence[int]) -> bool:
-    return len(dealer) >= 2 and {dealer[0], dealer[1]} == {1, 10}
+    """With more than two cards it is none, whatever the first two: one that was added later stands at the end."""
+    return len(dealer) == 2 and set(dealer) == {1, 10}
 
 
 def _could_have_blackjack(dealer: Sequence[int]) -> bool:

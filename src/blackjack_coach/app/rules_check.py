@@ -46,8 +46,9 @@ def _in_the_dealers_way(hand: Hand) -> bool:
     return bool(hand.cards) and not hand.surrendered and total <= 21 and not natural
 
 
-def signs(dealer: Sequence[int], hands: Sequence[Hand]) -> Signs:
-    hit = any(_soft_17(dealer[:n]) for n in range(2, len(dealer)))
+def signs(dealer: Sequence[int], hands: Sequence[Hand], *, in_order: bool = True) -> Signs:
+    """``in_order``: the dealer's cards are listed as they were dealt, so what he had before each one is known."""
+    hit = in_order and any(_soft_17(dealer[:n]) for n in range(2, len(dealer)))
     stood = len(dealer) >= 2 and _soft_17(dealer) and any(map(_in_the_dealers_way, hands))
     return Signs(
         hit,

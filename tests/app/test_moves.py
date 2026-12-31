@@ -1,17 +1,21 @@
 """Surrender and double: two moves that the cards do not always show."""
 
-from blackjack_coach.app.money import Played
+import pytest
+
+from blackjack_coach.app.money import Bankroll, Played
 from blackjack_coach.app.session import price_decisions
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
     Advice,
+    CardRetracted,
     MoveView,
     NewRound,
     NextHand,
     ReportAction,
     Rules,
     SayMove,
+    Shuffle,
     StartNewRound,
     Undo,
     Zone,
@@ -274,3 +278,209 @@ class TestTheUserSetsItRight:
         ((shoe, number, drafts),) = s.take_rewrites()
         assert (shoe, number, [d.chosen for d in drafts]) == (1, 1, [Action.STAND])
         assert s.take_rewrites() == []
+
+
+def settled(session, rules=LATE, bet=10):
+    """What the rounds of the session came to, in chips, with the same bet on each."""
+    bank = Bankroll(1000, min_bet=bet)
+    bank.offer(bet)
+    bank.follow(session.my_rounds(), rules)
+    return bank.balance - 1000
+
+
+DAS_LATE = Rules(surrender="late", double_after_split=True)
+
+
+class TestTheShuffleEndsTheRoundToo:
+    """ "Shuffle" may be pressed with the finished round still on the table."""
+
+    def test_after_a_double_that_was_advised(self):
+        s = play(manual(DAS_LATE), 5, dealer(10), 6)
+        told(s, Action.DOUBLE)
+        play(s, 9, dealer(8))
+        before = settled(s, DAS_LATE)
+        play(s, Shuffle())
+        assert (before, settled(s, DAS_LATE)) == (20.0, 20.0)
+        assert [d.chosen for _, d in s.collect_decisions()] == [Action.DOUBLE]
+
+    def test_after_a_surrender_that_was_advised(self):
+        s = sixteen(advised=Action.SURRENDER)
+        play(s, dealer(7))
+        before = settled(s)
+        play(s, Shuffle())
+        assert (before, settled(s)) == (-5.0, -5.0)
+
+
+def missed_double(*, turned_one_before=False):
+    """The screen shows 5 and 6 against a 10, the panel says to double, and the dealer's second card turns up
+    without my third one having been seen."""
+    s = screen(DAS_LATE)
+    if turned_one_before:
+        play(s, seen(20, "5"), seen(21, "10", zone=Zone.DEALER), seen(22, "4"), seen(23, "9", turned=True))
+        play(s, seen(24, "8", zone=Zone.DEALER), NewRound(24.5))
+        s.collect_decisions()
+    play(s, seen(31, "5"), seen(32, "10", zone=Zone.DEALER), seen(33, "6"))
+    told(s, Action.DOUBLE)
+    return play(s, seen(34, "8", zone=Zone.DEALER))
+
+
+class TestADoubleCardThatWasNotSeen:
+    @pytest.mark.parametrize("when", ["before the round is over", "in Last round"])
+    def test_typed_in_after_the_dealer_turned_over(self, when):
+        s = missed_double()
+        if when == "in Last round":
+            play(s, NewRound(35.0), AddCard(9, Zone.PLAYER, round=1))
+        else:
+            play(s, AddCard(9, Zone.PLAYER), NewRound(35.0))
+        assert hands(s) == (Played((5, 6, 9), doubled=True),)
+        assert settled(s, DAS_LATE) == 20.0
+        assert [(d.chosen, d.query.cards) for _, d in s.collect_decisions()] == [(Action.DOUBLE, (5, 6))]
+        (move,) = s.past_rounds()[-1].moves
+        assert (move.counted, move.other, move.assumed) == (Action.DOUBLE, Action.HIT, True)
+
+    def test_i_only_hit_can_still_be_said(self):
+        s = play(missed_double(), AddCard(9, Zone.PLAYER), NewRound(35.0), SayMove(1, 0, Action.HIT))
+        assert hands(s) == (Played((5, 6, 9)),) and settled(s, DAS_LATE) == 10.0
+        drafts = [d for _, d in s.collect_decisions()]
+        assert [(d.chosen, len(d.query.cards)) for d in drafts] == [(Action.HIT, 2), (Action.STAND, 3)]
+
+    def test_i_doubled_is_heard(self):
+        s = play(missed_double(), AddCard(9, Zone.PLAYER), ReportAction(Action.DOUBLE), NewRound(35.0))
+        assert hands(s)[0].doubled
+        (move,) = s.past_rounds()[-1].moves
+        assert not move.assumed
+
+    def test_a_typed_card_does_not_say_how_it_lay(self):
+        s = missed_double(turned_one_before=True)
+        play(s, AddCard(9, Zone.PLAYER), NewRound(35.0))
+        assert hands(s)[0].doubled
+
+
+EARLY = Rules(surrender="early")
+
+
+class TestEarlySurrenderAgainstADealerWithBlackjack:
+    """The surrender comes before the dealer looks, so it saves half even against a blackjack."""
+
+    def test_as_advised(self):
+        s = sixteen(EARLY, advised=Action.SURRENDER)
+        play(s, dealer(1), StartNewRound())
+        assert hands(s)[0].surrendered and settled(s, EARLY) == -5.0
+        assert [d.chosen for _, d in s.collect_decisions() if not d.insurance] == [Action.SURRENDER]
+
+    def test_not_advised_so_nothing_was_decided_but_it_can_still_be_said(self):
+        s = sixteen(EARLY, advised=Action.HIT)
+        play(s, dealer(1), StartNewRound())
+        assert not hands(s)[0].surrendered and settled(s, EARLY) == -10.0
+        assert [d for _, d in s.collect_decisions() if not d.insurance] == []
+        (move,) = s.past_rounds()[-1].moves
+        assert move.other is Action.SURRENDER
+        play(s, SayMove(1, 0, Action.SURRENDER))
+        assert settled(s, EARLY) == -5.0
+        s.collect_decisions()
+        assert [d.chosen for _, _, ds in s.take_rewrites() for d in ds] == [Action.SURRENDER]
+
+    def test_where_the_surrender_is_late_the_round_is_just_over(self):
+        s = sixteen(LATE, advised=Action.SURRENDER)
+        play(s, dealer(1), StartNewRound())
+        assert not hands(s)[0].surrendered and s.past_rounds()[-1].moves == ()
+
+
+class TestWhatWasSaidOutlastsASecondLook:
+    def round_with_my_word(self):
+        s = screen(LATE)
+        play(s, seen(1, "10"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"))
+        told(s, Action.SURRENDER)
+        play(s, seen(4, "9", zone=Zone.DEALER), NewRound(9.0), SayMove(1, 0, Action.STAND))
+        assert settled(s) == -10.0
+        return s
+
+    def test_the_table_is_chosen_again(self):
+        s = self.round_with_my_word()
+        s.set_manual(True)
+        s.set_manual(False)
+        s.first_look(
+            [seen(1, "10"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"), seen(4, "9", zone=Zone.DEALER)]
+        )
+        play(s, NewRound(30.0))
+        assert not hands(s)[0].surrendered and settled(s) == -10.0
+
+    def test_a_window_covered_the_table(self):
+        s = self.round_with_my_word()
+        play(s, *[CardRetracted(i) for i in (1, 2, 3, 4)])
+        play(s, seen(11, "10"), seen(12, "10", zone=Zone.DEALER), seen(13, "6"))
+        play(s, seen(14, "9", zone=Zone.DEALER), NewRound(20.0))
+        assert not hands(s)[0].surrendered and settled(s) == -10.0
+
+    def test_it_is_not_put_on_another_hand(self):
+        s = self.round_with_my_word()
+        play(s, *[CardRetracted(i) for i in (1, 2, 3, 4)])
+        play(s, seen(11, "10"), seen(12, "7", zone=Zone.DEALER), seen(13, "6"))
+        told(s, Action.SURRENDER)
+        play(s, seen(14, "10", zone=Zone.DEALER), NewRound(20.0))
+        assert hands(s)[0].surrendered
+
+
+def test_a_dealer_who_stops_short_proves_nothing_when_others_are_playing():
+    s = screen(LATE)
+    play(s, seen(1, "10"), seen(2, "7", zone=Zone.DEALER), seen(9, "9", zone=Zone.OTHER), seen(3, "6"))
+    play(s, seen(10, "9", zone=Zone.OTHER))
+    told(s, Action.HIT)
+    play(s, seen(11, "5", zone=Zone.DEALER), NewRound(20.0))  # he had 12; a card of his was not seen
+    assert not hands(s)[0].surrendered
+
+
+class TestRulesThatAreChangedMidShoe:
+    """What is over was played by the rules of its time. Nothing about it is read, priced or paid anew."""
+
+    def test_logged_decisions_are_not_priced_again(self):
+        s = play(manual(Rules()), *(10, dealer(10), 7, dealer(8), StartNewRound()) * 3)
+        assert len(s.collect_decisions()) == 3
+        s.set_rules(LATE)
+        play(s, 10)
+        assert s.collect_decisions() == [] and s.take_rewrites() == []
+
+    def test_a_surrender_stays_one_where_the_new_table_has_none(self):
+        s = sixteen(advised=Action.SURRENDER)
+        play(s, dealer(7), StartNewRound())
+        s.collect_decisions()
+        s.set_rules(Rules())
+        assert hands(s)[0].surrendered and settled(s, Rules()) != 0
+        assert s.collect_decisions() == [] and s.take_rewrites() == []
+
+    def test_the_round_on_the_table_is_played_by_the_new_rules(self):
+        s = sixteen(Rules())
+        s.set_rules(LATE)
+        play(s, ReportAction(Action.SURRENDER), dealer(7), StartNewRound())
+        assert hands(s)[0].surrendered
+
+    def test_undo_takes_back_a_card_and_not_the_rules(self):
+        s = play(manual(Rules()), 10, dealer(10), 6)
+        s.set_rules(LATE)
+        play(s, Undo(), 6, ReportAction(Action.SURRENDER), StartNewRound())
+        assert s.rules == LATE and hands(s)[0].surrendered
+
+    def test_old_shoes_keep_theirs(self):
+        s = sixteen(advised=Action.SURRENDER)
+        play(s, dealer(7), Shuffle())
+        s.set_rules(Rules())  # no surrender at this table
+        assert s.my_rounds()[0].hands[0].surrendered
+        for _ in range(50):
+            play(s, 10, dealer(10), 7, dealer(8), Shuffle())
+        assert s.take_forgotten()[0].hands[0].surrendered  # also when the shoe drops out for good
+
+
+class TestTheMoneyOfARoundThatIsOverButStillOnTheTable:
+    """Typed cards stay until the next one. The balance does not wait for that to know what was surrendered."""
+
+    def test_a_surrender(self):
+        s = sixteen(advised=Action.SURRENDER)
+        play(s, dealer(7))
+        assert s.round_done and settled(s) == -5.0
+
+    def test_a_double(self):
+        s = play(manual(DAS_LATE), 5, dealer(10), 6)
+        told(s, Action.DOUBLE)
+        play(s, 9, dealer(8))
+        assert s.round_done and settled(s, DAS_LATE) == 20.0
+        assert [d for _, d in s.collect_decisions()] == []  # it may yet be put right

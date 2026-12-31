@@ -708,7 +708,7 @@ class Coach(QObject):
         betting, session = self.config.betting, self.session
         return (
             betting.advise_shuffle
-            and not session.cards_on_table
+            and (not session.cards_on_table or session.round_done)  # typed cards stay until the next one
             and session.alone
             and session.cards_seen > 0
             and session.true_count < betting.shuffle_below

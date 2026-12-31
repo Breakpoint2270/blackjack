@@ -206,6 +206,8 @@ def call_for(state: PanelState, memory: AdviceMemory) -> Call:
         return Call(
             "Paused", "Cards on the table are not being followed" if watching else "Press play to go on"
         )
+    if state.shuffle_now and state.round_done:  # before the next card, which starts the next round
+        return _call_between_rounds(state)
     if state.hands:
         return _call_for_hand(active_number(state), state, memory)
     if state.dealer or state.others:

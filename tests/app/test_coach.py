@@ -658,6 +658,14 @@ def test_alone_at_a_bad_shoe_the_panel_says_to_shuffle(play):
     assert not player.do(Shuffle()).shuffle_now
 
 
+def test_nor_does_it_wait_for_new_round(play):
+    """Typed cards stay on the table until the next one, which starts the next round."""
+    player = play()
+    state = player.do(*bad_shoe(3)[:-1])
+    assert state.round_done and state.true_count < -1 and state.shuffle_now
+    assert player.coach.panel.band.word.text() == "Shuffle"
+
+
 def test_not_with_others_at_the_table(play):
     player = play()
     state = player.do(*bad_shoe(2), AddCard(10, Zone.OTHER), *bad_shoe(1))

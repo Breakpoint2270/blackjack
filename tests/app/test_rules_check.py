@@ -7,6 +7,7 @@ from blackjack_coach.interfaces import (
     AddCard,
     CorrectCard,
     HandsLayout,
+    NewRound,
     ReportAction,
     Rules,
     Shuffle,
@@ -87,6 +88,25 @@ class TestTheDealerAndSoft17:
         s = manual(H17)
         for _ in range(2):
             play(s, me(10), dealer(10), me(9), dealer(7), StartNewRound())
+        assert s.rules_doubt() == ""
+
+
+class TestACardThatWasTypedInAfterwards:
+    """Its place among the dealer's cards says nothing about when it was dealt. Here he had 6, 10 and an ace: a
+    hard 17, not a soft one that he went on to hit."""
+
+    def table(self):
+        cards = (seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "9"), seen(4, "A", Zone.DEALER))
+        return play(screen(), *cards)
+
+    def test_while_the_round_is_on(self):
+        s = play(self.table(), dealer(10))
+        assert s.rules_doubt() == ""
+        play(s, NewRound(9.0))
+        assert s.rules_doubt() == ""
+
+    def test_after_the_round_is_over(self):
+        s = play(self.table(), NewRound(9.0), AddCard(10, Zone.DEALER, round=1))
         assert s.rules_doubt() == ""
 
 

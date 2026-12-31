@@ -402,6 +402,11 @@ def test_an_answer_finds_its_round_although_its_cards_were_counted_anew() -> Non
     assert money.stake == 100.0
 
 
+def test_a_dealer_with_three_cards_has_no_blackjack() -> None:
+    """One that was added afterwards stands at the end, so a 10 and an ace may seem to have come first."""
+    assert result(one(10, 8), (10, 1, 6), False, S17) == 1.0
+
+
 # -- What a round came to does not change afterwards --
 
 

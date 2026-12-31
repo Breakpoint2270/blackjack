@@ -69,6 +69,11 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Few cards left.** The engine refuses to answer when the shoe could run out in the middle of the hand, and the
   panel says so, instead of showing numbers that would not be exact. It sets aside 30 points for a split hand that goes
   over, 21 for the last one and 16 for the dealer.
+* **Early surrender.** It is chosen before the dealer looks for blackjack, so while it is on offer the figures for the
+  other moves are for before the look too, each with the chance of losing to a blackjack in it. Simulated with 6 decks
+  and a dealer who stands on soft 17, over 20 million rounds each: -0.60% without surrender, -0.53% with late and
+  +0.03% with early surrender. At the same time a mistake was mended: late surrender at a table without a peek was
+  priced at half a bet, although a dealer blackjack takes all of it there.
 * **The bet limit has the last word.** If even the table minimum is more than the largest share of the bankroll that you
   allow, the advice is to sit out.
 

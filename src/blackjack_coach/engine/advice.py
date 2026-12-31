@@ -79,8 +79,15 @@ def advise(q: HandQuery, rules: Rules) -> Advice:
             case Action.SPLIT:
                 ev = Split(shoe, q.cards[0], up, rules).value(hands_after_split)
             case Action.SURRENDER:
-                ev = -0.5 * no_blackjack
+                # Without a peek the dealer may turn out to have blackjack, and a late surrender is then none.
+                theirs = 0.0 if rules.dealer_peeks else dealer_blackjack(shoe, up)
+                ev = -0.5 * no_blackjack - 0.5 * theirs
         evs[action] = float(ev / no_blackjack)
+    if rules.surrender is SurrenderRule.EARLY and Action.SURRENDER in evs:
+        # It is chosen before anybody knows of a blackjack, so every move carries the risk of one. (Without
+        # a peek the figures carry it already, and ``no_blackjack`` is 1.)
+        evs = {a: ev * no_blackjack - (1.0 - no_blackjack) for a, ev in evs.items()}
+        evs[Action.SURRENDER] = -0.5
 
     next_card = _next_card(shoe, up, rules)
     odds = played.odds[0] / no_blackjack
@@ -196,11 +203,16 @@ class AgainstUpcard:
             lost = 2.0 if played.move[hand] == DOUBLE else 1.0  # what a dealer blackjack takes
             if a == b and a in self.splits and self.splits[a].value(2) > ev:
                 ev, square, lost = self.splits[a].value(2), self.splits[a].square(2), 2.0
-            if rules.surrender is SurrenderRule.LATE and -0.5 * act > ev:
-                ev, square, lost = -0.5 * act, 0.25 * act, 0.5
+            if rules.surrender is SurrenderRule.LATE:
+                # Without a peek the dealer may turn out to have blackjack, which takes the whole bet after all.
+                theirs = 0.0 if rules.dealer_peeks else blackjack
+                if -0.5 * act - 0.5 * theirs > ev:
+                    ev, square, lost = -0.5 * act - 0.5 * theirs, 0.25 * act + 0.75 * theirs, 1.0
             if rules.dealer_peeks:
                 # The dealer's blackjack ends the round before the player can add to the bet.
                 ev, square, lost = ev - blackjack, square + blackjack, 1.0
+            if rules.surrender is SurrenderRule.EARLY and ev < -0.5:
+                ev, square, lost = -0.5, 0.25, 0.5  # half is safe even from a blackjack
         if self.up == 1 and insurance_ev(unseen) > 0:
             # Half a bet more: +1 with a dealer blackjack, -1/2 without.
             with_blackjack = -lost * blackjack

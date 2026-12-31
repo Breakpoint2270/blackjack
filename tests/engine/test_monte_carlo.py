@@ -39,6 +39,9 @@ CASES = {
     "hit split aces": (Rules(max_split_hands=3, resplit_aces=True, hit_split_aces=True), (1, 1), 9),
     "two decks, three cards": (Rules(decks=2), (2, 3, 8), 3),
     "one deck, soft hand": (Rules(decks=1, hit_soft_17=True), (1, 2), 5),
+    "early surrender, 16 v 10": (Rules(surrender=SurrenderRule.EARLY), (10, 6), 10),
+    "early surrender, pair v ace": (Rules(surrender=SurrenderRule.EARLY, hit_soft_17=True), (8, 8), 1),
+    "late surrender, no peek": (Rules(surrender=SurrenderRule.LATE, dealer_peeks=False), (10, 6), 1),
 }
 
 

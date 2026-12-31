@@ -90,6 +90,7 @@ def hand_total(cards: Iterable[int]) -> tuple[int, bool]:
 class SurrenderRule(StrEnum):
     NONE = "none"
     LATE = "late"  # give up half the bet, after the dealer has checked for blackjack
+    EARLY = "early"  # give up half the bet before the dealer checks, so it is safe from a blackjack too
 
 
 class DoubleRule(StrEnum):
@@ -235,7 +236,7 @@ def legal_actions(q: HandQuery, rules: Rules) -> tuple[Action, ...]:
             and (not q.split_aces or rules.resplit_aces)
         ):
             actions.append(Action.SPLIT)
-        if rules.surrender is SurrenderRule.LATE and not q.from_split:
+        if rules.surrender is not SurrenderRule.NONE and not q.from_split:
             actions.append(Action.SURRENDER)
     return tuple(actions)
 
@@ -259,6 +260,7 @@ class Advice:
 
     With ``rules.dealer_peeks`` and a dealer ace or ten showing, ``evs``, ``next_card``, ``bust_if_hit``
     and ``dealer`` are conditional on the dealer not having blackjack: the player only gets to act then.
+    Where an early surrender is on offer, ``evs`` are for before the dealer looks, because it is chosen then.
     """
 
     query: HandQuery

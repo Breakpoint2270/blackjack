@@ -354,7 +354,9 @@ keeps nothing until you press **Save**. On a computer that has no settings yet, 
 
 The site does not say when it shuffles. The app expects three quarters of the shoe, and notices the real shuffles.
 
-For any other simulator: many print their rules above the table. Set the same here.
+For any other simulator: many print their rules above the table. Set the same here. **Surrender** comes in two kinds:
+**late**, after the dealer has checked for blackjack, which is the usual one, and **early**, before. Early surrender is
+rare and worth much more to you, about 0.6% of every bet.
 
 **The panel tells you when the cards do not fit the rules**: a dealer who takes a card on a soft 17 where the settings
 say he stands, or stops on one twice where they say he hits, a doubled card on a split hand where that is not allowed,

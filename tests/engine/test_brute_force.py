@@ -1,5 +1,7 @@
 """The engine against brute force on tiny shoes. Both are exact, so they must agree to rounding error."""
 
+from fractions import Fraction
+
 import pytest
 
 from blackjack_coach.engine import advise, next_card_odds, next_round_edge
@@ -91,6 +93,64 @@ def test_splitting_again_is_exact(pair, up, unseen, rules):
         assert ev >= float(other) - EXACT, asked
 
 
+EARLY = SurrenderRule.EARLY
+
+SURRENDER_HANDS = [
+    ((10, 6), 10, MIXED, Rules(surrender=EARLY)),
+    ((10, 6), 1, MIXED, Rules(surrender=EARLY, hit_soft_17=True)),
+    ((10, 2), 4, RICH, Rules(surrender=EARLY)),
+    ((6, 5), 10, MIXED, Rules(surrender=EARLY)),
+    ((10, 6), 1, MIXED, Rules(surrender=EARLY, dealer_peeks=False)),
+    ((10, 6), 10, MIXED, Rules(surrender=LATE, dealer_peeks=False)),
+    ((10, 6), 1, MIXED, Rules(surrender=LATE, dealer_peeks=False)),
+    ((8, 8), 10, MIXED, Rules(surrender=EARLY)),
+    ((8, 8), 1, MIXED, Rules(surrender=EARLY, dealer_peeks=False, double_after_split=True)),
+]
+
+
+def exact_ev(cards, action, up, unseen, rules):
+    """The brute force's figure for one move of the first decision, on the same terms as ``Advice.evs``.
+
+    Where the player may give up before the dealer looks, every move has to carry the risk of the blackjack.
+    """
+    theirs = brute.blackjack_chance(up, unseen)
+    if action is Action.SURRENDER:
+        if rules.surrender is EARLY or rules.dealer_peeks:
+            return Fraction(-1, 2)
+        return Fraction(-1, 2) * (1 - theirs) - theirs
+    if action is Action.SPLIT:
+        ev = brute.mean(brute.split(cards[0], up, unseen, rules, lambda count: False))
+    else:
+        ev = brute.mean(brute.one_hand(cards, action, up, unseen, rules))
+    if rules.surrender is EARLY and rules.dealer_peeks:
+        return ev * (1 - theirs) - theirs
+    return ev
+
+
+@pytest.mark.parametrize(("cards", "up", "unseen", "rules"), SURRENDER_HANDS)
+def test_surrender_and_what_it_is_weighed_against(cards, up, unseen, rules):
+    evs = advise(HandQuery(cards, up, unseen), rules).evs
+    assert Action.SURRENDER in evs
+    for action, ev in evs.items():
+        assert ev == pytest.approx(float(exact_ev(cards, action, up, unseen, rules)), abs=EXACT), action
+
+
+@pytest.mark.parametrize("dealer_peeks", [True, False])
+def test_a_natural_has_nothing_to_give_up(dealer_peeks):
+    advice = advise(HandQuery((1, 10), 1, MIXED), Rules(dealer_peeks=dealer_peeks, surrender=EARLY))
+    assert set(advice.evs) == {Action.STAND}
+    # A push against the dealer's blackjack. With a peek the figure is for after it, as with no surrender.
+    theirs = 0.0 if dealer_peeks else float(brute.blackjack_chance(1, MIXED))
+    assert advice.evs[Action.STAND] == pytest.approx(1.5 * (1 - theirs), abs=EXACT)
+
+
+def test_three_cards_are_past_the_surrender_and_past_the_peek():
+    q = HandQuery((4, 2, 10), 10, MIXED)
+    early = advise(q, Rules(surrender=EARLY)).evs
+    none = advise(q, Rules()).evs
+    assert early == pytest.approx(none, abs=EXACT)
+
+
 @pytest.mark.parametrize("up", [1, 10, 6])
 @pytest.mark.parametrize("peek", [True, False])
 def test_next_card_odds(up, peek):
@@ -123,6 +183,10 @@ def test_insurance():
         ((3, 1, 0, 2, 1, 0, 0, 2, 0, 5), Rules(surrender=LATE, hit_split_aces=True)),
         ((2, 0, 0, 0, 2, 0, 3, 0, 1, 5), Rules(dealer_peeks=False)),
         ((1, 0, 0, 0, 2, 0, 3, 0, 3, 2), Rules(dealer_peeks=False, blackjack_payout=1.2)),
+        ((3, 1, 0, 2, 1, 0, 0, 2, 0, 5), Rules(surrender=SurrenderRule.EARLY)),
+        ((2, 0, 0, 2, 0, 3, 0, 0, 0, 8), Rules(surrender=SurrenderRule.EARLY, hit_soft_17=True)),
+        ((3, 1, 0, 2, 1, 0, 0, 2, 0, 5), Rules(surrender=SurrenderRule.EARLY, dealer_peeks=False)),
+        ((3, 1, 0, 2, 1, 0, 0, 2, 0, 5), Rules(surrender=LATE, dealer_peeks=False)),
     ],
 )
 def test_edge_before_the_deal(shoe, rules):
@@ -141,6 +205,8 @@ def test_edge_before_the_deal(shoe, rules):
         ((2, 0, 0, 2, 0, 3, 0, 0, 0, 8), Rules(max_split_hands=1)),  # insurance is worth taking here
         ((2, 0, 0, 0, 2, 0, 3, 0, 1, 5), Rules(max_split_hands=1, dealer_peeks=False)),
         ((3, 1, 0, 2, 0, 0, 0, 3, 0, 5), Rules(max_split_hands=1, surrender=LATE, hit_soft_17=True)),
+        ((3, 1, 0, 2, 0, 0, 0, 3, 0, 5), Rules(max_split_hands=1, surrender=SurrenderRule.EARLY)),
+        ((3, 1, 0, 2, 0, 0, 0, 3, 0, 5), Rules(max_split_hands=1, surrender=LATE, dealer_peeks=False)),
     ],
 )
 def test_variance_is_exact_without_splits(shoe, rules):

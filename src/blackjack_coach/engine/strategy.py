@@ -105,6 +105,7 @@ class _Column(NamedTuple):
     ev: np.ndarray  # [hand, STAND | HIT | DOUBLE] with perfect play afterwards; -inf: not allowed
     split: np.ndarray  # [value of the pair], -inf: not allowed
     insurance: np.ndarray  # [hand] EV of insurance if this were the first decision
+    give_up: np.ndarray  # [hand] what surrendering is worth, on the terms of ``ev``; -inf: not offered
 
 
 def _column(shoe: np.ndarray, up: int, rules: Rules) -> tuple[_Column, float, float]:
@@ -112,10 +113,19 @@ def _column(shoe: np.ndarray, up: int, rules: Rules) -> tuple[_Column, float, fl
     hands = player_hands()
     unseen = without(shoe, up)
     left = np.maximum(unseen.sum() - hands.size, 1.0)
-    act = np.ones(len(left))
-    if rules.dealer_peeks and up in (1, 10):
+    theirs = np.zeros(len(left))  # chance that the hidden card gives the dealer blackjack
+    if up in (1, 10):
         hole = 9 if up == 1 else 0
-        act = np.maximum(1.0 - (unseen[hole] - hands.cards[:, hole]) / left, 1e-9)
+        theirs = (unseen[hole] - hands.cards[:, hole]) / left
+    act = np.maximum(1.0 - theirs, 1e-9) if rules.dealer_peeks else np.ones(len(left))
+    match rules.surrender:  # what giving up the hand is worth, to be compared with ``ev``
+        case SurrenderRule.NONE:
+            give_up = np.full(len(left), -np.inf)
+        case SurrenderRule.LATE:
+            give_up = -0.5 - (0.0 if rules.dealer_peeks else 0.5 * theirs) * np.ones(len(left))
+        case SurrenderRule.EARLY:
+            # -0.5 before the dealer looks. ``ev`` is for after the look: act * ev - (1 - act) before it.
+            give_up = 0.5 / act - 1.0
     table = AgainstUpcard(unseen, up, rules)
     reached, _ = how_often(unseen, table.start, table.played.move)
     split = np.full(11, -np.inf)
@@ -126,6 +136,7 @@ def _column(shoe: np.ndarray, up: int, rules: Rules) -> tuple[_Column, float, fl
         ev=table.played.ev / act[:, None],
         split=split,
         insurance=3.0 * (unseen[9] - hands.cards[:, 9]) / left - 1.0,
+        give_up=give_up,
     )
     return column, *table.average()
 
@@ -139,12 +150,11 @@ def _gains(column: _Column, rules: Rules) -> Chart:
     is_pair = np.zeros(len(entries), np.bool_)
     is_pair[pairs] = True
     stand, hit, double = column.ev[:, STAND], column.ev[:, HIT], column.ev[:, DOUBLE]
-    give_up = -0.5 if rules.surrender is SurrenderRule.LATE else -np.inf
-
+    give_up = column.give_up
     # A pair is one exact hand, so its entry simply follows the EVs of that hand.
     otherwise = column.ev[pairs].max(axis=1)
     split = np.append(-1.0, column.split[1:] - otherwise)
-    surrender_pair = np.append(-1.0, give_up - np.maximum(column.split[1:], otherwise))
+    surrender_pair = np.append(-1.0, give_up[pairs] - np.maximum(column.split[1:], otherwise))
 
     # Pairs that are split are not played as a total. They hardly count here, but they decide the entry
     # where no other hand has that total (a pair that may not be split any more is played by it).
@@ -161,7 +171,7 @@ def _gains(column: _Column, rules: Rules) -> Chart:
     doubles = gain(double, move, may_double)
     move = np.where(may_double & (doubles[entries] > 0), double, move)
     first = (hands.size == 2) & ~is_pair
-    surrenders = gain(np.full(len(move), give_up), move, first & np.isfinite(give_up))
+    surrenders = gain(give_up, move, first & np.isfinite(give_up))
     return Chart(surrender_pair, split, surrenders, doubles, hits)
 
 
@@ -264,6 +274,7 @@ def _at_decision(known: _Column, up: int, true_count: float, rules: Rules) -> _C
         ev=np.stack([between(known.ev[:, :, move], every) for move in (STAND, HIT, DOUBLE)], axis=1),
         split=between(known.split, pairs),
         insurance=between(known.insurance, every),
+        give_up=between(known.give_up, every),
     )
 
 
@@ -347,7 +358,7 @@ def format_chart(strategy: Strategy, true_count: float = 0.0) -> str:
     lines = [f"{'dealer shows':12}" + "".join(f"{value_label(up):>4}" for up in ups)]
     lines += [f"{name:12}" + "".join(f"{move:>4}" for move in moves) for name, moves in rows]
     legend = "H hit, S stand, D double (else hit), Ds double (else stand), P split"
-    if strategy.rules.surrender is SurrenderRule.LATE:
+    if strategy.rules.surrender is not SurrenderRule.NONE:
         legend += ", R surrender (else: h hit, s stand, p split)"
     return "\n".join([*lines, legend])
 
@@ -358,7 +369,7 @@ def describe(rules: Rules) -> str:
         f"dealer {'hits' if rules.hit_soft_17 else 'stands on'} soft 17",
         f"blackjack pays {rules.blackjack_payout:g} to 1",
         f"{'' if rules.double_after_split else 'no '}double after split",
-        "late surrender" if rules.surrender is SurrenderRule.LATE else "no surrender",
+        "no surrender" if rules.surrender is SurrenderRule.NONE else f"{rules.surrender} surrender",
         f"up to {rules.max_split_hands} hands after splitting"
         if rules.max_split_hands > 1
         else "no splitting",
@@ -381,7 +392,9 @@ def add_rule_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--h17", action="store_true", help="dealer hits soft 17")
     parser.add_argument("--payout", type=float, default=d.blackjack_payout, help="1.5 for 3:2, 1.2 for 6:5")
     parser.add_argument("--das", action="store_true", help="double after split allowed")
-    parser.add_argument("--surrender", action="store_true", help="late surrender offered")
+    surrender = parser.add_mutually_exclusive_group()
+    surrender.add_argument("--surrender", action="store_true", help="late surrender offered")
+    surrender.add_argument("--early-surrender", action="store_true", help="early surrender offered")
     parser.add_argument(
         "--resplit", type=int, default=d.max_split_hands, metavar="HANDS",
         help=f"hands one hand can become, 1 to 4 (default {d.max_split_hands}: split once)",
@@ -397,7 +410,11 @@ def rules_from(args: argparse.Namespace) -> Rules:
         hit_soft_17=args.h17,
         blackjack_payout=args.payout,
         double_after_split=args.das,
-        surrender=SurrenderRule.LATE if args.surrender else SurrenderRule.NONE,
+        surrender=SurrenderRule.EARLY
+        if args.early_surrender
+        else SurrenderRule.LATE
+        if args.surrender
+        else SurrenderRule.NONE,
         penetration=args.penetration,
         max_split_hands=args.resplit,
     )

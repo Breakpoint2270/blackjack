@@ -75,6 +75,16 @@ def test_a_surrender_loses_half_the_bet() -> None:
     assert result(one(10, 6, surrendered=True), (10,), False, LATE) == -0.5
 
 
+def test_an_early_surrender_says_nothing_about_the_dealers_hidden_card() -> None:
+    """It comes before the dealer looks, so the round that shows no more may still have been a blackjack."""
+    early = Rules(surrender="early")
+    given_up = one(10, 6, surrendered=True)
+    assert result(given_up, (1,), False, early) == -0.5
+    assert result(given_up, (1,), True, early) is None  # did the insurance win?
+    assert result(given_up, (1,), True, LATE) == -1.0  # no: the dealer had looked
+    assert result(given_up, (1, 10), True, early) == 0.5  # half a bet lost, the insurance won
+
+
 def test_without_a_look_for_blackjack_it_takes_doubled_bets_too_and_late_surrender() -> None:
     no_peek = Rules(dealer_peeks=False, surrender="late")
     assert result(one(5, 6, 10, doubled=True), (10, 1), False, no_peek) == -2.0

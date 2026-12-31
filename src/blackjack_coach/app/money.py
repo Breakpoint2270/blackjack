@@ -65,7 +65,7 @@ def result(hands: Sequence[Played], dealer: Sequence[int], insured: bool, rules:
         blackjack = _dealer_has_blackjack(dealer)
         if blackjack:
             total += 1.0  # half a bet, paid 2 to 1
-        elif len(dealer) >= 2 or (rules.dealer_peeks and any(_was_played(h) for h in hands)):
+        elif len(dealer) >= 2 or (rules.dealer_peeks and any(_was_played(h, rules) for h in hands)):
             total -= 0.5
         else:
             return None
@@ -118,9 +118,10 @@ def _dealer_is_done(dealer: Sequence[int], rules: Rules) -> bool:
     return total > 17 or (total == 17 and not (soft and rules.hit_soft_17))
 
 
-def _was_played(hand: Played) -> bool:
-    """A move was made, which the dealer allows only after finding no blackjack."""
-    return len(hand.cards) > 2 or hand.from_split or hand.doubled or hand.surrendered
+def _was_played(hand: Played, rules: Rules) -> bool:
+    """A move was made, which the dealer allows only after finding no blackjack. An early surrender is none."""
+    surrendered = hand.surrendered and rules.surrender is not SurrenderRule.EARLY
+    return len(hand.cards) > 2 or hand.from_split or hand.doubled or surrendered
 
 
 # -- The balance --

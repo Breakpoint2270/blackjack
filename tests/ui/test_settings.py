@@ -360,6 +360,12 @@ class TestLooks:
 
 
 class TestTheTrainersTable:
+    def test_early_surrender_can_be_chosen(self, dialog):
+        window = dialog()
+        editor = window.rows["rules.surrender"].editor
+        editor.setCurrentIndex(editor.findText("early: before the peek"))
+        assert save(window).rules.surrender is SurrenderRule.EARLY
+
     def test_one_click_fills_in_its_rules(self, dialog):
         box = dialog()
         box.trainer.click()

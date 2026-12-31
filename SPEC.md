@@ -80,6 +80,8 @@ warm_up(rules: Rules) -> None                                       # compile/lo
 * **Peek.** With `dealer_peeks` and an ace/ten up, everything is conditional on no dealer blackjack. That
   also shifts the next-card odds: P(next = r | no blackjack) = P(r) · P(no blackjack | r drawn) / P(no
   blackjack). Without a peek, a dealer blackjack takes doubled and split bets too.
+* **Surrender.** Late: given up after the peek; without a peek a dealer blackjack still takes the whole bet. Early:
+  always half the bet, and while it is on offer (the first decision) every EV is for before the peek.
 * **Split.** Each split hand is played by the best policy that sees only its own cards. With one split
   allowed the EV is exactly twice the EV of one such hand (the shoe is exchangeable). With resplits, handle
   the changing number of pair cards exactly or state and test the error bound. `verify/montecarlo.py`

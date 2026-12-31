@@ -87,7 +87,11 @@ RULES: tuple[Field, ...] = (
     Choice(
         "rules.surrender",
         "Surrender",
-        ((SurrenderRule.NONE, "not offered"), (SurrenderRule.LATE, "late: half the bet back")),
+        (
+            (SurrenderRule.NONE, "not offered"),
+            (SurrenderRule.LATE, "late: half the bet back"),
+            (SurrenderRule.EARLY, "early: before the peek"),
+        ),
     ),
     Choice(
         "rules.double_rule",

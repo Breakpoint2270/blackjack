@@ -83,6 +83,28 @@ test. The third found one (choosing the table again could lose a typed card), fi
 * Answering "which card is this?" can take in a card that was typed separately. The panel asks about it.
 * The first Undo after a typed card was found on the screen takes back the screen's card, so nothing seems to change.
 
+## Version 1.3.0: moves the cards do not show, table rules, early surrender
+
+A reviewer that had written none of it went over this part twice. The first pass found one fault that ordinary play
+would have met, seven smaller ones, and an old one; the second found one important fault and six small ones, most of
+them in the repairs. All but one are fixed, each with a test that failed without it. What you would have seen:
+
+* **Shuffle** pressed while the finished round still lay on the table counted a surrender or double as a stand or hit.
+* A double card that the screen missed and you typed in was never read as a double.
+* "I stood" was forgotten when a window covered the table or the table was chosen again.
+* The call **Shuffle** never showed in manual play unless you pressed **New round**.
+* An early surrender against a dealer blackjack cost the whole bet instead of half.
+* A dealer card that you typed in afterwards could look like a hit on a soft 17 and raise a false warning.
+* New rules in the settings rewrote the log of rounds played before.
+* A dealer's 10, ace and 6 counted as a blackjack if the 6 had been added last (also in 1.2.0).
+* A round with a typed card, covered by a window and counted anew, was logged with the wrong cards.
+
+**Left as it is, on purpose:** if you change "dealer hits soft 17" while he shows one, the round goes on. Whoever changes
+that setting at that moment has most likely just seen him draw. **New round** ends it.
+
+The reviewer compared the values and edges with early and late surrender with an exact solver on small shoes and found
+no error in them. Random sequences of commands (over 100,000 games) ended in no crash.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

@@ -799,8 +799,8 @@ class Figures(QWidget):
         self.last.setToolTip(
             "The cards did not show how the round ended, so it is not counted."
             if unseen
-            else f"Counted as a {'double' if assumed is Action.DOUBLE else 'surrender'}. Click to see the round,"
-            " and to change it if you did not."
+            else f"Counted as a {'double' if assumed is Action.DOUBLE else 'surrender'}. If you did not, say so on the"
+            " pad while the cards are out, or click here once the next round has begun."
             if assumed
             else "Won or lost in the last round, worked out from the cards"
         )

@@ -484,3 +484,106 @@ class TestTheMoneyOfARoundThatIsOverButStillOnTheTable:
         play(s, 9, dealer(8))
         assert s.round_done and settled(s, DAS_LATE) == 20.0
         assert [d for _, d in s.collect_decisions()] == []  # it may yet be put right
+
+
+def covered(session, *cards):
+    """Something lies over the table: the screen takes its cards back and counts them anew."""
+    for card_id in [c.card_id for c in cards]:
+        session.handle(CardRetracted(card_id - 10))
+    return play(session, *cards, NewRound(40.0))
+
+
+class TestARoundWithATypedCardThatIsCountedAnew:
+    """What was read from it, and what was logged, stays as it was."""
+
+    MINE = (seen(11, "5"), seen(12, "10", zone=Zone.DEALER), seen(13, "6"), seen(14, "8", zone=Zone.DEALER))
+
+    @pytest.mark.parametrize("when", ["before the dealer's card", "after it", "in Last round"])
+    def test_my_double_card(self, when):
+        s = screen(DAS_LATE)
+        play(s, seen(1, "5"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"))
+        told(s, Action.DOUBLE)
+        hole = seen(4, "8", zone=Zone.DEALER)
+        if when == "before the dealer's card":
+            play(s, AddCard(9, Zone.PLAYER), hole, NewRound(9.0))
+        elif when == "after it":
+            play(s, hole, AddCard(9, Zone.PLAYER), NewRound(9.0))
+        else:
+            play(s, hole, NewRound(9.0), AddCard(9, Zone.PLAYER, round=1))
+        assert len(s.collect_decisions()) == 1 and settled(s, DAS_LATE) == 20.0
+        covered(s, *self.MINE)
+        assert settled(s, DAS_LATE) == 20.0
+        assert [c.label for c in s.past_rounds()[-1].hands[0]] == ["5", "6", "9"]
+        assert s.collect_decisions() == [] and s.take_rewrites() == []
+
+    def test_the_dealers_hole_card(self):
+        s = screen(LATE)
+        play(s, seen(1, "10"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"))
+        told(s, Action.SURRENDER)
+        play(s, AddCard(9, Zone.DEALER), NewRound(9.0))
+        assert len(s.collect_decisions()) == 1 and settled(s) == -5.0
+        covered(s, seen(11, "10"), seen(12, "10", zone=Zone.DEALER), seen(13, "6"))
+        assert settled(s) == -5.0 and s.past_rounds()[-1].moves[0].counted is Action.SURRENDER
+        assert [c.label for c in s.past_rounds()[-1].dealer] == ["10", "9"]
+        assert s.collect_decisions() == [] and s.take_rewrites() == []
+
+    def test_a_card_that_reads_otherwise_now_is_read_anew(self):
+        s = screen(DAS_LATE)
+        play(s, seen(1, "5"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"))
+        told(s, Action.DOUBLE)
+        play(s, AddCard(9, Zone.PLAYER), seen(4, "8", zone=Zone.DEALER), NewRound(9.0))
+        s.collect_decisions()
+        covered(s, seen(11, "5"), seen(12, "10", zone=Zone.DEALER), seen(13, "7"), self.MINE[3])
+        assert [rewritten[0].query.cards for _, _, rewritten in (s.collect_decisions(), s.take_rewrites())[1]]
+
+
+def round_i_say_i_stood():
+    s = screen(LATE)
+    play(s, seen(1, "10"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"))
+    told(s, Action.SURRENDER)
+    return play(s, seen(4, "9", zone=Zone.DEALER), NewRound(9.0), SayMove(1, 0, Action.STAND))
+
+
+def test_a_newer_word_beats_the_kept_one():
+    s = round_i_say_i_stood()
+    s.set_manual(True)
+    s.set_manual(False)
+    s.first_look(
+        [seen(1, "10"), seen(2, "10", zone=Zone.DEALER), seen(3, "6"), seen(4, "9", zone=Zone.DEALER)]
+    )
+    play(s, ReportAction(Action.SURRENDER), NewRound(30.0))
+    assert settled(s) == -5.0
+
+
+def test_undo_takes_a_round_that_a_card_began_after_the_rules_changed():
+    s = play(manual(Rules()), 10, dealer(10), 9, dealer(8), 5)
+    s.set_rules(LATE)
+    play(s, Undo())
+    assert s.round == 1 and [c.label for c in s.dealer_cards] == ["10", "8"]
+
+
+class TestWhileTheFinishedRoundIsStillOnTheTable:
+    def doubled(self):
+        s = play(manual(DAS_LATE), 5, dealer(10), 6)
+        told(s, Action.DOUBLE)
+        return play(s, 9, dealer(8))
+
+    def test_the_result_says_what_was_taken_for_granted(self):
+        assert self.doubled().my_rounds()[-1].assumed is Action.DOUBLE
+
+    def test_i_only_hit_can_be_said_there_and_then(self):
+        s = play(self.doubled(), ReportAction(Action.HIT))
+        assert settled(s, DAS_LATE) == 10.0 and s.my_rounds()[-1].assumed is None
+        play(s, StartNewRound())
+        assert settled(s, DAS_LATE) == 10.0
+        drafts = [d for _, d in s.collect_decisions()]
+        assert [(d.chosen, d.reported) for d in drafts] == [(Action.HIT, True), (Action.STAND, False)]
+
+
+def test_an_early_surrender_that_i_say_i_did_not_make_after_his_blackjack_shows():
+    s = sixteen(EARLY, advised=Action.SURRENDER)
+    play(s, dealer(1), ReportAction(Action.STAND), StartNewRound())
+    assert settled(s, EARLY) == -10.0
+    assert [(d.chosen, d.reported) for _, d in s.collect_decisions() if not d.insurance] == [
+        (Action.STAND, True)
+    ]

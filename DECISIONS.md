@@ -89,6 +89,11 @@ cards, because near zero the difference comes from which cards are left, not fro
   takes the move it advised, as it does for insurance: you follow it as a rule, and taking the other one would leave
   the balance and the log wrong more often. A surrender or double taken this way is named above the last result, and
   **Last round** has a key for the other reading, which rewrites the balance and the log.
+* **A round that is counted twice is read once.** When a window has covered the table, or the table is chosen again, the
+  same cards may be counted in another order. If a round ends with the cards that it had before, its decisions and what
+  you said about them are taken from the first time, so the log and the balance do not change by themselves.
+* **New rules begin with the round on the table.** The rounds before it were played by the old ones, and are read,
+  logged and paid as before.
 * **A decision is priced with what you could know.** If other players draw after you, their cards do not count
   for the decision you made before.
 * **Whose word counts.** You know better than the recogniser: once you have named a card, a second reading does not

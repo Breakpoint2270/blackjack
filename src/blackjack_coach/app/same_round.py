@@ -40,6 +40,8 @@ class Counted:
     read_as: str | None = None
     #: The user has said so.
     certain: bool = False
+    #: It was typed in while the screen was watched, so the screen may not be able to see it.
+    unseen_by_screen: bool = False
 
     def fits(self, card: Shown) -> bool:
         if self.read_as is None:
@@ -88,9 +90,14 @@ def pair_up(known: Sequence[Counted], shown: Sequence[Shown]) -> dict[int, Shown
     # A king read as a queen, and then a slip of the finger.
     match(cards, lambda card, s: s.zone is card.zone and _value(card.label) == _value(s.label))
     # What is left over on both sides is the same card, mistyped or misread then or now. That a card is covered and at
-    # the same time a new one has come is much rarer.
+    # the same time a new one has come is much rarer. Not so for a card that was typed in because the screen cannot
+    # see it: a card of another value beside it is a new one.
     for zone in Zone:
-        before = [(n, c) for n, c in enumerate(c for c in cards if c.zone is zone) if c.id not in pairs]
+        before = [
+            (n, c)
+            for n, c in enumerate(c for c in cards if c.zone is zone)
+            if c.id not in pairs and not c.unseen_by_screen
+        ]
         now = [(n, s) for n, s in enumerate(s for s in shown if s.zone is zone) if s in left]
         while before and now:
             one, other = min(product(before, now), key=lambda pair: abs(pair[0][0] - pair[1][0]))
@@ -104,6 +111,20 @@ def how_sure(
     known: Sequence[Counted], shown: Sequence[Shown], pairs: dict[int, Shown], before: float
 ) -> float:
     """The probability that it is the same round, if that was ``before`` without looking at the cards."""
+    sure = _by_the_cards(known, shown, pairs, before)
+    # A card that was typed in because the screen cannot see it is no sign of another round if it is not there to be
+    # seen. But whether that is why it is missing is for the user to say.
+    hidden = {c.id for c in known if c.unseen_by_screen and not (c.id in pairs and c.fits(pairs[c.id]))}
+    found = any(c.read_as is not None and c.id in pairs and c.fits(pairs[c.id]) for c in known)
+    unsettled = sure < 0.5 and hidden and found
+    if unsettled and _by_the_cards([c for c in known if c.id not in hidden], shown, pairs, before) >= SURE:
+        return 0.5
+    return sure
+
+
+def _by_the_cards(
+    known: Sequence[Counted], shown: Sequence[Shown], pairs: dict[int, Shown], before: float
+) -> float:
 
     def weight(anywhere: bool) -> float:
         """How much better the same round explains the cards than another one does."""

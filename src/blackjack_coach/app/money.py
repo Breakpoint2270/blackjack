@@ -42,6 +42,8 @@ class MyRound:
     insured: bool = False
     #: It is the present round: more cards may come.
     open: bool = False
+    #: All of my cards in it were entered after it had ended.
+    added_later: bool = False
 
 
 # -- What a round came to --
@@ -155,7 +157,8 @@ class Bankroll:
         self._named: set[int] = set()  # those whose bet the user has named
         self._offer = 0.0  # suggested for the next round, 0 to sit out
         self._said: float | None = None  # what the user says the next round's bet is
-        self._taken_back: tuple[float, Cards] | None = None  # bet and cards of a round that is gone
+        #: Bet and cards of a round that is gone, and whether the user had named the bet.
+        self._taken_back: tuple[float, Cards, bool] | None = None
         self._after_empty = False  # the next round that is seen follows a table without a card
 
     @property
@@ -264,22 +267,30 @@ class Bankroll:
         for played in self._rounds:
             if not ids.isdisjoint(played.ids):
                 continue
-            if self._named.intersection(played.ids):
+            named = bool(self._named.intersection(played.ids))
+            if named and played.open:
                 if self._said is None:
                     self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
             else:
-                self._taken_back = self._stake(played), _cards_of(played)
+                self._taken_back = self._stake(played), _cards_of(played), named
 
     def _take_stake(self, played: MyRound) -> None:
         stake = next((self._stakes[i] for i in played.ids if i in self._stakes), None)
         if stake is None:
             taken_back, self._taken_back = self._taken_back, None
-            if self._said is not None:
+            if self._said is not None and not played.added_later:  # what was said is about a round to come
                 self._name(played, self._said)
                 self._said = None
                 return
-            # The same cards again are the same round, and what was bet on it has not changed.
-            again = taken_back is not None and _holds(played, taken_back[1])
+            # The same cards again are the same round, and what was bet on it has not changed. A round that is
+            # being put right afterwards is known by the dealer's cards, which stay.
+            again = taken_back is not None and (
+                _holds(played, taken_back[1])
+                or (played.added_later and _cards_of(played)[1] == taken_back[1][1])
+            )
+            if again and taken_back[2]:
+                self._name(played, taken_back[0])
+                return
             # Cards of mine were dealt, so something was bet.
             stake = (taken_back[0] if again else self._offer) or self.min_bet
         elif self._named.intersection(played.ids):

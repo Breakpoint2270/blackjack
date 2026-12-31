@@ -162,7 +162,7 @@ APP: tuple[Field, ...] = (
     Switch(
         "ui.auto_target",
         "The pad moves on by itself while the first cards are dealt",
-        note="In the order of the deal: your card, the dealer's, your second.",
+        note="Your card, the dealer's, your second; after the dealer's last card, a new round.",
     ),
     Switch(
         "ui.global_hotkeys",

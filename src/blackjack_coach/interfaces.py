@@ -482,6 +482,20 @@ type TableEvent = CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewR
 
 @dataclass(frozen=True, slots=True)
 class AddCard:
+    """A card typed in by the user. Without a ``zone`` it goes where the deal has got to, which is what the pad does."""
+
+    value: int  # 1..10
+    zone: Zone | None = None
+    #: Which of my hands, after a split. None: the one being played.
+    hand: int | None = None
+    #: A round that is over, by its number. None: the present one.
+    round: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CountCard:
+    """A card that has left the table without having been entered. It counts, and belongs to nobody."""
+
     value: int  # 1..10
 
 
@@ -526,6 +540,14 @@ class CorrectCard:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerSameCard:
+    """Whether the card seen on the screen is the one the user had added by hand."""
+
+    card_id: int  # of the card seen on the screen
+    same: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerShuffle:
     shuffled: bool
 
@@ -552,6 +574,8 @@ class AppCommand(StrEnum):
 
 type UserCommand = (
     AddCard
+    | CountCard
+    | AnswerSameCard
     | SetTarget
     | NextHand
     | Undo
@@ -587,6 +611,18 @@ class CardView:
     card_id: int
     label: str
     unsure: bool = False
+    #: Entered by hand, not seen on the screen.
+    typed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RoundView:
+    """The cards of a round that is over."""
+
+    number: int
+    dealer: tuple[CardView, ...]
+    hands: tuple[tuple[CardView, ...], ...]
+    others: tuple[CardView, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,6 +663,17 @@ class RoundQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class SameCardQuestion:
+    """A card added by hand seems to have turned up on the screen. In a hand of the user's or of the dealer it counts
+    once unless they say otherwise; among the other players both count until they say that it is one card.
+    """
+
+    card_id: int  # of the card seen on the screen
+    label: str
+    zone: Zone
+
+
+@dataclass(frozen=True, slots=True)
 class LastRound:
     #: What was won or lost, in money. None: the cards did not show how the round ended.
     net: float | None
@@ -658,12 +705,20 @@ class PanelState:
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None
-    question: CardQuestion | ShuffleQuestion | RoundQuestion | None = None
+    question: CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion | None = None
     questions_waiting: int = 0
     advice_source: str = "engine"
     decisions_logged: int = 0
     ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets
     can_undo: bool = False
+    #: The cards typed in last that still count, oldest first.
+    added: tuple[CardView, ...] = ()
+    #: The rounds of this shoe that are over, newest first.
+    past: tuple[RoundView, ...] = ()
+    #: In manual mode: the dealer can take no more, so the next card from the pad starts the next round.
+    round_done: bool = False
+    #: Which shoe this is, counted from 1.
+    shoe: int = 1
     #: What there is to bet with.
     balance: float = 0.0
     #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.

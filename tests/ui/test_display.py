@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from blackjack_coach.interfaces import AddCard
+
 pytestmark = pytest.mark.display
 
 REPO = Path(__file__).resolve().parents[2]
@@ -218,10 +220,10 @@ def test_with_a_real_mouse_and_keyboard(screen):
     pad = screen.window("Blackjack Coach pad")
     screen.xdotool("mousemove", 440 + 118, 440 + 82, "click", 1)  # the "3" in the middle of the first row
     until(lambda: screen.active() == pad)
-    assert coach.wait_for("command") == {"command": "AddCard(value=3)", "by": "pad"}
+    assert coach.wait_for("command") == {"command": repr(AddCard(3)), "by": "pad"}
     screen.xdotool("key", "9", "d", "BackSpace", "Return", "Tab", "F1")
     assert [m["command"] for m in coach.heard() if "command" in m] == [
-        "AddCard(value=9)",
+        repr(AddCard(9)),
         "SetTarget(zone=<Zone.DEALER: 'dealer'>)",
         "Undo()",
         "StartNewRound()",
@@ -245,7 +247,7 @@ def test_global_hotkeys_reach_us_through_another_window(screen):
     def works() -> bool:
         """Listening begins a moment after ``start``."""
         screen.xdotool("key", "ctrl+alt+6")
-        return {"command": "AddCard(value=6)"} in hotkeys.heard(0.2)
+        return {"command": repr(AddCard(6))} in hotkeys.heard(0.2)
 
     until(works)
     hotkeys.heard()
@@ -257,14 +259,14 @@ def test_global_hotkeys_reach_us_through_another_window(screen):
         "keydown", "ctrl", "keydown", "alt", "key", "7", "key", "8", "keyup", "alt", "keyup", "ctrl"
     )
     assert [m["command"] for m in hotkeys.heard(0.6) if "command" in m] == [
-        "AddCard(value=5)",
-        "AddCard(value=1)",
-        "AddCard(value=10)",
+        repr(AddCard(5)),
+        repr(AddCard(1)),
+        repr(AddCard(10)),
         "SetTarget(zone=<Zone.DEALER: 'dealer'>)",
         "Undo()",
         "StartNewRound()",
-        "AddCard(value=7)",
-        "AddCard(value=8)",
+        repr(AddCard(7)),
+        repr(AddCard(8)),
     ]
     assert "5a" in other.heard()[-1]["typed"], "the other program still gets its keys"
 
@@ -273,9 +275,9 @@ def test_global_hotkeys_reach_us_through_another_window(screen):
     screen.xdotool("keydown", "ctrl", "keydown", "alt", "keydown", "9", "sleep", 1)  # the system repeats it
     screen.xdotool("keyup", "9", "keyup", "alt", "keyup", "ctrl")
     assert [m["command"] for m in hotkeys.heard(0.6) if "command" in m] == [
-        "AddCard(value=7)",
-        "AddCard(value=10)",
-        "AddCard(value=9)",
+        repr(AddCard(7)),
+        repr(AddCard(10)),
+        repr(AddCard(9)),
     ]
 
     hotkeys.order("stop")

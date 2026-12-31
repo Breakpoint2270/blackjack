@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import combinations
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,7 @@ from ..interfaces import (
     AddCard,
     Advice,
     AnswerRound,
+    AnswerSameCard,
     AnswerShuffle,
     CardQuestion,
     CardRelabelled,
@@ -26,6 +28,7 @@ from ..interfaces import (
     CardSeen,
     CardView,
     CorrectCard,
+    CountCard,
     Counts,
     DecisionRecord,
     HandQuery,
@@ -35,7 +38,9 @@ from ..interfaces import (
     NextHand,
     ReportAction,
     RoundQuestion,
+    RoundView,
     Rules,
+    SameCardQuestion,
     SetTarget,
     Shuffle,
     ShuffleQuestion,
@@ -89,6 +94,78 @@ class _Confirmed:
 
     card_id: int
     label: str | None
+    #: It goes with what the user said next, and is taken back with that.
+    implied: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Gone:
+    """A card that left the table without having been entered. It only counts."""
+
+    card_id: int
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Late:
+    """A card of a round that is over, entered afterwards. It is part of that round, but the entry comes at the end
+    of the journal, so that Undo takes it back like anything else.
+    """
+
+    card: CardSeen
+    ends: NewRound  # the entry that ended the round
+
+
+@dataclass(frozen=True, slots=True)
+class _SameCard:
+    """A card seen on the screen is one that was typed in before, or typed in after it was seen."""
+
+    seen_id: int
+    typed_id: int
+    #: The user has said so before, when the card on the screen had another number.
+    answered: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _MaybeSame:
+    """A card seen on the screen that may be one that was typed in. Among the other players that cannot be told, so
+    both count until the user says.
+    """
+
+    seen_id: int
+    typed_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class _SameAnswer:
+    """The user says whether it is."""
+
+    card_id: int  # of the card seen on the screen
+    same: bool
+    #: Of the typed card, if the two have counted separately until now.
+    typed_id: int | None = None
+    #: It goes with what the user said next, and is taken back with that.
+    implied: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Carried:
+    """A typed card that goes with its round into the next one, because the round was not over after all."""
+
+    card_id: int
+    #: What the screen had counted before this time is not this card.
+    since: float
+    #: It is a card of the dealer, but not the up card, which the screen is about to count anew.
+    after_the_up_card: bool
+    #: Which of my split hands it was in.
+    hand: int | None = None
+    #: It was, or may have been, one card on the screen: when that one was counted first. The screen keeps that
+    #: time when it counts a card anew, so the time tells that card from others like it.
+    twin_t: float | None = None
+    #: The two were taken to be one card, and the user was not against it.
+    one: bool = False
+    #: The user had said that they are.
+    answered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +224,11 @@ class _NothingThere(NewRound):
     """There were no cards when watching began. So the round was over, or the table was not in sight yet."""
 
 
+@dataclass(frozen=True, slots=True)
+class _AutoRound(NewRound):
+    """A round that a typed card has started, because the dealer of the last one could take no more."""
+
+
 type _Entry = (
     CardSeen
     | CardRelabelled
@@ -160,12 +242,18 @@ type _Entry = (
     | _Mode
     | _Answered
     | _Unanswered
+    | _Gone
+    | _Late
+    | _SameCard
+    | _MaybeSame
+    | _SameAnswer
+    | _Carried
 )
 
 #: Entries that say what a card seen earlier really is.
-_SECOND_THOUGHTS = (CardRelabelled, CardRetracted, _Confirmed)
+_SECOND_THOUGHTS = (CardRelabelled, CardRetracted, _Confirmed, _Late, _SameCard, _SameAnswer)
 #: Entries that Undo passes over: a choice, and what belongs to the card before it.
-_NOT_UNDONE = (_Mode, HandsLayout, _Unanswered)
+_NOT_UNDONE = (_Mode, HandsLayout, _Unanswered, _SameCard, _MaybeSame, _Carried)
 
 
 @dataclass(slots=True, eq=False)
@@ -232,6 +320,17 @@ class Draft:
     insurance: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class _Past:
+    """A round that is over, and the entry that ended it."""
+
+    number: int
+    ends: NewRound
+    dealer: tuple[int, ...]
+    hands: tuple[tuple[int, ...], ...]
+    others: tuple[int, ...]
+
+
 @dataclass(slots=True)
 class _Replay:
     rules: Rules
@@ -239,7 +338,33 @@ class _Replay:
     #: What cards turned out to be later, by id. None: no card at all. It counts from the moment they were seen, so
     #: the decisions made in between are right, too.
     truth: Mapping[int, str | None] = field(default_factory=dict)
+    #: The cards that the user has said are none.
+    struck: frozenset[int] = frozenset()
+    #: One of those was dealt in this round, which therefore stays a round even without a card.
+    struck_here: bool = False
+    #: The cards on the screen that may be typed ones, by id: which typed card.
+    maybe: dict[int, int] = field(default_factory=dict)
+    #: Typed cards that were carried into this round, by id.
+    carried: dict[int, _Carried] = field(default_factory=dict)
+    #: Dealer's cards that were carried and are not the up card.
+    not_up: set[int] = field(default_factory=set)
+    #: Which typed card each of these cards seen on the screen is, and the other way round.
+    typed_as: Mapping[int, int] = field(default_factory=dict)
+    seen_as: Mapping[int, int] = field(default_factory=dict)
+    #: What the user has said about that, by the id of the card on the screen.
+    answers: Mapping[int, bool] = field(default_factory=dict)
+    #: Cards entered afterwards, by the ``id`` of the entry that ended their round.
+    late: Mapping[int, Sequence[CardSeen]] = field(default_factory=dict)
     cards: dict[int, _Card] = field(default_factory=dict)
+    #: The cards typed in during this shoe that count as typed, oldest first.
+    typed: list[int] = field(default_factory=list)
+    #: Cards that have left the table without being entered, by id.
+    gone: dict[int, str] = field(default_factory=dict)
+    #: Cards typed in while watching, that the screen may still show.
+    awaited: set[int] = field(default_factory=set)
+    #: Cards on the screen that have been taken for typed ones, by id, and in which round.
+    merged: dict[int, int] = field(default_factory=dict)
+    history: list[_Past] = field(default_factory=list)
     seen: list[int] = field(default_factory=lambda: [0] * 10)
     round: int = 1
     hands: list[_Hand] = field(default_factory=list)
@@ -287,7 +412,9 @@ class _Replay:
 
     @property
     def dealer_up(self) -> int | None:
-        return self.cards[self.dealer[0]].value if self.dealer else None
+        if not self.dealer or self.dealer[0] in self.not_up:
+            return None
+        return self.cards[self.dealer[0]].value
 
     @property
     def dealer_playing(self) -> bool:
@@ -314,6 +441,25 @@ class _Replay:
                 unseen[card.value - 1] += 1
         return replace(query, unseen=tuple(unseen))
 
+    def over(self) -> bool:
+        """Can the dealer take no more cards?"""
+        if len(self.dealer) < 2:
+            return False
+        total, soft = hand_total(self.values(self.dealer))
+        if total > 17 or (total == 17 and not (soft and self.rules.hit_soft_17)):
+            return True
+        lost = all(h.surrendered or self.status(h) == "bust" for h in self.hands)
+        return bool(self.hands) and lost and not self.others
+
+    def could_be(self, e: CardSeen, value: int) -> bool:
+        """May this card on the screen be a card of this value?"""
+        if e.card_id in self.truth:
+            label = self.truth[e.card_id]
+            return label is not None and LABEL_TO_VALUE[label] == value
+        if LABEL_TO_VALUE[e.label] == value:
+            return True
+        return e.needs_confirmation and any(LABEL_TO_VALUE.get(label) == value for label, _ in e.candidates)
+
     def status(self, hand: _Hand) -> str:
         cards = self.values(hand.cards)
         total, _ = hand_total(cards)
@@ -335,16 +481,33 @@ class _Replay:
     def open(self, hand: _Hand) -> bool:
         return self.status(hand) in ("playing", "waiting")
 
+    @property
+    def playing(self) -> bool:
+        """I have cards in this round."""
+        return any(h.cards for h in self.hands)
+
     def rounds(self) -> list[MyRound]:
         """The rounds in which I had cards, the present one last."""
-        return [*self.played, self._my_round(open=True)] if self.hands else list(self.played)
+        return [*self.played, self._my_round(open=True)] if self.playing else list(self.played)
 
     def _my_round(self, *, open: bool) -> MyRound:
         hands = tuple(
             Played(self.values(h.cards), h.doubled, h.surrendered, h.from_split) for h in self.hands
         )
         ids = tuple(i for h in self.hands for i in h.cards)
-        return MyRound(ids, hands, self.values(self.dealer), self.insured, open)
+        late = {card.card_id for cards in self.late.values() for card in cards}
+        return MyRound(ids, hands, self.values(self.dealer), self.insured, open, late.issuperset(ids))
+
+    def twins_in_doubt(self) -> dict[int, _Card]:
+        """Cards on the screen that are, or may be, typed ones, about which the user can still be asked, by id."""
+        oldest = self.round - QUESTION_LIFETIME
+        counted_once = (i for i in self.merged)
+        counted_twice = (i for i, typed in self.maybe.items() if typed in self.cards)
+        return {
+            i: self.cards[i]
+            for i in (*counted_once, *counted_twice)
+            if i in self.cards and i not in self.answers and self.cards[i].round > oldest
+        }
 
     def questions(self) -> dict[int, _Card]:
         """Unsure cards that the user can still be asked about, by id."""
@@ -361,9 +524,19 @@ class _Replay:
             case HandsLayout(hands=groups):
                 self._layout(groups)
             case NewRound():
-                self._end_round()
-            case _Reported(action=action):
-                self._report(action)
+                self._end_round(entry)
+            case _Gone(card_id=i, label=label):
+                self._gone(i, label)
+            case _Late() | _SameCard() | _SameAnswer():
+                pass  # already known, see ``late``, ``typed_as`` and ``answers``
+            case _MaybeSame(seen_id=i, typed_id=typed):
+                self.maybe[i] = typed
+            case _Carried(card_id=i, after_the_up_card=after):
+                self.carried[i] = entry
+                if after:
+                    self.not_up.add(i)
+            case _Reported(action=action, cards=was):
+                self._report(action, was)
             case _Moved(to=to):
                 self.active = to
             case _Mode(manual=manual):
@@ -376,19 +549,90 @@ class _Replay:
     def _card(self, e: CardSeen) -> None:
         label = self.truth.get(e.card_id, e.label)
         if label is None:
+            self.struck_here = self.struck_here or e.card_id in self.struck
             return
         card = _Card(e, label, e.needs_confirmation and e.card_id not in self.truth, self.round)
+        if e.source is Source.MANUAL:
+            if self._was_seen(card):
+                return
+        elif self._takes_the_place_of_a_typed_card(card):
+            return
         if e.zone is Zone.PLAYER:
             self._player_card(e, card)
         else:
             if e.zone is Zone.OTHER:
                 self._other_players_card(e)
-            elif len(self.dealer) == 1:
+            elif len(self.dealer) == 1 and self.dealer[0] not in self.not_up:
                 self._dealer_turns_over(card)
             self.cards[e.card_id] = card
             self.seen[card.value - 1] += 1
-            (self.dealer if e.zone is Zone.DEALER else self.others).append(e.card_id)
+            pile = self.dealer if e.zone is Zone.DEALER else self.others
+            # The up card may be counted anew after a typed card that lay beside it.
+            first = (
+                pile is self.dealer
+                and e.source is not Source.MANUAL
+                and pile[:1] != []
+                and pile[0] in self.not_up
+            )
+            pile.insert(0 if first else len(pile), e.card_id)
         self.latest = max(self.latest, e.t)
+        if e.source is Source.MANUAL:
+            self.typed.append(e.card_id)
+            if not self.manual:
+                self.awaited.add(e.card_id)
+
+    def _gone(self, card_id: int, label: str) -> None:
+        now = self.truth.get(card_id, label)
+        if now is None:
+            return
+        self.gone[card_id] = now
+        self.typed.append(card_id)
+        self.seen[LABEL_TO_VALUE[now] - 1] += 1
+
+    # .. one card, seen and typed ..
+
+    def _takes_the_place_of_a_typed_card(self, card: _Card) -> bool:
+        """This card on the screen was typed in before. It counts once, and is the one on the screen from now on."""
+        e = card.event
+        typed_id = self.typed_as.get(e.card_id)
+        typed = self.cards.get(typed_id) if typed_id in self.awaited else None
+        if typed is None or not (self.answers.get(e.card_id) or self.could_be(e, typed.value)):
+            return False
+        assert typed_id is not None
+        if (
+            card.value != typed.value and e.card_id not in self.truth
+        ):  # an unsure reading: what was typed holds
+            card.label = typed.label
+        card.unsure, card.round = False, typed.round
+        del self.cards[typed_id]
+        self.cards[e.card_id] = card
+        for pile in (self.dealer, self.others, *(h.cards for h in self.hands)):
+            if typed_id in pile:
+                pile[pile.index(typed_id)] = e.card_id
+        if typed_id in self.seats:
+            self.seats[e.card_id] = self.seats.pop(typed_id)
+        self.typed.remove(typed_id)
+        self.awaited.discard(typed_id)
+        self.merged[e.card_id] = card.round
+        self.latest = max(self.latest, e.t)
+        return True
+
+    def _was_seen(self, typed: _Card) -> bool:
+        """This typed card is one that the screen has shown already."""
+        seen_id = self.seen_as.get(typed.event.card_id)
+        twin = self.cards.get(seen_id) if seen_id is not None else None
+        if twin is None or twin.round != self.round:
+            return False
+        said = self.answers.get(seen_id)
+        if not (said or self.could_be(twin.event, typed.value)):
+            return False
+        if twin.value != typed.value and seen_id not in self.truth:
+            self.seen[twin.value - 1] -= 1
+            self.seen[typed.value - 1] += 1
+            twin.label = typed.label
+        twin.unsure = False
+        self.merged[twin.event.card_id] = twin.round
+        return True
 
     def _player_card(self, e: CardSeen, card: _Card) -> None:
         if self.mine_since is None:
@@ -402,7 +646,10 @@ class _Replay:
         # Some tables lay the card of a double on its side, which tells without a report that it was one.
         double = e.turned and len(hand.cards) == 2
         doubled = double or hand.reported is Action.DOUBLE
-        if hand.from_split and len(hand.cards) == 1:
+        chosen = (
+            e.source is Source.MANUAL and e.joins is not None
+        )  # the user says which hand: that shows no order
+        if hand.from_split and len(hand.cards) == 1 and not chosen:
             self._notice_order(self.active)
         # Split hands are played one after the other, from one side to the other. But some tables deal the second
         # card of each before the first one is played.
@@ -477,11 +724,15 @@ class _Replay:
         if not known:
             return
         placed = {i for g in known for i in g}
-        first_two = sorted(mine)[:2]
+        # Hands that are split stay so. Otherwise the two cards that I was dealt first tell whether they can be. The
+        # screen counts in the order of the deal; of a typed card nothing says when it came, so it may be either.
+        dealt = sorted(i for i in mine if i > 0)[:2]
+        first = [*dealt, *(i for i in mine if i < 0)]
         # A pair is one as it was read or as it is known now: a card may have been corrected since.
-        pair = len(first_two) == 2 and (
-            len(set(self.values(first_two))) == 1
-            or len({LABEL_TO_VALUE[self.cards[i].event.label] for i in first_two}) == 1
+        pair = any(h.from_split for h in self.hands) or any(
+            self.cards[a].value == self.cards[b].value
+            or LABEL_TO_VALUE[self.cards[a].event.label] == LABEL_TO_VALUE[self.cards[b].event.label]
+            for a, b in combinations(first, 2)
         )
         if len(known) > 1 and not pair:
             # Cards laid out with gaps, not a split.
@@ -512,10 +763,16 @@ class _Replay:
                     )
                 )
         # Cards typed in by hand are not in the tracker's layout: keep them with the hand they were in.
+        unplaced = []
         for number, hand in enumerate(self.hands):
             for i in hand.cards:
                 if i not in placed:
-                    hands[min(number, len(hands) - 1)].cards.append(i)
+                    # A card that came along from the round as it was reported goes back to the hand it was in.
+                    carried = self.carried.get(i)
+                    back = carried is not None and carried.hand is not None and not hand.from_split
+                    unplaced.append((carried.hand if back else number, i))
+        for number, i in unplaced:
+            hands[min(number, len(hands) - 1)].cards.append(i)
         newest = max(placed)
         self.hands = hands
         self.active = next(n for n, h in enumerate(hands) if newest in h.cards or n == len(hands) - 1)
@@ -524,11 +781,23 @@ class _Replay:
             order = self._in_order_of_play(len(hands))
             self.active = next((n for n in order if self.open(hands[n])), self.active)
 
-    def _report(self, action: Action) -> None:
+    def _could_split(self, hand: _Hand, was: tuple[int, ...]) -> bool:
+        """Could the hand be split when that was reported? ``was`` are the values of its cards at that time. One may
+        have been put right or taken away since, but the hands were split.
+        """
+        up = self.dealer_up
+        if up is None or self.dealer_playing or hand.closed or not 1 <= len(hand.cards) <= 2 or len(was) != 2:
+            return False
+        then = HandQuery(was, up, self.unseen, hand.from_split, max(1, len(self.hands)))
+        return Action.SPLIT in legal_actions(then, self.rules)
+
+    def _report(self, action: Action, was: tuple[int, ...] = ()) -> None:
         if not self.hands:
             return
         self.active = min(self.active, len(self.hands) - 1)
         hand = self.hands[self.active]
+        if action is Action.DOUBLE and self._doubled_already(hand):
+            return
         query = self.query(hand)
         if action is Action.INSURANCE:
             if query is not None and query.dealer_up == 1 and len(hand.cards) == 2 and not hand.from_split:
@@ -537,19 +806,45 @@ class _Replay:
                     Draft(self.round, self.active, query, Action.INSURANCE, True, insurance=True)
                 )
             return
-        if query is None or self.status(hand) != "playing" or action not in legal_actions(query, self.rules):
+        fits = (
+            query is not None
+            and self.status(hand) == "playing"
+            and action in legal_actions(query, self.rules)
+        )
+        if not (fits or (action is Action.SPLIT and self.manual and self._could_split(hand, was))):
             return
-        self._decide(hand, action, reported=True)
+        if fits:
+            self._decide(hand, action, reported=True)
         hand.reported = action
         hand.surrendered = action is Action.SURRENDER
         if action in (Action.STAND, Action.SURRENDER):
             hand.closed = True
             self._advance()
         elif action is Action.SPLIT and self.manual:
-            first, second = hand.cards
+            first, *second = hand.cards
             here = self.hands.index(hand)
-            self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand([second], from_split=True)]
+            self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand(second, from_split=True)]
             self.active = here + 1 if self.right_first else here
+
+    def _doubled_already(self, hand: _Hand) -> bool:
+        """The card of a double has been entered or seen before the double was reported."""
+        if len(hand.cards) != 3 or hand.doubled or hand.closed:
+            return False
+        number = self.hands.index(hand)
+        mine = [d for d in self.drafts if d.hand == number and not d.insurance]
+        hit = next((d for d in mine if d.chosen is Action.HIT and len(d.query.cards) == 2), None)
+        if hit is None or Action.DOUBLE not in legal_actions(hit.query, self.rules):
+            return False
+        later = [d for d in mine if len(d.query.cards) == 3]  # "stand", taken from what came after
+        self.drafts = [
+            replace(d, chosen=Action.DOUBLE, reported=True) if d is hit else d
+            for d in self.drafts
+            if not any(d is other for other in later)
+        ]
+        hand.doubled = hand.closed = True
+        hand.left = None
+        self._advance()
+        return True
 
     def _decide(
         self, hand: _Hand, action: Action, *, reported: bool = False, drawn: CardSeen | None = None
@@ -566,8 +861,10 @@ class _Replay:
         if query is not None:
             self.drafts.append(Draft(self.round, self.hands.index(hand), query, action, reported))
 
-    def _end_round(self) -> None:
-        if not (self.hands or self.dealer or self.others):
+    def _end_round(self, ends: NewRound) -> None:
+        for card in self.late.get(id(ends), ()):
+            self._card(card)
+        if not (self.playing or self.dealer or self.others or self.struck_here):
             return
         for hand in self.hands:
             if not self.dealer_playing and self.status(hand) == "playing":
@@ -578,10 +875,14 @@ class _Replay:
             self.drafts.insert(0, Draft(self.round, 0, first.query, None, False, insurance=True))
         self.finished[self.round] = self.drafts
         self.drafts = []
-        if self.hands:
+        if self.playing:
             self.played.append(self._my_round(open=False))
+        hands = tuple(tuple(h.cards) for h in self.hands)
+        self.history.append(_Past(self.round, ends, tuple(self.dealer), hands, tuple(self.others)))
+        self.awaited.clear()
         self.hands, self.dealer, self.others, self.active = [], [], [], 0
         self.seats, self.mine_since, self.insured = {}, None, False
+        self.struck_here = False
         self.round += 1
 
 
@@ -598,6 +899,8 @@ class GameSession:
         self._right_first_at_first = right_first  # likewise
         self._forgotten_shoes = 0  # before the journal begins
         self._target: Zone | None = None  # set by the user; None follows the deal
+        self._chosen_when_over = False  # it was set when the dealer could take no more cards
+        self._card_put_in = False  # a forgotten card has gone into the finished round since then
         # Every watch numbers its cards from 1 on, so the ids of the present one count from here.
         self._first_id = 0
         self._next_id = -1  # typed cards get negative ids
@@ -609,6 +912,9 @@ class GameSession:
         self._outbox: list[tuple[int, Draft]] = []
         self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
         self._held: list[_Reported] = []  # reports about cards that were taken back and will be counted anew
+        #: When the present watch first counted a card that an earlier one had counted before, by id. The journal keeps
+        #: the earlier time, but this is the one the screen reports if it ever counts the card anew.
+        self._counted_at: dict[int, float] = {}
         self._state = _Replay(rules, manual, right_first=right_first)
 
     # .. input ..
@@ -622,13 +928,19 @@ class GameSession:
         match item:
             case CardSeen():
                 if not self._uncovered(item):
+                    if (typed := self._typed_for(item)) is not None:
+                        self._add(_counted_with(item, typed, self._state.carried.get(typed)))
                     self._add(item)
                     self._give_back_reports()
             case CardRetracted(card_id=card_id):
-                self._hold_reports(card_id)
+                self._take_the_round_back(card_id)
                 self._add(item)
                 self._give_back_reports()
-            case CardRelabelled() | HandsLayout():
+            case CardRelabelled(card_id=card_id):
+                self._add(item)
+                self._match_again(card_id)
+                self._give_back_reports()
+            case HandsLayout():
                 self._add(item)
                 self._give_back_reports()
             case NewRound() | StartNewRound():
@@ -647,12 +959,19 @@ class GameSession:
                 self._answer_shuffle(yes)
             case AnswerRound(same=same):
                 self._answer_round(same)
-            case AddCard(value=value):
+            case AddCard():
+                self._add_typed(item)
+            case CountCard(value=value):
                 self._next_id -= 1
-                label = value_label(value)
-                self._add(CardSeen(self._next_id, label, self.target, 0.0, Source.MANUAL))
+                self._add(_Gone(self._next_id, value_label(value)))
+            case AnswerSameCard(card_id=card_id, same=same):
+                if any(isinstance(e, _SameCard) and e.seen_id == card_id for e in self._journal):
+                    self._add(_SameAnswer(card_id, same))
+                elif card_id in self._state.maybe:
+                    self._add(_SameAnswer(card_id, same, self._state.maybe[card_id]))
             case SetTarget(zone=zone):
                 self._target = zone
+                self._chosen_when_over, self._card_put_in = self.round_done, False
             case NextHand():
                 if len(self._state.hands) > 1:
                     step = -1 if self._state.right_first else 1
@@ -663,12 +982,113 @@ class GameSession:
                 playing = hands[min(self._state.active, len(hands) - 1)].cards if hands else []
                 self._add(_Reported(action, tuple(sorted(self._state.values(playing)))))
             case CorrectCard(card_id=card_id, label=label):
-                if card_id in self._state.cards:
-                    self._add(_Confirmed(card_id, label))
+                if card_id in self._state.cards or card_id in self._state.gone:
+                    self._correct(card_id, label)
             case Undo():
                 self._undo()
             case _:
                 raise TypeError(f"the session does not handle {item!r}")
+
+    def _correct(self, card_id: int, label: str | None) -> None:
+        state = self._state
+        typed = state.typed_as.get(card_id) if card_id in state.merged else None
+        if typed is not None:  # one card is shown, so this is about that one card, whatever was typed for it
+            self._add(_SameAnswer(card_id, True, implied=True))
+            if label is None:
+                self._add(_Confirmed(typed, None, implied=True))
+        self._add(_Confirmed(card_id, label))
+        self._match_again(card_id)
+
+    def _add_typed(self, item: AddCard) -> None:
+        self._next_id -= 1
+        label, state = value_label(item.value), self._state
+        if item.round is not None and item.round != state.round:  # of a round that is over
+            past = next((p for p in state.history if p.number == item.round), None)
+            if past is None:
+                return
+            zone = item.zone or Zone.PLAYER
+            joins = None
+            if zone is Zone.PLAYER and item.hand is not None and item.hand < len(past.hands):
+                joins = next(iter(past.hands[item.hand]), None)
+            card = CardSeen(self._next_id, label, zone, 0.0, Source.MANUAL, joins=joins)
+            self._add(_Late(card, past.ends))
+            return
+        zone, joins = item.zone or self.target, None  # before anything changes
+        if self.starts_a_round(item):
+            chosen = self._target
+            self._do(_AutoRound(0.0, Source.MANUAL))
+            self._target, self._chosen_when_over = chosen if chosen is Zone.OTHER else None, False
+        elif item.zone is None and self.round_done and self._chosen_when_over:
+            self._card_put_in = True
+        hands = self._state.hands
+        if zone is Zone.PLAYER and item.hand is not None and item.hand < len(hands):
+            joins = next(iter(hands[item.hand].cards), None)
+        self._add(CardSeen(self._next_id, label, zone, 0.0, Source.MANUAL, joins=joins))
+
+    def _typed_for(self, seen: CardSeen) -> int | None:
+        """The card typed in while watching that this one on the screen seems to be, if any. It must be of the same
+        value and in the same place: matched anywhere, new cards would go missing. After a split the place is the
+        hand.
+        """
+        state = self._state
+        if seen.source is not Source.SCREEN:
+            return None
+        asked = {typed for i, typed in state.maybe.items() if i in state.cards and i not in state.answers}
+        found = [
+            i
+            for i in state.typed
+            if i in state.awaited
+            and i in state.cards
+            and i not in asked
+            and _may_show(state.carried.get(i), seen)
+            and state.cards[i].event.zone is seen.zone
+            and state.could_be(seen, state.cards[i].value)
+        ]
+        if seen.zone is Zone.PLAYER and len(state.hands) > 1:
+            hand = next((h.cards for h in state.hands if seen.joins in h.cards), None)
+            alone = [
+                h.cards for h in state.hands if len(h.cards) == 1
+            ]  # it may be the first card of one of these
+            found = [i for i in found if (i in hand if hand is not None else [i] in alone)]
+        return next(iter(found), None)
+
+    def _match_again(self, card_id: int) -> None:
+        """A card on the screen has just been read or named anew. It may be a typed one now."""
+        card = self._state.cards.get(card_id)
+        if card is None or card.event.source is not Source.SCREEN or card_id in self._state.merged:
+            return
+        if card_id in self._state.answers or card.round != self._state.round:
+            return
+        typed = self._typed_for(replace(card.event, label=card.label, needs_confirmation=False))
+        if typed is not None:
+            self._add(_counted_with(card.event, typed, self._state.carried.get(typed)))
+
+    def starts_a_round(self, command: UserCommand) -> bool:
+        """Will this card be the first of the next round, without "New round" having been pressed?"""
+        if not isinstance(command, AddCard) or command.zone is not None or command.round is not None:
+            return False
+        return self._moves_on()
+
+    def _moves_on(self) -> bool:
+        """Does the next card from the pad start the next round? A place chosen after the dealer was done is for one
+        card that was forgotten.
+        """
+        if not self.round_done:
+            return False
+        if self._target is None:
+            return True
+        if not self._chosen_when_over:  # chosen while the round was on
+            return self._target is not Zone.OTHER
+        if self._card_put_in:
+            return True
+        # If I sat out, nothing of mine is to be put right, so what is entered belongs to the next round. Not a card of
+        # the dealer: that one would pass for its up card, and every advice would be about the wrong one.
+        return not self._state.playing and self._target is not Zone.DEALER
+
+    @property
+    def round_done(self) -> bool:
+        """In manual mode: can the dealer take no more cards?"""
+        return self.manual and self.auto_target and self._state.over()
 
     def set_manual(self, manual: bool) -> None:
         """Cards are typed in from now on, or watched. What is known stays known."""
@@ -712,23 +1132,103 @@ class GameSession:
 
     # .. a table that was only covered ..
 
-    def _hold_reports(self, card_id: int) -> None:
+    def _take_the_round_back(self, card_id: int) -> None:
         """A card of the round that was reported over is taken back: a window covered the table, and its cards are
-        about to be counted anew. What the user reported about their hands is kept for them.
+        about to be counted anew. What the user reported about their hands is kept for them, and the cards that they
+        typed in go along.
         """
         end = self._start_of_round() - 1
-        if end < 0 or not isinstance(self._journal[end], NewRound):
+        if end < 0 or not isinstance(ends := self._journal[end], NewRound):
             return
         of_it = self._journal[self._start_of_round(end) : end]
         if not any(isinstance(e, CardSeen) and e.card_id == card_id for e in of_it):
             return
         self._held += [e for e in of_it if isinstance(e, _Reported) and not any(e is h for h in self._held)]
+        if ends.source is Source.SCREEN:  # and not by "New round", which is the user's word
+            self._carry_the_typed_cards(of_it, ends)
+
+    def _carry_the_typed_cards(self, of_it: Sequence[_Entry], ends: NewRound) -> None:
+        """Moves them to the present round. What the screen counts anew was counted before the table seemed clear,
+        so it is none of them, unless the two have been one card before.
+        """
+        typed = [e for e in of_it if isinstance(e, CardSeen) and e.source is Source.MANUAL]
+        late = [e for e in self._journal if isinstance(e, _Late) and e.ends is ends]
+        cards = [*typed, *(e.card for e in late)]
+        if not cards:
+            return
+        state = self._state
+        past = next((p for p in state.history if p.ends is ends), None)
+        dealer, hands = (past.dealer, past.hands) if past else ((), ())
+        one = dict(state.seen_as)  # by the id of the typed card: the card on the screen that it is
+        may_be = {typed_id: i for i, typed_id in state.maybe.items() if i not in state.answers}
+        moved = {id(e) for e in (*typed, *late)}
+        self._journal = [e for e in self._journal if id(e) not in moved]
+        for card in cards:
+            twin_id = one.get(card.card_id, may_be.get(card.card_id))
+            twin = state.cards.get(twin_id)
+            was_one = twin is not None and card.card_id in one
+            hand = next((n for n, h in enumerate(hands) if card.card_id in h or twin_id in h), None)
+            shown = card.card_id if card.card_id in dealer else twin_id
+            self._journal += [
+                card,
+                _Carried(
+                    card.card_id,
+                    ends.t,
+                    shown in dealer[1:],
+                    hand=hand if len(hands) > 1 else None,
+                    twin_t=None if twin is None else self._counted_at.get(twin_id, twin.event.t),
+                    one=was_one,
+                    answered=was_one and state.answers.get(twin_id, False),
+                ),
+            ]
+        self._replay()
+        twins = {card.card_id: one[card.card_id] for card in cards if card.card_id in one}
+        self._match_the_counted([e for e in of_it if e not in typed], twins, [card.card_id for card in cards])
+
+    def _match_the_counted(
+        self, old: Sequence[_Entry], twins: Mapping[int, int], typed_ids: Sequence[int]
+    ) -> None:
+        """The screen may have counted the table anew before it takes the old cards back. Each old card that it
+        showed is then one of the new ones once more, and only what is left over can be a card that was typed in.
+        """
+        start = self._start_of_round()
+        new = [
+            e
+            for e in self._journal[start:]
+            if isinstance(e, CardSeen) and e.source is Source.SCREEN and e.card_id in self._state.cards
+        ]
+        if not new:
+            return
+        truth = _truth(self._journal)
+
+        def same(a: CardSeen, b: CardSeen) -> bool:
+            values = [LABEL_TO_VALUE.get(truth.get(e.card_id, e.label)) for e in (a, b)]
+            return a.zone is b.zone and values[0] == values[1]
+
+        before = {e.card_id: e for e in old if isinstance(e, CardSeen) and e.source is Source.SCREEN}
+        for typed_id in typed_ids:  # first those that were one card: they stay with it
+            carried = self._state.carried.get(typed_id)
+            if carried is None or not carried.one:
+                continue
+            was = before.get(twins.get(typed_id))
+            now = next((e for e in new if was is not None and same(was, e)), None)
+            if now is not None:
+                del before[was.card_id]
+                new.remove(now)
+                self._add(_SameCard(now.card_id, typed_id, carried.answered))
+        for was in before.values():
+            now = next((e for e in new if same(was, e)), None)
+            if now is not None:
+                new.remove(now)
+        for seen in new:
+            if (typed := self._typed_for(seen)) is not None:
+                self._add(_counted_with(seen, typed, self._state.carried.get(typed)))
 
     def _give_back_reports(self) -> None:
         """Gives each held report to the hand that holds the same cards again."""
         for report in list(self._held):
             state = self._state
-            if not state.dealer:  # no move can be made without the dealer's card
+            if state.dealer_up is None:  # no move can be made without the dealer's card
                 return
             wanted = list(report.cards)
             number = next(
@@ -765,7 +1265,7 @@ class GameSession:
         lying, later = _until_cleared(events)
         shown = _shown(lying)
         end = self._end_of_known_round()
-        known = self._known_round(end)
+        known = self._known_round(self._as_it_is_now(end)[0])
         pairs = same_round.pair_up(known, shown)
         sure = 0.0
         if shown and any(card.label is not None for card in known):
@@ -804,12 +1304,33 @@ class GameSession:
             return same_round.NOTHING_AT_FIRST
         return same_round.SAID_TO_BE_OVER if ended.source is Source.MANUAL else same_round.SEEN_TO_END
 
-    def _known_round(self, end: int) -> list[same_round.Counted]:
-        """The cards of the round that ends there in the journal, also those that turned out to be none."""
-        state = self._replayed(self._journal[:end])
+    def _as_it_is_now(self, end: int) -> tuple[list[_Entry], list[_Entry]]:
+        """The journal up to ``end``, followed by what was added to the round that ends there, or said about its
+        cards, after it had ended; and what else comes after ``end``.
+        """
+        head, tail = self._journal[:end], self._journal[end:]
+        if not tail or not isinstance(ends := tail[0], NewRound):
+            return head, tail
+        of_it = {e.card_id for e in head[_round_start(head) :] if isinstance(e, CardSeen)}
+        of_it |= {e.card.card_id for e in tail if isinstance(e, _Late) and e.ends is ends}
+        later: list[_Entry] = []
+        rest: list[_Entry] = []
+        for entry in tail:
+            match entry:
+                case _Late(card=card) if entry.ends is ends:
+                    later.append(card)
+                case _Confirmed(card_id=i) | _SameAnswer(card_id=i) if i in of_it:
+                    later.append(entry)
+                case _:
+                    rest.append(entry)
+        return [*head, *later], rest
+
+    def _known_round(self, entries: Sequence[_Entry]) -> list[same_round.Counted]:
+        """The cards of the round that these entries end with, also those that turned out to be none."""
+        state = self._replayed(entries)
         read_as: dict[int, str] = {}
         cards: dict[int, CardSeen] = {}
-        for entry in self._journal[self._start_of_round(end) : end]:
+        for entry in entries[_round_start(entries) :]:
             match entry:
                 case CardSeen(card_id=i, label=label, source=source):
                     cards[i] = entry
@@ -817,10 +1338,20 @@ class GameSession:
                         read_as[i] = label
                 case CardRelabelled(card_id=i, label=label) if i in cards:
                     read_as[i] = label
-        named = {e.card_id: e.label for e in self._journal[:end] if isinstance(e, _Confirmed)}
+        named = {e.card_id: e.label for e in entries if isinstance(e, _Confirmed)}
+        hidden, manual = set(), self._manual_at_first  # typed in while watching
+        for entry in entries:
+            manual = _mode_after((entry,), manual)
+            if isinstance(entry, CardSeen) and entry.source is Source.MANUAL and not manual:
+                hidden.add(entry.card_id)
         return [
             same_round.Counted(
-                i, state.cards[i].label if i in state.cards else None, card.zone, read_as.get(i), i in named
+                i,
+                state.cards[i].label if i in state.cards else None,
+                card.zone,
+                read_as.get(i),
+                i in named,
+                i in hidden,
             )
             for i, card in cards.items()
             if i in state.cards or (i in named and named[i] is None)
@@ -835,7 +1366,8 @@ class GameSession:
     ) -> None:
         """The round goes on, and from now on its cards are those that lie on the table."""
         start = self._start_of_round(end)
-        before = {e.card_id: e for e in self._journal[start:end] if isinstance(e, CardSeen)}
+        entries, rest = self._as_it_is_now(end)
+        before = {e.card_id: e for e in entries[start:] if isinstance(e, CardSeen)}
         now = {e.card_id: e for e in lying if isinstance(e, CardSeen)}
         taken = {}
         for card in known:
@@ -847,11 +1379,11 @@ class GameSession:
             elif card.read_as is not None and not card.fits(pairs[card.id]):
                 new = _read_differently(new, pairs[card.id].label, card.label)
             taken[card.id] = new
+        self._counted_at.update((card.card_id, card.t) for card in taken.values())
         others = [e for e in lying if not isinstance(e, CardSeen) or e.card_id in now]
         doubts = [e for e in others if isinstance(e, ShuffleSeen)]
         new_ones = [e for e in others if not isinstance(e, ShuffleSeen)]
-        round_ = _with_cards(self._journal[start:end], taken)
-        rest = self._journal[end:]
+        round_ = _with_cards(entries[start:], taken)
         if rest and isinstance(rest[0], _Shuffled):  # what lies there is from the old shoe, all of it
             self._journal[start:] = [*round_, *new_ones, *rest]
         else:
@@ -866,10 +1398,11 @@ class GameSession:
         if not self._covered:
             return False
         shown = same_round.Shown(seen.card_id, seen.label, seen.zone)
-        known = [c for c in self._known_round(len(self._journal)) if c.id in self._covered and c.fits(shown)]
+        known = [c for c in self._known_round(self._journal) if c.id in self._covered and c.fits(shown)]
         if not known or seen.source is not Source.SCREEN:
             return False
         card = min(known, key=lambda c: c.zone is not seen.zone)
+        self._counted_at[seen.card_id] = seen.t
         start = self._start_of_round()
         self._journal[start:] = _with_cards(self._journal[start:], {card.id: seen})
         self._covered.discard(card.id)
@@ -898,7 +1431,7 @@ class GameSession:
         """Another round begins. What was not answered by now stays as it was guessed, unless that is taken back."""
         if undoable and (self._look is not None or self._covered):
             self._journal.append(_Unanswered(self._look, frozenset(self._covered)))
-        self._target = None
+        self._target, self._card_put_in = None, False
         self._look = None
         self._covered = set()
 
@@ -924,12 +1457,28 @@ class GameSession:
         if yes:
             self._gather_decisions(all_of_them=True)
             shuffle = _Shuffled(before, Source.MANUAL, self._state.right_first)
-            self._journal.insert(self._start_of_round(), shuffle)
+            self._begin_the_shoe_at(self._start_of_round(), shuffle)
             self._asking = _Asking()
         else:
             self._asking = _Asking(silent_until=self.cards_seen + round(0.1 * 52 * self.rules.decks))
         self._journal.append(_Answered(before, shuffle))
         self._replay()
+
+    def _begin_the_shoe_at(self, start: int, shuffle: _Shuffled) -> None:
+        """Puts the shuffle before the present round. What was added or said since then about earlier rounds belongs
+        to the old shoe all the same, and goes before it, too.
+        """
+        old, new = self._journal[:start], self._journal[start:]
+        ends = {id(e) for e in old if isinstance(e, NewRound)}
+        theirs = {e.card_id for e in old if isinstance(e, CardSeen | _Gone)}
+        theirs |= {e.card.card_id for e in new if isinstance(e, _Late) and id(e.ends) in ends}
+
+        def of_the_old(e: _Entry) -> bool:
+            if isinstance(e, _Late):
+                return id(e.ends) in ends
+            return isinstance(e, _Confirmed | _SameAnswer) and e.card_id in theirs
+
+        self._journal = [*old, *filter(of_the_old, new), shuffle, *(e for e in new if not of_the_old(e))]
 
     def _undo(self) -> None:
         """Take back the last thing that happened, whole. The mode is no such thing, it is a choice."""
@@ -938,11 +1487,20 @@ class GameSession:
         asking = replace(self._asking, counted=None)  # if it still does not fit, that will be noticed
         for n in reversed(range(len(self._journal))):
             entry = self._journal[n]
-            if isinstance(entry, _Mode):
+            if isinstance(entry, _Mode | _Carried):
                 continue
             del self._journal[n]
-            if isinstance(entry, HandsLayout):
+            if isinstance(entry, HandsLayout | _SameCard | _MaybeSame):
                 continue
+            while (
+                n > 0 and isinstance(said := self._journal[n - 1], _Confirmed | _SameAnswer) and said.implied
+            ):
+                del self._journal[n - 1]
+                n -= 1
+            typed = isinstance(entry, CardSeen) and entry.source is Source.MANUAL
+            if typed and n > 0 and isinstance(self._journal[n - 1], _AutoRound):  # it came with that card
+                del self._journal[n - 1]
+                n -= 1
             if isinstance(entry, _Shuffled | _Answered):
                 asking = entry.asking
             if isinstance(entry, _Answered) and entry.look is not None:
@@ -965,10 +1523,7 @@ class GameSession:
 
     def _start_of_round(self, end: int | None = None) -> int:
         """Where in the journal the present round begins, or the one that ends at ``end``."""
-        start = len(self._journal) if end is None else end
-        while start > 0 and not isinstance(self._journal[start - 1], NewRound | _Shuffled):
-            start -= 1
-        return start
+        return _round_start(self._journal, end)
 
     def _forget_old_shoes(self) -> None:
         shuffles = [n for n, e in enumerate(self._journal) if isinstance(e, _Shuffled)]
@@ -997,10 +1552,35 @@ class GameSession:
     def _replayed(self, journal: Sequence[_Entry]) -> _Replay:
         """The state after these entries, of which only those since the last shuffle matter."""
         start = max((n + 1 for n, e in enumerate(journal) if isinstance(e, _Shuffled)), default=0)
+        answers: dict[int, bool] = {}
+        pairs: dict[int, int] = {}  # by the id of the card on the screen: the typed card that it may be
+        struck = set()
+        for e in journal[start:]:
+            match e:
+                case _SameCard(seen_id=i, typed_id=typed, answered=answered):
+                    pairs[i] = typed
+                    if answered:
+                        answers.setdefault(i, True)
+                case _SameAnswer(card_id=i, same=same, typed_id=typed):
+                    answers[i] = same
+                    if typed is not None:
+                        pairs[i] = typed
+                case _Confirmed(card_id=i, label=None):
+                    struck.add(i)
+        same = {i: typed for i, typed in pairs.items() if answers.get(i, True)}
+        late: dict[int, list[CardSeen]] = {}
+        for e in journal[start:]:
+            if isinstance(e, _Late):
+                late.setdefault(id(e.ends), []).append(e.card)
         state = _Replay(
             self.rules,
             _mode_after(journal[:start], self._manual_at_first),
             _truth(journal[start:]),
+            struck=frozenset(struck),
+            typed_as=same,
+            seen_as={typed: i for i, typed in same.items()},
+            answers=answers,
+            late=late,
             right_first=journal[start - 1].right_first if start else self._right_first_at_first,
         )
         for entry in journal[start:]:
@@ -1078,6 +1658,9 @@ class GameSession:
     @property
     def target(self) -> Zone:
         """Where the next typed card goes."""
+        if self._moves_on():
+            fresh = self._chosen_when_over and not self._card_put_in  # chosen for the card that comes next
+            return self._target if self._target and (fresh or self._target is Zone.OTHER) else Zone.PLAYER
         if self._target is not None:
             return self._target
         if not self.auto_target:
@@ -1136,16 +1719,41 @@ class GameSession:
         return self._views(self._state.others)
 
     def _views(self, ids: Iterable[int]) -> tuple[CardView, ...]:
-        return tuple(CardView(i, self._state.cards[i].label, self._state.cards[i].unsure) for i in ids)
+        cards = self._state.cards
+        return tuple(
+            CardView(i, cards[i].label, cards[i].unsure, cards[i].event.source is Source.MANUAL) for i in ids
+        )
 
-    def questions(self) -> tuple[CardQuestion | ShuffleQuestion | RoundQuestion, ...]:
+    @property
+    def typed_cards(self) -> tuple[CardView, ...]:
+        """The cards typed in during this shoe that count, oldest first, also those that left the table unseen."""
+        state = self._state
+        return tuple(
+            CardView(i, state.gone[i] if i in state.gone else state.cards[i].label, typed=True)
+            for i in state.typed
+        )
+
+    def past_rounds(self, number: int = 10) -> tuple[RoundView, ...]:
+        """The rounds of this shoe that are over, newest first."""
+        return tuple(
+            RoundView(
+                p.number,
+                self._views(p.dealer),
+                tuple(self._views(hand) for hand in p.hands),
+                self._views(p.others),
+            )
+            for p in reversed(self._state.history[-number:])
+        )
+
+    def questions(self) -> tuple[CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion, ...]:
         """Everything the user should be asked, most urgent first."""
         cards = [
             CardQuestion(i, c.label, c.event.candidates, c.event.picture)
             for i, c in self._state.questions().items()
         ]
         about_all = (self._look and self._look.question, self._asking.question)
-        return (*(q for q in about_all if q is not None), *cards)
+        same = [SameCardQuestion(i, c.label, c.event.zone) for i, c in self._state.twins_in_doubt().items()]
+        return (*(q for q in about_all if q is not None), *same, *cards)
 
     def card_image(self, card_id: int) -> tuple[np.ndarray | None, str, float]:
         """(patch, label the recogniser gave, its confidence), for saving a correction.
@@ -1178,11 +1786,40 @@ class GameSession:
 
     def _gather_decisions(self, *, all_of_them: bool = False) -> None:
         shoe = self.shoe
-        doubtful = set() if all_of_them else {card.round for card in self._state.questions().values()}
+        open_ = (*self._state.questions().values(), *self._state.twins_in_doubt().values())
+        doubtful = set() if all_of_them else {card.round for card in open_}
         for number, drafts in self._state.finished.items():
             if (shoe, number) not in self._collected and number not in doubtful:
                 self._collected.add((shoe, number))
                 self._outbox.extend((shoe, d) for d in drafts)
+
+
+def _round_start(entries: Sequence[_Entry], end: int | None = None) -> int:
+    """Where the round begins that the entries end with, or the one that ends at ``end``."""
+    start = len(entries) if end is None else end
+    while start > 0 and not isinstance(entries[start - 1], NewRound | _Shuffled):
+        start -= 1
+    return start
+
+
+def _may_show(carried: _Carried | None, seen: CardSeen) -> bool:
+    """May this card on the screen be the typed one, as far as the time tells?"""
+    if carried is None:
+        return True
+    if carried.twin_t is not None:  # it was, or may have been, one particular card on the screen
+        return seen.t == carried.twin_t
+    return seen.t >= carried.since  # what was there before was counted before, not at that moment
+
+
+def _counted_with(seen: CardSeen, typed_id: int, carried: _Carried | None = None) -> _SameCard | _MaybeSame:
+    """What a card on the screen is to a typed one of the same value in the same place. In a hand of mine or of the
+    dealer it is taken to be that card. Among the other players it is more likely another hand's card, unless the two
+    have been one before.
+    """
+    one = carried is not None and carried.one
+    if seen.zone is Zone.OTHER and not one:
+        return _MaybeSame(seen.card_id, typed_id)
+    return _SameCard(seen.card_id, typed_id, answered=one and carried.answered)
 
 
 def _mode_after(entries: Iterable[_Entry], manual: bool) -> bool:
@@ -1265,7 +1902,11 @@ def _with_cards(entries: Iterable[_Entry], taken: Mapping[int, CardSeen]) -> lis
                 result.append(replace(entry, joins=now(joins)))
             case CardRelabelled(card_id=i) if i in taken:
                 pass  # it has just been read anew
-            case _Confirmed(card_id=i):
+            case _Confirmed(card_id=i) | _SameAnswer(card_id=i):
+                result.append(replace(entry, card_id=now(i)))
+            case _SameCard(seen_id=i) | _MaybeSame(seen_id=i):
+                result.append(replace(entry, seen_id=now(i)))
+            case _Carried(card_id=i):
                 result.append(replace(entry, card_id=now(i)))
             case HandsLayout(hands=groups):
                 result.append(replace(entry, hands=tuple(tuple(now(i) for i in group) for group in groups)))

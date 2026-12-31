@@ -282,10 +282,13 @@ def guidance(state: PanelState) -> str:
         return ""
     if state.mode is Mode.MANUAL:
         return (
-            "Enter every card you see: yours, the dealer's and everybody else's. "
-            "Each one makes the odds below more exact."
+            "Enter every card you see: yours, the dealer's and everybody else's, on the pad or with + below. "
+            "Each one makes the odds more exact."
         )
-    return "Cards are picked up as soon as they lie on the table. Click a card here to correct it."
+    return (
+        "Cards are picked up as soon as they lie on the table. Click a card here to correct it, "
+        "or + to add one it missed."
+    )
 
 
 def pad_echo(state: PanelState, *, insurance: bool = False) -> str:
@@ -297,7 +300,16 @@ def pad_echo(state: PanelState, *, insurance: bool = False) -> str:
     count = len(state.others)
     others = f"{count} other{'' if count == 1 else 's'}" if count else ""
     tight = count > 0 and (insurance or len(state.hands) > 1)
-    return ", ".join(part for part in (_table_echo(state, tight), others) if part) or "Nothing dealt yet"
+    table = _done_echo(state) if state.round_done and state.dealer else _table_echo(state, tight)
+    return ", ".join(part for part in (table, others) if part) or "Nothing dealt yet"
+
+
+def _done_echo(state: PanelState) -> str:
+    """The dealer can take no more cards: the next card typed starts a new round."""
+    dealer = hand_total(LABEL_TO_VALUE[c.label] for c in state.dealer)[0]
+    if len(state.hands) == 1:
+        return f"Done: {state.hands[0].total} against {dealer}"
+    return f"Done: dealer {dealer}"
 
 
 def _table_echo(state: PanelState, tight: bool) -> str:

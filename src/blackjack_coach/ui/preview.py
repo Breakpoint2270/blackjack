@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QRectF
@@ -18,7 +19,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit
 
 from ..config import AppConfig
-from ..interfaces import Rules, SurrenderRule
+from ..interfaces import CardView, Rules, SurrenderRule, Zone
 from .pad import ManualPad
 from .panel import SidePanel
 from .region import MonitorShot, RegionSelector
@@ -45,6 +46,15 @@ def _panel() -> Iterator[tuple[str, QPixmap]]:
     panel.render(decision)
     panel.table.picked.emit(decision.hands[0].cards[1].card_id)
     yield "panel-correct-a-card", panel.grab()
+    panel.picker.closed.emit()
+    panel.table.add.emit(Zone.DEALER, None)
+    panel.render(replace(decision, added=(CardView(-1, "10", typed=True), CardView(-2, "5", typed=True))))
+    yield "panel-add-a-card", panel.grab()
+    panel.adding.closed.emit()
+    panel.odds.past_wanted.emit()
+    yield "panel-last-round", panel.grab()
+    panel.past.add.emit(Zone.PLAYER, None)
+    yield "panel-add-to-last-round", panel.grab()
 
 
 def _pad() -> Iterator[tuple[str, QPixmap]]:

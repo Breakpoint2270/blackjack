@@ -11,12 +11,15 @@ from PySide6.QtWidgets import QAbstractButton
 from blackjack_coach.interfaces import (
     FACE_LABELS,
     AnswerRound,
+    AnswerSameCard,
     AnswerShuffle,
     CardQuestion,
     CorrectCard,
     PanelState,
     RoundQuestion,
+    SameCardQuestion,
     ShuffleQuestion,
+    Zone,
 )
 from blackjack_coach.ui import question
 from blackjack_coach.ui.panel import SidePanel
@@ -109,6 +112,33 @@ def test_same_round(panel, name, same):
     QTest.mouseClick(key(panel, name), LEFT_BUTTON)
     assert panel.got == [AnswerRound(same)]
     assert overflow(panel) == [] and hard_to_read(panel) == []
+
+
+@pytest.mark.parametrize(("name", "same"), [("Yes, the same", True), ("No, another", False)])
+def test_same_card(panel, name, same):
+    panel.ask(SameCardQuestion(7, "5", Zone.DEALER))
+    said = texts(panel)
+    assert "The card you added?" in said
+    assert any("5" in text and "dealer" in text for text in said), said
+    assert overflow(panel) == [] and hard_to_read(panel) == []
+    QTest.mouseClick(key(panel, name), LEFT_BUTTON)
+    assert panel.got == [AnswerSameCard(7, same)]
+
+
+@pytest.mark.parametrize(("zone", "place"), [(Zone.PLAYER, "your"), (Zone.OTHER, "others")])
+def test_same_card_says_where_it_turned_up(panel, zone, place):
+    panel.ask(SameCardQuestion(7, "5", zone))
+    assert any(place in text for text in texts(panel)), texts(panel)
+    assert overflow(panel) == []
+
+
+def test_among_the_others_both_count_until_it_is_said(panel):
+    panel.ask(SameCardQuestion(7, "8", Zone.OTHER))
+    said = " ".join(texts(panel))
+    assert "an 8" in said and "Both count" in said and "counted once" not in said
+    assert overflow(panel) == [] and hard_to_read(panel) == []
+    panel.ask(SameCardQuestion(8, "8", Zone.DEALER))
+    assert any("counted once" in text for text in texts(panel))
 
 
 def test_by_keyboard(panel):

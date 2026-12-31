@@ -24,10 +24,12 @@ from ..interfaces import (
     Level,
     Mode,
     PanelState,
+    RoundView,
+    Zone,
     hand_total,
 )
 from . import theme
-from .parts import CENTER, RIGHT, CardChip, Icon, IconButton, Key, Text
+from .parts import CENTER, RIGHT, AddChip, CardChip, Icon, IconButton, Key, Looks, Text
 from .wording import (
     MOVE_NAMES,
     UNKNOWN,
@@ -325,15 +327,19 @@ class MoveTag(Text):
 
 
 class CardRow(QWidget):
-    """Somebody's cards: whose, the cards themselves, the total, and for split hands the advice."""
+    """Somebody's cards: whose, the cards themselves, a place for one more, the total, and for split hands
+    the advice."""
 
     picked = Signal(int)
+    add = Signal()
     _CARDS_X = 62
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._active = False
         self._chips: list[CardChip] = []
+        self.plus = AddChip(self)
+        self.plus.asked.connect(self.add)
         self.owner = Text(self, 13, weight=theme.MEDIUM, ink=theme.DUST)
         self.total = Text(self, 16, weight=theme.STRONG, align=RIGHT)
         self.tag = MoveTag(self)
@@ -373,7 +379,7 @@ class CardRow(QWidget):
 
     def _lay_chips(self, cards, owner, chip, end, lines, chosen) -> None:
         wide, high = chip
-        x0, room = self._CARDS_X, end - self._CARDS_X
+        x0, room = self._CARDS_X, end - self._CARDS_X - wide - 2  # the + comes after the last card
         in_view = 15  # what must be seen of an overlapped card to read a "10"
         fits = lines * (1 + (room - wide) // in_view)
         folded = max(0, len(cards) - fits)
@@ -391,6 +397,7 @@ class CardRow(QWidget):
             self._chips.append(made)
         per_line = max(1, -(-len(cards) // lines))
         top = (self.height() - lines * high - (lines - 1) * 2) // 2
+        place = (float(x0), top)  # of the +
         for start in range(0, len(cards), per_line):
             line = cards[start : start + per_line]
             widths = [wide + 8 if card.unsure else wide for card in line]
@@ -404,8 +411,11 @@ class CardRow(QWidget):
                     card.card_id, card.label, unsure=card.unsure, chosen=card.card_id == chosen, owner=owner
                 )
                 x += width + 2 + squeeze
+            place = (x - squeeze, top + (start // per_line) * (high + 2))
         for n, view in enumerate(self._chips):
             view.setVisible(n < len(cards))
+        self.plus.show_for(owner)
+        self.plus.setGeometry(round(place[0]), place[1], wide, high)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         if self._active:
@@ -415,23 +425,30 @@ class CardRow(QWidget):
 
 
 class TableView(QWidget):
-    """The cards of this round. Every card can be clicked to correct it."""
+    """The cards of this round. Every card can be clicked to correct it, and every row takes one more."""
 
     picked = Signal(int)
+    #: (Zone, which of my hands after a split or None)
+    add = Signal(object, object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._split = False
         self.dealer = CardRow(self)
         self.mine = [CardRow(self) for _ in range(4)]
         self.others = CardRow(self)
         for row in (self.dealer, *self.mine, self.others):
             row.picked.connect(self.picked)
+        self.dealer.add.connect(lambda: self.add.emit(Zone.DEALER, None))
+        self.others.add.connect(lambda: self.add.emit(Zone.OTHER, None))
+        for n, row in enumerate(self.mine):
+            row.add.connect(lambda n=n: self.add.emit(Zone.PLAYER, n if self._split else None))
 
     def show_state(
         self, state: PanelState, memory: AdviceMemory, *, room: Callable[[int], bool], chosen: int | None
     ) -> int:
         """Lay the rows out and return the height they take. ``room`` tells if a height is acceptable."""
-        split = len(state.hands) > 1
+        split = self._split = len(state.hands) > 1
         high, chip = (25, (18, 21)) if split else (31, (22, 27))
         y = 4
         up = state.dealer
@@ -474,8 +491,66 @@ class TableView(QWidget):
         row.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, height)
 
 
+class PastView(TableView):
+    """A round that is over, shown where the present one stands, so that a card that was missed or misread can
+    still be put right after the table has moved on. The cards work as they do in the present round."""
+
+    HEADER = 30
+    older = Signal()
+    newer = Signal()
+    back = Signal()
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.title = Text(self, 14, weight=theme.STRONG)
+        self.older_key = Key(self, "\u2039", size=17, weight=theme.STRONG, name="Older round")
+        self.newer_key = Key(self, "\u203a", size=17, weight=theme.STRONG, name="Newer round")
+        self.back_key = Key(self, "Back", name="Back to this round")
+        self.older_key.setToolTip("The round before this one")
+        self.newer_key.setToolTip("The round after this one")
+        self.older_key.clicked.connect(self.older)
+        self.newer_key.clicked.connect(self.newer)
+        self.back_key.clicked.connect(self.back)
+
+    def show_round(self, past: RoundView, *, ago: int, rounds: int, chosen: int | None) -> int:
+        """Show ``past``, which ended ``ago`` rounds before the last one; return the height taken."""
+        self.title.setText("Last round" if not ago else f"{ago + 1} rounds ago")
+        self.title.put(LEFT_EDGE, 20, 140)
+        self.older_key.setGeometry(156, 4, 30, 22)
+        self.newer_key.setGeometry(190, 4, 30, 22)
+        self.older_key.setVisible(ago + 1 < rounds)
+        self.newer_key.setVisible(ago > 0)
+        self.back_key.setGeometry(RIGHT_EDGE - 58, 4, 58, 22)
+
+        split = self._split = len(past.hands) > 1
+        high, chip = (25, (18, 21)) if split else (31, (22, 27))
+        y = self.HEADER
+        self._row(self.dealer, y, high)
+        self.dealer.show_cards(
+            "Dealer", past.dealer, total=_total_text(past.dealer), chip=chip, chosen=chosen
+        )
+        y += high
+        for n, row in enumerate(self.mine):
+            row.setVisible(n < max(1, len(past.hands)))
+            if not row.isHidden():
+                mine = past.hands[n] if n < len(past.hands) else ()
+                self._row(row, y, high)
+                row.show_cards(
+                    hand_name(n, len(past.hands)) if split else "You",
+                    mine,
+                    total=_total_text(mine),
+                    chip=chip,
+                    chosen=chosen,
+                )
+                y += high
+        lines = 2 if len(past.others) > 12 else 1
+        self._row(self.others, y, 46 if lines == 2 else 24)
+        self.others.show_cards("Others", past.others, chip=(17, 20), lines=lines, chosen=chosen)
+        return y + self.others.height() + 4
+
+
 def _total_text(cards: Sequence[CardView]) -> str:
-    return str(hand_total(LABEL_TO_VALUE[c.label] for c in cards)[0])
+    return str(hand_total(LABEL_TO_VALUE[c.label] for c in cards)[0]) if cards else ""
 
 
 def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None]:
@@ -491,6 +566,8 @@ class OddsView(QWidget):
     BUST_ROW = 28
     #: The tens make up about 31% of a shoe; this leaves room for a rich one.
     FULL_SCALE = 0.36
+    #: The cards of the rounds that are over are wanted, to put them right.
+    past_wanted = Signal()
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -504,6 +581,10 @@ class OddsView(QWidget):
         self.dealer_bust_value = Text(self, 15, weight=theme.STRONG, align=RIGHT)
         self.my_bust.setText("Bust if you hit")
         self.dealer_bust.setText("Dealer busts")
+        self.past = Key(self, "Last round \u203a", size=12, look=Looks.QUIET, name="Show the last round")
+        self.past.setToolTip("Fix a card of the last round, or add one that was missed")
+        self.past.clicked.connect(self.past_wanted)
+        self.past.hide()
 
     def show_odds(self, odds: tuple[float, ...], hand: HandView | None, advice: Advice | None) -> None:
         busts_from = 11
@@ -519,7 +600,8 @@ class OddsView(QWidget):
         self.dealer_bust_value.setText(percent(advice.dealer.bust) if advice else UNKNOWN)
 
     def resizeEvent(self, event) -> None:
-        self.title.put(LEFT_EDGE, 16, WIDTH)
+        self.title.put(LEFT_EDGE, 16, WIDTH - 90)
+        self.past.setGeometry(RIGHT_EDGE - 84, 2, 84, 21)
         line = self.height() - 9
         self.my_bust.put(LEFT_EDGE + 14, line, 80)
         self.my_bust_value.put(LEFT_EDGE + 96, line, 50)

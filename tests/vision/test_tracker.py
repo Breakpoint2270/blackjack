@@ -208,6 +208,28 @@ class Felt(Table):
         return any(abs(c.box.x - card.box.x) <= 2 and abs(c.box.y - card.box.y) <= 2 for c in self._now)
 
 
+class Partly(Felt):
+    """Of some cards only a part can be seen. That is too little to read them, but it shows that they lie there."""
+
+    def __init__(self, **how) -> None:
+        super().__init__(**how)
+        self._in_part: list[ReadCard] = []
+
+    def show(self, cards: str = "", *, under: str = "", pictures: int = 1) -> list:
+        self._in_part = [card(c) for c in under.split()]
+        return super().show(cards, pictures=pictures)
+
+    def _is_there(self, card) -> bool:
+        alike = [c for c in [*self._now, *self._in_part] if c.label == card.label]
+        return any(abs(c.box.x - card.box.x) <= 2 and abs(c.box.y - card.box.y) <= 2 for c in alike)
+
+
+def across(cards: str, by: int) -> str:
+    """The same cards, this much farther to the right."""
+    places = [(c.split("@")[0], *map(int, c.split("@")[1].split(","))) for c in cards.split()]
+    return " ".join(f"{what}@{x + by},{y}" for what, x, y in places)
+
+
 def on_the_table(events) -> list[tuple[str, Zone]]:
     """The cards that have been counted and not taken back."""
     cards = {}
@@ -3326,6 +3348,109 @@ def test_a_card_that_flies_past_above_a_covered_one_does_not_show_that_its_hand_
         table.show(f"{ROUND} Ko@200,300 8o@390,300 5o@{place}")
     table.show(f"{ROUND} Ko@200,300 8o@390,300 5o@221,300", pictures=15)
     assert count(table.events) == sorted(["10", "6", "9", "K", "5", "A", "6", "8", "5"])
+
+
+def test_a_card_that_lands_beside_a_covered_one_does_not_show_that_its_hand_has_spread_out():
+    """Only the last card of that hand can be read, and it lies still. Cards come closer together, not farther apart."""
+    table = Partly()
+    covered = "Ao@300,300 2o@330,300 6o@360,300"
+    table.show(f"{ROUND} Ko@246,300 {covered} 8o@390,300", pictures=5)
+    table.show(f"{ROUND} Ko@246,300 8o@390,300", under=covered, pictures=10)
+    for place in ("700,100", "400,238", "290,289", "270,299"):
+        table.show(f"{ROUND} Ko@246,300 8o@390,300 Ao@{place}", under=covered)
+    table.show(f"{ROUND} Ko@246,300 8o@390,300 Ao@267,300", under=covered, pictures=15)
+    assert count(table.events) == sorted(["10", "6", "9", "K", "A", "2", "6", "8", "A"])
+
+
+@pytest.mark.parametrize("one_by_one", [False, True])
+def test_covered_cards_go_with_the_last_one_of_their_hand(one_by_one):
+    """They were covered before I split the other hand again. The new hand takes the place where they lay, and gets an ace
+    there, too."""
+    table = Partly()
+    table.show("5p@300,400 9d@500,100", pictures=5)
+    table.show("5p@300,400 5p@320,400 9d@500,100", pictures=5)
+    hand = "5p@400,400"
+    table.show(f"5p@200,400 {hand} 9d@500,100", pictures=5)
+    for new in ("Ap@420,400", "6p@440,400", "3p@460,400", "2p@480,400"):
+        hand += f" {new}"
+        table.show(f"5p@200,400 {hand} 9d@500,100", pictures=5)
+    five, ace, *others, last = hand.split()
+    if one_by_one:
+        table.show(f"5p@200,400 {five} {' '.join(others)} {last} 9d@500,100", under=ace, pictures=5)
+        table.show(f"5p@200,400 {' '.join(others)} {last} 9d@500,100", under=f"{five} {ace}", pictures=5)
+    covered = " ".join([five, ace, *others])
+    table.show(f"5p@200,400 {last} 9d@500,100", under=covered, pictures=5)
+    table.show(f"5p@200,400 5p@220,400 {last} 9d@500,100", under=covered, pictures=5)
+    for one, two, by in ((190, 238, 11), (136, 335, 68), (110, 382, 95), (100, 400, 105)):
+        table.show(f"5p@{one},400 5p@{two},400 {across(last, by)} 9d@500,100", under=across(covered, by))
+    last, covered = across(last, 105), across(covered, 105)
+    table.show(f"5p@100,400 5p@400,400 {last} 9d@500,100", under=covered, pictures=10)
+    for place in ("600,207", "480,336", "430,389", "421,399"):
+        table.show(f"5p@100,400 5p@400,400 {last} 9d@500,100 Ap@{place}", under=covered)
+    ace = table.show(f"5p@100,400 5p@400,400 Ap@420,400 {last} 9d@500,100", under=covered, pictures=5)
+    assert labels(ace) == ["A"]
+    table.show(f"5p@100,400 5p@400,400 Ap@420,400 {last} 9d@500,100", under=covered, pictures=15)
+    assert count(table.events) == sorted(["5", "5", "9", "A", "6", "3", "2", "5", "A"])
+
+
+def my_hands(table) -> list[list[str]]:
+    labelled = {e.card_id: e.label for e in table.events if isinstance(e, CardSeen)}
+    return [[labelled[c.id] for c in h.cards] for h in table.tracker._my_hands()]
+
+
+def split_twice(table) -> tuple[str, str]:
+    """I have split my fives. The right hand got three more cards, and all but the last of them are covered. Then the
+    left one got a five, too. Returns the last card of the right hand, and the covered ones."""
+    table.show("5p@300,400 9d@500,100", pictures=5)
+    table.show("5p@300,400 5p@320,400 9d@500,100", pictures=5)
+    hand = "5p@400,400"
+    table.show(f"5p@200,400 {hand} 9d@500,100", pictures=5)
+    for new in ("Ap@435,400", "3p@470,400", "2p@505,400"):
+        hand += f" {new}"
+        table.show(f"5p@200,400 {hand} 9d@500,100", pictures=5)
+    covered, last = hand.rsplit(" ", 1)
+    table.show(f"5p@200,400 {last} 9d@500,100", under=covered, pictures=5)
+    for left, by in ((230, 5), (260, 10), (290, 15), (320, 20), (330, 20)):
+        table.show(f"5p@{left},400 {across(last, by)} 9d@500,100", under=across(covered, by))
+    last, covered = across(last, 20), across(covered, 20)
+    table.show(f"5p@330,400 {last} 9d@500,100", under=covered, pictures=5)
+    table.show(f"5p@330,400 5p@350,400 {last} 9d@500,100", under=covered, pictures=8)
+    return last, covered
+
+
+def test_a_card_that_is_followed_from_its_place_is_not_a_covered_one_of_another_hand():
+    """The pair is split, and one of its fives comes to lie near the covered five of the other hand, which has to move
+    over for that."""
+    table = Partly()
+    last, covered = split_twice(table)
+    for one, two, by in ((325, 356, 8), (292, 404, 55), (286, 421, 72), (285, 424, 75)):
+        table.show(f"5p@{one},400 5p@{two},400 {across(last, by)} 9d@500,100", under=across(covered, by))
+    last, covered = across(last, 75), across(covered, 75)
+    table.show(f"5p@285,400 5p@424,400 {last} 9d@500,100", under=covered, pictures=20)
+    assert count(table.events) == sorted(["5", "5", "9", "A", "3", "2", "5"])
+    assert sorted(my_hands(table)) == [["5"], ["5"], ["5", "A", "3", "2"]]
+
+
+def test_a_card_joins_the_hand_that_it_covers_and_not_one_whose_covered_cards_may_lie_there():
+    """Of my last hand only the deuce can be seen. Where its other cards lie is a guess, and that reaches as far as the
+    hand before it. That one closes up under its new ace, so that nothing else of it can be read."""
+    table = Partly()
+    last, covered = split_twice(table)
+    for one, two, by in ((320, 360, 10), (250, 380, 60), (210, 395, 95), (200, 400, 100)):
+        table.show(f"5p@{one},400 5p@{two},400 {across(last, by)} 9d@500,100", under=across(covered, by))
+    last, covered, hand = across(last, 100), across(covered, 100), "5p@400,400"
+    table.show(f"5p@200,400 {hand} {last} 9d@500,100", under=covered, pictures=5)
+    for new in ("4p@420,400", "3p@440,400"):
+        hand += f" {new}"
+        table.show(f"5p@200,400 {hand} {last} 9d@500,100", under=covered, pictures=5)
+    for by in (20, 40, 55, 60):  # the last hand comes closer
+        table.show(f"5p@200,400 {hand} {across(last, -by)} 9d@500,100", under=across(covered, -by))
+    last, covered = across(last, -60), across(covered, -60)
+    table.show(f"5p@200,400 {hand} {last} 9d@500,100", under=covered, pictures=5)
+    for place in ("650,270", "530,340", "470,380"):
+        table.show(f"5p@200,400 3p@438,400 {last} 9d@500,100 Ap@{place}", under=covered)
+    table.show(f"5p@200,400 {last} 9d@500,100 Ap@452,400", under=covered, pictures=15)
+    assert sorted(my_hands(table)) == [["5"], ["5", "4", "3", "A"], ["5", "A", "3", "2"]]
 
 
 def test_the_last_card_of_a_covered_hand_is_followed_when_all_hands_are_laid_out_anew():

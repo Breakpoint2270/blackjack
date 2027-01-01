@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from itertools import combinations
@@ -274,6 +274,8 @@ class _Card:
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
+    #: While it is hidden: nothing tells whether it has gone with its hand since then.
+    adrift: bool = False
     #: How it read before ``latest``.
     before: deque[DetectedCard] = field(default_factory=lambda: deque(maxlen=_BEFORE))
 
@@ -1037,13 +1039,42 @@ class Tracker:
             and not c.buried
             and _distance(c.box, d.box) <= reach(c)
             and (_lies_alike(c, d) or _is_still(c.box, d.box))
-            and not self._is_the_last_one(hand, c, d, places)
+            and not self._is_another_one(hand, c, d, places)
         )
         found: dict[_Card, DetectedCard] = {}
         for _, n, m in pairs:
             if hand.cards[n] not in found and not _is_in(places[m], found.values()):
                 found[hand.cards[n]] = places[m]
         return found
+
+    def _is_another_one(
+        self, hand: _Hand, card: _Card, place: DetectedCard, places: Sequence[DetectedCard]
+    ) -> bool:
+        """Has an equal card come here, so that it is not this one that lies here?"""
+        return self._is_the_last_one(hand, card, place, places) or self._has_followed_here(card, place)
+
+    def _has_followed_here(self, card: _Card, place: DetectedCard) -> bool:
+        """Was an equal card, which was lost from its place later than this one, followed from there to here?"""
+        near = _NEIGHBOURS * self._width(place.box)
+        return any(
+            not r.missed
+            and (r.latest.label, r.latest.zone) == (place.label, place.zone)
+            and _distance(r.latest.box, place.box) <= near
+            and self._comes_from_another(r, card)
+            for r in self._readings
+        )
+
+    @staticmethod
+    def _comes_from_another(reading: _Reading, card: _Card) -> bool:
+        """Was it followed from the place of an equal card that was lost from sight later than this one?"""
+        other = reading.leaving
+        return (
+            other is not None
+            and other is not card
+            and other.label == reading.latest.label
+            and other.hidden > 0
+            and other.seen_at > card.seen_at + _AT_ONCE
+        )
 
     def _is_the_last_one(
         self, hand: _Hand, card: _Card, place: DetectedCard, places: Sequence[DetectedCard]
@@ -1294,7 +1325,7 @@ class Tracker:
             and not self._lay_there_with(d, c)
         ]
         moves = [
-            ({c: d for c, d in found.items() if not self._is_the_last_one(hand, c, d, places)}, shift)
+            ({c: d for c, d in found.items() if not self._is_another_one(hand, c, d, places)}, shift)
             for found, shift in moves
         ]
         return max(moves, key=lambda m: (len(m[0]), -math.hypot(*m[1])), default=({}, (0.0, 0.0)))
@@ -1447,7 +1478,7 @@ class Tracker:
                         events.append(CardRelabelled(card.id, card.label, card.confidence))
                     continue
                 if not card.hidden:
-                    self._remember_place(card, before)
+                    self._remember_place(card, before, explained.seen)
                 card.hidden += 1
                 card.clear = card.still = card.shown = 0
                 if card in explained.shifted:
@@ -1466,23 +1497,33 @@ class Tracker:
         """Have some of these, which are somebody else's, been lost from sight at the same time?"""
         return any(c.zone is not card.zone and abs(c.seen_at - card.seen_at) <= _TOGETHER for c in lost)
 
-    def _remember_place(self, card: _Card, places: dict[_Card, Rect]) -> None:
+    def _remember_place(self, card: _Card, places: dict[_Card, Rect], seen: Container[_Card]) -> None:
         """For a card that is hidden from now on."""
         others = [c for c in places if c is not card]
+        others = [c for c in others if c in seen] or others
         card.neighbour = min(others, key=lambda c: _distance(places[c], card.box), default=None)
         if card.neighbour is not None:
             card.offset = _shift(places[card.neighbour], card.box)
 
     def _carry_along(self, hand: _Hand) -> None:
-        """A hidden card moves with the card next to it, unless they are a pair that may be split."""
+        """A hidden card moves with the card next to it, unless they are a pair that may be split.
+
+        That one may be hidden, too, and go with a third one.
+        """
+        known = [c for c in hand.cards if not c.hidden]
         for card in hand.cards:
-            mate = card.neighbour
-            split = card in hand.pair and mate in hand.pair
-            if card.hidden and mate is not None and not mate.hidden and not split:
+            card.adrift = card not in known
+        for mate in known:  # which gets longer on the way
+            for card in hand.cards:
+                split = card in hand.pair and mate in hand.pair
+                if card in known or card.neighbour is not mate or split:
+                    continue
                 x, y = mate.box.center
                 box = Rect(0, 0, card.box.w, card.box.h)
                 place = _moved(box, (x + card.offset[0] - box.center[0], y + card.offset[1] - box.center[1]))
                 card.latest = replace(card.latest, box=place)
+                card.adrift = False
+                known.append(card)
 
     def _carried_along(self, moves: Iterable[_Card], new: list[_Reading]) -> list[_Reading]:
         """The cards that are under one that has moved came with it. Returns the readings that are not one of them.
@@ -1845,12 +1886,13 @@ class Tracker:
             taken = self._is_taken(card)
             for m, reading in enumerate(readings):
                 # What lay elsewhere while the card was still at its place is not the card that has moved there. Nor is
-                # what has another suit, or has flown in.
+                # what has another suit, or has flown in, or comes from where an equal one lay.
                 if (
                     self._reads_like(reading, card)
                     and card.seen_at - reading.since <= _AT_ONCE
                     and not self._is_new_one(card, reading.latest, alike)
                     and not self._has_flown_into_the_row(reading, card)
+                    and not self._comes_from_another(reading, card)
                 ):
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
@@ -2329,6 +2371,8 @@ class Tracker:
         # that was taken off the table gets no more cards. But one that the new card lies on, or beside, and none of
         # the others does, is still there: the card hides it.
         lie = {hand: [c for c in hand.cards if not self._is_left_behind(hand, c)] for hand in hands}
+        # Where a card lies that is out of sight is a guess. So it says less than one that can be seen.
+        lie = {hand: [c for c in cards if not c.hidden] or cards for hand, cards in lie.items()}
 
         def reach(hand: _Hand) -> float:
             return min(_distance(c.box, card.box) for c in lie[hand])
@@ -2968,10 +3012,16 @@ def _moved_along(
             if d.label == other.label and _lies_alike(other, d) and not _is_in(d, found.values())
         ]
         best = min(near, key=lambda d: _distance(box, d.box), default=None)
-        # Cards may also move closer together, the more the farther they are apart. But a row stays a row.
-        apart = zip(_shift(box, best.box), _shift(other.box, card.box), strict=True) if best else ()
-        if best is not None and all(
-            abs(off) <= _tolerance(other.box) + 0.35 * abs(space) for off, space in apart
+        if best is None:
+            continue
+        # Cards may also move closer together, the more the farther they are apart, but not farther apart, as long as it
+        # is known where both of them have been. And a row stays a row.
+        slack = _tolerance(other.box)
+        apart = zip(_shift(card.box, other.box), _shift(place.box, best.box), strict=True)
+        adrift = card.adrift or other.adrift
+        if all(
+            abs(now - before) <= slack + 0.35 * abs(before) and (adrift or abs(now) <= abs(before) + slack)
+            for before, now in apart
         ):
             found[other] = best
     return found

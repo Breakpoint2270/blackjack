@@ -1526,6 +1526,53 @@ def test_the_other_hand_of_a_split_takes_the_middle_when_one_with_the_same_ranks
     assert len(on_the_table(table.events)) == 7
 
 
+@pytest.mark.parametrize("gone", [5, 10, 40])
+@pytest.mark.parametrize("backwards", [True, False])
+@pytest.mark.parametrize("bust", [["4d", "8c", "Kh"], ["Qd", "3h", "Kd"]])
+def test_a_bust_split_hand_that_was_covered_comes_to_light_card_by_card(bust, backwards, gone):
+    """Something lay over my hands and the dealer's card. Nothing has moved, so what lies there is what lay there."""
+    table, others = Table(), "Aco@60,300 9so@80,300"
+    first = [f"{c}p@{200 + 40 * n},400" for n, c in enumerate(bust)]
+    second, dealer = f"{bust[0][:-1]}sp@560,400", "6hd@500,100"
+    table.show(f"{bust[0]}p@460,400", pictures=8)
+    table.show(f"{bust[0]}p@460,400 {dealer} {others}", pictures=8)
+    table.show(f"{bust[0]}p@460,400 {second.split('@')[0]}@500,400 {dealer} {others}", pictures=8)
+    for n in (1, 2, 3):
+        table.show(" ".join([*first[:n], second, dealer, others]), pictures=8)
+    before = len(table.events)
+    table.show(others, pictures=gone)
+    covered = [*first, second]
+    covered = covered[::-1] if backwards else covered
+    for n in range(1, 5):
+        table.show(" ".join([*covered[:n], others]), pictures=15)
+    table.show(" ".join([*covered, dealer, others]), pictures=45)
+    assert len(on_the_table(table.events)) == 7
+    assert gone == 40 or table.events[before:] == []
+
+
+@pytest.mark.parametrize("between", [0, 5, 30])
+@pytest.mark.parametrize("pictures", [5, 30])
+@pytest.mark.parametrize(
+    "first", [["9c", "Jc"], ["9d", "Js"], ["9c", "8d", "5h"], ["Ac", "8d", "9h"], ["9s", "8d", "9d"]]
+)
+def test_a_window_passes_from_one_split_hand_to_the_other(first, pictures, between):
+    """Both begin with the same rank. Their suits tell that what lies there is the one that was covered first."""
+    table, dealer = Table(), "8dd@500,100"
+    one = " ".join(f"{c}p@{200 + 40 * n},400" for n, c in enumerate(first))
+    other = f"{first[0][:-1]}hp@560,400"
+    table.show(f"{first[0]}p@460,400 {other.split('@')[0]}@500,400 {dealer}", pictures=8)
+    for n in range(1, len(first) + 1):
+        table.show(" ".join([*one.split()[:n], other, dealer]), pictures=8)
+    before = len(table.events)
+    for _ in range(2):
+        table.show(f"{other} {dealer}", pictures=pictures)
+        table.show(dealer, pictures=between)
+        table.show(f"{one} {dealer}", pictures=pictures)
+        table.show(dealer, pictures=between)
+    table.show(f"{one} {other} {dealer}", pictures=45)
+    assert table.events[before:] == []
+
+
 def test_a_split_hand_moves_over_and_gets_a_card_where_an_equal_one_lay():
     """The first hand was 2, A, J, K and is over. The second one, 2 and 8, moves over and gets a jack, which lands
     where the other jack was."""

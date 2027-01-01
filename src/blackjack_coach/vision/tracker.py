@@ -393,7 +393,7 @@ class Tracker:
         seen = replace(seen, cards=tuple(self._as_seated(card) for card in seen.cards))
         self._measure_cards(seen.cards)
         self._note_covered([*self._hands, *self._leftovers], covered)
-        explained = self._explain([*self._hands, *self._leftovers], seen.cards)
+        explained = self._explain([*self._hands, *self._leftovers], seen.cards, alike)
         if unchanged is not None:
             self._leave_out_parts(explained, unchanged)
         self._find_closed_up(explained)
@@ -720,7 +720,9 @@ class Tracker:
     def _width(self, box: Rect) -> float:
         return self._card_width or 4.0 * box.h
 
-    def _explain(self, hands: Sequence[_Hand], cards: Sequence[DetectedCard]) -> _Explained:
+    def _explain(
+        self, hands: Sequence[_Hand], cards: Sequence[DetectedCard], alike: Alike | None = None
+    ) -> _Explained:
         """Finds the known cards in a picture."""
         out = _Explained(rest=list(cards))
         # A hand that lay there until now is more likely to have moved than one that has been away for a while is
@@ -732,7 +734,7 @@ class Tracker:
                 self._find_beside_others(hand, out)
             # Two split hands may have the same ranks. What lies there is the one that is complete.
             for hand in sorted(some, key=lambda h: self._would_miss(h, out)):
-                self._find_moved(hand, out, hands)
+                self._find_moved(hand, out, hands, alike)
         for hand in hands:
             if not self._is_replaced(hand, out.seen):
                 self._find_misread(hand, out)
@@ -829,7 +831,7 @@ class Tracker:
             if distance <= _room(card.box):
                 out.seen[card] = out.rest.pop(n)
 
-    def _find_moved(self, hand: _Hand, out: _Explained, hands: Sequence[_Hand]) -> None:
+    def _find_moved(self, hand: _Hand, out: _Explained, hands: Sequence[_Hand], alike: Alike | None) -> None:
         """A hand that was moved as a whole, to make room or closer together.
 
         At least two of its cards must turn up. A single one could just as well be a new card of that rank, so
@@ -856,7 +858,7 @@ class Tracker:
         gone_from_its_place = len(missing) == len(hand.cards)
         mine = hand.zone is Zone.PLAYER and gone_from_its_place
         over = [h for h in hands if mine and h.zone is hand.zone and self._was_over(h, hand)]
-        back = [h for h in over if self._is_back(h, hand, out)]
+        back = [h for h in over if self._is_back(h, hand, out, alike)]
         for other in back:
             there = self._in_place(other, out.rest)
             out.seen |= there
@@ -884,16 +886,23 @@ class Tracker:
         found = self._best_move(hand, missing, out.rest)[0] if missing else {}
         return len(missing) - len(found), -len(found)
 
-    def _is_back(self, hand: _Hand, other: _Hand, out: _Explained) -> bool:
+    def _is_back(self, hand: _Hand, other: _Hand, out: _Explained, alike: Alike | None) -> bool:
         """Was it only covered, and is the other one covered now?
 
         What lies at its place might be the other one, which has moved there. That one may have got its second card on
         the way, but none after that, for I have to ask for it. But if cards of the dealer or of other players went
         together with either of the two, something lay over them.
         """
-        there, others = len(self._in_place(hand, out.rest)), len(other.cards)
+        found = self._in_place(hand, out.rest)
+        there, others = len(found), len(other.cards)
         if there < others:
             return False
+        if alike is not None:
+            # Their suits may tell that what lies there is not the other one, or just like this one.
+            looks = [{alike(c.latest, d) for d in found.values() if d.label == c.label} for c in other.cards]
+            same = there == len(hand.cards) and all(alike(c.latest, d) for c, d in found.items())
+            if {False} in looks or (same and not any(True in like for like in looks)):
+                return True
         lost = [c for c in self._cards() if c not in out.seen]
         if any(c.with_others or self._is_lost_with(c, lost) for c in (*hand.cards, *other.cards)):
             return True
@@ -1425,10 +1434,14 @@ class Tracker:
         )
 
     def _was_bust(self, hand: _Hand) -> bool:
-        """Was it taken off the table because it was over 21, while another one of mine is still played?"""
+        """Was it taken off the table because it was over 21, while another one of mine is still played?
+
+        If cards of the dealer or of other players went together with it, something lay over them.
+        """
         total, _ = hand_total([c.value for c in hand.cards])
         others = [h for h in self._my_hands() if h is not hand]
-        return hand.zone is Zone.PLAYER and hand.away and total > 21 and any(not h.away for h in others)
+        taken = hand.zone is Zone.PLAYER and hand.away and not any(c.with_others for c in hand.cards)
+        return taken and total > 21 and any(not h.away for h in others)
 
     @staticmethod
     def _left_last(hand: _Hand) -> list[_Card]:

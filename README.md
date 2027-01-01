@@ -180,7 +180,9 @@ rounds: cards that change their colour on the table can be taken for new ones.
 * **Splits.** After a split the panel shows your hands as **Left** and **Right** (three or four are **Hand 1** to
   **Hand 4**, from the left) and marks the one that is played now. Some tables play the right hand first. The app sees
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
-  dealt to. Each hand has its best move beside it in small letters. Click it to see the values of that hand.
+  dealt to. Each hand has its best move beside it in small letters. Click it to see the values of that hand. The next
+  card that you type, and what you say with **I did**, then goes to that hand, too. A hand that is over has nothing to
+  click.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
   and if it is the third card of a hand the app takes it for a double. Where the card lies upright, see
   [Surrender and double](#surrender-and-double).
@@ -277,14 +279,16 @@ The balance is kept when you close the app. If you change the bankroll in the se
 The cards do not always show what you did. A surrender looks like a stand, and a double whose card lies upright looks
 like a hit. Where both are possible, the app goes by the first of these that it has:
 
-1. What you say, with **I did** on the pad or its hotkey.
+1. What you say, with **I did** on the pad or its hotkey. Was it the wrong key? Press the right one: what you say last
+   about the same cards counts.
 2. What the cards prove. A dealer who stops below 17 while your hand is still in had nobody to play against, so you
    surrendered. A table that has shown a double card on its side would have done that again, so an upright card was a
    hit.
 3. What the panel advised, which is what you usually do. If it has kept that to itself in [Test me](#test-me), the app
    takes the plain move: a hit, or a stand.
 
-If you say one thing and the cards show another, the cards count: whoever gets one more card has not stood.
+If you say one thing and the cards show another, the cards count: whoever gets one more card has not stood, and whoever
+gets none has not hit.
 
 When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
 **Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
@@ -305,13 +309,14 @@ chance to itself until you have said what you would do. Then it shows all of it,
 there was a better one. The line at the bottom counts how many you had right.
 
 * Answer with the keys on the panel, with **I did** on the pad, or with its hotkeys. Only your first answer to a hand
-  counts. A new card is a new question.
-* If you name the best move, the app takes it as done, too. After any other answer it waits for what you do at the
-  table: the next card shows it, or you say it with **I did**.
-* The log keeps what you said. Your balance follows what was played.
+  counts. A new card is a new question, and so is a card that turns out to be another one.
+* If you name the best move, the app takes it as done, too. Did you then do something else? Say it with **I did**.
+* After any other answer it goes by what you do at the table. The cards show a hit, a stand and a split. If you doubled
+  or gave up, say it with **I did**, or [afterwards](#surrender-and-double).
+* The log and the review keep what you said. Your balance and the session report follow what was played.
 * Wrong key? **Undo** on the pad takes the answer back, and it does not count.
 * If you play on without an answer, nothing is lost: the cards are counted as always. One more card is taken for a hit,
-  none for a stand. If you doubled or gave up, [say so afterwards](#surrender-and-double).
+  none for a stand.
 * After a split you are asked about one hand after the other. A click on the small **?** beside a hand goes to that one.
 
 The same entry turns it off again. A hand whose best move you have already seen is not asked about.

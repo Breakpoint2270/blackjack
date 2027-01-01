@@ -66,6 +66,12 @@ so in the final report; the integrator changes it.
   shuffle was missed: ask the user.
 * Undo removes the last thing that happened, whatever its source, with all that followed from it. If that was the
   answer to a question, the question is there again.
+* `ReportAction` says what I did with a hand, and the last one about the same cards counts. The cards beat it: one more
+  card, or two hands, show that it was not so, and at the end of the round so does a hit without a card or a split with
+  fewer than four. `AnswerIsDone`, for a right answer in test me, goes for the cards of that answer only. If one of them
+  gets another value before the game has gone on, it is as if it had not been said.
+* A decision (`Draft`) is kept with the numbers of its cards, and by these it finds its hand. The number of a hand changes
+  when one to the left of it is split again.
 
 ### Money and the report (integrator)
 
@@ -328,9 +334,10 @@ apply_theme(app: QApplication)
   every legal move in the place of the values; `AnswerMove` says what the user would do. `HandView.guess` then holds the
   answer against the best move, and `PanelState.score` counts first answers. The first `ReportAction` about a hand is an
   answer, too. Only the best move, or one that is as good, counts as done with it. `Undo` takes the last answer back
-  before anything that happened earlier.
-* **Split hands:** the small move beside each hand is a key (`PickHand`) that shows that hand. In test me it is a **?** as
-  long as the hand has not been answered.
+  before anything that happened earlier. Within the time of a double click after an answer, no `AnswerMove` or
+  `ReportAction` counts.
+* **Split hands:** the small move beside each hand is a key (`PickHand`) that goes to that hand, unless it is over. In test
+  me it is a **?** as long as the hand has not been answered. `NextHand` goes to finished hands as well.
 * **Report:** opened from the menu. `ReportState` holds this session, the earlier ones and all of them together as
   `Report`s. Which of them, and whether chart or table, is the window's own affair.
 * **Review:** opened from the menu. `ReviewState` holds a `Review` of this session and one of everything that is logged:

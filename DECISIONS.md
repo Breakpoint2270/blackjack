@@ -91,7 +91,11 @@ cards, because near zero the difference comes from which cards are left, not fro
   **Last round** has a key for the other reading, which rewrites the balance and the log. Advice that the panel has not
   shown, in test me, cannot have been followed. Then the plain move counts, a hit or a stand.
 * **Cards beat words.** If you say that you stood, doubled or gave up, and the screen then finds one more card on that
-  hand, the move you named was not made. The hand goes on, and the log has what the cards show.
+  hand, the move you named was not made. The hand goes on, and the log has what the cards show. It is the same the other
+  way round: no hit or double without a card, if the dealer has played, and no split with fewer than four cards in the
+  end. With four or more the word stays, because then the split itself may have gone unseen.
+* **What you say last about the same cards counts.** That puts a wrong key right, also when the hand was over by it: after
+  "I gave up" comes "I stood". The exception is a double whose card lies on its side, because that is no matter of words.
 * **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,
   the screen reports the round as over, for it cannot know better. When the cards turn up again in their places, it says
   that the round goes on, and they have the numbers that they had before. Cards that it has counted a second time by then,
@@ -338,10 +342,17 @@ cards, because near zero the difference comes from which cards are left, not fro
   is the best move, you will hardly do anything else, so it counts as done, too. If it is not, the panel has just named
   a better one. Taking your answer for the move then booked doubles and surrenders that never happened. So the app waits
   for the cards, or for you to say it once more. Where the maths has no answer, or the next card comes before it is
-  ready, nobody has named a better move, and your word counts at once.
+  ready, nobody has named a better move, and your word counts at once. Another player's card is no such sign.
+* **A right answer counts as done for the cards it was about, and for no others.** When one of them turns out to be another
+  card before the game has gone on, the hand is open again and the app asks again. What you say with **I did** is
+  different: you know what you have done, whatever the cards are called.
+* **A double click is one click.** In test me the first click on a key is the answer, and a second one would say that you
+  have done it, or answer the question about the next split hand. So nothing that is said about a move counts within the
+  time of a double click after an answer. Your system sets that time, about half a second.
 * **An answer belongs to the cards it was given for.** A new card is a new question, and the same cards are not asked
   about twice, also when the round gets another number because a shuffle was missed. It is judged by the cards that were
-  out when you gave it, so a card that somebody gets afterwards does not make it wrong.
+  out when you gave it, so a card that somebody gets afterwards does not make it wrong. If something had covered the table
+  and the round is in the log already, it is logged anew with the answer.
 * **What you have seen is not asked.** That goes for a hand whose best move was on the panel before test me was switched
   on, also if it was switched off for a moment only.
 * **Undo takes an answer back,** and leaves the cards alone. It does not count then, but the hand is not asked about

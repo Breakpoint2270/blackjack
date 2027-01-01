@@ -191,6 +191,35 @@ random clicks in all windows, 400 practice games, 15 kinds of damaged files, a k
 Repeating its tests with the repaired version showed one more, which is fixed, too: **Undo** after a wrong answer took the
 last card away and left the answer.
 
+### The second look
+
+Then the same reviewer went over the repairs. The fourteen faults were gone, but it found nine others, some of them made
+by the repairs. They are fixed in the same way, each with a test that failed before.
+
+**Critical**
+
+* A right answer stayed booked as your move when one of its cards turned out to be another one. So the app could ask about
+  9 against a 6, be told that the 6 is a 10, and still count a double.
+
+**Important**
+
+* After a right answer, **I did** with another move was ignored. A hand that you had said you gave up could not be opened
+  again.
+* A click on the small move of a finished split hand sent the next typed card there.
+
+**Small points**
+
+* A hit and a stand that the log takes for one double counted as a move that was not logged, and the report gave no verdict.
+* If something covered the table for a moment before you answered, the log did not get the answer.
+* Another player's card that came while the app was still working out the best move made a wrong answer count as done.
+* "Hit" or "Split" said, and then not done: the log and the report believed the word.
+* When the left hand was split again after the right one had been played, a card on one hand changed the log of another.
+* The second half of a double click on the pad counted as "this is what I did".
+
+Three older faults of the same kind came to light on the way: a double on the right hand counted as a single bet after such
+a second split (also in 1.3.0), insurance that was said twice was logged twice, and a double that nobody spoke of was read
+differently on the first split hand.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

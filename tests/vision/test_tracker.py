@@ -43,14 +43,15 @@ WIDTH, HEIGHT = 80, 112  # of a card; its rank is 14 x 20
 
 
 def card(text: str) -> SeenCard:
-    """Such as "10hp@400,500" for a ten of hearts of mine. "K=10" is a half covered ten that reads as a king."""
+    """Such as "10hp@400,500" for a ten of hearts of mine. "K=10" is a half covered ten that reads as a king. What is left
+    of it is narrower than a ten, but an 8 that reads as a queen takes up as much room as before."""
     pattern = r"(\w+?)(?:=(\w+?))?([shdc]?)([pdo])@(\d+),(\d+)(\?)?(~)?"
     label, truly, suit, zone, x, y, doubt, small = re.fullmatch(pattern, text).groups()
     x, y, confidence = int(x), int(y), 0.6 if doubt else 0.98
     scale = 0.7 if small else 1.0
     face = Rect(x - 4, y - 4, round(scale * WIDTH), round(scale * HEIGHT))
     chances = ((label, confidence), ("Q" if label != "Q" else "K", 1 - confidence))
-    rank = Rect(x, y, round(scale * (11 if truly else 14)), round(scale * 20))
+    rank = Rect(x, y, round(scale * (11 if truly == "10" else 14)), round(scale * 20))
     return SeenCard(rank, label, confidence, ZONES[zone], chances, face=face, suit=suit, truly=truly or "")
 
 
@@ -2908,17 +2909,18 @@ def test_a_covered_card_is_the_same_whatever_it_reads_as_when_its_hand_moves(tru
     assert count(table.events) == sorted([true, "9", "6", "3"])
 
 
+@pytest.mark.parametrize(("true", "reads"), [("10", "K"), ("8", "Q")])
 @pytest.mark.parametrize("zone", ["p", "o"])
 @pytest.mark.parametrize("unread", [1, 2, 4, 8])
-def test_a_card_that_lands_on_another_may_be_read_late(zone, unread):
+def test_a_card_that_lands_on_another_may_be_read_late(true, reads, zone, unread):
     """All that is read for a while is what it leaves of the ten, and that reads as what it is itself."""
-    table = looking()
-    table.show(f"10{zone}@400,507 9d@500,100", pictures=14)
+    table, left = looking(), f"{reads}={true}{zone}"
+    table.show(f"{true}{zone}@400,507 9d@500,100", pictures=14)
     for place in ("600,387", "490,452"):
-        table.show(f"10{zone}@400,507 K{zone}@{place} 9d@500,100")
-    table.show(f"K=10{zone}@400,507 9d@500,100", pictures=unread)
-    table.show(f"K=10{zone}@400,507 K{zone}@433,507 9d@500,100", pictures=30)
-    assert count(table.events) == ["10", "9", "K"]
+        table.show(f"{true}{zone}@400,507 {reads}{zone}@{place} 9d@500,100")
+    table.show(f"{left}@400,507 9d@500,100", pictures=unread)
+    table.show(f"{left}@400,507 {reads}{zone}@433,507 9d@500,100", pictures=30)
+    assert count(table.events) == sorted([true, "9", reads])
 
 
 @pytest.mark.parametrize("zone", ["p", "o"])
@@ -2934,24 +2936,25 @@ def test_nor_is_one_counted_again_in_a_longer_hand_that_moves(zone, unread, read
     assert count(table.events) == sorted(["8", "2", "10", "A", "9"])
 
 
+@pytest.mark.parametrize("left", ["K=10", "Q=8"])
 @pytest.mark.parametrize("slide", [26, 50])
 @pytest.mark.parametrize("unread", [1, 2, 3, 4])
 @pytest.mark.parametrize("ahead", [-4, -1, 0, 1, 2, 4])
-def test_nor_when_the_card_on_it_blurs_as_an_equal_one_is_dealt(slide, unread, ahead):
+def test_nor_when_the_card_on_it_blurs_as_an_equal_one_is_dealt(left, slide, unread, ahead):
     """Another player gets an ace some pictures before the hand with the other ace starts to move, or after that."""
-    table = looking()
-    table.show(f"{ROUND} 10o@200,400", pictures=10)
+    table, true = looking(), left.split("=")[1]
+    table.show(f"{ROUND} {true}o@200,400", pictures=10)
     for place in (260, 245):
-        table.show(f"{ROUND} 10o@200,400 Ao@{place},400")
-    table.show(f"{ROUND} K=10o@200,400 Ao@233,400", pictures=6)
+        table.show(f"{ROUND} {true}o@200,400 Ao@{place},400")
+    table.show(f"{ROUND} {left}o@204,400 Ao@233,400", pictures=6)
     start = max(ahead, 0)
     for picture in range(start + 40):
         since = picture - start
         way = 0 if since < 0 else round(slide * min(since + 1, unread + 1) / (unread + 1))
         ace = "" if 0 <= since < unread else f" Ao@{233 - way},400"
         other = " Ao@520,400" if since >= -ahead else ""
-        table.show(f"{ROUND} K=10o@{200 - way},400{ace}{other}")
-    assert count(table.events) == sorted(["10", "6", "9", "10", "A", "A"])
+        table.show(f"{ROUND} {left}o@{204 - way},400{ace}{other}")
+    assert count(table.events) == sorted(["10", "6", "9", true, "A", "A"])
 
 
 def test_a_new_card_that_looks_otherwise_is_counted():

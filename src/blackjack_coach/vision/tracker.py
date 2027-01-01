@@ -121,8 +121,6 @@ _NOT_AT_ONCE = 1.0
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
-#: What is left to see of a covered rank is at most this much of its width.
-_NARROWER = 0.9
 #: Farther apart than this, in card widths, the first two cards of a hand cannot be one hand.
 _SPREAD = 2.0
 #: The cosine of the angle by which the way from one card of a hand to another may turn while the hand keeps its
@@ -893,10 +891,8 @@ class Tracker:
         )
         if any(c.label == place.label and distance <= _room(c.box) for distance, _, c in near):
             return place
-        for distance, _, card in near:
-            # A card that lies still and can be seen as well as before may have been misread until now.
-            narrower = place.box.w <= _NARROWER * card.look.box.w
-            if card.label != place.label and (narrower or distance > _room(card.box)):
+        for _, _, card in near:
+            if card.label != place.label:
                 for look in (card.look, card.latest):
                     piece = piece_of(look, place)
                     if piece is not None:

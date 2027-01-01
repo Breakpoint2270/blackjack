@@ -220,6 +220,10 @@ Three older faults of the same kind came to light on the way: a double on the ri
 a second split (also in 1.3.0), insurance that was said twice was logged twice, and a double that nobody spoke of was read
 differently on the first split hand.
 
+I then found two more myself, both about an answer given just before the dealer shows a blackjack. "I give up" was booked
+as half a bet although the whole one is lost, and after the repairs above "Hit" counted as a stand or a surrender. And a
+wrong answer was missing in the review.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

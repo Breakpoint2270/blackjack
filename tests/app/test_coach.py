@@ -1524,6 +1524,44 @@ def test_after_a_right_answer_i_may_say_that_i_did_something_else(tested, home):
     assert [row["chosen"] for row in decisions(home)] == ["double", "stand"], "the log has what I said"
 
 
+@pytest.mark.parametrize(
+    ("mine", "said"),
+    [(("6", "5"), Action.DOUBLE), (("10", "4"), Action.HIT), (("10", "6"), Action.SURRENDER)],
+)
+def test_a_right_answer_is_no_mistake_if_the_dealer_then_shows_a_blackjack(tested, home, mine, said):
+    """He had looked before I could do it. So it cost one bet, whatever I said."""
+    deal(tested, mine, "10")
+    assert tested.do(AnswerMove(said)).hands[0].guess.right
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    assert state.last_round.net == -state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (1, 0)
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == [said.value]
+
+
+@pytest.mark.parametrize("surrender", [SurrenderRule.LATE, SurrenderRule.NONE])
+def test_and_a_wrong_one_is_in_the_log_like_any_other(tested, home, surrender):
+    """The panel has counted it, so the review has to show it. But I have not played that hand."""
+    tested.coach.config = replace(tested.coach.config, rules=Rules(decks=6, surrender=surrender))
+    tested.coach.session.set_rules(tested.coach.config.rules)
+    deal(tested, ("10", "6"), "10")
+    assert tested.do(AnswerMove(Action.STAND)).score == (0, 1)
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    assert state.last_round.net == -state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes, played.unjudged) == (0, 0, 0)
+    tested.coach.close()
+    assert [(row["chosen"], row["chosen_from"]) for row in decisions(home)] == [("stand", "reported")]
+
+
+def test_a_hand_that_the_dealers_blackjack_cut_short_is_no_decision_without_an_answer(tested):
+    deal(tested, ("10", "6"), "10")
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.unjudged) == (0, 0) and state.decisions_logged == 0
+
+
 def soon(player, *events) -> None:
     """These are seen in the same breath as what comes next: the maths is not ready in between."""
     player.eyes.saw.emit(Sighting(tuple(events), False))

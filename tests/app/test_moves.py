@@ -742,7 +742,7 @@ class TestEarlySurrenderAgainstADealerWithBlackjack:
         s = sixteen(EARLY, advised=Action.HIT)
         play(s, dealer(1), StartNewRound())
         assert not hands(s)[0].surrendered and settled(s, EARLY) == -10.0
-        assert [d for _, d in s.collect_decisions() if not d.insurance] == []
+        assert [(d.chosen, d.made) for _, d in s.collect_decisions() if not d.insurance] == [(None, False)]
         (move,) = s.past_rounds()[-1].moves
         assert move.other is Action.SURRENDER
         play(s, SayMove(1, 0, Action.SURRENDER))
@@ -754,6 +754,57 @@ class TestEarlySurrenderAgainstADealerWithBlackjack:
         s = sixteen(LATE, advised=Action.SURRENDER)
         play(s, dealer(1), StartNewRound())
         assert not hands(s)[0].surrendered and s.past_rounds()[-1].moves == ()
+
+
+class TestADealersBlackjackThatLeavesNoTimeForMyMove:
+    """He has looked for it before anybody may play. So what I had said a moment before he showed it did not happen, and
+    that is not the same as another move.
+    """
+
+    EIGHTS = (seen(1, "8"), seen(2, "10", Zone.DEALER), seen(3, "8"))
+    HIS_ACE = seen(4, "A", Zone.DEALER)
+
+    def decided(self, s):
+        return [(d.chosen, d.reported) for _, d in s.collect_decisions() if not d.insurance]
+
+    @pytest.mark.parametrize(
+        ("rules", "best"),
+        [(Rules(), Action.SPLIT), (LATE, Action.SURRENDER), (EARLY, Action.SURRENDER)],
+        ids=["no surrender", "late", "early"],
+    )
+    @pytest.mark.parametrize("said", [Action.HIT, Action.DOUBLE, Action.SPLIT, Action.STAND])
+    def test_what_i_said_is_what_i_decided(self, rules, best, said):
+        s = play(screen(rules), *self.EIGHTS)
+        told(s, best)
+        play(s, ReportAction(said), self.HIS_ACE, NewRound(9.0))
+        assert self.decided(s) == [(said, True)]
+        assert settled(s, rules) == -10.0
+
+    def test_a_late_surrender_would_have_come_too_late(self):
+        s = play(screen(LATE), *self.EIGHTS, ReportAction(Action.SURRENDER))
+        assert settled(s) == -5.0
+        play(s, self.HIS_ACE)
+        assert settled(s) == -10.0
+        play(s, NewRound(9.0))
+        assert settled(s) == -10.0
+        assert s.past_rounds()[-1].moves == ()
+        assert self.decided(s) == [(Action.SURRENDER, True)]
+
+    @pytest.mark.parametrize(("rules", "came_to"), [(LATE, -10.0), (EARLY, -5.0)], ids=["late", "early"])
+    def test_what_i_say_last_counts(self, rules, came_to):
+        s = play(screen(rules), *self.EIGHTS, ReportAction(Action.HIT), self.HIS_ACE)
+        play(s, ReportAction(Action.SURRENDER), NewRound(9.0))
+        assert self.decided(s) == [(Action.SURRENDER, True)]
+        assert settled(s, rules) == came_to
+
+    def test_where_he_does_not_look_there_was_time_and_no_card_came(self):
+        rules = Rules(dealer_peeks=False)
+        s = play(screen(rules), *self.EIGHTS, ReportAction(Action.HIT), self.HIS_ACE, NewRound(9.0))
+        assert self.decided(s) == [(Action.STAND, False)]
+
+    def test_a_pair_that_i_typed_is_split_by_my_word_alone_and_still_costs_one_bet(self):
+        s = play(manual(LATE), 8, dealer(10), 8, ReportAction(Action.SPLIT), dealer(1), StartNewRound())
+        assert settled(s) == -10.0
 
 
 class TestWhatWasSaidOutlastsASecondLook:

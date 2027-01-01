@@ -70,6 +70,9 @@ so in the final report; the integrator changes it.
   card, or two hands, show that it was not so, and at the end of the round so does a hit without a card or a split with
   fewer than four. `AnswerIsDone`, for a right answer in test me, goes for the cards of that answer only. If one of them
   gets another value before the game has gone on, it is as if it had not been said.
+* If the dealer looks for a blackjack and has one, no card can have come. So the word stays in the log, and one bet is
+  lost, also after a late surrender. For a hand of which nothing was said there is a `Draft` that was not `made`. It is
+  no decision, and goes into the log only with an answer given in test me.
 * A decision (`Draft`) is kept with the numbers of its cards, and by these it finds its hand. The number of a hand changes
   when one to the left of it is split again.
 

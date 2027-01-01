@@ -706,14 +706,15 @@ class Coach(QObject):
             self._drafts += [(shoe, d) for d in drafts]
         waiting = []
         for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
-            drafts = [d for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            known = [d for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            drafts = [d for d in known if d.made]
             self.money.judge(shoe, number, unjudged=len(drafts))
             if not self.config.learning.log_decisions:
                 continue
-            said = [self.quiz.as_said(d) for d in drafts]
+            said = [d for d in map(self.quiz.as_said, known) if d.made]
             answers = {d.query: self.brain.cost_of_moves(d.query) for d in (*drafts, *said)}
             if None in answers.values():
-                waiting += [(shoe, d) for d in drafts]
+                waiting += [(shoe, d) for d in known]
                 continue
             done, records = (
                 price_decisions(
@@ -742,7 +743,7 @@ class Coach(QObject):
             if records:
                 self._log_changes += 1
                 lost = sum(r.ev_loss for r in records)
-                self._written[shoe, number] = _Written(records[0].t, len(records), lost, tuple(drafts))
+                self._written[shoe, number] = _Written(records[0].t, len(records), lost, tuple(known))
         self._drafts = waiting
 
     def _log_this_round_anew(self) -> None:

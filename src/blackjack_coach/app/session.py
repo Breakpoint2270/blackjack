@@ -360,13 +360,18 @@ class Draft:
     round: int
     hand: int
     query: HandQuery
-    chosen: Action | None  # None: insurance was possible and nothing was reported
+    chosen: Action | None  # None: insurance was possible and nothing was reported. Or see ``made``
     reported: bool
     insurance: bool = False
     #: It is clear which move this was, so it is not read any other way when it is priced.
     settled: bool = False
     #: The cards of the hand by their first numbers, see ``_Card.first``, in the order of ``query.cards``.
     numbers: tuple[int, ...] = field(default=(), compare=False)
+
+    @property
+    def made(self) -> bool:
+        """If not, the dealer's blackjack came first, and nothing says what I would have done with the hand."""
+        return self.insurance or self.chosen is not None
 
 
 @dataclass(slots=True)
@@ -1099,6 +1104,9 @@ class _Replay:
         disproved = (
             drawn < 2 if d.chosen is Action.SPLIT else d.chosen in (Action.HIT, Action.DOUBLE) and not drawn
         )
+        if self._ended_on_the_peek(hand := self.hands[number]):
+            # He had looked before a card could come. But what I have said since then counts.
+            disproved &= hand.reported in (Action.STAND, Action.SURRENDER)
         if not disproved:
             return d
         return replace(d, chosen=Action.HIT if drawn else Action.STAND, reported=False)
@@ -1141,6 +1149,17 @@ class _Replay:
             and not hand.from_split
         )
 
+    def _cut_short(self) -> list[Draft]:
+        """What there would have been to decide if the dealer had not had a blackjack."""
+        return [
+            Draft(self.round, number, query, None, False, numbers=self.first_numbers(hand))
+            for number, hand in enumerate(self.hands)
+            if self._ended_on_the_peek(hand)
+            and self.status(hand) != "blackjack"
+            and not any(self._is_about(d, hand) for d in self.drafts)
+            and (query := self.query(hand)) is not None
+        ]
+
     def _stood_or_surrendered(
         self, number: int, hand: _Hand, drafts: list[Draft], said: Action | None
     ) -> MoveView | None:
@@ -1165,6 +1184,8 @@ class _Replay:
             self._settle(drafts)
         else:
             self._settle(drafts, replace(drafts[0], chosen=chosen, reported=known, settled=True))
+        if self._ended_on_the_peek(hand) and self.rules.surrender is SurrenderRule.LATE:
+            return None  # he had looked before I could give up, so there is nothing to put right
         other = Action.STAND if chosen is Action.SURRENDER else Action.SURRENDER
         return MoveView(number, chosen, other, assumed=not known)
 
@@ -1240,6 +1261,7 @@ class _Replay:
         if first is not None and first.query.dealer_up == 1 and len(first.query.cards) == 2 and not insured:
             offer = Draft(self.round, 0, first.query, None, False, insurance=True, numbers=first.numbers)
             self.drafts.insert(0, offer)
+        self.drafts += self._cut_short()
         self.finished[self.round] = self.drafts
         self.drafts = []
         if self.playing:
@@ -2615,6 +2637,7 @@ def price_decisions(
     was, the reading that gives up less EV is logged, marked "inferred".
     """
     records = []
+    drafts = [d for d in drafts if d.made]
     for number in sorted({d.hand for d in drafts if not d.insurance}):
         hand = [d for d in drafts if d.hand == number and not d.insurance]
         split = [d for d in hand if d.chosen is Action.SPLIT]  # comes first

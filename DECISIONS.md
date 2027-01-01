@@ -94,6 +94,10 @@ cards, because near zero the difference comes from which cards are left, not fro
   hand, the move you named was not made. The hand goes on, and the log has what the cards show. It is the same the other
   way round: no hit or double without a card, if the dealer has played, and no split with fewer than four cards in the
   end. With four or more the word stays, because then the split itself may have gone unseen.
+* **A blackjack that the dealer finds by looking leaves no time for a move.** What you had said a moment before is then
+  what you decided, not what you did: no other move is read into the missing card. The round costs one bet, also after "I
+  give up" where the surrender is late. The log and the review keep your word, and so they do with any answer in test
+  me. Where the dealer does not look, or the surrender is early, there was time, and the cards and words count as usual.
 * **What you say last about the same cards counts.** That puts a wrong key right, also when the hand was over by it: after
   "I gave up" comes "I stood". The exception is a double whose card lies on its side, because that is no matter of words.
 * **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,

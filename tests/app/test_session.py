@@ -775,6 +775,17 @@ class TestDecisionLog:
         s = play(manual(), 10, 10, 6, SetTarget(Zone.DEALER), 1, StartNewRound())
         assert records(s, self.HIT_IS_BEST) == []
 
+    def test_but_what_there_was_to_decide_is_told(self):
+        """In "Test me" I may have said what I would do."""
+        s = play(manual(), 10, 1, 6, SetTarget(Zone.DEALER), 10, StartNewRound())
+        ((_, cut_short),) = s.collect_decisions()
+        assert cut_short.query.cards == (10, 6) and cut_short.query.dealer_up == 1
+        assert cut_short.chosen is None and not cut_short.made and len(cut_short.numbers) == 2
+
+    def test_unless_there_was_nothing_to_decide(self):
+        s = play(manual(), 10, 1, 1, SetTarget(Zone.DEALER), 10, StartNewRound())  # I have a blackjack, too
+        assert s.collect_decisions() == []
+
     def test_split_from_the_screen(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
         play(s, HandsLayout(((1,), (3,))), seen(4, "K", joins=1), HandsLayout(((1, 4), (3,))))

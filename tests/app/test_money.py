@@ -86,6 +86,23 @@ def test_an_early_surrender_says_nothing_about_the_dealers_hidden_card() -> None
     assert result(given_up, (1, 10), True, early) == 0.5  # half a bet lost, the insurance won
 
 
+def test_nothing_is_given_back_if_i_give_up_after_the_dealer_has_found_a_blackjack() -> None:
+    """Where he looks before a late surrender, it can only have been said, but not been done."""
+    given_up = one(10, 6, surrendered=True)
+    assert result(given_up, (10, 1), False, LATE) == -1.0
+    assert result(given_up, (1, 10), True, LATE) == 0.0  # the insurance makes up for it
+    assert result(given_up, (10, 1), False, Rules(surrender="early")) == -0.5
+
+
+def test_a_pair_that_is_split_when_the_dealer_has_found_a_blackjack_is_still_one_bet() -> None:
+    split = (Played((8,), from_split=True), Played((8,), from_split=True))
+    assert result(split, (10, 1), False, S17) == -1.0
+    assert result(split, (1, 10), True, S17) == 0.0
+    assert (
+        result(split, (10, 1), False, Rules(dealer_peeks=False)) is None
+    )  # it has, and its cards are missing
+
+
 def test_without_a_look_for_blackjack_it_takes_doubled_bets_too_and_late_surrender() -> None:
     no_peek = Rules(dealer_peeks=False, surrender="late")
     assert result(one(5, 6, 10, doubled=True), (10, 1), False, no_peek) == -2.0

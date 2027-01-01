@@ -62,6 +62,10 @@ def result(hands: Sequence[Played], dealer: Sequence[int], insured: bool, rules:
     """In bets: 1.5 for a blackjack at 3 to 2, -2 for a lost double. None if the cards do not say."""
     if not hands:
         return None
+    blackjack = _dealer_has_blackjack(dealer)
+    if blackjack and rules.dealer_peeks and all(h.from_split and len(h.cards) < 2 for h in hands):
+        # The dealer had looked before I could split, so it is one hand still.
+        hands = (Played(tuple(card for h in hands for card in h.cards)),)
     total = 0.0
     for hand in hands:
         value = _hand_result(hand, dealer, rules)
@@ -69,7 +73,6 @@ def result(hands: Sequence[Played], dealer: Sequence[int], insured: bool, rules:
             return None
         total += value
     if insured:
-        blackjack = _dealer_has_blackjack(dealer)
         if blackjack:
             total += 1.0  # half a bet, paid 2 to 1
         elif len(dealer) >= 2 or (rules.dealer_peeks and any(_was_played(h, rules) for h in hands)):
@@ -82,11 +85,12 @@ def result(hands: Sequence[Played], dealer: Sequence[int], insured: bool, rules:
 def _hand_result(hand: Played, dealer: Sequence[int], rules: Rules) -> float | None:
     bets = 2.0 if hand.doubled else 1.0
     if hand.surrendered:
-        if rules.surrender is SurrenderRule.LATE and not rules.dealer_peeks:
-            # The dealer looks only at the end, and with a blackjack nothing is given back.
-            if _could_have_blackjack(dealer):
+        if rules.surrender is SurrenderRule.LATE:
+            # With a blackjack nothing is given back, whether the dealer looks for it first or only at the end.
+            if _dealer_has_blackjack(dealer):
+                return -1.0
+            if not rules.dealer_peeks and _could_have_blackjack(dealer):
                 return None
-            return -1.0 if _dealer_has_blackjack(dealer) else -0.5
         return -0.5
     total = hand_total(hand.cards)[0]
     if total > 21:

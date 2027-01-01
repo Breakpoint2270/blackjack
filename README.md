@@ -314,6 +314,8 @@ there was a better one. The line at the bottom counts how many you had right.
 * After any other answer it goes by what you do at the table. The cards show a hit, a stand and a split. If you doubled
   or gave up, say it with **I did**, or [afterwards](#surrender-and-double).
 * The log and the review keep what you said. Your balance and the session report follow what was played.
+* If the dealer shows a blackjack just after your answer, the round is over before your move. Your answer still counts,
+  and you lose one bet, whatever it was.
 * Wrong key? **Undo** on the pad takes the answer back, and it does not count.
 * If you play on without an answer, nothing is lost: the cards are counted as always. One more card is taken for a hit,
   none for a stand.

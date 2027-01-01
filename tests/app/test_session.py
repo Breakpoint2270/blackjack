@@ -2296,13 +2296,19 @@ class TestWhatIsSaidOfACardThatIsCountedTwice:
     TABLE = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6", joins=1))
     TWICE = ((11, 1), (13, 3), (12, 2))
 
-    def over_and_back(self, *meanwhile):
-        s = play(screen(), *self.TABLE, NewRound(50.0), seen(11, "10"), seen(13, "6", joins=11), *meanwhile)
+    def over_and_back(self, *meanwhile, typed=()):
+        s = play(screen(), *self.TABLE[:2], *typed, self.TABLE[2])
+        play(s, NewRound(50.0), seen(11, "10"), seen(13, "6", joins=11), *meanwhile)
         play(s, seen(12, "10", Zone.DEALER), RoundGoesOn((1, 2, 3), self.TWICE))
         return play(s, *(CardRetracted(i) for i, _ in self.TWICE))
 
     def test_another_name_is_kept(self):
         s = self.over_and_back(CorrectCard(13, "5"))
+        assert cards_of(s) == [("10", "5")] and s.cards_seen == 3
+
+    def test_another_name_tells_that_it_is_one_that_i_had_typed(self):
+        assert self.over_and_back(typed=[AddCard(5, Zone.PLAYER)]).cards_seen == 4
+        s = self.over_and_back(CorrectCard(13, "5"), typed=[AddCard(5, Zone.PLAYER)])
         assert cards_of(s) == [("10", "5")] and s.cards_seen == 3
 
     def test_that_it_is_none_only_means_that_it_was_counted_already(self):
@@ -2436,6 +2442,13 @@ class TestACoveredTableAndCardsThatWereTyped:
         nine = seen(3, "9", joins=1)
         s = play(screen(), *self.TWO, AddCard(9, Zone.PLAYER), nine)
         over_and_back(s, *self.TWO, nine, way=way, meanwhile=(AddCard(9, Zone.PLAYER),))
+        assert s.cards_seen == 3 and cards_of(s) == [("10", "9")]
+
+    def test_one_that_had_been_misread_is_found_when_i_put_the_screen_right(self, way):
+        misread = seen(3, "6", joins=1)
+        s = play(screen(), *self.TWO, AddCard(9, Zone.PLAYER), misread)
+        assert s.cards_seen == 4
+        over_and_back(s, *self.TWO, misread, way=way, meanwhile=(CorrectCard(3, "9"),))
         assert s.cards_seen == 3 and cards_of(s) == [("10", "9")]
 
     def test_a_card_that_i_type_because_it_came_behind_the_cover_counts(self, way):

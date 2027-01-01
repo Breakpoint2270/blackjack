@@ -1480,6 +1480,7 @@ class GameSession:
             self._replay()
             return
         start, before = self._start_of_round(end), self._journal[end - 1]
+        named = [e.card_id for e in self._journal[end:] if isinstance(e, _Confirmed)]
         round_, rest = self._opened(end)
         # An answer about the shoe is about the cards on the table, which had not gone away.
         shuffle = next((e for e in rest if isinstance(e, NewRound | _Shuffled)), None)
@@ -1502,6 +1503,8 @@ class GameSession:
         self._find_again(
             {e.card_id for e in round_ if isinstance(e, CardSeen)}.intersection(item.cards), since
         )
+        for card_id in named:
+            self._match_again(card_id)
         if later := rest[n:]:  # it is over, but for another reason
             self._fall_asleep()
             self._journal += later

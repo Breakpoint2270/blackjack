@@ -180,7 +180,7 @@ rounds: cards that change their colour on the table can be taken for new ones.
 * **Splits.** After a split the panel shows your hands as **Left** and **Right** (three or four are **Hand 1** to
   **Hand 4**, from the left) and marks the one that is played now. Some tables play the right hand first. The app sees
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
-  dealt to.
+  dealt to. Each hand has its best move beside it in small letters. Click it to see the values of that hand.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
   and if it is the third card of a hand the app takes it for a double. Where the card lies upright, see
   [Surrender and double](#surrender-and-double).
@@ -281,7 +281,10 @@ like a hit. Where both are possible, the app goes by the first of these that it 
 2. What the cards prove. A dealer who stops below 17 while your hand is still in had nobody to play against, so you
    surrendered. A table that has shown a double card on its side would have done that again, so an upright card was a
    hit.
-3. What the panel advised, which is what you usually do.
+3. What the panel advised, which is what you usually do. If it has kept that to itself in [Test me](#test-me), the app
+   takes the plain move: a hit, or a stand.
+
+If you say one thing and the cards show another, the cards count: whoever gets one more card has not stood.
 
 When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
 **Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
@@ -301,12 +304,17 @@ never by whether the hand was won.
 chance to itself until you have said what you would do. Then it shows all of it, and how much your move gave up if
 there was a better one. The line at the bottom counts how many you had right.
 
-* Answer with the keys on the panel, with **I did** on the pad, or with its hotkeys.
-* Only your first answer to a hand counts. A new card is a new question.
-* The log keeps what you said. Your balance follows what was played at the table.
-* If you play on without an answer, nothing is lost: the cards are counted as always.
+* Answer with the keys on the panel, with **I did** on the pad, or with its hotkeys. Only your first answer to a hand
+  counts. A new card is a new question.
+* If you name the best move, the app takes it as done, too. After any other answer it waits for what you do at the
+  table: the next card shows it, or you say it with **I did**.
+* The log keeps what you said. Your balance follows what was played.
+* Wrong key? **Undo** on the pad takes the answer back, and it does not count.
+* If you play on without an answer, nothing is lost: the cards are counted as always. One more card is taken for a hit,
+  none for a stand. If you doubled or gave up, [say so afterwards](#surrender-and-double).
+* After a split you are asked about one hand after the other. A click on the small **?** beside a hand goes to that one.
 
-The same entry turns it off again.
+The same entry turns it off again. A hand whose best move you have already seen is not asked about.
 
 <br clear="right">
 
@@ -348,8 +356,9 @@ much. The report says how many.
 * Point at the chart to read a round, or press **Table** to see the numbers. **All sessions** puts everything together.
   A session goes from the start of the app to its end.
 * It is taken for granted that you bet what the panel suggested. If you bet something else, [say so](#your-bankroll).
-* Rounds whose end the cards did not show are left out, and the report says how many. If there are too many of them, it
-  does not judge your luck.
+* Rounds whose end the cards did not show are left out, and the report says how many. It also says how many moves were
+  not logged, because a mistake among them counts as luck. If too many of either are missing, it does not judge your
+  luck.
 * Correcting your balance does not change the report. It only knows the rounds.
 
 The review and the mistakes in the report need the log: **Settings** → **App** → **Log my decisions and what they cost**.

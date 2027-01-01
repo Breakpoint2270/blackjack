@@ -72,7 +72,8 @@ so in the final report; the integrator changes it.
 * `app/money.py` works out from the cards what every round came to, and lists the rounds as `PlayedRound`s: bet, result,
   edge and variance at the deal, and what the moves gave up.
 * `reckoning.reckon(rounds, since=None) -> Report` adds them up: the result, what was to be expected, and the standard
-  deviation after every round. Rounds without a known end are left out and counted.
+  deviation after every round. Rounds without a known end are left out and counted, and so are moves that were not
+  logged (`PlayedRound.unjudged`).
 * `app/diary.py` keeps the rounds of every session in a file of its own and reads the earlier ones. Files are only
   touched on the thread for files.
 
@@ -325,7 +326,11 @@ apply_theme(app: QApplication)
   surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.
 * **Test me** (`AppCommand.TEST_ME`, kept in the settings): a hand with `hidden` set shows "Your move?" and a key for
   every legal move in the place of the values; `AnswerMove` says what the user would do. `HandView.guess` then holds the
-  answer against the best move, and `PanelState.score` counts first answers.
+  answer against the best move, and `PanelState.score` counts first answers. The first `ReportAction` about a hand is an
+  answer, too. Only the best move, or one that is as good, counts as done with it. `Undo` takes the last answer back
+  before anything that happened earlier.
+* **Split hands:** the small move beside each hand is a key (`PickHand`) that shows that hand. In test me it is a **?** as
+  long as the hand has not been answered.
 * **Report:** opened from the menu. `ReportState` holds this session, the earlier ones and all of them together as
   `Report`s. Which of them, and whether chart or table, is the window's own affair.
 * **Review:** opened from the menu. `ReviewState` holds a `Review` of this session and one of everything that is logged:
@@ -348,7 +353,8 @@ Public API of `blackjack_coach.learning`:
 CorrectionStore(folder): .add(patch, label, predicted, confidence, kind) ; .load() -> (patches, labels) ; len()
 retrain(corrections: Path, models: Path, *, seed=0) -> RetrainReport       # runs in a worker process
 DecisionLog(path): .record(DecisionRecord) ; .forget(t, shoe, round) ; .summary() -> DecisionSummary ; .worst(n) ; .leaks(n)
-                   .review(n=5, *, since=0.0) -> Review ; .export_csv(path) ; .close()
+                   .review(n=5, *, mine=False) -> Review     # mine: only what was recorded through this object
+                   .export_csv(path) ; .close()
 train_challenger(rules, folder, *, shoes, seed, workers) -> Path
 evaluate_challenger(folder, rules, *, shoes, seed, workers) -> GateReport   # writes the verdict next to the model
 load_advisor(folder, rules) -> StrategyEngine | None     # the challenger, only if its gate passed for these rules

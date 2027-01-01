@@ -153,6 +153,44 @@ The reviewer has not seen the repairs since. They were tested like this:
 the table was not seen empty in between, the two are taken for one round. The small fault that is left is of this kind as
 well. It has only been seen with a deck of two ranks.
 
+## Version 1.4.0: test me, the review and the report
+
+A reviewer that had written none of it tried to break the three new parts. It found two critical faults, five important
+ones and seven small ones. All are fixed, each with a test that failed without it. What you would have seen:
+
+**Critical**
+
+* An answer in **Test me** given with **I did** or a hotkey was booked as the move as well. Whoever answered wrong and then
+  played the better move had a wrong balance, and could be told "No more moves on this hand" in the middle of it.
+* A hand that you did not answer was booked as if you had played the best move, which the app had never shown: a hit as a
+  double, a stand as a surrender.
+
+**Important**
+
+* After **Yes, shuffled** the same hand was asked about again, and the first answer was lost.
+* After **Split** the panel never said whether that had been right.
+* At tables that deal both split cards at once it asked about the hand that is played second, and the other one could not
+  be reached.
+* Mistakes made while the log was off counted as luck in the report, without a word about it.
+* In manual mode a right "Stand" on the panel was an answer only, so the dealer's next card went into your hand.
+
+**Small points**
+
+* A pair that could not be split any more was not asked about.
+* **Take it out of the log** did nothing if the round had been put right while the window showed one of its hands.
+* The practice said "you doubled" of a move that you had only named.
+* "This session" in the review went by the clock, and took in the moves of a second copy of the app.
+* A damaged session file with an impossible time, or with brackets nested without end, kept the report from opening.
+* With a very long history the panel stood still for up to a second when the report was opened for the first time.
+* A hand whose best move was in view already was asked about when **Test me** was switched on, and counted.
+
+The reviewer found nothing wrong in these: 240 comparisons of hands with different best moves (nothing on the screen gives
+the move away before the answer), 2,800 rounds against separate books (bet, result, edge, mistakes and their cost), 3,600
+random clicks in all windows, 400 practice games, 15 kinds of damaged files, a killed app and two copies at once.
+
+Repeating its tests with the repaired version showed one more, which is fixed, too: **Undo** after a wrong answer took the
+last card away and left the answer.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

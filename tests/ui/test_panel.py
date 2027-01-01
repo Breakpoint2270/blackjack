@@ -13,6 +13,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton
 
+from blackjack_coach import engine
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
@@ -22,10 +23,12 @@ from blackjack_coach.interfaces import (
     CorrectCard,
     EdgeEstimate,
     Guess,
+    HandQuery,
     LastRound,
     Level,
     Mode,
     PanelState,
+    Rules,
     ShuffleQuestion,
 )
 from blackjack_coach.ui.panel import SidePanel
@@ -308,6 +311,21 @@ class TestHeader:
             shown
         )
         assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
+
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            lambda: engine.next_round_edge((9, 0, 0, 0, 0, 0, 0, 0, 0, 2), Rules()),
+            lambda: engine.advise(HandQuery((10, 6), 1, (0,) * 9 + (20,)), Rules()),
+        ],
+        ids=["hardly a card left", "a certain blackjack"],
+    )
+    def test_says_in_full_why_the_maths_has_no_answer(self, panel, qapp, ask):
+        with pytest.raises(ValueError) as refusal:
+            ask()
+        panel.render(PanelState(level=Level.WARN, status=str(refusal.value)))
+        qapp.processEvents()
+        assert overflow(panel) == []
 
     def test_menu_offers_every_command_of_the_app(self, panel):
         actions = [a for a in panel.header.menu.actions() if not a.isSeparator()]

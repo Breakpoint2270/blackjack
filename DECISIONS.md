@@ -308,6 +308,13 @@ cards, because near zero the difference comes from which cards are left, not fro
   for a moment, just while the card left of it was counted. Each card of yours lies right of those before it, so a card
   out of sight that lay right of a new one counts as gone, and the queen was counted once more when the pointer had left.
   Now it only counts as gone if the new card did not lie left of it all along.
+* **A half covered card is known by its picture.** When the next card of a hand lies on a 10, what is left to see may
+  read as a K. That did no harm while the hand lay still. But when it moved over, as centred hands do with each new card,
+  the "K" was taken for one more card. So when something near a known card reads as another rank, the app looks whether
+  the left part of that card's own picture is there, with the blank margin of the next card right behind it. Then it is
+  that card. Ranks narrower than 10 pixels are left alone, because the left halves of a tiny 6, 8 and Q are the same.
+* **A card does not change its mind under a window.** If a known card reads as another rank for good, the app corrects
+  it. Not while something covers most of the table: then what reads differently may be a card of the next round already.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
   a badge, cut off by the edge of another window, was found out.

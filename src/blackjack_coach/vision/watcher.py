@@ -29,6 +29,7 @@ from ..interfaces import (
     Zone,
 )
 from .memory import TableMemory
+from .pieces import piece_of
 from .printed import Totals
 from .ranks import load_rank_model
 from .reader import CardReader
@@ -130,6 +131,7 @@ class TableWatcher:
                 self._unchanged,
                 alike,
                 (lambda card: True) if in_the_dark else under,
+                lambda card, place: piece_of(picture, card, place),
             ),
         )
         self.table.remember(picture, t, cards, covered)

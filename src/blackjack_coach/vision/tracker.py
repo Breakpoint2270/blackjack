@@ -59,6 +59,9 @@ type Unchanged = Callable[[DetectedCard, Rect], bool]
 #: Asked about two readings of the same rank: do they look like the same card? False only if the suits surely differ,
 #: None if that is hard to tell.
 type Alike = Callable[[DetectedCard, DetectedCard], bool | None]
+#: Asked about a card and something that reads as another rank: does the picture show that card there, or the left part
+#: of it? If so, that reading as what it is.
+type PieceOf = Callable[[DetectedCard, DetectedCard], DetectedCard | None]
 #: Asked about a card that was not found: does something else lie there, so that it may be under it?
 type Covered = Callable[[DetectedCard], bool]
 
@@ -118,6 +121,8 @@ _NOT_AT_ONCE = 1.0
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+#: What is left to see of a covered rank is at most this much of its width.
+_NARROWER = 0.9
 #: Farther apart than this, in card widths, the first two cards of a hand cannot be one hand.
 _SPREAD = 2.0
 #: The cosine of the angle by which the way from one card of a hand to another may turn while the hand keeps its
@@ -521,10 +526,13 @@ class Tracker:
         unchanged: Unchanged | None = None,
         alike: Alike | None = None,
         covered: Covered | None = None,
+        piece_of: PieceOf | None = None,
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
         seen = replace(seen, cards=tuple(self._as_seated(card) for card in seen.cards))
+        if piece_of is not None:
+            seen = replace(seen, cards=tuple(self._as_known(card, piece_of) for card in seen.cards))
         self._measure_cards(seen.cards)
         self._note_covered([*self._hands, *self._leftovers], covered)
         explained = self._explain([*self._hands, *self._leftovers], seen.cards, alike)
@@ -873,6 +881,27 @@ class Tracker:
 
     def _width(self, box: Rect) -> float:
         return self._card_width or 4.0 * box.h
+
+    def _as_known(self, place: DetectedCard, piece_of: PieceOf) -> DetectedCard:
+        """A half covered card may read as another rank. If the picture shows a part of a known card there, it is that
+        one, or another just like it."""
+        reach = (_ONE_SEAT if place.zone is Zone.OTHER else _FARTHEST) * self._width(place.box)
+        near = sorted(
+            (_distance(card.box, place.box), n, card)
+            for n, card in enumerate(c for h in (*self._hands, *self._leftovers) for c in h.cards)
+            if card.zone is place.zone and _distance(card.box, place.box) <= reach
+        )
+        if any(c.label == place.label and distance <= _room(c.box) for distance, _, c in near):
+            return place
+        for distance, _, card in near:
+            # A card that lies still and can be seen as well as before may have been misread until now.
+            narrower = place.box.w <= _NARROWER * card.look.box.w
+            if card.label != place.label and (narrower or distance > _room(card.box)):
+                for look in (card.look, card.latest):
+                    piece = piece_of(look, place)
+                    if piece is not None:
+                        return replace(piece, label=card.label)
+        return place
 
     def _explain(
         self, hands: Sequence[_Hand], cards: Sequence[DetectedCard], alike: Alike | None = None

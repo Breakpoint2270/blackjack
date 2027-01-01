@@ -23,6 +23,8 @@ RED = {"h", "d"}
 @dataclass(frozen=True, slots=True)
 class SeenCard(ReadCard):
     suit: str = field(default="", compare=False)
+    #: The rank of the half covered card that this is, although it reads as another one.
+    truly: str = field(default="", compare=False)
 
 
 def read_card(

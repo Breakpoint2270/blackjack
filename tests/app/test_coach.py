@@ -38,6 +38,7 @@ from blackjack_coach.interfaces import (
     ForgetDecisions,
     Guess,
     HandQuery,
+    HandsLayout,
     LastRound,
     Level,
     Mode,
@@ -66,6 +67,7 @@ from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
 from blackjack_coach.vision.rows import look_at
 
+from ..ui.inspection import key
 from .test_session import AT_ONCE, BIT_BY_BIT, a_window_passes
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
@@ -1526,6 +1528,34 @@ def test_a_second_pair_is_a_new_question(play):
     assert Action.SPLIT not in state.hands[0].advice.evs
     player.do(AnswerMove(Action.HIT))
     player.do(NextHand(), AddCard(10), NextHand())
+
+
+def eights_split_against_6(player) -> PanelState:
+    """A ten and a three are dealt to the two hands at once: 18 on the left, 11 on the right."""
+    deal(player, ("8", "8"), "6")
+    player.do(AnswerMove(Action.SPLIT))
+    player.sees(HandsLayout(((1,), (3,))))
+    return player.sees(seen(4, "10", joins=1), replace(seen(5, "3", joins=3), t=4.2))
+
+
+def test_split_hands_that_are_dealt_at_once_are_asked_one_after_the_other(tested):
+    state = eights_split_against_6(tested)
+    assert state.active_hand == 0 and [h.hidden for h in state.hands] == [True, True]
+    state = tested.do(AnswerMove(Action.STAND))
+    assert state.active_hand == 1 and [h.hidden for h in state.hands] == [False, True]
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.score == (3, 3) and not any(h.hidden for h in state.hands)
+
+
+def test_after_a_wrong_answer_a_click_leads_to_the_question_of_the_other_hand(tested):
+    eights_split_against_6(tested)
+    state = tested.do(AnswerMove(Action.HIT))  # on 18
+    assert state.active_hand == 0 and state.hands[0].guess.best is Action.STAND
+    key(tested.coach.panel, "Right: your move?").click()
+    state = tested.settled()
+    assert state.active_hand == 1 and state.hands[1].hidden
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.score == (2, 3) and not state.hands[1].hidden
 
 
 def test_a_card_that_was_typed_and_is_seen_later_asks_nothing_twice(tested):

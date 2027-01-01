@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QPainter, QPaintEvent, QPen, QPolygonF
+from PySide6.QtGui import QAction, QActionGroup, QFontMetricsF, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
 from ..interfaces import (
@@ -27,13 +27,14 @@ from ..interfaces import (
     Mode,
     MoveView,
     PanelState,
+    PickHand,
     RoundView,
     SayMove,
     Zone,
     hand_total,
 )
 from . import theme
-from .parts import CENTER, RIGHT, AddChip, CardChip, Icon, IconButton, Key, Looks, Text
+from .parts import CENTER, RIGHT, AddChip, Button, CardChip, Icon, IconButton, Key, Looks, Text
 from .wording import (
     DONE,
     MOVE_NAMES,
@@ -348,31 +349,44 @@ class InsuranceStrip(QWidget):
             QPainter(self).fillRect(self.rect(), theme.color(theme.PAPER))
 
 
-class MoveTag(Text):
-    """The advice for one of several split hands, small. Filled for the hand being played."""
+class MoveTag(Button):
+    """The advice for one of several split hands, small. Filled for the hand being played. A click shows that
+    hand's numbers, or its question in test me."""
 
     def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent, 13, weight=theme.STRONG, align=CENTER)
+        super().__init__(parent, "hand")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Show this hand")
+        self.setFont(theme.font(13, theme.STRONG))
+        self.ink = theme.DUST
         self._fill: str | None = None
         self._outline: str | None = None
 
-    def show_move(self, text: str, action: Action | None, *, active: bool) -> None:
+    def show_move(self, owner: str, text: str, action: Action | None, *, active: bool) -> None:
+        asked = text == "?"
         self.setText(text)
+        self.setAccessibleName(f"{owner}: {'your move?' if asked else text}")
         colour = theme.MOVE_COLORS[action] if action else None
         self._fill, self._outline = (colour, None) if active else (None, colour)
-        self.set_ink(theme.INK if active and action else (colour or theme.DUST))
+        self.ink = theme.INK if active and action else (colour or theme.DUST)
+        if asked:  # looks like the + beside the cards, which can be clicked as well
+            self._outline, self.ink = theme.DUST, theme.CHALK
         self.update()
+
+    def label_width(self) -> float:
+        return QFontMetricsF(self.font()).horizontalAdvance(self.text())
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        face = self._fill or (theme.CUSHION_LIT if self.underMouse() or self.isDown() else None)
         painter.setPen(QPen(theme.color(self._outline), 1) if self._outline else Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color(self._fill) if self._fill else Qt.BrushStyle.NoBrush)
+        painter.setBrush(theme.color(face) if face else Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(box, 3, 3)
         painter.setPen(theme.color(self.ink))
-        painter.setFont(self.font())
         painter.drawText(box, CENTER | Qt.AlignmentFlag.AlignVCenter, self.text())
+        self.paint_ring(painter, self.ink, radius=3)
 
 
 class CardRow(QWidget):
@@ -416,7 +430,7 @@ class CardRow(QWidget):
         end = RIGHT_EDGE
         self.tag.setVisible(tag is not None)
         if tag is not None:
-            self.tag.show_move(*tag, active=active)
+            self.tag.show_move(owner, *tag, active=active)
             self.tag.setGeometry(end - 52, (self.height() - 18) // 2, 52, 18)
             end -= 60
         if total:
@@ -479,6 +493,7 @@ class TableView(QWidget):
     picked = Signal(int)
     #: (Zone, which of my hands after a split or None)
     add = Signal(object, object)
+    command = Signal(object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -492,6 +507,7 @@ class TableView(QWidget):
         self.others.add.connect(lambda: self.add.emit(Zone.OTHER, None))
         for n, row in enumerate(self.mine):
             row.add.connect(lambda n=n: self.add.emit(Zone.PLAYER, n if self._split else None))
+            row.tag.clicked.connect(lambda _=False, n=n: self.command.emit(PickHand(n)))
 
     def show_state(
         self, state: PanelState, memory: AdviceMemory, *, room: Callable[[int], bool], chosen: int | None
@@ -583,7 +599,6 @@ class PastView(TableView):
     still be put right after the table has moved on. The cards work as they do in the present round."""
 
     HEADER = 30
-    command = Signal(object)
     older = Signal()
     newer = Signal()
     back = Signal()

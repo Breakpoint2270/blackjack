@@ -28,6 +28,7 @@ from blackjack_coach.interfaces import (
     Level,
     Mode,
     PanelState,
+    PickHand,
     Rules,
     ShuffleQuestion,
 )
@@ -540,6 +541,22 @@ def test_the_four_split_hands_show_their_own_advice(panel, samples):
     assert lit == [False, True, False, False], "only the hand being played has the bar at its left"
 
 
+def test_a_split_hand_is_picked_by_the_move_beside_it(panel, samples, qtbot):
+    panel.render(samples["four-hands"])
+    tag = key(panel, "Hand 3: Hit")
+    assert tag.toolTip() == "Show this hand"
+    with qtbot.waitSignal(panel.command, timeout=1000) as said:
+        tag.click()
+    assert said.args == [PickHand(2)]
+
+
+def test_a_split_hand_that_i_have_not_answered_yet_says_so(panel, samples):
+    state = samples["four-hands"]
+    asked = tuple(replace(hand, hidden=True) for hand in state.hands)
+    panel.render(replace(state, test_me=True, hands=asked))
+    assert key(panel, "Hand 3: your move?").text() == "?"
+
+
 class TestWhyTheMoveIsNotTheBooks:
     def state(self, basic, true_count=3.0):
         ready = sixteen_against_ten()
@@ -640,7 +657,8 @@ class TestTestMe:
         ready = sixteen_against_ten(test_me=True)
         other = replace(ready.hands[0], hidden=True, from_split=True)
         panel.render(replace(ready, hands=(replace(ready.hands[0], from_split=True), other)))
-        assert "?" in texts(panel)
+        assert key(panel, "Left: Hit").text() == "Hit"
+        assert key(panel, "Right: your move?").text() == "?"
 
     def test_the_menu_shows_whether_it_is_on(self, panel):
         item = next(a for a in panel.header.menu.actions() if a.text() == "Test me")

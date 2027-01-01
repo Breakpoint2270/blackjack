@@ -88,12 +88,12 @@ class SidePanel(ToolWindow):
         for source in (self.header, self.options, self.question, self.picker, self.adding, self.figures):
             source.command.connect(self.command)
         for view in (self.table, self.past):
+            view.command.connect(self.command)
             view.picked.connect(self._open_picker)
             view.add.connect(self._open_adding)
         self.past.older.connect(lambda: self._step(1))
         self.past.newer.connect(lambda: self._step(-1))
         self.past.back.connect(self._close_past)
-        self.past.command.connect(self.command)
         self.figures.past_wanted.connect(self._open_past)
         self.odds.past_wanted.connect(self._open_past)
         self.picker.closed.connect(self._close_picker)

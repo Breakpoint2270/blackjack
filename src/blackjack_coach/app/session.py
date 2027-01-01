@@ -38,6 +38,7 @@ from ..interfaces import (
     MoveView,
     NewRound,
     NextHand,
+    PickHand,
     ReportAction,
     RoundGoesOn,
     RoundQuestion,
@@ -734,6 +735,7 @@ class _Replay:
         hand.reported = None
         hand.doubled = hand.doubled or doubled
         hand.closed = hand.closed or doubled
+        self.active = self._played_now(self.active)
         self._advance()
 
     def _is_over_by_my_word(self, hand: _Hand) -> bool:
@@ -800,13 +802,34 @@ class _Replay:
         if hand.left is None and self.status(hand) == "playing":
             hand.left = self.query_before(hand, e)
 
+    def _played_now(self, newest: int) -> int:
+        """Which hand is, if the last card went to ``newest``. That one, as a rule. But if the table has dealt several
+        split hands their second cards at once, none of them has been played yet, and the first one is next.
+        """
+
+        def filled(hand: _Hand) -> float | None:
+            second = self.cards[hand.cards[1]].event if hand.from_split and len(hand.cards) == 2 else None
+            return second.t if second is not None and second.source is Source.SCREEN else None
+
+        when = None if self.manual else filled(self.hands[newest])
+        if when is None:
+            return newest
+        for n in self._in_order_of_play(len(self.hands)):
+            t = filled(self.hands[n])
+            if t is not None and abs(t - when) < DEALT_AT_ONCE and self.open(self.hands[n]):
+                return n
+        return newest
+
     def _advance(self) -> None:
-        """After a split, move to the next hand that still needs cards."""
-        if not self.manual or len(self.hands) < 2 or self.open(self.hands[self.active]):
+        """After a split, move to the next hand that still needs cards. On the screen it may take a while until that
+        one is dealt its second card, and until then there is nothing to say about it.
+        """
+        if len(self.hands) < 2 or self.open(self.hands[self.active]):
             return
         for step in range(1, len(self.hands)):
             i = (self.active + (-step if self.right_first else step)) % len(self.hands)
-            if self.open(self.hands[i]):
+            dealt = len(self.hands[i].cards) > 1 and self.hands[i].left is None  # and not played yet
+            if self.open(self.hands[i]) and (self.manual or dealt):
                 self.active = i
                 return
 
@@ -878,6 +901,7 @@ class _Replay:
         newest = next(i for i in reversed(self.cards) if i in placed)
         self.hands = hands
         self.active = next(n for n, h in enumerate(hands) if newest in h.cards or n == len(hands) - 1)
+        self.active = self._played_now(self.active)
         # A hand with one card has nothing to say about which one is played now.
         if len(hands[self.active].cards) < 2 or not self.open(hands[self.active]):
             order = self._in_order_of_play(len(hands))
@@ -1267,8 +1291,10 @@ class GameSession:
             case NextHand():
                 if len(self._state.hands) > 1:
                     step = -1 if self._state.right_first else 1
-                    self._add(_Moved((self._state.active + step) % len(self._state.hands)))
-                    self._target = None if self.auto_target else self._target
+                    self._go_to((self._state.active + step) % len(self._state.hands))
+            case PickHand(hand=number):
+                if number < len(self._state.hands):
+                    self._go_to(number)
             case SayMove(round=number, hand=hand, action=action):
                 self._say_move(number, hand, action)
             case ReportAction(action=action):
@@ -1283,6 +1309,10 @@ class GameSession:
                 self._undo()
             case _:
                 raise TypeError(f"the session does not handle {item!r}")
+
+    def _go_to(self, hand: int) -> None:
+        self._add(_Moved(hand))
+        self._target = None if self.auto_target else self._target
 
     def _remember(self, item: TableEvent | UserCommand | _Mode) -> None:
         """If the user can still say, now or later, that the guess at the first look was wrong, then all that has

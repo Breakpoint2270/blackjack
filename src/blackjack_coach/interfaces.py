@@ -552,6 +552,13 @@ class NextHand:
 
 
 @dataclass(frozen=True, slots=True)
+class PickHand:
+    """Go to this one of the split hands. A card that is dealt to another one goes on there."""
+
+    hand: int  # from the left, the first one is 0
+
+
+@dataclass(frozen=True, slots=True)
 class Undo:
     pass
 
@@ -649,6 +656,7 @@ type UserCommand = (
     | AnswerSameCard
     | SetTarget
     | NextHand
+    | PickHand
     | Undo
     | StartNewRound
     | Shuffle

@@ -26,6 +26,7 @@ from blackjack_coach.interfaces import (
     HandsLayout,
     NewRound,
     NextHand,
+    PickHand,
     ReportAction,
     RoundGoesOn,
     RoundQuestion,
@@ -619,7 +620,7 @@ class TestDecisionLog:
         play(s, HandsLayout(((1,), (3,))), CardSeen(4, "K", Zone.PLAYER, 10.0, joins=3))
         assert s.active_hand == 1
         play(s, CardSeen(5, "2", Zone.PLAYER, 10.4 if at_once else 12.0, joins=1))
-        assert s.active_hand == 0
+        assert s.active_hand == (1 if at_once else 0)  # dealt at once, neither has been played yet
         play(s, CardSeen(6, "9", Zone.PLAYER, 14.0, joins=5), seen(20, "9", Zone.DEALER), NewRound(21.0))
         got = records(s, {Action.SPLIT: 0.4, Action.STAND: 0.2, Action.HIT: 0.3})
         assert [(r.hand, r.cards, r.chosen) for r in got] == [
@@ -668,6 +669,55 @@ class TestDecisionLog:
         play(s, seen(5, "K", joins=1))
         assert s.active_hand == 0 and list(s.queries()) == [0, 1]
 
+    def dealt_at_once(self, *cards):
+        """8 and 8 against a 6 are split, and each hand gets its second card before the first one is played."""
+        s = play(
+            screen(Rules(double_after_split=True)), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8")
+        )
+        play(s, HandsLayout(((1,), (3,))))
+        for number, (label, joins) in enumerate(cards, start=4):
+            play(s, CardSeen(number, label, Zone.PLAYER, 9.6 + 0.1 * number, joins=joins))
+        return s
+
+    def test_of_two_hands_that_are_filled_at_once_the_first_one_is_played_now(self):
+        s = self.dealt_at_once(("3", 1), ("K", 3))
+        assert s.active_hand == 0
+        assert self.dealt_at_once(("K", 3), ("3", 1)).active_hand == 1
+        play(s, HandsLayout(((1, 4), (3, 5))))  # the screen may say so once more
+        assert s.active_hand == 0
+
+    @pytest.mark.parametrize(
+        "ends",
+        [
+            seen(11, "K", joins=1),  # 21
+            seen(11, "9", joins=1, turned=True),  # doubled
+            ReportAction(Action.STAND),
+        ],
+    )
+    def test_and_then_the_other_one(self, ends):
+        s = play(self.dealt_at_once(("3", 1), ("K", 3)), ends)
+        assert s.active_hand == 1 and list(s.queries()) == [1]
+
+    def test_and_then_the_other_one_after_a_bust(self):
+        s = play(self.dealt_at_once(("K", 1), ("K", 3)), seen(11, "9", joins=1))
+        assert s.active_hand == 1
+
+    def test_a_hand_that_has_no_second_card_yet_has_to_wait(self):
+        s = play(self.dealt_at_once(("K", 1)), seen(11, "9", joins=1))
+        assert s.active_hand == 0 and s.hand_views(lambda q: None)[0].status == "bust"
+        play(s, seen(12, "K", joins=3))
+        assert s.active_hand == 1
+
+    def test_a_hand_that_i_have_stood_on_does_not_come_back(self):
+        """Nothing on the table shows a stand, but the other hand has got cards since."""
+        s = play(self.dealt_at_once(("3", 1)), seen(11, "2", joins=1), seen(15, "K", joins=3))
+        play(s, seen(18, "9", joins=3))  # a bust
+        assert s.active_hand == 1
+
+    def test_a_card_that_i_add_to_a_hand_is_not_dealt_at_once_with_another(self):
+        s = play(self.dealt_at_once(("3", 1)), seen(11, "9", joins=1), AddCard(10, Zone.PLAYER, 1))
+        assert s.active_hand == 1
+
     def test_two_fresh_split_hands_are_advised_from_the_one_that_is_played_first(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"))
         play(s, HandsLayout(((1, 3),)), HandsLayout(((1,), (3,))))
@@ -684,6 +734,13 @@ class TestDecisionLog:
         assert (cards_of(s), s.active_hand) == ([("8",), ("8",), ("8",)], 2)
         play(s, NextHand())
         assert s.active_hand == 1
+
+    def test_i_can_pick_the_split_hand_that_i_want_to_see(self):
+        s = self.dealt_at_once(("3", 1), ("K", 3))
+        assert play(s, PickHand(1)).active_hand == 1
+        assert play(s, PickHand(0)).active_hand == 0
+        assert play(s, PickHand(2)).active_hand == 0  # there is none
+        assert play(s, PickHand(1), seen(11, "4", joins=1)).active_hand == 0  # this is where the game goes on
 
     def test_a_typed_card_of_another_player_comes_after_what_is_on_the_screen(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "2"), seen(4, "3"))

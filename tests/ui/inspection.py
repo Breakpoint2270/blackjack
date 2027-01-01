@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFontMetricsF
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from blackjack_coach.ui.parts import CardChip, Key, Text
+from blackjack_coach.ui.sections import MoveTag
 
 
 def visible(window: QWidget, kind) -> list:
@@ -60,7 +61,7 @@ def overflow(window: QWidget, *, may_be_cut: tuple[Text, ...] = ()) -> list[str]
     buttons = [b for b in visible(window, QAbstractButton)]
     rects = {b: QRect(b.mapTo(window, QPoint(0, 0)), b.size()) for b in buttons}
     for b in buttons:
-        if isinstance(b, Key) and b.label_width() > b.width() - 4:
+        if isinstance(b, (Key, MoveTag)) and b.label_width() > b.width() - 4:
             found.append(f"key {b.text()!r} needs {b.label_width():.0f} px and has {b.width()}")
         parent = b.parentWidget()
         if not parent.rect().contains(b.geometry()):
@@ -109,6 +110,12 @@ def hard_to_read(window: QWidget, least: float = 4.5) -> list[str]:
             ratio = contrast(QColor(label.ink), behind)
             if ratio < least:
                 found.append(f"{label.text()!r}: {ratio:.1f} ({label.ink} on {behind.name()})")
+    for tag in visible(window, MoveTag):
+        corner = tag.mapTo(window, QPoint(4, tag.height() // 2))
+        behind = image.pixelColor(int(corner.x() * scale), int(corner.y() * scale))
+        ratio = contrast(QColor(tag.ink), behind)
+        if ratio < least:
+            found.append(f"{tag.accessibleName()!r}: {ratio:.1f} ({tag.ink} on {behind.name()})")
     return found
 
 

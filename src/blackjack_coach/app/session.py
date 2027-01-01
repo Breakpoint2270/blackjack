@@ -234,7 +234,9 @@ class _Answered:
 
 @dataclass(frozen=True, slots=True)
 class _Unanswered:
-    """What becomes of the first look when the round ends right after this. Undo needs it if it did not end."""
+    """What becomes of the first look when the round ends right after this. It is needed again if it did not end: Undo
+    takes that back, or it only seemed so.
+    """
 
     look: _Look | None
     covered: frozenset[int]
@@ -290,7 +292,7 @@ class _Look:
     journal: tuple[_Entry, ...]
     asking: _Asking
     typed: int
-    #: What has happened since, in case the guess was wrong.
+    #: What has happened since, in case the guess was wrong. Also what comes after the round, which may not be over.
     since: list[TableEvent | UserCommand | _Mode] = field(default_factory=list)
 
 
@@ -1164,8 +1166,8 @@ class GameSession:
         return item
 
     def _do(self, item: TableEvent | UserCommand) -> None:
-        if self._look is not None and not isinstance(item, AnswerRound):
-            self._look.since.append(item)
+        if not isinstance(item, AnswerRound):
+            self._remember(item)
         match item:
             case CardSeen():
                 if not (self._lies_elsewhere(item) or self._uncovered(item)):
@@ -1232,6 +1234,14 @@ class GameSession:
                 self._undo()
             case _:
                 raise TypeError(f"the session does not handle {item!r}")
+
+    def _remember(self, item: TableEvent | UserCommand | _Mode) -> None:
+        """If the user can still say, now or later, that the guess at the first look was wrong, then all that has
+        happened since is done again.
+        """
+        asleep = (e.look for e in reversed(self._journal) if isinstance(e, _Unanswered) and e.look)
+        if (look := self._look or next(asleep, None)) is not None:
+            look.since.append(item)
 
     def _correct(self, card_id: int, label: str | None) -> None:
         state = self._state
@@ -1356,8 +1366,7 @@ class GameSession:
     def set_manual(self, manual: bool) -> None:
         """Cards are typed in from now on, or watched. What is known stays known."""
         if manual != self.manual:
-            if self._look is not None:
-                self._look.since.append(_Mode(manual))
+            self._remember(_Mode(manual))
             self._add(_Mode(manual))
             self._target = None
 
@@ -1483,8 +1492,9 @@ class GameSession:
         since = [e for e in rest[:n] if not isinstance(e, HandsLayout)]
         rules = [e for e in (*round_, *since) if isinstance(e, _TableRules)][-1:]
         whole = [*rules, *(e for e in (*round_, *since) if not isinstance(e, _TableRules))]
-        covered = self._covered
-        self._covered = set(before.covered) if isinstance(before, _Unanswered) else set()
+        since_then = self._covered
+        asleep = before if isinstance(before, _Unanswered) else _Unanswered(None, frozenset())
+        self._look, self._covered = asleep.look, set(asleep.covered)
         self._journal = [*self._journal[:start], *whole]
         if shuffle is not None:
             self._begin_the_shoe_at(start, shuffle)
@@ -1492,9 +1502,10 @@ class GameSession:
         self._find_again(
             {e.card_id for e in round_ if isinstance(e, CardSeen)}.intersection(item.cards), since
         )
-        if later := rest[n:]:
+        if later := rest[n:]:  # it is over, but for another reason
+            self._fall_asleep()
             self._journal += later
-            self._covered = covered
+            self._look, self._covered = None, since_then
         self._hold_the_rules()
         self._replay()
 
@@ -1579,8 +1590,8 @@ class GameSession:
         self._look = look
         for event in later:  # the round may be over by now, and the question with it
             self._do(event)
-        if self._look is not None:
-            self._look.since.clear()
+        if look is not None:
+            look.since.clear()
 
     def _end_of_known_round(self) -> int:
         """Where the present round ends in the journal, or the last one if there are no cards on the table."""
@@ -1725,11 +1736,15 @@ class GameSession:
 
     def _forget_look(self, *, undoable: bool = False) -> None:
         """Another round begins. What was not answered by now stays as it was guessed, unless that is taken back."""
-        if undoable and (self._look is not None or self._covered):
-            self._journal.append(_Unanswered(self._look, frozenset(self._covered)))
+        if undoable:
+            self._fall_asleep()
         self._target, self._card_put_in = None, False
-        self._look = None
-        self._covered = set()
+        self._look, self._covered = None, set()
+
+    def _fall_asleep(self) -> None:
+        """The round ends with the next entry. If it does not after all, the first look is needed again."""
+        if self._look is not None or self._covered:
+            self._journal.append(_Unanswered(self._look, frozenset(self._covered)))
 
     # .. shuffles ..
 
@@ -1812,8 +1827,6 @@ class GameSession:
             elif n > 0 and isinstance(before := self._journal[n - 1], _Unanswered):
                 del self._journal[n - 1]
                 self._look, self._covered = before.look, set(before.covered)
-                if self._look is not None:
-                    self._look.since.append(Undo())
             break
         self._asking = asking
         self._target = None

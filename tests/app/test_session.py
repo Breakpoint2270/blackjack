@@ -1,5 +1,6 @@
 import random
 from dataclasses import replace
+from typing import ClassVar
 
 import pytest
 from hypothesis import given, settings
@@ -92,6 +93,17 @@ def over_and_back(session, *cards, **kw):
 
 def cards_of(session):
     return [tuple(c.label for c in h.cards) for h in session.hand_views(lambda q: None)]
+
+
+def round_questions(session):
+    return [q for q in session.questions() if isinstance(q, RoundQuestion)]
+
+
+def known(s):
+    """What the session knows. Two that have been through the same must agree in all of this."""
+    rounds = [(r.hands, r.dealer, r.open) for r in s.my_rounds()]
+    views = cards_of(s), labels(s.dealer_cards), labels(s.other_cards), s.queries(), s.past_rounds(), rounds
+    return *views, s.unseen, s.shoe, s.round, s.questions(), s.cards_on_table
 
 
 def fake_advice(evs):
@@ -1130,6 +1142,77 @@ class TestIsItTheSameRound:
         assert s.manual and cards_of(s) == [("K", "4")]
 
 
+@pytest.mark.parametrize("guess", [True, False])
+class TestIsItTheSameRoundAndAWindow:
+    """A window covers the table while the user is asked. The question goes with the cards and comes back with them."""
+
+    BEFORE = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1), seen(4, "8", Zone.DEALER))
+    #: What lies there when the table is chosen again, by whether it is taken to be the same round.
+    NOW: ClassVar = {True: (*BEFORE[:2], seen(3, "5", joins=1)), False: BEFORE[:3]}
+
+    def asked(self, guess):
+        s = play(screen(), *self.BEFORE, *(() if guess else (NewRound(5.0),)))
+        s.first_look(self.NOW[guess])
+        assert round_questions(s) and s.cards_seen == (4 if guess else 7)
+        return s
+
+    @pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+    def test_it_is_asked_again(self, guess, way):
+        free, covered = self.asked(guess), self.asked(guess)
+        over_and_back(covered, *self.NOW[guess], way=way)
+        assert covered.questions() == free.questions()
+        for answer in (AnswerRound(True), Undo(), AnswerRound(False)):
+            play(free, answer), play(covered, answer)
+            assert known(covered) == known(free)
+        for s in (free, covered):
+            play(s, seen(200, "2", joins=3), NewRound(300.0))
+        assert known(covered) == known(free) and covered.collect_decisions() == free.collect_decisions()
+
+    @pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+    def test_also_after_a_second_window(self, guess, way):
+        s = self.asked(guess)
+        questions = s.questions()
+        for second in (100, 200):
+            over_and_back(s, *self.NOW[guess], way=way, second=second)
+        assert s.questions() == questions
+        play(s, AnswerRound(not guess))
+        assert s.cards_seen == (7 if guess else 4)
+
+    @pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+    @pytest.mark.parametrize("same", [True, False])
+    def test_what_i_enter_under_the_window_is_kept(self, guess, same, way):
+        s = over_and_back(self.asked(guess), *self.NOW[guess], way=way, meanwhile=(4, Undo(), 3))
+        before = s.cards_seen
+        play(s, CorrectCard(s.typed_cards[-1].card_id, "2"), AnswerRound(same))
+        assert [hand[-1] for hand in cards_of(s)] == ["2"] and len(cards_of(s)[0]) == 3
+        assert s.cards_seen == before + 3 * (guess - same)
+
+    def test_it_does_not_come_back_with_a_round_that_i_have_ended(self, guess):
+        s = play(self.asked(guess), NewRound(50.0), 3, StartNewRound(), RoundGoesOn((1, 2, 3)))
+        assert not round_questions(s) and not s.cards_on_table
+        play(s, Undo())
+        assert round_questions(s) and len(cards_of(s)[0]) == 3
+        play(s, AnswerRound(not guess))
+        assert s.cards_seen == (8 if guess else 5)
+
+    def test_nor_with_the_next_one(self, guess):
+        s = play(self.asked(guess), NewRound(50.0), seen(4, "2"), NewRound(60.0), seen(5, "3"))
+        play(s, NewRound(70.0), RoundGoesOn((5,)))
+        assert cards_of(s) == [("3",)] and not round_questions(s)
+
+
+def test_what_i_take_back_before_the_answer_stays_so():
+    """Also if it was there already when the table was chosen."""
+    one, two, three, four = TestIsItTheSameRoundAndAWindow.BEFORE
+    s = play(screen(), one, two, three, four)
+    s.first_look([one, two, seen(3, "5", joins=1), NewRound(9.0), seen(4, "2")])
+    assert not round_questions(s) and cards_of(s) == [("2",)]
+    play(s, Undo(), Undo())
+    assert round_questions(s) and cards_of(s) == [("10", "5")]
+    play(s, AnswerRound(False))
+    assert cards_of(s) == [("10", "5")] and s.cards_seen == 7
+
+
 class TestAnyTable:
     """The count is right whatever is typed, misread, covered or looked at again, if the user answers truly."""
 
@@ -2101,13 +2184,7 @@ class TestACoveredTable:
         play(free, AnswerShuffle(yes))
         over_and_back(covered, *self.SIXTEEN, way=way, meanwhile=[AnswerShuffle(yes)])
 
-        def known(s):
-            rounds = [(r.hands, r.dealer, r.open) for r in s.my_rounds()]
-            views = cards_of(s), labels(s.dealer_cards), s.queries(), s.past_rounds(), rounds
-            return *views, s.unseen, s.shoe, s.round, s.questions(), s.cards_on_table
-
-        *_, on_table = known(covered)
-        assert on_table and known(covered) == known(free)
+        assert covered.cards_on_table and known(covered) == known(free)
         for s in (free, covered):
             s.collect_decisions(), s.take_rewrites()
             play(s, seen(300, "2", joins=3), NewRound(400.0))
@@ -2499,14 +2576,11 @@ class TestLookingAgainWithCardsThatTheScreenCannotSee:
 
     HIDDEN = (AddCard(1, Zone.DEALER), AddCard(4, Zone.DEALER), AddCard(5, Zone.DEALER))
 
-    def asked(self, session):
-        return [q for q in session.questions() if isinstance(q, RoundQuestion)]
-
     @pytest.mark.parametrize(("same", "counted"), [(True, 4), (False, 5)])
     def test_it_is_asked_and_until_then_nothing_counts_twice(self, same, counted):
         s = play(screen(), seen(1, "6", Zone.OTHER), *self.HIDDEN)
         s.first_look([seen(1, "6", Zone.OTHER)])
-        assert self.asked(s) and s.cards_seen == 4
+        assert round_questions(s) and s.cards_seen == 4
         play(s, AnswerRound(same))
         assert s.cards_seen == counted
 
@@ -2514,7 +2588,7 @@ class TestLookingAgainWithCardsThatTheScreenCannotSee:
         s = play(screen(), seen(1, "10"), AddCard(7, Zone.PLAYER), AddCard(9, Zone.DEALER))
         s.first_look([seen(1, "10"), seen(2, "4")])
         assert s.cards_seen == 4  # also before the question is answered
-        if self.asked(s):
+        if round_questions(s):
             play(s, AnswerRound(True))
         assert [sorted(hand) for hand in cards_of(s)] == [["10", "4", "7"]]
         assert labels(s.dealer_cards) == ["9"] and s.cards_seen == 4
@@ -2522,13 +2596,13 @@ class TestLookingAgainWithCardsThatTheScreenCannotSee:
     def test_two_found_cards_are_proof_enough(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
         s.first_look([seen(1, "10"), seen(2, "6", Zone.DEALER)])
-        assert not self.asked(s) and s.cards_seen == 3
+        assert not round_questions(s) and s.cards_seen == 3
 
     def test_cards_that_were_typed_because_it_was_manual_mode_say_what_they_did_before(self):
         s = play(manual(), 10, AddCard(6, Zone.DEALER), 9)
         s.set_manual(False)
         s.first_look([seen(1, "2"), seen(2, "3", Zone.DEALER)])
-        assert not self.asked(s) and s.cards_seen == 5
+        assert not round_questions(s) and s.cards_seen == 5
 
 
 class TestAddedCardsAndASplit:

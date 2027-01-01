@@ -85,9 +85,10 @@ test. The third found one (choosing the table again could lose a typed card), fi
 
 ## Version 1.3.0: moves the cards do not show, table rules, early surrender
 
-A reviewer that had written none of it went over this part twice. The first pass found one fault that ordinary play
+A reviewer that had written none of it went over this part three times. The first pass found one fault that ordinary play
 would have met, seven smaller ones, and an old one; the second found one important fault and six small ones, most of
-them in the repairs. All but one are fixed, each with a test that failed without it. What you would have seen:
+them in the repairs; the third found a few more in those of the second. All but one are fixed, each with a test that
+failed without it. What you would have seen:
 
 * **Shuffle** pressed while the finished round still lay on the table counted a surrender or double as a stand or hit.
 * A double card that the screen missed and you typed in was never read as a double.
@@ -104,6 +105,28 @@ that setting at that moment has most likely just seen him draw. **New round** en
 
 The reviewer compared the values and edges with early and late surrender with an exact solver on small shoes and found
 no error in them. Random sequences of commands (over 100,000 games) ended in no crash.
+
+### Windows over the table
+
+Most of these faults had one cause: after a window had covered the table, its cards were counted anew, and the app had to
+work out which was which. Every repair left another gap. So it was built differently: a card now keeps one number for as
+long as the table is watched, and the card reader says when a round goes on. The reviewer has not seen this last change.
+It was tested with random games that are played twice, once with windows passing over the table and once without, while
+cards are corrected, moves and bets named and steps undone. The panel, the log and the balance have to be the same after
+every step. Of the last @@GAMES@@ such games, @@DIFFER@@. Forty of them run with all tests. The version before differed in 33 of these 40.
+
+They also showed faults that were there before, in version 1.2.0 as well, and are fixed:
+
+* When my cards and the dealer's were cleared while those of other players lay there a little longer, the first card of
+  the next deal could be lost or counted twice, and the old round could come back for a moment.
+* A window over one of two split hands, or going from one to the other, could make the cards of one count twice.
+
+**What can still go wrong** when something covers the table for more than a second:
+
+* A pair that is split under it: its cards count twice, as a round of their own.
+* If nothing but one card of another player lies there, it counts twice.
+* If part of the cards had been cleared away before, and the others come to light one after the other, those count twice.
+* A bet that you name for the next round meanwhile can become that of the present one.
 
 ## Not covered by the review
 

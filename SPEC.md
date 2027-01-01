@@ -54,6 +54,10 @@ so in the final report; the integrator changes it.
 * `CardSeen.joins` says which hand a new player card lies on, and `HandsLayout` which cards form which hand. Two
   groups count as a split only if the first two cards of the round had equal value.
 * `NewRound` clears the table but keeps the count. `ShuffleSeen` puts every card back.
+* `RoundGoesOn` takes the last `NewRound` back: the table had not been cleared, something had only covered it. It names the
+  cards that are on the table still, under the numbers that they had before, and pairs of numbers for those that have been
+  counted a second time since. The second ones are taken back right after it with `CardRetracted`. The round goes on where
+  it was, with all that the user has typed or said since, unless they have ended it themselves.
 * Watching may begin in the middle of a round whose cards are known already: typed in, or seen before the table was
   chosen again or went out of sight. The first look hands over all cards on the table together. They are compared one by
   one with the known ones, and only new ones are counted. If it cannot be told whether it is still the same round,
@@ -195,7 +199,9 @@ have fewer than 11.
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
 dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself, and
 tables without any animation, where a hand is laid out anew from one picture to the next.
-`NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels. When a new deal
+`NewRound` when the table clears or is replaced by a fresh deal, and `RoundGoesOn` if its cards turn up again after all. A
+card keeps its number for as long as the table is watched, also when it changes its seat: then it is taken back and
+reported again under the same number. Pure logic, testable without pixels. When a new deal
 brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
 names of suits, only whether two of them can be the same).
 

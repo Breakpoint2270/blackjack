@@ -161,6 +161,7 @@ class Bankroll:
         self._stakes: dict[int, float] = {}
         self._rules_of: dict[int, Rules] = {}  # those it is played by, which are the ones it is settled by
         self._named: set[int] = set()  # those whose bet the user has named
+        self._named_before: set[int] = set()  # and those of a round that had not begun when they did
         self._offer = 0.0  # suggested for the next round, 0 to sit out
         self._said: float | None = None  # what the user says the next round's bet is
         #: Bet and cards of a round that is gone, and whether the user had named the bet.
@@ -245,6 +246,7 @@ class Bankroll:
         """
         self._rules = rules
         self._look_for_the_old_round(rounds)
+        self._free_the_bet_for_the_next_round((*forgotten, *rounds))
         self._hold_the_bets_of_rounds_gone((*forgotten, *rounds))
         for played in (*forgotten, *rounds):
             self._take_stake(played)
@@ -266,6 +268,20 @@ class Bankroll:
         if len(rounds) > 1 or (self._after_empty and not same):
             self._loaded = None
         self._after_empty = False
+
+    def _free_the_bet_for_the_next_round(self, known: Sequence[MyRound]) -> None:
+        """A round may turn out to be a part of the one before. What was named before it seemed to begin is still for the
+        next one."""
+        for played in known:
+            _, *parts = [r for r in self._rounds if not set(r.ids).isdisjoint(played.ids)] or [played]
+            for part in parts:
+                if self._named_before.isdisjoint(part.ids):
+                    continue
+                if self._said is None:
+                    self._said = self._stake(part)
+                self._named.difference_update(part.ids)
+                for i in part.ids:
+                    del self._stakes[i]
 
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
         """A wrong card was taken back, or the user has entered the round anew."""
@@ -290,7 +306,7 @@ class Bankroll:
             taken_back, self._taken_back = self._taken_back, None
             if self._said is not None and not played.added_later:  # what was said is about a round to come
                 self._name(played, self._said)
-                self._said = None
+                self._named_before, self._said = set(played.ids), None
                 return
             # The same cards again are the same round, and what was bet on it has not changed. A round that is
             # being put right afterwards is known by the dealer's cards, which stay.
@@ -310,6 +326,7 @@ class Bankroll:
     def _name(self, played: MyRound, stake: float) -> None:
         self._stakes.update(dict.fromkeys(played.ids, stake))
         self._named.update(played.ids)
+        self._named_before.difference_update(played.ids)
 
     def _take_rules(self, played: MyRound, rules: Rules) -> None:
         """The present round follows the rules as they are now; one that is over keeps those it ended with."""

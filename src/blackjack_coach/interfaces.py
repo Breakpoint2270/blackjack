@@ -485,8 +485,8 @@ class RoundGoesOn:
     """
 
     cards: tuple[int, ...]
-    #: Those that were counted a second time before that was clear: the second number, which is taken back right after
-    #: this, and the first one.
+    #: Those that were counted again before that was clear: the later number, which is taken back right after this, and
+    #: the first one. A card may have been counted several times.
     twice: tuple[tuple[int, int], ...] = ()
 
 

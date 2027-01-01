@@ -223,6 +223,8 @@ class _Card:
     #: The highest that its rank has been read, and how wide the card was then. See ``full_height``.
     tallest: int = 0
     width_then: int = 0
+    #: While it is hidden: cards of somebody else were lost from sight together with it. So something lies over them.
+    with_others: bool = False
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
@@ -876,16 +878,15 @@ class Tracker:
 
         What lies at its place might be the other one, which has moved there. That one may have got its second card on
         the way, but none after that, for I have to ask for it. But if cards of the dealer or of other players went
-        together with either of the two, and are still gone, something lies over them.
+        together with either of the two, something lay over them.
         """
         there, others = len(self._in_place(hand, out.rest)), len(other.cards)
         if there < others:
             return False
-        rest = [c for c in self._cards() if c.zone is not Zone.PLAYER and c not in out.seen]
-        gone_too = any(
-            abs(c.seen_at - max(c.seen_at for c in h.cards)) <= _TOGETHER for h in (hand, other) for c in rest
-        )
-        if gone_too or all(c.under for c in other.cards):
+        lost = [c for c in self._cards() if c not in out.seen]
+        if any(c.with_others or self._is_lost_with(c, lost) for c in (*hand.cards, *other.cards)):
+            return True
+        if all(c.under for c in other.cards):
             return True
         return there > max(2, others) or (there == len(hand.cards) and others > 1)
 
@@ -1029,7 +1030,15 @@ class Tracker:
             if all(c.still >= 2 for c in hand.cards):
                 hand.layout = {c: c.box for c in hand.cards}
         self._leftovers = [h for h in self._leftovers if any(c.hidden < self._confirm for c in h.cards)]
+        lost = [c for c in self._cards() if c.hidden]
+        for card in lost:
+            card.with_others |= self._is_lost_with(card, lost)
         return events
+
+    @staticmethod
+    def _is_lost_with(card: _Card, lost: Iterable[_Card]) -> bool:
+        """Have some of these, which are somebody else's, been lost from sight at the same time?"""
+        return any(c.zone is not card.zone and abs(c.seen_at - card.seen_at) <= _TOGETHER for c in lost)
 
     def _remember_place(self, card: _Card, places: dict[_Card, Rect]) -> None:
         """For a card that is hidden from now on."""
@@ -1080,7 +1089,8 @@ class Tracker:
         card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
         card.confidence = max(card.confidence, place.confidence)
         card.measure()  # as it was read so far, before that gives way to this reading
-        card.latest, card.hidden, card.seen_at, card.buried = place, 0, t, False
+        card.latest, card.hidden, card.seen_at = place, 0, t
+        card.buried = card.with_others = False
 
     # .. readings ..
 
@@ -2010,13 +2020,13 @@ class Tracker:
         found = self._explain(self._last_round, [c.latest for c in cards]).seen
         for card, pictures in hidden.items():
             card.hidden = pictures
-        again = {old: next(c for c in cards if c.latest is place) for old, place in found.items()}
-        if not cards or len(again) < len(cards):
+        first = {next(c for c in cards if c.latest is place): old for old, place in found.items()}
+        if not cards or len(first) < len(cards):
             return []
-        if any(_is_another(old, new.latest, hidden, alike) for old, new in again.items()):
+        if any(_is_another(old, new.latest, hidden, alike) for new, old in first.items()):
             return []
         self._hands = self._last_round
-        return self._says_it_goes_on(again)
+        return self._says_it_goes_on(first)
 
     def _came_too_early(self) -> list[_Card]:
         """Cards that were counted when all the others, as far as they are gone, had already gone, and that are
@@ -2101,21 +2111,34 @@ class Tracker:
         """The last round is not over, and its cards are the ones that lie there. ``again``: as which cards they have
         been counted a second time.
         """
-        new = [c for c in self._cards() if c not in again.values()]  # these were dealt behind the cover
+        first = {second: card for card, second in again.items()}
+        new = [c for c in self._cards() if c not in first]  # these were dealt behind the cover
+        # Or they are old ones, too, which were taken for others while only a part of the table could be seen. Those do
+        # not lie anywhere now.
+        left_over = [c for c in new if c.gone and not c.under]
+        new = [c for c in new if c not in left_over]
+        for card in left_over:
+            like = [
+                c for h in self._last_round for c in h.cards if c.zone is card.zone and c.label == card.label
+            ]
+            if like:
+                first[card] = min(like, key=lambda c: _distance(c.box, card.box))
         self._hands, self._last_round, self._leftovers, self._vanished = self._last_round, [], [], []
         self._readings = [r for r in self._readings if not _is_in(r.latest, explained.seen.values())]
-        events = [*self._says_it_goes_on(again), *self._follow(explained, t)]
+        events = self._says_it_goes_on(first)
+        events += [CardRetracted(c.id) for c in left_over if c not in first]
+        events += self._follow(explained, t)
         for card in new:
-            card.neighbour = next(
-                (c for c, second in again.items() if second is card.neighbour), card.neighbour
-            )
+            if card.neighbour is not None:
+                card.neighbour = first.get(card.neighbour, card.neighbour)
             self._join(card)
         if any(c.zone is Zone.PLAYER for c in new) and len(self._my_hands()) > 1:
             events.append(self._layout())
         return events
 
-    def _says_it_goes_on(self, again: Mapping[_Card, _Card]) -> list[TableEvent]:
-        twice = tuple(sorted((second.id, card.id) for card, second in again.items()))
+    def _says_it_goes_on(self, first: Mapping[_Card, _Card]) -> list[TableEvent]:
+        """``first``: the cards that were counted a second time, and as which ones they had been counted before."""
+        twice = tuple(sorted((second.id, card.id) for second, card in first.items()))
         cards = tuple(sorted(c.id for c in self._cards()))
         return [RoundGoesOn(cards, twice), *(CardRetracted(second) for second, _ in twice)]
 

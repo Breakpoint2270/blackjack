@@ -380,6 +380,29 @@ def test_a_bet_named_for_cards_that_were_counted_a_second_time_is_that_of_their_
     assert money.balance == 1100.0
 
 
+def test_a_bet_named_for_the_next_round_is_still_for_that_one_when_the_present_one_goes_on() -> None:
+    """The table was covered, so the round seemed to be over, and the panel asked for the bet on the next one."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    money.follow([won(1)], S17)
+    money.say(50)
+    money.follow([won(1), dealing(3)], S17)  # the old cards, one after the other
+    money.follow([won(1), MyRound((3, 4, 5), one(10, 9, 2), (10,), open=True)], S17)
+    assert money.stake == 50
+
+    goes_on = MyRound((1, 2, 3, 4, 5), one(10, 9), (10,), open=True)
+    money.follow([goes_on], S17)
+    assert money.stake == 10
+    money.follow([goes_on], S17)
+    over = MyRound((1, 2, 3, 4, 5), one(10, 9), (10, 7))
+    money.follow([over], S17)
+    assert money.balance == 1010 and money.stake == 50
+    money.follow([over, dealing(6)], S17)
+    assert money.stake == 50
+    money.follow([over, lost(6), dealing(8)], S17)
+    assert money.stake == 10 and money.balance == 960
+
+
 def test_a_round_that_went_on_leaves_no_bet_behind_even_if_none_of_its_cards_count() -> None:
     """I had taken back a 10 that the screen had found. Then a window covered the table, and the 10 was the first card
     to come to light: it looked like a new round."""

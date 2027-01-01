@@ -1805,6 +1805,48 @@ def test_a_split_hand_that_comes_to_light_card_by_card_is_not_the_other_one(hand
     assert rounds(table.events) == 0
 
 
+@pytest.mark.parametrize("pictures", [5, 15])
+@pytest.mark.parametrize("others", ["", "7o@60,300 8o@80,300 "])
+def test_cards_that_were_seen_before_the_others_came_to_light_are_not_left_over(others, pictures):
+    """The end of my second hand could be seen for a moment. Then the 2 at its beginning was taken for that at its end,
+    and so its 9 for another one. When the whole table is there again, every card of it is known, and there is no
+    place for one more."""
+    mine = ["2p@200,400", "2p@560,400", "9p@650,400", "2p@740,400"]
+    table = Table()
+    for cards in ("2p@460,400", "2p@460,400 2p@550,400", *(" ".join(mine[:n]) for n in (2, 3, 4))):
+        table.show(f"{others}{cards} Qd@500,100", pictures=8)
+    dealt = [*count(table.events)]
+    table.show("", pictures=90)
+    table.show("9p@650,400 2p@740,400", pictures=5)
+    for n in range(5):
+        table.show(others + " ".join(mine[:n]) + (" Qd@500,100" if n > 1 else ""), pictures=pictures)
+    table.show(f"{others}{' '.join(mine)} Qd@500,100", pictures=45)
+    assert count(table.events) == dealt
+    assert rounds(table.events) == sum(isinstance(e, RoundGoesOn) for e in table.events) == 1
+
+
+@pytest.mark.parametrize("others", ["", " 7o@900,300 8o@920,300"])
+def test_a_window_that_comes_from_one_split_hand_to_the_other_over_all_of_the_table_moves_none(others):
+    """Where the first one lay there are two cards, like those of the other one after it has moved there and got its
+    second card. But in between the dealer's card was out of sight together with it."""
+    around = f"9d@500,100{others}"
+    table = Table()
+    for cards in (
+        "3p@460,400",
+        "3p@460,400 3p@500,400",
+        "3p@200,400 3p@560,400",
+        "3p@200,400 Kp@240,400 3p@560,400",
+    ):
+        table.show(f"{cards} {around}", pictures=8)
+    dealt = [*count(table.events)]
+    table.show(f"3p@560,400 {around}", pictures=60)
+    table.show("", pictures=5)
+    table.show(f"3p@200,400 Kp@240,400 {around}", pictures=60)
+    table.show(f"3p@200,400 Kp@240,400 3p@560,400 {around}", pictures=30)
+    assert count(table.events) == dealt
+    assert rounds(table.events) == 0
+
+
 def test_a_card_that_covers_all_of_one_split_hand_belongs_to_that_hand():
     """Three and four hands stand so close that a new card can hide every other rank of its hand."""
     table = split_table()

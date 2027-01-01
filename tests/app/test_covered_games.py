@@ -55,7 +55,9 @@ class Player(Watched):
 
     def known(self) -> dict:
         purse = self.purse
-        return {**super().known(), "money in hand": (round(purse.balance, 6), purse.stake, purse.last)}
+        # If I have taken back all of my cards, the round is not mine, and the next bet is not due yet.
+        stake = purse.stake if purse.on_a_round or not self.session.cards_on_table else None
+        return {**super().known(), "money in hand": (round(purse.balance, 6), stake, purse.last)}
 
     def written(self) -> dict:
         """The log. A round without a decision may be in it or not."""
@@ -110,7 +112,9 @@ def total(hand: list[str]) -> int:
 
 def click(dice: random.Random, s: GameSession):
     """Something that I do. Two sessions that show the same cards get the same from the same dice."""
-    past = s.past_rounds()[:2]
+    past = [
+        played for played in s.past_rounds()[:2] if played.hands
+    ]  # else a card gives it the bet of the moment
     cards = [c for h in s.hand_views(lambda query: None) for c in h.cards] + [*s.dealer_cards, *s.other_cards]
     cards += [c for played in past for pile in (*played.hands, played.dealer) for c in pile]
     moves = [

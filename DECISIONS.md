@@ -89,9 +89,16 @@ cards, because near zero the difference comes from which cards are left, not fro
   takes the move it advised, as it does for insurance: you follow it as a rule, and taking the other one would leave
   the balance and the log wrong more often. A surrender or double taken this way is named above the last result, and
   **Last round** has a key for the other reading, which rewrites the balance and the log.
-* **A round that is counted twice is read once.** When a window has covered the table, or the table is chosen again, the
-  same cards may be counted in another order. If a round ends with the cards that it had before, its decisions and what
-  you said about them are taken from the first time, so the log and the balance do not change by themselves.
+* **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,
+  the screen reports the round as over, for it cannot know better. When the cards turn up again in their places, it says
+  that the round goes on, and they have the numbers that they had before. Cards that it has counted a second time by then,
+  because the table came to light bit by bit, are named together with their first number and taken back. So what you said
+  about a card or a move, your bet and the log stay where they were, and nothing has to be worked out from ranks and
+  times. Up to version 1.2.0 such cards got new numbers and were compared with the old ones. Three reviews in a row found
+  another case in which that went wrong, so it was replaced.
+* **A round that the table shows again is read once.** If you choose the table again and a round ends with the cards that
+  it had before, its decisions and what you said about them are taken from the first time, so the log and the balance do
+  not change by themselves.
 * **New rules begin with the round on the table.** The rounds before it were played by the old ones, and are read,
   logged and paid as before.
 * **A decision is priced with what you could know.** If other players draw after you, their cards do not count
@@ -126,9 +133,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A round that ends while you are adding keeps your cards.** The picker moves to that round with you instead
   of putting the next card into the new one. A new shoe closes the picker: what was being added is not in it.
 * **A window over the table does not double your cards.** If the screen reported a round over and then finds its
-  cards again, the cards you had typed into it come along, each to the hand it was in. A card on the screen is the
-  typed one only if it can be: the one it was before (the screen reports it with the time of its first counting), or
-  one that was not there before. A round that you end with **New round** stays ended.
+  cards again, the round goes on in its old place, with all that you had typed into it, each card in the hand it was in.
+  What you typed while the table was covered is compared with the cards of the round: it may be one of them, if none of
+  them has been taken for it before. A round that you end with **New round** stays ended.
 * **Split hands stay split** when you add a card. For a first split the pair is read from the first two cards that
   the screen counted, or from a card you typed, since nothing says when a typed card was dealt.
 * **Choosing the table again** after adding cards: a typed card that is not to be seen there is no proof of a new
@@ -231,6 +238,10 @@ cards, because near zero the difference comes from which cards are left, not fro
   window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
   count as a split only if the first two cards were a pair.
+* **A split hand has not moved if something lies over the table.** When one of my split hands is over and taken away, some
+  tables move the other one to its place. A window that goes from one hand to the other looks the same, above all when both
+  begin with an equal card. So it counts as a move only if nothing speaks for a window: no card of the dealer or of
+  another player went at the same moment, and there are not more cards at that place than the other hand can have.
 * **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same
   ranks to the same places, from one picture to the next. Suits do not matter for the count, but there they are
   compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card

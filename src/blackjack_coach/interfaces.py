@@ -553,7 +553,9 @@ class NextHand:
 
 @dataclass(frozen=True, slots=True)
 class PickHand:
-    """Go to this one of the split hands. A card that is dealt to another one goes on there."""
+    """Go to this one of the split hands, unless it is over: what is typed or said next is about it. A card that the
+    screen shows on another one goes on there.
+    """
 
     hand: int  # from the left, the first one is 0
 

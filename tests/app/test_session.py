@@ -742,6 +742,15 @@ class TestDecisionLog:
         assert play(s, PickHand(2)).active_hand == 0  # there is none
         assert play(s, PickHand(1), seen(11, "4", joins=1)).active_hand == 0  # this is where the game goes on
 
+    def test_a_hand_that_is_over_cannot_be_picked(self):
+        """The next card that I type goes to the hand that is being played."""
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), 10, ReportAction(Action.STAND), 5)
+        assert play(s, PickHand(0)).active_hand == 1
+        play(s, 3)
+        assert cards_of(s) == [("8", "10"), ("8", "5", "3")]
+        play(s, ReportAction(Action.STAND), PickHand(1), 10)
+        assert labels(s.dealer_cards) == ["6", "10"]
+
     def test_a_typed_card_of_another_player_comes_after_what_is_on_the_screen(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "2"), seen(4, "3"))
         play(s, SetTarget(Zone.OTHER), 4, SetTarget(None), seen(9, "K", Zone.DEALER), NewRound(10.0))

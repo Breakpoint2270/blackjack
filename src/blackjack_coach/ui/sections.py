@@ -350,20 +350,22 @@ class InsuranceStrip(QWidget):
 
 
 class MoveTag(Button):
-    """The advice for one of several split hands, small. Filled for the hand being played. A click shows that
-    hand's numbers, or its question in test me."""
+    """The advice for one of several split hands, small. Filled for the hand being played. A click goes to that
+    hand: its numbers are shown, or its question in test me. That makes no sense once the hand is over.
+    """
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent, "hand")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Show this hand")
         self.setFont(theme.font(13, theme.STRONG))
         self.ink = theme.DUST
         self._fill: str | None = None
         self._outline: str | None = None
 
-    def show_move(self, owner: str, text: str, action: Action | None, *, active: bool) -> None:
+    def show_move(self, owner: str, text: str, action: Action | None, over: bool, *, active: bool) -> None:
         asked = text == "?"
+        self.setEnabled(not over)
+        self.setToolTip("" if over else "Go to this hand")
+        self.setCursor(Qt.CursorShape.ArrowCursor if over else Qt.CursorShape.PointingHandCursor)
         self.setText(text)
         self.setAccessibleName(f"{owner}: {'your move?' if asked else text}")
         colour = theme.MOVE_COLORS[action] if action else None
@@ -380,7 +382,8 @@ class MoveTag(Button):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        face = self._fill or (theme.CUSHION_LIT if self.underMouse() or self.isDown() else None)
+        lit = self.isEnabled() and (self.underMouse() or self.isDown())
+        face = self._fill or (theme.CUSHION_LIT if lit else None)
         painter.setPen(QPen(theme.color(self._outline), 1) if self._outline else Qt.PenStyle.NoPen)
         painter.setBrush(theme.color(face) if face else Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(box, 3, 3)
@@ -414,7 +417,7 @@ class CardRow(QWidget):
         cards: Sequence[CardView],
         *,
         total: str = "",
-        tag: tuple[str, Action | None] | None = None,
+        tag: tuple[str, Action | None, bool] | None = None,
         active: bool = False,
         chip: tuple[int, int],
         lines: int = 1,
@@ -667,13 +670,16 @@ def _total_text(cards: Sequence[CardView]) -> str:
     return str(hand_total(LABEL_TO_VALUE[c.label] for c in cards)[0]) if cards else ""
 
 
-def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None]:
+def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None, bool]:
+    """The word beside a split hand, the move that it names, and whether the hand is over."""
     if hand.hidden:
-        return "?", None
+        return "?", None, False
     if hand.status == "playing":
         advice, _ = memory.advice(hand, state)
-        return (MOVE_NAMES[advice.best], advice.best) if advice else ("...", None)
-    return {"waiting": "Dealing", "bust": "Bust"}.get(hand.status, "Done"), None
+        return (MOVE_NAMES[advice.best], advice.best, False) if advice else ("...", None, False)
+    if hand.status == "waiting":
+        return "Dealing", None, False
+    return "Bust" if hand.status == "bust" else "Done", None, True
 
 
 class OddsView(QWidget):

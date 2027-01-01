@@ -544,10 +544,24 @@ def test_the_four_split_hands_show_their_own_advice(panel, samples):
 def test_a_split_hand_is_picked_by_the_move_beside_it(panel, samples, qtbot):
     panel.render(samples["four-hands"])
     tag = key(panel, "Hand 3: Hit")
-    assert tag.toolTip() == "Show this hand"
+    assert tag.toolTip() == "Go to this hand"
     with qtbot.waitSignal(panel.command, timeout=1000) as said:
         tag.click()
     assert said.args == [PickHand(2)]
+
+
+@pytest.mark.parametrize("status", ["done", "bust", "21"])
+def test_a_split_hand_that_is_over_cannot_be_picked(panel, samples, qtbot, status):
+    """There is nothing to see there, and the next card that is typed would go to it."""
+    state = samples["four-hands"]
+    over = replace(state.hands[0], status=status, advice=None)
+    panel.render(replace(state, hands=(over, *state.hands[1:])))
+    tag = panel.table.mine[0].tag
+    assert not tag.isEnabled() and tag.toolTip() == ""
+    with qtbot.assertNotEmitted(panel.command):
+        tag.click()
+    panel.render(state)
+    assert tag.isEnabled()
 
 
 def test_a_split_hand_that_i_have_not_answered_yet_says_so(panel, samples):

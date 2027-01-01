@@ -1363,7 +1363,8 @@ class GameSession:
                     step = -1 if self._state.right_first else 1
                     self._go_to((self._state.active + step) % len(self._state.hands))
             case PickHand(hand=number):
-                if number < len(self._state.hands):
+                hands = self._state.hands
+                if number < len(hands) and self._state.open(hands[number]):
                     self._go_to(number)
             case SayMove(round=number, hand=hand, action=action):
                 self._say_move(number, hand, action)

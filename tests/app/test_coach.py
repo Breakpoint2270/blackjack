@@ -1771,6 +1771,16 @@ def test_after_a_wrong_answer_a_click_leads_to_the_question_of_the_other_hand(te
     assert state.score == (2, 3) and not state.hands[1].hidden
 
 
+def test_a_click_on_a_hand_that_is_over_leaves_the_game_where_it_is(tested):
+    """What I say next is about the hand that is being played."""
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.STAND))
+    tested.coach.panel.table.mine[0].tag.click()
+    assert tested.settled().active_hand == 1
+    tested.do(PickHand(0))  # the click may have been on its way when the hand ended
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[1].guess.right
+
+
 def test_undo_takes_back_the_answers_about_both_hands_the_last_one_first(tested):
     eights_split_against_6(tested)
     tested.do(AnswerMove(Action.HIT))  # on 18

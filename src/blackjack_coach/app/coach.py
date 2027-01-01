@@ -76,7 +76,7 @@ from .diary import Diary, give_way
 from .eyes import Eyes, Sighting
 from .money import Bankroll
 from .quiz import Question, Quiz, question
-from .session import Draft, GameSession, price_decisions
+from .session import AnswerIsDone, Draft, GameSession, price_decisions
 from .workers import Refusal, Worker
 
 log = logging.getLogger(__name__)
@@ -457,7 +457,7 @@ class Coach(QObject):
         self._word = None
         hand = self.session.active_hand
         if self.session.queries().get(hand) == query:
-            self.session.handle(ReportAction(action))
+            self.session.handle(AnswerIsDone(action))
             self._answered[asked] = self.session.last_thing, True
             self._something_happened()
 

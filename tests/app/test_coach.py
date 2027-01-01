@@ -32,6 +32,7 @@ from blackjack_coach.interfaces import (
     AppCommand,
     Calibration,
     CardQuestion,
+    CardRelabelled,
     CardSeen,
     CorrectCard,
     CountCard,
@@ -1503,6 +1504,149 @@ def test_a_double_that_i_have_said_is_over_with_its_card(tested):
     tested.do(AnswerMove(Action.DOUBLE))
     (hand,) = tested.sees(seen(4, "4")).hands
     assert hand.status == "done" and not hand.hidden
+
+
+@pytest.fixture(params=["by me", "by the screen"])
+def put_right(request):
+    """A card turns out to be another one than it was read as: I say so, or the screen does."""
+
+    def now(player, card_id, label) -> PanelState:
+        if request.param == "by me":
+            return player.do(CorrectCard(card_id, label))
+        return player.sees(CardRelabelled(card_id, label))
+
+    return now
+
+
+def test_an_answer_goes_for_the_cards_that_it_was_given_for(tested, put_right):
+    """9 against a 6 is a double. The 6 is a 10, and against that it is a hit: one card, and the single bet won."""
+    deal(tested, ("5", "4"), "6")
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[0].guess.right
+    (hand,) = put_right(tested, 2, "10").hands
+    assert hand.hidden and hand.status == "playing"
+    assert tested.do(AnswerMove(Action.HIT)).hands[0].guess.right
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == "playing"
+    state = tested.sees(seen(5, "7", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake and state.score[1] == 2
+    assert [(m.counted, m.assumed) for m in state.past[0].moves] == [(Action.HIT, False)]
+    (played,) = tested.coach.money.played
+    assert played.mistakes == 0
+
+
+def test_a_hand_given_up_that_was_another_one_is_still_to_be_played(tested, put_right):
+    """16 against a 10 is given up. My 6 is a 3, and nobody gives up 13: I stand on it, and the dealer busts."""
+    deal(tested, ("10", "6"), "10")
+    assert tested.do(AnswerMove(Action.SURRENDER)).hands[0].status == "done"
+    (hand,) = put_right(tested, 3, "3").hands
+    assert hand.status == "playing" and hand.hidden
+    tested.sees(seen(4, "6", Zone.DEALER), seen(5, "K", Zone.DEALER))
+    state = tested.sees(NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake
+
+
+def test_an_answer_about_a_card_that_the_app_was_unsure_of(tested):
+    tested.sees(seen(1, "5"), seen(2, "6", Zone.DEALER, needs_confirmation=True), seen(3, "4"))
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.question is not None and state.hands[0].guess.right
+    (hand,) = tested.do(CorrectCard(2, "10")).hands
+    assert hand.hidden
+    assert tested.sees(seen(4, "9")).hands[0].status == "playing"
+
+
+def test_the_next_typed_card_is_mine_if_my_answer_was_about_other_cards(play):
+    """16 against a 10, given up. But the 6 is a 3: 13 is hit, and the 8 makes 21."""
+    player = play(replace(TESTING, rules=Rules(surrender=SurrenderRule.LATE)))
+    state = sixteen(player)
+    player.do(AnswerMove(Action.SURRENDER))
+    state = player.do(CorrectCard(state.hands[0].cards[1].card_id, "3"))
+    assert state.hands[0].hidden and state.target is Zone.PLAYER
+    state = player.do(AnswerMove(Action.HIT), AddCard(8))
+    assert [c.label for c in state.hands[0].cards] == ["10", "3", "8"] and state.hands[0].status == "21"
+
+
+def test_a_pair_that_was_none_is_not_split(play):
+    player = play(TESTING)
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert len(state.hands) == 2
+    (hand,) = player.do(CorrectCard(state.hands[1].cards[0].card_id, "3")).hands
+    assert [c.label for c in hand.cards] == ["8", "3"] and hand.hidden
+
+
+def test_if_the_card_was_read_right_at_first_my_answer_counts_again(play):
+    """Undo takes the correction back, or I correct it once more."""
+    for again in (Undo(), None):
+        player = play(TESTING)
+        player.do(AddCard(10), AddCard(6), AddCard(6))
+        state = player.do(AnswerMove(Action.STAND))
+        up = state.dealer[0].card_id
+        assert player.do(CorrectCard(up, "10")).hands[0].status == "playing"
+        state = player.do(again or CorrectCard(up, "6"))
+        (hand,) = state.hands
+        assert hand.status == "done" and hand.guess.right and not hand.hidden
+        assert state.target is Zone.DEALER and state.score == (1, 1)
+
+
+def test_undo_after_that_takes_back_the_answer(play):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(6), AddCard(6))
+    state = player.do(AnswerMove(Action.STAND))
+    player.do(CorrectCard(state.dealer[0].card_id, "10"))
+    player.do(AnswerMove(Action.HIT))
+    assert player.do(Undo()).score == (1, 1)
+    assert player.do(Undo()).dealer[0].label == "6"
+    state = player.do(Undo())
+    assert state.score == (0, 0) and state.hands[0].status == "playing" and len(state.hands[0].cards) == 2
+
+
+def test_a_picture_card_read_as_another_one_changes_nothing(tested, put_right):
+    deal(tested, ("J", "6"), "6")
+    tested.do(AnswerMove(Action.STAND))
+    (hand,) = put_right(tested, 1, "K").hands
+    assert hand.status == "done" and not hand.hidden
+
+
+def test_what_was_done_before_a_card_was_put_right_stays_done(tested, put_right):
+    """I have doubled by then, whatever the dealer's card was."""
+    deal(tested, ("6", "5"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    tested.sees(seen(4, "9"))
+    state = put_right(tested, 2, "5")
+    (hand,) = state.hands
+    assert hand.status == "done" and not hand.hidden
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "9", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == 2 * state.last_round.stake
+
+
+def test_a_neighbours_card_is_no_sign_that_i_have_done_what_i_said(tested, put_right):
+    deal(tested, ("5", "4"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    tested.sees(seen(4, "9", Zone.OTHER))
+    assert put_right(tested, 2, "10").hands[0].hidden
+    tested.do(AnswerMove(Action.HIT))
+    state = tested.sees(seen(5, "9"), seen(6, "7", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake
+
+
+def test_an_answer_about_one_split_hand_stays_when_the_next_one_is_asked_about(tested):
+    """18 stands, and 11 doubles. Then the dealer's 6 is a 10: 11 is asked about again, 18 is over and done."""
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.STAND))
+    tested.do(AnswerMove(Action.DOUBLE))
+    state = tested.do(CorrectCard(2, "10"))
+    assert [h.status for h in state.hands] == ["done", "playing"] and state.active_hand == 1
+    assert state.hands[1].hidden
+    tested.do(AnswerMove(Action.HIT))
+    assert tested.sees(seen(6, "2", joins=5)).hands[1].status == "playing"
+
+
+def test_what_i_did_is_done_whatever_the_cards_turn_out_to_be(tested):
+    """That is no answer: I have said it after I had seen the best move."""
+    deal(tested, ("10", "6"), "10")
+    tested.do(AnswerMove(Action.HIT))
+    tested.do(ReportAction(Action.STAND))
+    assert tested.do(CorrectCard(3, "5")).hands[0].status == "done"
 
 
 @pytest.mark.parametrize(

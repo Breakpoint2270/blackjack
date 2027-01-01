@@ -99,10 +99,25 @@ class _Moved:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerIsDone(ReportAction):
+    """What the user has answered to "test me" is what they do. Unlike a move that they say they have made, this goes
+    for the cards that the answer was about, and for no others.
+    """
+
+
+@dataclass(slots=True, eq=False)
 class _Reported:
+    """What the user says they do with a hand."""
+
     action: Action
-    #: The values of the hand it was about, in no order. A card may be put right or taken back later.
-    cards: tuple[int, ...] = ()
+    #: The values of its cards then, by their first numbers, see ``_Card.first``. A card may be put right or taken back
+    #: later.
+    cards: Mapping[int, int] = field(default_factory=dict)
+    dealer_up: int | None = None
+    #: It was an answer, see ``AnswerIsDone``.
+    answer: bool = False
+    #: The cards are still those, or were when the game went on. If not, an answer counts for nothing.
+    holds: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,6 +474,17 @@ class _Replay:
     def first_numbers(self, hand: _Hand) -> tuple[int, ...]:
         return tuple(self.cards[i].first for i in hand.cards)
 
+    def first_values(self, *hands: _Hand) -> dict[int, int]:
+        """What the cards of these hands are worth, by their first numbers."""
+        return {self.cards[i].first: self.cards[i].value for hand in hands for i in hand.cards}
+
+    def is_new(self, e: CardSeen) -> bool:
+        """A card of mine or of the dealer's that had not been counted before, under whichever number. With it the
+        game has gone on.
+        """
+        card = self.cards.get(e.card_id)
+        return card is not None and e.zone is not Zone.OTHER and card.first == _numbers(e)[0]
+
     def on_the_table(self) -> list[int]:
         """The ids of all cards of this round."""
         return [*self.dealer, *self.others, *(i for h in self.hands for i in h.cards)]
@@ -603,8 +629,9 @@ class _Replay:
                 self.kept.append(entry)
             case _TableRules(rules=rules):
                 self.rules = rules
-            case _Reported(action=action, cards=was):
-                self._report(action, was)
+            case _Reported(action=action, cards=was, holds=holds):
+                if holds:
+                    self._report(action, tuple(was.values()))
             case _Moved(to=to):
                 self.active = to
             case _Mode(manual=manual):
@@ -1310,8 +1337,9 @@ class GameSession:
             case ReportAction(action=action):
                 self._forget_the_kept_word()
                 hands = self._state.hands
-                playing = hands[min(self._state.active, len(hands) - 1)].cards if hands else []
-                self._add(_Reported(action, tuple(sorted(self._state.values(playing)))))
+                cards = self._state.first_values(hands[self.active_hand]) if hands else {}
+                answer = isinstance(item, AnswerIsDone)
+                self._add(_Reported(action, cards, self.dealer_up, answer))
             case CorrectCard(card_id=card_id, label=label):
                 if card_id in self._state.cards or card_id in self._state.gone:
                     self._correct(card_id, label)
@@ -1979,7 +2007,31 @@ class GameSession:
 
     def _replay(self) -> None:
         self._state = self._replayed(self._journal)
+        if self._weigh_the_answers():
+            self._state = self._replayed(self._journal)
         self._check_shoe()
+
+    def _weigh_the_answers(self) -> bool:
+        """An answer says what is done with the cards that it was given for. If one of these turns out to be another
+        one before the game has gone on, then the hand is a new question. Says whether anything has changed.
+        """
+        state, changed = self._state, False
+        now = state.first_values(*state.hands)
+        last: _Reported | None = None
+        for entry in reversed(self._journal[self._start_of_round() :]):
+            if isinstance(entry, CardSeen) and state.is_new(entry):
+                break
+            if not isinstance(entry, _Reported):
+                continue
+            if last is not None and last.cards.keys().isdisjoint(entry.cards):
+                break  # the user has gone on to the next hand
+            last = entry
+            if entry.answer:
+                known = entry.dealer_up == state.dealer_up
+                holds = known and all(now.get(number) == value for number, value in entry.cards.items())
+                changed = changed or holds is not entry.holds
+                entry.holds = holds
+        return changed
 
     def _replayed(self, journal: Sequence[_Entry]) -> _Replay:
         """The state after these entries, of which only those since the last shuffle matter."""

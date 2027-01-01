@@ -36,6 +36,8 @@ _BATCH = 256
 #: Pictures are prepared in portions of this size, so that a large training set does not fill the memory.
 _PORTION = 32 * _BATCH
 _DECAY = 1e-4
+#: Numbers that are smaller become zero, because tiny ones make a processor ten times slower.
+_DUST = 1e-20
 
 
 def strokes(pictures: np.ndarray) -> np.ndarray:
@@ -239,12 +241,14 @@ def fit(
                     m += 0.1 * (slope - m)
                     s += 0.001 * (slope * slope - s)
                     value -= np.float32(size) * m / (np.sqrt(s) + np.float32(1e-8))
+            for value in (*now, *mean, *spread):
+                value[np.abs(value) < _DUST] = 0
     # The temperature stays the same.
     return replace(start, into=_without_dust(now[0]), into_offset=now[1], out=now[2], out_offset=now[3])
 
 
 def _without_dust(weights: np.ndarray) -> np.ndarray:
-    """Weights that shrank to almost nothing become zero. Tiny numbers make a processor ten times slower."""
+    """Weights that shrank to almost nothing become zero."""
     return np.where(np.abs(weights) < 1e-9, 0, weights).astype(np.float32)
 
 

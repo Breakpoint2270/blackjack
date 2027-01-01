@@ -10,21 +10,26 @@ between rounds it is the bet. That answer is the ``Call``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 
 from ..interfaces import (
     LABEL_TO_VALUE,
     Action,
+    AddCard,
     Advice,
     BetAdvice,
+    CorrectCard,
     DecisionRecord,
     Guess,
     HandView,
     Level,
     Mode,
     PanelState,
+    TotalQuestion,
+    Zone,
     hand_total,
+    value_label,
 )
 
 #: A real minus sign: as wide as a plus, so columns of signed numbers line up.
@@ -200,6 +205,8 @@ class Call:
     stale: bool = False
     #: ``detail`` is the status message, so there is no need to repeat it at the bottom of the panel.
     says_status: bool = False
+    #: It hangs on cards that may have been misread.
+    doubtful: bool = False
 
 
 def active_number(state: PanelState) -> int:
@@ -258,14 +265,27 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
         if hand.pending:
             return Call("Thinking", situation)
         return Call("No advice", "The maths engine did not answer")
-    if any(card.unsure for card in (*hand.cards, *state.dealer[:1])):
+    decisive = (*hand.cards, *state.dealer[:1])
+    doubtful = True
+    if any(card.unsure for card in decisive):
         situation += ", check the marked card"
-    elif hand.guess is not None:
-        situation = guess_line(hand.guess)
+    elif isinstance(state.question, TotalQuestion) and not set(state.question.cards).isdisjoint(decisive):
+        situation += ", check the cards"  # the table says that the hand makes something else
+    else:
+        doubtful = False
+        if hand.guess is not None:
+            situation = guess_line(hand.guess)
     if hand.hidden:
-        return Call("Your move?", situation, Tone.ACT)
+        return Call("Your move?", situation, Tone.ACT, doubtful=doubtful)
     ev_text = signed(advice.evs[advice.best], 3)
-    return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale)
+    return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale, doubtful=doubtful)
+
+
+def with_insurance(call: Call, line: InsuranceLine | None) -> Call:
+    """The call of the small panel, which has no line of its own for the side bet. It comes before the move."""
+    if line is None:
+        return call
+    return replace(call, detail=f"{line.text}{' first' if line.take else ''}. {call.detail}")
 
 
 def _call_between_rounds(state: PanelState) -> Call:
@@ -383,6 +403,53 @@ def _table_echo(state: PanelState, tight: bool) -> str:
     return str(mine.total) if tight else _situation_text(mine, state)
 
 
+# -- Questions --
+
+
+def a_card(label: str) -> str:
+    """ "a 5", "an 8", "an ace" """
+    return {"A": "an ace", "8": "an 8"}.get(label, f"a {label}")
+
+
+@dataclass(frozen=True, slots=True)
+class Ask:
+    title: str
+    reason: str
+    yes: str  # what the key for it says. Empty: there is none
+
+
+_WHOSE = {Zone.PLAYER: "Your", Zone.DEALER: "The dealer's", Zone.OTHER: "Another player's"}
+
+
+def about_total(question: TotalQuestion) -> Ask:
+    """The table prints another total than these cards make."""
+    labels = [card.label for card in question.cards]
+    values = [LABEL_TO_VALUE[label] for label in labels]
+    hard, (best, soft) = sum(values), hand_total(values)
+    cards = labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+    makes = f"{hard}/{best}" if soft else f"{hard}"
+    if question.past:
+        fact = f"{_WHOSE[question.zone]} {cards} made {makes} in the last round."
+    else:
+        fact = f"{_WHOSE[question.zone]} {cards} make{'' if len(labels) > 1 else 's'} {makes}."
+    match question.fix:
+        case AddCard(value=value):
+            card = a_card(value_label(value))
+            guess, yes = f"Was {card} missed?", f"Add {card}"
+        case CorrectCard(card_id=i, label=label):
+            was = next((card.label for card in question.cards if card.card_id == i), "card")
+            was = "ace" if was == "A" else was
+            if label is None:
+                guess, yes = f"Was the {was} counted twice?", "Take it out"
+            else:
+                guess, yes = f"Is the {was} {a_card(label)}?", f"It is {a_card(label)}"
+        case None if question.past:
+            guess, yes = "If that is wrong, click Last round to change it.", ""
+        case None:
+            guess, yes = "If one of these cards is wrong, click it above.", ""
+    return Ask(f"The table {'said' if question.past else 'says'} {question.total}", f"{fact} {guess}", yes)
+
+
 def edge_text(state: PanelState) -> str:
     return UNKNOWN if state.edge is None else signed_percent(state.edge.edge)
 
@@ -434,6 +501,11 @@ def footer_status(state: PanelState, call: Call) -> str:
     """The status line, unless the call already says the same."""
     text = status_text(state)
     return "" if call.says_status or text == call.word else text
+
+
+def small_status(state: PanelState, call: Call, why: str) -> str:
+    """The small panel has one line for this: a message, or ``why`` the best move is not basic strategy."""
+    return footer_status(state, call) if state.status or state.paused or not why else why
 
 
 def status_text(state: PanelState) -> str:

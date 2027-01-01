@@ -64,12 +64,25 @@ class ToolWindow(QWidget):
 
     def place(self, saved: tuple[int, int] | None) -> None:
         """Go back to a saved place, or to the default corner if there is none or it is off screen."""
-        if saved is not None:
-            grip = GRIP.translated(*saved)
-            if any(s.availableGeometry().contains(grip) for s in QGuiApplication.screens()):
-                self.move(*saved)
-                return
-        self.move(self._free_corner(QGuiApplication.primaryScreen().availableGeometry()))
+        if not self._go_back(saved):
+            self.move(self._free_corner(QGuiApplication.primaryScreen().availableGeometry()))
+
+    def _go_back(self, saved: tuple[int, int] | None) -> bool:
+        if saved is None:
+            return False
+        grip = GRIP.translated(*saved)
+        there = any(s.availableGeometry().contains(grip) for s in QGuiApplication.screens())
+        if there:
+            self.move(*saved)
+        return there
+
+    def _change_height(self, height: int) -> None:
+        """The edge that is nearer to that of the screen stays where it is, so that a window in a corner stays there."""
+        area, old = self.screen().availableGeometry(), self.geometry()
+        at_the_bottom = area.bottom() - old.bottom() < old.top() - area.top()
+        self.setFixedSize(old.width(), height)
+        y = old.y() + old.height() - height if at_the_bottom else old.y()
+        self.move(old.x(), max(area.top(), min(y, area.bottom() + 1 - height)))
 
     def _free_corner(self, area: QRect) -> QPoint:
         """The right-hand corners first, then further left: the first that covers none of our other windows, or else
@@ -98,6 +111,12 @@ class ToolWindow(QWidget):
     def moveEvent(self, event: QMoveEvent) -> None:
         super().moveEvent(event)
         self._resting.start()
+
+    def _report_now(self) -> None:
+        """Do not wait until it has come to rest."""
+        if self._resting.isActive():
+            self._resting.stop()
+            self.moved.emit(self.x(), self.y())
 
     # .. dragging ..
 

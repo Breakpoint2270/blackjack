@@ -288,6 +288,35 @@ cards, because near zero the difference comes from which cards are left, not fro
   happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
   "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
+* **The totals that the table prints are a second witness.** A 3 taken for a 5 cannot be told from the card alone, or it
+  would not have been misread. But a table that says 13 beside a 10 and a 5 settles it. So the app reads the numbers near
+  the hands with a small network of its own, trained on numbers in many fonts, on badges and on the bare cloth.
+* **Nobody has to say where the totals are.** Tables print them above, below, beside or on top of the cards, next to bets
+  and payouts. A place is trusted once the number there has been right for four hands that made three different totals, and
+  for three quarters of the latest hands. Until then nothing is concluded from it. My hands, the dealer's and the other
+  players' have places of their own.
+* **A total corrects a card only if there is one good explanation.** For every card the recogniser says how likely each
+  rank is, and the total leaves only some combinations. If one of them has at least 95% the card is changed, also one that
+  the app was not sure about, and the question about it goes away. Otherwise the panel asks. Two misread cards in one
+  hand, a card that was missed and one that was counted twice are possible explanations as well, so a misread is never
+  invented to make a sum fit.
+* **What you said about a card stands.** A total never changes a card that you typed, corrected or confirmed. If it does
+  not fit then, the panel asks once, and **Leave it** ends that.
+* **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment after
+  the card has landed, and many replace the total by the result at the end of the round. Once the right total has been
+  seen for the cards that lie there, nothing more is read beside that hand.
+* **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures
+  have to be right always. Only what you click is kept.
+* **The table's own count is not used,** although your trainer prints one (**RC**). It hides the count in some of its
+  modes, counts a card at another moment than the app does, and comes from nowhere near a hand, so that one wrong digit
+  could not be told from a missed card. The totals beside the hands say which card is wrong.
+* **The number reader has seen digits that few fonts have:** a 3 with a flat top, and a 1 that is only a bar with a short
+  flag. In the third training, such a 1 was added. In fonts that the reader had never seen, 98.5% of the characters were
+  then right instead of 97.0%.
+* **One odd picture does not change how large a card is.** When a table fades its cards out, something beside a rank can
+  be taken for a part of it for a picture or two, and the card then looked like one of another player. So its height is
+  the middle one of the last five readings in which the card was as wide as it is now.
+
 ## Other players, splits and doubles
 
 * **Cards of another size are another player's.** Many simulators draw the other players' cards smaller, and they can
@@ -406,6 +435,26 @@ cards, because near zero the difference comes from which cards are left, not fro
   to be expected a dashed one (the worth of the bets less the mistakes), the range of luck a shaded area.
 * **New windows open where they cover the least of the others:** the right-hand corners first, then further left. Their
   places are not kept for the next start, since they are opened now and then.
+
+## The panel and the table
+
+* **The small panel is the same window, not a second one.** The move stands in the same place in the same size, so the
+  eye finds it there. It is always 300 x 238 pixels and never grows, because it may lie close to the table: what needs
+  you (a question, or the keys of test me) takes the place of the figures until it is answered. A question about a card
+  on which the move hangs comes before the keys of test me, every other question after them.
+* **Insurance is said in the line below the move,** as there is no row for it: **Take insurance first.** or **Skip
+  insurance.** In test me it waits like the move does.
+* **Each size has its own place on the screen,** since the free corner that holds the small one is often too low for the
+  full one. As long as one has no place of its own, it opens in the corner where the other one was.
+* **Our windows give way to the cards, and never to you.** A window moves only when the table has just been chosen or
+  has moved, when watching starts, and when the window itself has just been opened or unfolded. Somebody who drags the
+  panel onto the table sees a warning, and nothing moves.
+* **Right after the table was chosen it gives way to all of the table, later only to the card areas.** Cards of other
+  players count, too. But a panel that hops away from an empty corner of the table at every start would be a nuisance.
+* **It goes to the nearest place that is good enough, on the same screen.** So you find it where you expect it. A second
+  screen may be switched off, or stand where nobody looks. If no place is free, it covers the other players' side
+  rather than your cards: a tenth of a card area weighs as much as the whole rest of the table.
+* **It does not fold by itself.** When the full panel has to cover cards, the warning names the arrow that folds it.
 
 ## When something goes wrong
 

@@ -38,6 +38,7 @@ from ..interfaces import (
     BettingConfig,
     Calibration,
     CardQuestion,
+    CardRelabelled,
     CardSeen,
     CorrectCard,
     EdgeEstimate,
@@ -72,8 +73,10 @@ from ..ui import (
     calibrate,
 )
 from ..ui.windows import ToolWindow
+from ..ui.wording import a_card
 from ..vision.rows import look_at
 from . import problem
+from .aside import step_aside
 from .brain import Brain
 from .diary import Diary, give_way
 from .eyes import Eyes, Sighting
@@ -92,6 +95,7 @@ _LONG_EMPTY = 120.0
 _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 #: Covering this share of the dealer's or the player's area is worth a warning.
 _COVERS = 0.05
+_MOVED_ASIDE = "I have moved aside to see the cards."
 
 _WHAT_WAS_WRONG = """What was wrong? A few words are enough, such as: the 3 was read as a 5.
 
@@ -239,11 +243,10 @@ class Coach(QObject):
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
         self._empty_since: float | None = None
-        self._covering = False
+        self._covering: list[ToolWindow] = []  # those of our windows that hide cards
         self._covered: set[Rect] = set()
-        self._uncovered: dict[
-            Rect, float
-        ] = {}  # places that our windows have just left, and until when that is so
+        #: Places that our windows have just left, and until when that is so.
+        self._uncovered: dict[Rect, float] = {}
         self._notice: tuple[Level, str, float] | None = None  # until when
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
         self.quiz = Quiz()
@@ -269,7 +272,7 @@ class Coach(QObject):
         for window in (self.panel, self.pad):
             window.command.connect(self.handle)
         QApplication.instance().installEventFilter(self)  # for all windows, see _cover_windows
-        self.panel.moved.connect(lambda x, y: self._remember(panel_pos=(x, y)))
+        self.panel.moved.connect(self._panel_moved)
         self.pad.moved.connect(lambda x, y: self._remember(pad_pos=(x, y)))
         self.brain.news.connect(self._news)
         self.eyes.saw.connect(self._saw)
@@ -297,7 +300,9 @@ class Coach(QObject):
         self._decisions = DecisionLog(paths.decision_log())
         self.pad.set_rules(self.config.rules)
         ui = self.config.ui
-        for window, place in ((self.panel, ui.panel_pos), (self.pad, ui.pad_pos)):
+        self.panel.fold(ui.compact)
+        self.panel.places = {False: ui.panel_pos, True: ui.compact_pos}
+        for window, place in ((self.panel, self.panel.places[ui.compact]), (self.pad, ui.pad_pos)):
             window.setWindowOpacity(ui.opacity)
             window.place(place)
         self.panel.show()
@@ -315,10 +320,8 @@ class Coach(QObject):
         if self._closed:
             return
         # The windows report a move only when they have come to rest, and that may be too late now.
-        self._remember(
-            panel_pos=(self.panel.x(), self.panel.y()),
-            pad_pos=(self.pad.x(), self.pad.y()),
-        )
+        self._panel_moved(self.panel.x(), self.panel.y())
+        self._remember(pad_pos=(self.pad.x(), self.pad.y()))
         self._closed = True
         QApplication.instance().removeEventFilter(self)
         self._clock.stop()
@@ -371,6 +374,8 @@ class Coach(QObject):
         match command:
             case CorrectCard(card_id=card_id, label=label):
                 self._keep_correction(card_id, label)
+                if (number := self.session.number_on_screen(card_id)) is not None:
+                    self.eyes.settle(number, label)
             case Shuffle():
                 self.eyes.teach_shuffle(time.monotonic())
             case AnswerShuffle(shuffled=yes):
@@ -392,8 +397,13 @@ class Coach(QObject):
                 self._pause(not self._paused)
             case AppCommand.SHOW_PAD:
                 self.pad.setVisible(not self.pad.isVisible())
+                self._step_aside(self.pad)
             case AppCommand.MODE_MANUAL:
                 self._type_cards()
+            case AppCommand.COMPACT:
+                self._remember(compact=not self.config.ui.compact)
+                self.panel.fold(self.config.ui.compact)
+                self._step_aside(self.panel)
             case AppCommand.TEST_ME:
                 self._remember(test_me=not self.config.ui.test_me)
             case AppCommand.REVIEW:
@@ -518,6 +528,8 @@ class Coach(QObject):
         self._empty_since = time.monotonic()
         self.session.set_manual(False)
         self.pad.hide()
+        if self._step_aside(*self._windows, all_of_it=just_chosen):
+            self.notice(_MOVED_ASIDE)
         self._cover_windows()
         self.eyes.start(self.config.vision.calibration, self.config.vision, just_chosen=just_chosen)
         self._remember(start_mode=Mode.SCREEN)
@@ -553,7 +565,8 @@ class Coach(QObject):
         if new is not None and not self._closed:
             # The windows and the table may have been moved while the dialog was open.
             ui, table = self.config.ui, self.config.vision.calibration
-            new = replace(new, ui=replace(new.ui, panel_pos=ui.panel_pos, pad_pos=ui.pad_pos))
+            places = {"panel_pos": ui.panel_pos, "compact_pos": ui.compact_pos, "pad_pos": ui.pad_pos}
+            new = replace(new, ui=replace(new.ui, **places))
             self.apply(replace(new, vision=replace(new.vision, calibration=table)))
 
     def first_start(self) -> None:
@@ -632,8 +645,17 @@ class Coach(QObject):
             for event in sighting.events:
                 if isinstance(event, NewRound) and self.session.cards_on_table:
                     self._offer_the_next_bet()
+                if isinstance(event, CardRelabelled) and event.total:
+                    self._say_what_the_total_told(event)
                 self.session.handle(event)
         self._something_happened()
+
+    def _say_what_the_total_told(self, event: CardRelabelled) -> None:
+        """The table prints what the hand makes, and so this card must have been misread."""
+        was = self.session.label_on_screen(event.card_id)
+        if was is not None and was != event.label:
+            was = "ace" if was == "A" else was
+            self.notice(f"The table says {event.total}, so the {was} is {a_card(event.label)}.")
 
     def _cannot_see(self, why: str) -> None:
         self._trouble = why
@@ -649,6 +671,7 @@ class Coach(QObject):
             calibration = replace(chosen, region=region)
             self.config = replace(self.config, vision=replace(self.config.vision, calibration=calibration))
             self._save_settings()
+            self._step_aside(*self._windows)
             self._cover_windows()
             self.notice("The table has moved. I am following it.")
 
@@ -813,6 +836,10 @@ class Coach(QObject):
 
     # .. files ..
 
+    def _panel_moved(self, x: int, y: int) -> None:
+        """The full and the small panel each have their own place."""
+        self._remember(**{"compact_pos" if self.panel.small else "panel_pos": (x, y)})
+
     def _remember(self, **places: Any) -> None:
         """Keep something about the windows for the next start."""
         if self._closed:
@@ -858,12 +885,29 @@ class Coach(QObject):
             self._fading.start(ceil(1000 * _FADES) + 1)
         self.eyes.cover([*places, *self._uncovered])
         chosen = self.config.vision.calibration
-        self._covering = chosen is not None and any(
-            _share_covered(zone, chosen.region, on_screen(window)) > _COVERS
-            for zone in (chosen.dealer_zone, chosen.player_zone)
+        self._covering = [
+            window
             for window in self._windows
             if window.isVisible()
-        )
+            and chosen is not None
+            and _share_covered(chosen, on_screen(window)) > _COVERS
+        ]
+
+        if self._covering and self._notice is not None and self._notice[1] == _MOVED_ASIDE:
+            self._notice = None  # it is no longer true
+
+    def _step_aside(self, *windows: ToolWindow, all_of_it: bool = False) -> bool:
+        """Our windows give way to the cards, and with ``all_of_it`` to all of the table. Has one of them moved?"""
+        table = self.config.vision.calibration
+        if self.mode is not Mode.SCREEN or table is None:
+            return False
+        shown = [window for window in self._windows if window.isVisible()]
+        moved = [
+            step_aside(window, table, [other for other in shown if other is not window], all_of_it=all_of_it)
+            for window in shown
+            if window in windows
+        ]
+        return any(moved)
 
     # .. the session report ..
 
@@ -874,6 +918,7 @@ class Coach(QObject):
         self._fill_report()
         self.report.show()
         self.report.raise_()
+        self._step_aside(self.report)
 
     def _place[T: ToolWindow](self, window: T) -> T:
         """A window that is opened for the first time."""
@@ -911,6 +956,7 @@ class Coach(QObject):
         self._reviewed = None
         self.review.show()
         self.review.raise_()
+        self._step_aside(self.review)
 
     def _read_log(self) -> None:
         """Ask the log for the mistakes, if it holds something else than last time. It may take a moment."""
@@ -1075,6 +1121,7 @@ class Coach(QObject):
             last_round=self.money.last,
             test_me=self.config.ui.test_me,
             score=self.quiz.score,
+            compact=self.config.ui.compact,
         )
 
     def _ask_first(self, hands: Sequence[HandView]) -> Iterator[HandView]:
@@ -1160,6 +1207,9 @@ class Coach(QObject):
             what = "A decision" if waiting == 1 else f"{waiting} decisions"
             return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
+            if self.panel in self._covering and not self.panel.small:
+                cure = "Move it, or make it small with the arrow at its top."
+                return Level.WARN, f"The panel covers part of the table. {cure}"
             return Level.WARN, "One of my windows covers part of the table. Please move it aside."
         if doubt := self.session.rules_doubt():
             return Level.WARN, doubt
@@ -1194,11 +1244,18 @@ def _screens() -> Iterator[str]:
         yield f"Screen {n}: {size}, everything {times:g} times as large"
 
 
-def _share_covered(zone: tuple[float, float, float, float], region: Rect, place: Rect) -> float:
-    left, right = region.x + zone[0] * region.w, region.x + zone[2] * region.w
-    top, bottom = region.y + zone[1] * region.h, region.y + zone[3] * region.h
-    wide, high = min(right, place.right) - max(left, place.x), min(bottom, place.bottom) - max(top, place.y)
-    return max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top))
+def _share_covered(table: Calibration, place: Rect) -> float:
+    """How much of the dealer's or of my area, whichever is more."""
+    shares, region = [], table.region
+    for zone in (table.dealer_zone, table.player_zone):
+        left, right = region.x + zone[0] * region.w, region.x + zone[2] * region.w
+        top, bottom = region.y + zone[1] * region.h, region.y + zone[3] * region.h
+        wide, high = (
+            min(right, place.right) - max(left, place.x),
+            min(bottom, place.bottom) - max(top, place.y),
+        )
+        shares.append(max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top)))
+    return max(shares)
 
 
 def _goes_on(event: TableEvent) -> bool:

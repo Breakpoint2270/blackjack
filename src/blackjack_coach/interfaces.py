@@ -454,11 +454,14 @@ class CardSeen:
 
 @dataclass(frozen=True, slots=True)
 class CardRelabelled:
-    """The tracker read an already counted card again and is now sure it is something else."""
+    """The tracker read an already counted card again and is now sure it is something else, or that it is what it was
+    taken for."""
 
     card_id: int
     label: str
     confidence: float = 1.0
+    #: The total that the table prints beside the hand, if it was this that told.
+    total: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -491,6 +494,18 @@ class NewRound:
 
 
 @dataclass(frozen=True, slots=True)
+class HandTotal:
+    """What the table itself prints beside a hand, such as "17" or "7/17", while nothing moves there. Comes once for
+    each set of cards and each total.
+    """
+
+    cards: tuple[
+        int, ...
+    ]  # the ids of those that had been counted in this hand, in the order in which they came
+    total: str
+
+
+@dataclass(frozen=True, slots=True)
 class RoundGoesOn:
     """The table had not been cleared at the last ``NewRound``, something had only covered it. The cards that lay there
     are on it still, under their numbers.
@@ -515,7 +530,7 @@ class ShuffleSeen:
 
 
 type TableEvent = (
-    CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | RoundGoesOn | ShuffleSeen
+    CardSeen | CardRelabelled | CardRetracted | HandsLayout | HandTotal | NewRound | RoundGoesOn | ShuffleSeen
 )
 
 
@@ -624,6 +639,13 @@ class AnswerSameCard:
 
 
 @dataclass(frozen=True, slots=True)
+class LeaveTotal:
+    """The cards of this hand are right, whatever the table prints beside them."""
+
+    card_id: int  # of the first card in the hand
+
+
+@dataclass(frozen=True, slots=True)
 class AnswerShuffle:
     shuffled: bool
 
@@ -641,6 +663,7 @@ class AppCommand(StrEnum):
     SETTINGS = "settings"
     TRAINER_RULES = "trainer_rules"  # the table of blackjacktrainer.fyi, in one click
     SHOW_PAD = "show_pad"
+    COMPACT = "compact"  # the small panel instead of the full one, or back
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
     TEST_ME = "test_me"  # hold the best move back until the user has said theirs, or stop that
@@ -668,6 +691,7 @@ type UserCommand = (
     | SayMove
     | ForgetDecisions
     | CorrectCard
+    | LeaveTotal
     | AnswerShuffle
     | AnswerRound
     | AppCommand
@@ -790,6 +814,25 @@ class SameCardQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class TotalQuestion:
+    """The table prints something else beside a hand than its cards make, so one of them was missed, misread or counted
+    twice. Or the print is wrong.
+    """
+
+    zone: Zone
+    cards: tuple[CardView, ...]
+    total: str  # what the table prints, such as "17" or "7/17"
+    #: What would most likely put that right, if anything would.
+    fix: AddCard | CorrectCard | None = None
+    #: It is a hand of the round that has just ended.
+    past: bool = False
+
+
+#: All that the user can be asked about the game.
+type Question = CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion | TotalQuestion
+
+
+@dataclass(frozen=True, slots=True)
 class LastRound:
     #: What was won or lost, in money. None: the cards did not show how the round ended.
     net: float | None
@@ -825,7 +868,7 @@ class PanelState:
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None
-    question: CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion | None = None
+    question: Question | None = None
     questions_waiting: int = 0
     advice_source: str = "engine"
     decisions_logged: int = 0
@@ -848,6 +891,8 @@ class PanelState:
     test_me: bool = False
     #: Test me: how many answers were right, and how many there were, since the app was started.
     score: tuple[int, int] = (0, 0)
+    #: The panel shows only the move, the count and the bet.
+    compact: bool = False
 
 
 # --------------------------------------------------------------------------------------------------

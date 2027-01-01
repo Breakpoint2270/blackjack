@@ -14,7 +14,7 @@ from dataclasses import replace
 import cv2
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPlainTextEdit, QWidget
 
 from blackjack_coach import engine, paths
@@ -42,7 +42,9 @@ from blackjack_coach.interfaces import (
     Guess,
     HandQuery,
     HandsLayout,
+    HandTotal,
     LastRound,
+    LeaveTotal,
     Level,
     Mode,
     MoveView,
@@ -65,6 +67,7 @@ from blackjack_coach.interfaces import (
     ShuffleSeen,
     StartNewRound,
     SurrenderRule,
+    TotalQuestion,
     Undo,
     Zone,
     full_shoe,
@@ -135,6 +138,9 @@ class ToldEyes(QObject):
 
     def teach_shuffle(self, t):
         self.told.append(("shuffle",))
+
+    def settle(self, card_id, label):
+        self.told.append(("settle", card_id, label))
 
     def reload_model(self):
         self.told.append(("reload",))
@@ -537,6 +543,37 @@ def test_a_correction_of_a_card_that_is_gone_is_harmless(watching):
     assert after.hands == before.hands
 
 
+def test_what_i_call_a_card_is_told_to_those_who_watch_the_table(watching):
+    """Or else the next total that the table prints would be compared with what they have read."""
+    state = watching.sees(seen(1, "7"), seen(2, "5", Zone.DEALER))
+    watching.do(CorrectCard(1, "8"), CorrectCard(2, None))
+    assert watching.eyes.told == [("settle", 1, "8"), ("settle", 2, None)]
+    state = watching.do(AddCard(5, Zone.PLAYER))
+    watching.do(CorrectCard(state.hands[0].cards[1].card_id, "6"), CorrectCard(99, "4"))
+    assert len(watching.eyes.told) == 2  # they know nothing of a typed card
+
+
+def test_it_is_said_when_a_total_has_put_a_card_right(watching):
+    watching.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"))
+    state = watching.sees(CardRelabelled(3, "3", total="13"), HandTotal((1, 3), "13"))
+    assert state.status == "The table says 13, so the 5 is a 3."
+    assert [c.label for c in state.hands[0].cards] == ["10", "3"]
+
+
+def test_nothing_is_said_when_a_total_agrees(watching):
+    watching.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5", needs_confirmation=True))
+    state = watching.sees(CardRelabelled(3, "5", total="15"), HandTotal((1, 3), "15"))
+    assert "table says" not in state.status and state.question is None
+
+
+def test_a_total_that_does_not_fit_is_asked_about(watching):
+    watching.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "2"))
+    state = watching.sees(HandTotal((1, 3), "17"))
+    assert isinstance(state.question, TotalQuestion)
+    state = watching.do(LeaveTotal(1))
+    assert state.question is None
+
+
 def test_a_full_disk_is_reported_and_the_game_goes_on(watching, monkeypatch):
     def full(*_):
         raise OSError("No space left on device")
@@ -738,6 +775,47 @@ def test_the_windows_remember_their_places(play):
     assert (ui.panel_pos, ui.pad_pos) == ((120, 80), (300, 90))
 
 
+def test_the_small_panel_is_remembered_and_has_its_own_place(play, home):
+    player = play(AppConfig(ui=UiConfig(panel_pos=(30, 20), pad_pos=(900, 20))))
+    panel = player.coach.panel
+    assert not player.settled().compact and panel.height() == 692
+    assert player.do(AppCommand.COMPACT).compact
+    assert panel.height() == 238 and panel.pos() == QPoint(30, 20)
+    panel.move(400, 300)
+    player.qtbot.waitUntil(lambda: player.coach.config.ui.compact_pos == (400, 300), timeout=3000)
+    assert player.coach.config.ui.panel_pos == (30, 20)
+    assert not player.do(AppCommand.COMPACT).compact
+    assert panel.height() == 692 and panel.pos() == QPoint(30, 20)
+    player.do(AppCommand.COMPACT)
+    player.coach.close()
+    ui = load(paths.config_file()).ui
+    assert ui.compact and (ui.panel_pos, ui.compact_pos) == ((30, 20), (400, 300))
+
+
+def test_the_app_starts_with_the_small_panel_if_it_was_left_so(play):
+    player = play(AppConfig(ui=UiConfig(compact=True, compact_pos=(400, 300), panel_pos=(30, 20))))
+    panel = player.coach.panel
+    assert player.settled().compact
+    assert (panel.height(), panel.pos()) == (238, QPoint(400, 300))
+    player.do(AppCommand.COMPACT)
+    assert (panel.height(), panel.pos()) == (692, QPoint(30, 20))
+
+
+def test_the_settings_do_not_bring_the_other_panel_back(play, monkeypatch):
+    class Dialog:
+        def __init__(self, config, parent):
+            self.config = config
+
+        def result_config(self):
+            return replace(self.config, ui=replace(self.config.ui, opacity=0.5))
+
+    monkeypatch.setattr(coach_module, "SettingsDialog", Dialog)
+    player = play(AppConfig(ui=UiConfig(compact=True, compact_pos=(400, 300))))
+    player.do(AppCommand.SETTINGS)
+    ui = player.coach.config.ui
+    assert (ui.compact, ui.compact_pos, ui.opacity) == (True, (400, 300), 0.5)
+
+
 # -- retraining --------------------------------------------------------------------------------------
 
 
@@ -827,6 +905,95 @@ def test_our_windows_on_the_table_are_reported_and_painted_over(play):
     player.qtbot.waitUntil(
         lambda: set(player.eyes.places) == {on_screen(player.coach.panel), pad}, timeout=3000
     )
+
+
+#: On the right of the small screen of the tests, where the panel goes as long as it has no place.
+UNDER_THE_PANEL = replace(TABLE, region=Rect(380, 20, 410, 720))
+MOVED_ASIDE = "I have moved aside to see the cards."
+
+
+def test_the_panel_gives_way_to_the_table_that_was_just_chosen(play):
+    player = play(AppConfig(ui=UiConfig(panel_pos=(480, 20))), choose_table=lambda panel: UNDER_THE_PANEL)
+    panel = player.coach.panel
+    assert panel.pos() == QPoint(480, 20)
+    state = player.do(AppCommand.CALIBRATE)
+    assert panel.geometry().right() < 380
+    assert (state.level, state.status) == (Level.OK, MOVED_ASIDE)
+    place = panel.x(), panel.y()
+    player.qtbot.waitUntil(lambda: player.coach.config.ui.panel_pos == place, timeout=3000)
+
+
+def test_it_gives_way_to_the_rest_of_the_table_only_when_that_was_just_chosen(play):
+    """Other players may have cards there, but somebody who has put it there before will have had a reason."""
+    table = Calibration(Rect(0, 20, 700, 300), (0.5, 0.0, 1.0, 0.4), (0.5, 0.5, 1.0, 1.0))
+    ui = UiConfig(compact=True, compact_pos=(10, 30))
+    player = play(
+        AppConfig(ui=ui, vision=VisionConfig(calibration=table)), Mode.SCREEN, choose_table=lambda _: table
+    )
+    assert player.coach.panel.pos() == QPoint(10, 30) and player.settled().status == ""
+    player.do(AppCommand.CALIBRATE)
+    assert player.coach.panel.pos() == QPoint(10, 332)
+
+
+def test_it_does_not_lie_on_the_cards_when_it_starts_to_watch(play):
+    config = AppConfig(ui=UiConfig(panel_pos=(450, 30)), vision=VisionConfig(calibration=UNDER_THE_PANEL))
+    player = play(config)
+    panel = player.coach.panel
+    assert panel.pos() == QPoint(450, 30), "nobody looks at the table"
+    assert player.do(AppCommand.MODE_SCREEN).status == MOVED_ASIDE
+    assert panel.geometry().right() < 380
+    again = play(config, Mode.SCREEN)
+    assert again.coach.panel.geometry().right() < 380
+
+
+def test_it_gives_way_when_the_table_moves_under_it(play):
+    left = replace(TABLE, region=Rect(0, 20, 410, 720))
+    config = AppConfig(ui=UiConfig(panel_pos=(480, 20)), vision=VisionConfig(calibration=left))
+    player = play(config, Mode.SCREEN)
+    panel = player.coach.panel
+    assert panel.pos() == QPoint(480, 20) and player.settled().status == ""
+    player.eyes.moved.emit(UNDER_THE_PANEL.region)
+    assert player.settled().status == "The table has moved. I am following it."
+    assert panel.geometry().right() < 380
+
+
+def test_where_the_user_puts_it_it_stays(play):
+    player = play(AppConfig(vision=VisionConfig(calibration=UNDER_THE_PANEL)), Mode.SCREEN)
+    player.coach.panel.move(450, 30)
+    state = player.sees(seen(1, "K"), seen(2, "6", joins=1), seen(3, "7", Zone.DEALER))
+    assert (
+        state.status
+        == "The panel covers part of the table. Move it, or make it small with the arrow at its top."
+    )
+    player.qtbot.wait(300)
+    player.do(StartNewRound())
+    assert player.coach.panel.pos() == QPoint(450, 30)
+
+
+def test_it_unfolds_beside_the_cards(play):
+    ui = UiConfig(compact=True, compact_pos=(20, 20), panel_pos=(480, 20))
+    player = play(AppConfig(ui=ui, vision=VisionConfig(calibration=UNDER_THE_PANEL)), Mode.SCREEN)
+    panel = player.coach.panel
+    assert panel.pos() == QPoint(20, 20)
+    player.do(AppCommand.COMPACT)
+    assert not panel.small and panel.geometry().right() < 380
+    player.do(AppCommand.COMPACT)
+    assert panel.pos() == QPoint(20, 20)
+
+
+@pytest.mark.parametrize("command", [AppCommand.SHOW_PAD, AppCommand.REPORT, AppCommand.REVIEW])
+def test_a_window_opens_beside_the_cards_and_the_panel(play, command):
+    """The pad, the report and the review are about as large as the screen of the tests, so the table is a low one."""
+    low = replace(TABLE, region=Rect(0, 0, 800, 100))
+    ui = UiConfig(compact=True, compact_pos=(0, 560), pad_pos=(300, 10))
+    player = play(AppConfig(ui=ui, vision=VisionConfig(calibration=low)), Mode.SCREEN)
+    player.do(command)
+    coach = player.coach
+    (opened,) = [w for w in (coach.pad, coach.report, coach.review) if w is not None and w.isVisible()]
+    assert opened.y() > 100
+    assert coach.panel.pos() == QPoint(0, 560)
+    if command is AppCommand.SHOW_PAD:
+        assert not opened.geometry().intersects(coach.panel.geometry())
 
 
 @pytest.mark.parametrize("window", [SettingsDialog, QMenu, QMessageBox])
@@ -2307,9 +2474,8 @@ def test_the_game_goes_on_without_a_folder_for_the_rounds(play, home):
 
 
 def test_the_report_on_the_table_is_mentioned_like_the_panel(play):
-    region = Rect(0, 0, 400, 300)
-    player = play(AppConfig(vision=VisionConfig(calibration=replace(TABLE, region=region))), Mode.SCREEN)
-    player.coach.panel.move(900, 40)
+    table = VisionConfig(calibration=replace(TABLE, region=Rect(0, 0, 400, 300)))
+    player = play(AppConfig(ui=UiConfig(panel_pos=(450, 40)), vision=table), Mode.SCREEN)
     assert player.settled().status == ""
     player.do(AppCommand.REPORT)
     player.coach.report.move(20, 20)

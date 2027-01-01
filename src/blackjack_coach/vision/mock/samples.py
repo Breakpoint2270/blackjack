@@ -39,9 +39,9 @@ _POINTERS = (
 
 
 def written(
-    seed: int, fonts: Sequence[str], phrase: Callable[[random.Random], str]
+    seed: int, fonts: Sequence[str], phrase: Callable[[random.Random], str], *, letters: bool = False
 ) -> tuple[np.ndarray, list[tuple[str, QRectF]]]:
-    """A picture with some lines of text, and what is written where."""
+    """A picture with some lines of text, and which words are written where, or which ``letters``."""
     rng = random.Random(f"words {seed}")
     size = rng.choice([rng.uniform(9, 20), rng.uniform(16, 40), rng.uniform(30, 72)])
     font = QFont(rng.choice(fonts))
@@ -92,13 +92,13 @@ def written(
             p.setFont(font)
             p.drawText(QPointF(x, y), line)
         start = 0
-        for word in line.split(" "):
-            letters = word.rstrip(".…:!")
+        for word in line if letters else line.split(" "):
+            bare = word if letters else word.rstrip(".…:!")
             shape = QPainterPath()
-            shape.addText(QPointF(x + metrics.horizontalAdvance(line[:start]), y), font, letters)
-            if letters:
-                places.append((letters, shape.boundingRect()))
-            start += len(word) + 1
+            shape.addText(QPointF(x + metrics.horizontalAdvance(line[:start]), y), font, bare)
+            if bare.strip():
+                places.append((bare, shape.boundingRect()))
+            start += len(word) + (not letters)
         y += step
     p.end()
     return _worn(_pixels(image), places, rng)

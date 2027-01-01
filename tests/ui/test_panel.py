@@ -93,6 +93,12 @@ IMPORTANT = {
         "The card you added?",
         "You added a 6 to your cards, and now the screen shows one there. It is counted once.",
     ],
+    "total-question": [
+        "Hit",
+        "12 against 4, check the cards",
+        "The table says 17",
+        "Your 10 and 2 make 12. Was a 5 missed?",
+    ],
     "paused": ["Paused", "Cards on the table are not being followed"],
     "warning": ["Stand", LONG_WARNING],
     "error": ["Needs attention", "The screen could not be captured. Trying again."],
@@ -335,6 +341,7 @@ class TestHeader:
         assert panel.got == [
             AppCommand.MODE_SCREEN,
             AppCommand.MODE_MANUAL,
+            AppCommand.COMPACT,
             AppCommand.TEST_ME,
             AppCommand.REVIEW,
             AppCommand.REPORT,

@@ -27,18 +27,23 @@ from ..interfaces import (
     CardView,
     CorrectCard,
     CountCard,
+    LeaveTotal,
+    Question,
     RoundQuestion,
     SameCardQuestion,
     ShuffleQuestion,
+    TotalQuestion,
+    UserCommand,
     Zone,
 )
-from . import theme
+from . import theme, wording
 from .parts import CENTER, RIGHT, HintPlace, Key, Looks, Text
 
 LEFT_EDGE = 14
 WIDTH = 272
 NOT_A_CARD = "Not a card"
 REMOVE = "Remove"
+LEAVE_IT = "Leave it"
 #: Where a card can turn up that was also added by hand, in the words of the question about it.
 _TO_WHOM = {Zone.PLAYER: "to your cards", Zone.DEALER: "for the dealer", Zone.OTHER: "for the others"}
 #: The least height in which a question fits.
@@ -76,18 +81,17 @@ class _GuessKey(Key):
         painter.drawText(QRectF(0, middle + 7, self.width(), 15), CENTER, self.hint)
 
 
-_Question = CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion
 #: The questions that are answered with yes or no.
-_YES_OR_NO = (ShuffleQuestion, RoundQuestion, SameCardQuestion)
+_YES_OR_NO = (ShuffleQuestion, RoundQuestion, SameCardQuestion, TotalQuestion)
 
 
 class QuestionCard(_Paper):
-    """Asks what a card is, whether the shoe was shuffled, whether the round is still the same, or whether a
-    card on the screen is one that was added by hand."""
+    """Asks what a card is, whether the shoe was shuffled, whether the round is still the same, whether a card on the
+    screen is one that was added by hand, or what is wrong with a hand for which the table prints another total."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self._question: _Question | None = None
+        self._question: Question | None = None
         self._picture: QPixmap | None = None
         self._ready_at = 0.0
         self.waiting = Text(self, 12, weight=theme.MEDIUM, ink=theme.INK_SOFT, align=RIGHT)
@@ -107,7 +111,7 @@ class QuestionCard(_Paper):
         self.yes.clicked.connect(lambda: self._decide(True))
         self.no.clicked.connect(lambda: self._decide(False))
 
-    def ask(self, question: _Question | None, waiting: int) -> None:
+    def ask(self, question: Question | None, waiting: int) -> None:
         """Show ``question``; ``waiting`` more are queued behind it."""
         self.waiting.setText(f"{waiting} more to ask" if waiting else "")
         if question == self._question:
@@ -126,14 +130,17 @@ class QuestionCard(_Paper):
         elif isinstance(question, RoundQuestion):
             self._ask_yes_or_no("Is it still the same round?", question.reason, "Yes, the same", "No, new")
         elif isinstance(question, SameCardQuestion):
-            article = "an" if question.label in ("A", "8") else "a"
             # Several hands lie among the others, so there it is more likely another player's card.
             counted = "Both count until you say so." if question.zone is Zone.OTHER else "It is counted once."
             reason = (
-                f"You added {article} {question.label} {_TO_WHOM[question.zone]}, and now the screen shows one "
-                f"there. {counted}"
+                f"You added {wording.a_card(question.label)} {_TO_WHOM[question.zone]}, and now the screen shows "
+                f"one there. {counted}"
             )
             self._ask_yes_or_no("The card you added?", reason, "Yes, the same", "No, another")
+        elif isinstance(question, TotalQuestion):
+            ask = wording.about_total(question)
+            self._ask_yes_or_no(ask.title, ask.reason, ask.yes, LEAVE_IT)
+            self.yes.setVisible(bool(ask.yes))
         self._arrange()
         self.update()
 
@@ -176,8 +183,11 @@ class QuestionCard(_Paper):
             self._answer(AnswerRound(yes))
         elif isinstance(self._question, SameCardQuestion):
             self._answer(AnswerSameCard(self._question.card_id, yes))
+        elif isinstance(self._question, TotalQuestion):
+            fix = self._question.fix if yes else None
+            self._answer(fix or LeaveTotal(self._question.cards[0].card_id))
 
-    def _answer(self, command: CorrectCard | AnswerShuffle | AnswerRound | AnswerSameCard) -> None:
+    def _answer(self, command: UserCommand) -> None:
         now = time.monotonic()
         if now >= self._ready_at:
             self._ready_at = now + SETTLE
@@ -197,7 +207,8 @@ class QuestionCard(_Paper):
             tall = min(52, 30 + (self.height() - MIN_HEIGHT) // 3)
             self.reason.put(LEFT_EDGE, 44, WIDTH, lines=max(2, (bottom - tall - 32) // 17))
             self.yes.setGeometry(LEFT_EDGE, bottom - tall, 176, tall)
-            self.no.setGeometry(LEFT_EDGE + 182, bottom - tall, 90, tall)
+            alone = self.yes.isHidden()
+            self.no.setGeometry(LEFT_EDGE + (0 if alone else 182), bottom - tall, 176 if alone else 90, tall)
             return
         low = min(38, 26 + (self.height() - MIN_HEIGHT) // 5)
         tall = min(100, bottom - low - 6 - 34)
@@ -242,7 +253,7 @@ class RankPicker(_Paper):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.card: CardView | None = None
-        self.keep = Key(self, "Leave it", look=Looks.ON_PAPER)
+        self.keep = Key(self, LEAVE_IT, look=Looks.ON_PAPER)
         self.keep.clicked.connect(self.closed)
         self.ranks = [
             Key(self, label, size=18, weight=theme.STRONG, look=Looks.ON_PAPER) for label in FACE_LABELS

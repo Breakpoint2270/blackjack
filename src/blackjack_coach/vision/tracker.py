@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from itertools import combinations
-from statistics import median, median_high
+from statistics import median, median_high, median_low
 
 from ..config import VisionConfig
 from ..interfaces import (
@@ -41,6 +41,7 @@ from ..interfaces import (
     DetectedCard,
     FrameObservation,
     HandsLayout,
+    HandTotal,
     NewRound,
     Rect,
     RoundGoesOn,
@@ -48,6 +49,7 @@ from ..interfaces import (
     Zone,
     hand_total,
 )
+from ..totals import judge, numbers_in
 
 #: Asked about a card that was not found: is something of it still visible where it lay?
 type StillThere = Callable[[DetectedCard], bool]
@@ -64,6 +66,8 @@ type Covered = Callable[[DetectedCard], bool]
 #: another window.
 _LOWEST, _HIGHEST = 0.7, 1.45
 _LATEST_SIZES, _LEAST_SIZES = 15, 3
+#: The height of a rank is the middle one of the last reading and of so many before it.
+_BEFORE = 4
 #: At a table with two sizes of cards, one in my box whose rank is less high than this share of my own and of the
 #: dealer's is another player's. One that is even less high than the other share may be something else.
 _SMALLEST, _TINY = 0.83, 0.62
@@ -215,6 +219,14 @@ class _Card:
     #: When it was seen last, and since when it has been there without a longer break.
     seen_at: float
     there_since: float
+    #: How likely each label was in the pictures in which it was read, added up.
+    read_as: dict[str, float]
+    #: What it is for certain, as the table's own total or the user says, however it reads. A later total may know
+    #: better than the one before, but not better than the user.
+    truth: str | None = None
+    by_user: bool = False
+    #: As the user says. Everything else goes on as if it were one, so that it is not found anew.
+    no_card: bool = False
     #: Pictures in a row in which it was not found, was found, lay still, and read clearly.
     hidden: int = 0
     shown: int = 0
@@ -236,6 +248,8 @@ class _Card:
     #: While it is hidden: the card next to it in its hand, and where it lay as seen from that one.
     neighbour: _Card | None = None
     offset: tuple[float, float] = (0.0, 0.0)
+    #: How it read before ``latest``.
+    before: deque[DetectedCard] = field(default_factory=lambda: deque(maxlen=_BEFORE))
 
     @property
     def gone(self) -> bool:
@@ -244,6 +258,22 @@ class _Card:
 
     @property
     def value(self) -> int:
+        return LABEL_TO_VALUE[self.truth or self.label]
+
+    @property
+    def chances(self) -> dict[str, float]:
+        """How likely each label is, as the mean of all pictures in which the card was read."""
+        everything = sum(self.read_as.values()) or 1.0
+        return {label: chance / everything for label, chance in self.read_as.items()} or {self.label: 1.0}
+
+    def add(self, place: DetectedCard) -> None:
+        """It was read once more."""
+        for label, chance in place.candidates or ((place.label, place.confidence),):
+            self.read_as[label] = self.read_as.get(label, 0.0) + chance
+
+    @property
+    def read_value(self) -> int:
+        """What it reads as, which may be wrong. For comparing it with what is read elsewhere."""
         return LABEL_TO_VALUE[self.label]
 
     @property
@@ -251,9 +281,17 @@ class _Card:
         return self.latest.box
 
     @property
+    def face(self) -> Rect:
+        """Where the card lies, as far as it can be seen, or about so."""
+        return getattr(self.latest, "face", None) or around(self.box)
+
+    @property
     def height(self) -> int:
-        """Of the rank, as it was last read."""
-        return self.latest.rank_height
+        """Of the rank, as it was last read. One or two pictures in which it looks much higher or lower are an accident:
+        something beside it was taken for a part of it, as happens when a table fades out. Where it was drawn larger
+        or smaller than it is now says nothing."""
+        now = self.latest
+        return median_low([now.rank_height, *(c.rank_height for c in self.before if _is_as_wide(c, now))])
 
     @property
     def full_height(self) -> int:
@@ -275,7 +313,7 @@ class _Card:
     @property
     def at_its_best(self) -> DetectedCard:
         """As it was last read, with a rank as high as it has ever been read. For telling whose card it is."""
-        card, more = self.latest, self.full_height - self.height
+        card, more = self.latest, self.full_height - self.latest.rank_height
         if not more:
             return card
         box = card.box
@@ -297,6 +335,11 @@ class _Hand:
     layout: dict[_Card, Rect] = field(default_factory=dict)
 
     @property
+    def real_cards(self) -> list[_Card]:
+        """Without what the user has said is none."""
+        return [c for c in self.cards if not c.no_card]
+
+    @property
     def pair(self) -> list[_Card]:
         """My first two cards, if they could be split."""
         first = self.cards[:2]
@@ -307,6 +350,23 @@ class _Hand:
     def away(self) -> bool:
         """Several cards that are all gone at once: the hand was taken off the table, not covered."""
         return len(self.cards) >= 2 and all(c.gone and not c.under for c in self.cards)
+
+
+@dataclass(frozen=True, slots=True)
+class HandThere:
+    """A hand of which every card can be seen and lies still."""
+
+    zone: Zone
+    #: The ids of its cards in the order in which they came, and what they are worth.
+    cards: tuple[int, ...]
+    values: tuple[int, ...]
+    #: Around all of its cards, and how high one of them is.
+    place: Rect
+    card_height: int
+    #: Since when nothing about it has changed.
+    since: float
+    #: Where the ranks of its cards are, and where the same are printed upside down.
+    ranks: tuple[Rect, ...] = ()
 
 
 @dataclass(slots=True)
@@ -384,6 +444,60 @@ class Tracker:
     def hidden_cards(self) -> list[DetectedCard]:
         """The counted cards of mine and the dealer's that were not found in the last picture, as they were read last."""
         return [c.latest for c in self._cards() if c.hidden and c.zone is not Zone.OTHER]
+
+    @property
+    def hands(self) -> list[HandThere]:
+        """The hands of this round that can be seen as a whole."""
+        out = []
+        for hand in self._hands:
+            cards = hand.real_cards
+            if not cards or any(c.hidden for c in cards):
+                continue
+            high = max(max(c.face.w, c.face.h) for c in cards)
+            wide = max(min(c.face.w, c.face.h) for c in cards)
+            there = HandThere(
+                hand.zone,
+                tuple(c.id for c in cards),
+                tuple(c.value for c in cards),
+                _bounding([c.face for c in cards]),
+                high,
+                max(max(c.counted_at, c.there_since, c.moved_at) for c in cards),
+                (*(c.box for c in cards), *(_upside_down(c, wide, high) for c in cards)),
+            )
+            out.append(there)
+        return out
+
+    # .. what is known for certain ..
+
+    def settle(self, card_id: int, label: str | None) -> None:
+        """The card with this number is this, whatever it reads as. None: it is no card."""
+        for card in [c for c in self._cards() if c.id == card_id]:
+            card.by_user, card.no_card = True, label is None
+            if label is not None:
+                self._make_certain(card, label)
+
+    def compare(self, said: HandTotal) -> list[TableEvent]:
+        """Compares the cards of a hand with what the table prints beside it: what was in doubt or wrong is settled."""
+        hands = (h.real_cards for h in self._hands)
+        cards = next((cards for cards in hands if {c.id for c in cards} == set(said.cards)), None)
+        numbers = numbers_in(said.total)
+        if cards is None or numbers is None:
+            return []
+        known = {n: c.truth for n, c in enumerate(cards) if c.truth is not None and c.by_user}
+        settled = judge(numbers, [c.chances for c in cards], known).settled
+        events: list[TableEvent] = []
+        for card, label in ((cards[n], label) for n, label in settled.items()):
+            if card.unsure or label != (card.truth or card.label):
+                events.append(CardRelabelled(card.id, label, total=said.total))
+            self._make_certain(card, label)
+        return events
+
+    def _make_certain(self, card: _Card, label: str) -> None:
+        card.truth, card.unsure = label, False
+        hand = self._hand_of(card)
+        # With that it may be a pair, which can be split at any moment.
+        if hand.pair and hand.apart is None and all(c.still >= 2 for c in hand.pair):
+            hand.apart = _distance(*(c.box for c in hand.pair))
 
     # .. one picture ..
 
@@ -941,7 +1055,7 @@ class Tracker:
 
         return any(
             d.zone is hand.zone
-            and LABEL_TO_VALUE[d.label] == hand.cards[0].value
+            and any(LABEL_TO_VALUE[d.label] == c.read_value for c in hand.cards)
             and all(_distance(d.box, f.box) > far for f in found.values())
             and has_lain_there(d)
             for d in seen
@@ -1166,7 +1280,7 @@ class Tracker:
             for r in new
             if not any(
                 c.zone is r.latest.zone
-                and c.value == LABEL_TO_VALUE[self._best(r)[0]]
+                and c.read_value == LABEL_TO_VALUE[self._best(r)[0]]
                 and _distance(c.box, r.latest.box) <= _room(c.box)
                 for c in under
             )
@@ -1183,6 +1297,8 @@ class Tracker:
         card.clear = card.clear + 1 if place.confidence >= self._ask_below else 0
         card.confidence = max(card.confidence, place.confidence)
         card.measure()  # as it was read so far, before that gives way to this reading
+        card.before.append(card.latest)
+        card.add(place)
         card.latest, card.hidden, card.seen_at = place, 0, t
         card.buried = card.with_others = False
 
@@ -1381,7 +1497,8 @@ class Tracker:
         self._readings.remove(reading)
         card.label, card.confidence, card.unsure = label, confidence, False
         self._found(card, reading.latest, t)
-        return [CardRelabelled(card.id, card.label, card.confidence)]
+        # If it is known what the card is, only its looks have changed.
+        return [] if card.truth is not None else [CardRelabelled(card.id, card.label, card.confidence)]
 
     # .. single cards that moved ..
 
@@ -1741,7 +1858,7 @@ class Tracker:
                 if (
                     other is not cover
                     and not other.hidden
-                    and other.value == card.value
+                    and other.read_value == card.read_value
                     and other.counted_at > card.seen_at
                     and other.box.x < cover.box.x
                     and _distance(other.box, card.box) <= _room(card.box)
@@ -1814,6 +1931,7 @@ class Tracker:
             counted_at=reading.since,
             seen_at=t,
             there_since=reading.since,
+            read_as={label: chance * len(reading.lately) for label, chance in reading.chances(self._confirm)},
             still=len(reading.lately) - 1,
         )
         neighbour = self._join(card)
@@ -2391,6 +2509,16 @@ def _in_rows[T](things: Iterable[T], key: Callable[[T], Rect]) -> list[T]:
     return [thing for row in rows for thing in sorted(row, key=lambda thing: key(thing).x)]
 
 
+def around(rank: Rect) -> Rect:
+    """About where a card lies whose rank is there."""
+    return Rect(rank.x - rank.h // 4, rank.y - rank.h // 4, 3 * rank.h, 4 * rank.h)
+
+
+def _bounding(places: Sequence[Rect]) -> Rect:
+    left, top = min(p.x for p in places), min(p.y for p in places)
+    return Rect(left, top, max(p.right for p in places) - left, max(p.bottom for p in places) - top)
+
+
 def _shift(a: Rect, b: Rect) -> tuple[float, float]:
     return b.center[0] - a.center[0], b.center[1] - a.center[1]
 
@@ -2438,6 +2566,19 @@ def _room(box: Rect) -> float:
 def _as_wide(width: float, other: float) -> bool:
     """The same width, as far as a picture can tell."""
     return abs(width - other) <= 0.05 * other
+
+
+def _upside_down(card: _Card, wide: int, high: int) -> Rect:
+    """Where its rank is printed once more, in the opposite corner. Other cards may cover that, and a part of the card."""
+    w, h = (high, wide) if card.latest.turned else (wide, high)
+    box, face = card.box, card.face
+    return Rect(2 * face.x + w - box.right, 2 * face.y + h - box.bottom, box.w, box.h)
+
+
+def _is_as_wide(card: DetectedCard, now: DetectedCard) -> bool:
+    """Is a card drawn as large in two of its readings, as far as that is known?"""
+    one, other = getattr(card, "face", None), getattr(now, "face", None)
+    return one is None or other is None or _as_wide(one.w, other.w)
 
 
 def _touch(a: Rect, b: Rect) -> bool:

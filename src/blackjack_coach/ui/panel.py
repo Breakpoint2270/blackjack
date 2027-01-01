@@ -6,6 +6,9 @@ size and the strips at the top and the bottom never move. Only the middle gives 
 odds chart lower, and a question or a picker takes its place. While a round that is over is looked at, its
 cards stand where the options and the present cards were.
 
+The small panel is the call and, below it, the count, the edge and the next bet. What needs the user takes the
+place of those: a question, or the keys of test me. It has one size, too, so it never grows over the table.
+
 ``render`` takes a complete ``PanelState`` and nothing else. It creates no widgets, asks nobody and never
 touches the focus, so it can be called many times a second.
 """
@@ -40,11 +43,14 @@ from .wording import (
     footer_status,
     guidance,
     insurance_line,
+    small_status,
     why_line,
+    with_insurance,
 )
 
 PANEL_WIDTH = 300
 PANEL_HEIGHT = 692
+SMALL_HEIGHT = Header.HEIGHT + Band.HEIGHT + Figures.SMALL_HEIGHT + Footer.SMALL_HEIGHT
 
 
 class SidePanel(ToolWindow):
@@ -65,6 +71,9 @@ class SidePanel(ToolWindow):
         self._newest: int | None = None  # number of the round that ended last
         self._shoe = 1
         self._unreported: int | None = None  # version rendered but not painted yet
+        self.small = False
+        #: Where the full and the small panel (True) were last, or are to be.
+        self.places: dict[bool, tuple[int, int] | None] = {}
 
         self.header = Header(self)
         self.band = Band(self)
@@ -82,8 +91,6 @@ class SidePanel(ToolWindow):
         self.header.setGeometry(0, 0, PANEL_WIDTH, Header.HEIGHT)
         self.band.setGeometry(0, Header.HEIGHT, PANEL_WIDTH, Band.HEIGHT)
         self._middle_end = PANEL_HEIGHT - Footer.HEIGHT - Figures.HEIGHT
-        self.figures.setGeometry(0, self._middle_end, PANEL_WIDTH, Figures.HEIGHT)
-        self.footer.setGeometry(0, self._middle_end + Figures.HEIGHT, PANEL_WIDTH, Footer.HEIGHT)
 
         for source in (self.header, self.options, self.question, self.picker, self.adding, self.figures):
             source.command.connect(self.command)
@@ -105,6 +112,7 @@ class SidePanel(ToolWindow):
 
     def render(self, state: PanelState) -> None:
         """Show ``state``. The part of ``QWidget.render`` that paints elsewhere is not needed here."""
+        self.fold(state.compact)
         self._follow(state)
         self._state = state
         self._memory.update(state)
@@ -113,33 +121,76 @@ class SidePanel(ToolWindow):
         advice, stale = self._memory.advice(hand, state) if hand is not None else (None, False)
         ask = hand is not None and hand.hidden
 
+        why = why_line(advice, state.true_count)
         self.header.show_state(state)
-        self.band.show_call(call)
         self.options.show_advice(
             advice,
             pending=hand is not None and hand.pending,
             stale=stale,
             source=state.advice_source,
             guidance=guidance(state),
-            why=why_line(advice, state.true_count),
+            why=why,
             ask=ask,
         )
         if ask:  # from here on nothing may give the answer away
-            advice = None
+            advice, why = None, ""
         self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)
-        self.footer.show_state(state, footer_status(state, call))
         line = insurance_line(advice)
-        self.insurance.setVisible(line is not None)
-        if line is not None:
-            self.insurance.show_line(line)
-        self._arrange()
+        self.question.ask(state.question, state.questions_waiting)
+        if self.small:
+            self.band.show_call(with_insurance(call, line))
+            self.footer.show_state(state, small_status(state, call, why))
+            self._arrange_small(ask=ask, doubtful=call.doubtful)
+        else:
+            self.band.show_call(call)
+            self.footer.show_state(state, footer_status(state, call))
+            self.insurance.setVisible(line is not None)
+            if line is not None:
+                self.insurance.show_line(line)
+            self._arrange()
 
         self._unreported = state.version
         self.update(0, 0, 1, 1)  # makes sure there is a paint to report, even if nothing changed
 
+    def fold(self, small: bool) -> None:
+        """Make it small, or full again. Each of the two has its own place on the screen. As long as it has none, it
+        stays in the corner where the other one is."""
+        if small == self.small:
+            return
+        self._report_now()  # as the place of the one that it has been
+        self.places[self.small] = self.x(), self.y()
+        self.small = small
+        if small:
+            self._viewing, self._adding, self._correcting = None, False, None
+        self._change_height(SMALL_HEIGHT if small else PANEL_HEIGHT)
+        self._go_back(self.places.get(small))
+
+    def _arrange_small(self, *, ask: bool, doubtful: bool) -> None:
+        """Below the call comes what needs the user, or else the figures. A question about other cards than those on
+        which the move hangs can wait until the move has been made."""
+        y = Header.HEIGHT + Band.HEIGHT
+        front: QWidget | None = self.options if ask else None
+        if self._state.question is not None and (doubtful or not ask):
+            front = self.question
+        others = (self.insurance, self.table, self.past, self.odds, self.picker, self.adding)
+        for part in (self.options, self.question, *others):
+            part.setVisible(part is front)
+        if front is not None:
+            front.setGeometry(0, y, PANEL_WIDTH, SMALL_HEIGHT - y)
+        self._lay_base(y, Figures.SMALL_HEIGHT, Footer.SMALL_HEIGHT)
+        self.figures.setVisible(front is None)
+        self.footer.setVisible(front is None)
+
+    def _lay_base(self, y: int, figures: int, footer: int) -> None:
+        self.figures.setGeometry(0, y, PANEL_WIDTH, figures)
+        self.footer.setGeometry(0, y + figures, PANEL_WIDTH, footer)
+
     def _arrange(self) -> None:
         """Stack the strips and give the middle whatever is left."""
+        self._lay_base(self._middle_end, Figures.HEIGHT, Footer.HEIGHT)
+        self.figures.setVisible(True)
+        self.footer.setVisible(True)
         y = Header.HEIGHT + Band.HEIGHT
         past = self._viewed()
         self.options.setVisible(past is None)
@@ -183,7 +234,6 @@ class SidePanel(ToolWindow):
             table = (*(h.cards for h in self._state.hands), self._state.dealer, self._state.others)
             fresh = past is None and bool(self._state.past) and not any(table)
             self.adding.show_state(hands, active, self._state.added, fresh=fresh)
-        self.question.ask(self._state.question, self._state.questions_waiting)
         front = (
             self.adding
             if self._adding
@@ -249,7 +299,12 @@ class SidePanel(ToolWindow):
         self._arrange()
 
     def _open_past(self) -> None:
-        if self._state.past:
+        if not self._state.past:
+            return
+        if self.small:  # there is no room for it, so first the full panel has to come back
+            self._viewing = self._state.past[0].number
+            self.command.emit(AppCommand.COMPACT)
+        else:
             self._show_round(self._state.past[0].number)
 
     def _step(self, older: int) -> None:

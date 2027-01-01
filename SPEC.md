@@ -64,6 +64,10 @@ so in the final report; the integrator changes it.
   the user is asked, and until then the likelier answer counts.
 * Seeing a card the shoe cannot contain any more, or far more cards than the penetration allows, means a
   shuffle was missed: ask the user.
+* `HandTotal` says what the table prints beside a hand. It is no part of the game: `Undo` passes it over, and it changes
+  nothing by itself. If it does not fit the cards of that hand, `questions()` holds a `TotalQuestion`, with the command
+  that would put it right, if one thing explains it. It is gone as soon as the cards fit or after `LeaveTotal`. Doubts
+  about a single card of the hand are asked first.
 * Undo removes the last thing that happened, whatever its source, with all that followed from it. If that was the
   answer to a question, the question is there again.
 * `ReportAction` says what I did with a hand, and the last one about the same cards counts. The cards beat it: one more
@@ -253,6 +257,14 @@ window over it is not taken for a part of the table. All windows of the app itse
 a card under one of them counts as hidden even where the table is not known. Anything else must be larger than a card
 to count as lying over one, because a card that lies face down where one of the last round lay is no cover.
 
+**Totals.** What the table prints beside a hand is a second opinion on its cards (`numbers.py` reads numbers, `printed.py`
+finds out which of them are totals, `totals.py` compares). A place, measured from the upper or the lower edge of the hand in
+heights of a card, is trusted after right numbers for four hands with three different totals. A total that leaves only one
+good explanation, 95% likely or more by the chances that the recogniser gave, relabels cards (`CardRelabelled` with `total`
+set); cards that the user has typed, corrected or confirmed are never changed. Then comes `HandTotal`, once for each new
+total of a hand, whether it fits or not. At most one place is read in each picture, and only beside hands that have been
+at rest for 0.4 s.
+
 **Shuffles.** The point varies, so detect it. Layers: (1) shuffle text on the table ("SHUFFLING", "Shuffling
 the shoe...", "New shoe" in any common font; `words.py` reads it, `shuffles.py` watches for it), (2) a look
 the user has taught with `teach_shuffle`, saved in `paths.shuffle_cues_dir()`, (3) the session's sanity check.
@@ -338,7 +350,18 @@ apply_theme(app: QApplication)
   panel asks; among the other players both count until the user says they are one. A new shoe closes the picker.
 * **Question:** shown inside the panel, never as a pop-up that steals focus: the picture, the best guesses
   as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?", "Is it still
-  the same round?" and "The card you added?".
+  the same round?", "The card you added?" and, if a printed total does not fit, "Was a 5 missed?" with a key that puts it
+  right and **Leave it**.
+* **Small panel** (`AppCommand.COMPACT`, kept in the settings, `PanelState.compact`): 300 x 238 pixels instead of 300 x
+  692. The call with its EV, and below it the count, the edge, the next bet, the balance and the last round. What needs
+  the user takes the place of these figures: the keys of test me, or a question. Of the two, the keys go first unless
+  the question is about a card on which the move hangs. Insurance is said in the line of the call. Each size has its own
+  place on the screen (`ui.panel_pos`, `ui.compact_pos`).
+* **Out of the way** (`app/aside.py`): after the table has been chosen, every visible window of ours goes to the nearest
+  place on its screen that covers the least: of the dealer's and my area first, then of our other windows, then of the
+  rest of the table. Later a window only moves if it covers a card area or another window of ours, and only when the
+  watching starts, the table has moved, or the window has just been opened or unfolded. Never because the user has
+  dragged it somewhere.
 * **Pad:** compact, sits in a corner. Rank buttons A to 10, target Player/Dealer/Other, Undo, New round,
   Shuffle. A thin row reports what I did (Hit, Stand, Double, Split, plus Surrender when the rules have it);
   Split also separates the pair and "Next hand" moves between split hands. Once the dealer can take no more

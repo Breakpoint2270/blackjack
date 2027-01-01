@@ -14,6 +14,7 @@ from blackjack_coach.interfaces import (
     CardRelabelled,
     CardRetracted,
     CardSeen,
+    HandTotal,
     NewRound,
     Rect,
     Zone,
@@ -21,7 +22,7 @@ from blackjack_coach.interfaces import (
 from blackjack_coach.vision import TableWatcher, load_rank_model
 from blackjack_coach.vision.ranks import LABELS
 
-from .felt import WHITE, Felt
+from .felt import BLACK, WHITE, Felt
 
 TABLE = Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 0.6, 1))
 
@@ -466,3 +467,99 @@ def test_cards_that_lie_on_the_table_during_the_shuffle_are_old():
     assert show.show(first_deal(), 1) == []
     assert told(show.show(Felt(), 1)) == ["NewRound"]
     assert told(show.show(Felt().card("9h", 300, 380).card("9s", 400, 60))) == ["9 player", "9 dealer"]
+
+
+# -- What the table says its hands make. --
+
+
+class TakesThreesForFives:
+    """A recogniser that cannot tell a 3 from a 5, and mostly says 5."""
+
+    labels = LABELS
+
+    def __init__(self, sure: float) -> None:
+        self.model, self.sure = load_rank_model(), sure
+
+    def predict_proba(self, patches: np.ndarray) -> np.ndarray:
+        chances = self.model.predict_proba(patches).copy()
+        three, five = LABELS.index("3"), LABELS.index("5")
+        either = chances[:, three] + chances[:, five]
+        chances[:, three], chances[:, five] = (1 - self.sure) * either, self.sure * either
+        return chances
+
+
+def with_total(total: str, *cards: str) -> Felt:
+    """My hand with what it makes above it, and the dealer's first card."""
+    table = Felt().card("9s", 400, 60)
+    for n, card in enumerate(cards):
+        table.card(card, 300 + 34 * n, 380)
+    return table.panel(total, 320, 342, 60, 26, corner=13, fill=BLACK, ink=WHITE)
+
+
+def on_the_lower_edge(total: str, *cards: str) -> Felt:
+    """The same where the total lies on the cards, whose ranks are close to their edges."""
+    table = Felt(rank_height=0.125, margin=(0.014, 0.004)).card("9s", 400, 60)
+    for n, card in enumerate(cards):
+        table.card(card, 300 + 34 * n, 380)
+    return table.panel(total, 320, 482, 60, 26, size=20, corner=13, fill=BLACK, ink=WHITE) if total else table
+
+
+def learns_the_totals(show: Show, with_total=with_total) -> None:
+    """Some rounds without a 3 or a 5."""
+    rounds = (
+        ("17", "Kh", "7c"),
+        ("12", "4d", "8h"),
+        ("8/18", "As", "7d"),
+        ("15", "6h", "9d"),
+        ("19", "Qd", "9c"),
+    )
+    for total, *cards in rounds:
+        events = show.show(with_total(total, *cards), 2)
+        assert not any(isinstance(e, CardRelabelled) for e in events)
+        show.show(Felt(), 1)
+
+
+@pytest.mark.parametrize("sure", [0.6, 0.95])
+def test_the_total_that_the_table_prints_puts_a_misread_card_right(sure):
+    show = Show(model=TakesThreesForFives(sure))
+    learns_the_totals(show)
+    events = show.show(with_total("13", "Kd", "3s"), 2)
+    seen = {e.label: e for e in events if isinstance(e, CardSeen)}
+    assert sorted(seen) == ["5", "9", "K"] and seen["5"].needs_confirmation is (sure < 0.9)
+    ids = tuple(seen[label].card_id for label in ("K", "5"))
+    assert events[-2:] == [CardRelabelled(ids[1], "3", total="13"), HandTotal(ids, "13")]
+
+
+def test_a_rank_that_is_upside_down_is_not_taken_for_the_total():
+    """In the lower corner of a 6 there is something like a 9, and near the edge that is where the totals are."""
+    show = Show()
+    learns_the_totals(show, on_the_lower_edge)
+    events = show.show(on_the_lower_edge("12", "4d", "8h"), 2)
+    assert [e.total for e in events if isinstance(e, HandTotal)] == ["12"]
+    show.show(Felt(), 1)
+    events = show.show(on_the_lower_edge("", "As", "6h"), 3)
+    assert sorted(told(events)) == ["6 player", "9 dealer", "A player"]
+    assert not any(isinstance(e, HandTotal) for e in events)
+
+
+def test_without_a_known_place_for_totals_nothing_is_said():
+    show = Show(model=TakesThreesForFives(0.95))
+    events = show.show(with_total("13", "Kd", "3s"), 3)
+    assert sorted(told(events)) == ["5 player", "9 dealer", "K player"]
+
+
+def test_after_a_reset_the_totals_may_be_somewhere_else():
+    show = Show(model=TakesThreesForFives(0.95))
+    learns_the_totals(show)
+    show.watcher.reset()
+    assert not any(isinstance(e, HandTotal) for e in show.show(with_total("13", "Kd", "3s"), 3))
+
+
+def test_what_the_user_calls_a_card_is_not_doubted_by_the_watcher():
+    show = Show(model=TakesThreesForFives(0.95))
+    learns_the_totals(show)
+    events = show.show(with_total("20", "Kd", "Qs"), 0.4)
+    [queen] = [e.card_id for e in events if isinstance(e, CardSeen) and e.label == "Q"]
+    show.watcher.settle(queen, "7")
+    events = show.show(with_total("20", "Kd", "Qs"), 3)
+    assert [type(e) for e in events] == [HandTotal]  # it does not fit, but that is for the user to say

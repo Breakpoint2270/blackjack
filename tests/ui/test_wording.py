@@ -14,6 +14,7 @@ from blackjack_coach.interfaces import (
     Level,
     Mode,
     PanelState,
+    TotalQuestion,
     Zone,
 )
 from blackjack_coach.ui.wording import (
@@ -110,6 +111,18 @@ class TestCall:
         assert call(replace(state, hands=(mine,))).detail == "16 against 10, check the marked card"
         dealer = cards("K", first_id=90, unsure=(0,))
         assert call(replace(state, dealer=dealer)).detail == "16 against 10, check the marked card"
+
+    def test_a_total_that_does_not_fit_makes_the_decision_doubtful(self):
+        state = sixteen_against_ten()
+        mine, dealers = state.hands[0].cards, state.dealer
+
+        def detail(*question, **kw):
+            return call(replace(state, question=TotalQuestion(*question, **kw))).detail
+
+        assert detail(Zone.PLAYER, mine, "18") == "16 against 10, check the cards"
+        assert detail(Zone.DEALER, dealers, "18") == "16 against 10, check the cards"
+        assert detail(Zone.OTHER, cards("9", "9", first_id=50), "19") == "16 against 10"
+        assert detail(Zone.PLAYER, cards("9", "9", first_id=50), "19", past=True) == "16 against 10"
 
     def test_split_hands_say_which_one(self):
         first = hand("8", "K", status="done", from_split=True)

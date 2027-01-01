@@ -46,6 +46,9 @@ def _panel() -> Iterator[tuple[str, QPixmap]]:
     for name, state in samples.items():
         panel.render(state)
         yield f"panel-{name}", panel.grab()
+    for name, state in samples.items():
+        panel.render(replace(state, compact=True))
+        yield f"small-{name}", panel.grab()
     decision = samples["stand"]
     panel.render(decision)
     panel.table.picked.emit(decision.hands[0].cards[1].card_id)

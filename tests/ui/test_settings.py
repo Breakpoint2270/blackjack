@@ -88,7 +88,11 @@ class TestRoundTrip:
             for section in dataclasses.fields(AppConfig)
             for field in dataclasses.fields(section.default_factory)
         }
-        assert there - set(dialog().rows) == {"vision.calibration", "ui.panel_pos", "ui.pad_pos"}
+        assert there - set(dialog().rows) == {
+            "vision.calibration",  # chosen on the screen
+            "ui.panel_pos", "ui.pad_pos", "ui.compact_pos",  # where they are dragged to
+            "ui.compact",  # a key at the top of the panel
+        }  # fmt: skip
 
     @pytest.mark.parametrize(
         ("key", "text", "value"),

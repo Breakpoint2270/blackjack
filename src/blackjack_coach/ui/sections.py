@@ -8,6 +8,7 @@ time, nothing jumps, and an update costs next to nothing.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import ClassVar
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QFontMetricsF, QPainter, QPaintEvent, QPen, QPolygonF
@@ -71,6 +72,7 @@ class Header(QWidget):
 
     HEIGHT = 34
     command = Signal(object)
+    _FOLD, _UNFOLD = "Small panel", "Full panel"
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -87,12 +89,15 @@ class Header(QWidget):
         self.pause = IconButton(self, Icon.PAUSE, "Pause")
         self.pad = IconButton(self, Icon.PAD, "Show or hide the card pad")
         self.menu_button = IconButton(self, Icon.MENU, "More")
+        self.fold = IconButton(self, Icon.FOLD, self._FOLD)
         self.close_button = IconButton(self, Icon.CLOSE, "Quit (Ctrl+W)")
-        for n, button in enumerate((self.pause, self.pad, self.menu_button, self.close_button)):
-            button.setGeometry(RIGHT_EDGE + 6 - (4 - n) * 28, 4, 26, 26)
+        buttons = (self.pause, self.pad, self.menu_button, self.fold, self.close_button)
+        for n, button in enumerate(buttons, -len(buttons)):
+            button.setGeometry(RIGHT_EDGE + 6 + n * 28, 4, 26, 26)
         self.pause.clicked.connect(lambda: self.command.emit(AppCommand.TOGGLE_PAUSE))
         self.pad.clicked.connect(lambda: self.command.emit(AppCommand.SHOW_PAD))
         self.menu_button.clicked.connect(self._open_menu)
+        self.fold.clicked.connect(lambda: self.command.emit(AppCommand.COMPACT))
         self.close_button.clicked.connect(lambda: self.window().close())
         self.menu = self._build_menu()
 
@@ -109,6 +114,9 @@ class Header(QWidget):
             modes.addAction(action)
             self._mode_actions[mode] = action
         menu.addSeparator()
+        self.compact = self._add(menu, self._FOLD, AppCommand.COMPACT)
+        self.compact.setCheckable(True)
+        self.compact.setToolTip("Only the move, the count and the bet")
         self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
         self.test_me.setCheckable(True)
         self.test_me.setToolTip("Say what you would do before the panel shows the best move")
@@ -140,6 +148,11 @@ class Header(QWidget):
         self.manual_mode.setChecked(state.mode is Mode.MANUAL)
         self._mode_actions[state.mode].setChecked(True)
         self.test_me.setChecked(state.test_me)
+        self.compact.setChecked(state.compact)
+        if state.compact:
+            self.fold.set_icon(Icon.UNFOLD, self._UNFOLD)
+        else:
+            self.fold.set_icon(Icon.FOLD, self._FOLD)
         # There is nothing to pause while cards are entered by hand.
         self.pause.setVisible(state.paused or state.mode is Mode.SCREEN)
         if state.paused:
@@ -781,27 +794,54 @@ class Figures(QWidget):
     """The count, the edge, the next bet and the money: what matters between two rounds.
 
     A click on the balance or on the bet asks for what it really is, and one on the last round shows its cards.
+    The small panel has room for two rows of them.
     """
 
-    HEIGHT = 128
+    HEIGHT, SMALL_HEIGHT = 128, 80
     command = Signal(object)
     past_wanted = Signal()
+    #: Where each of them goes: from the left, the line of its name, and the room it has.
+    _PLACES: ClassVar = {
+        "Running count": (0, 18, 90),
+        "True count": (100, 18, 88),
+        "Cards left": (192, 18, 80),
+        "Edge next round": (0, 58, 90),
+        "Next bet": (100, 58, 172),
+        "Balance": (0, 98, 96),
+        "Your bet": (100, 98, 54),
+        "Last round": (158, 98, 66),
+        "Table": (228, 98, 44),
+    }
+    _SMALL_PLACES: ClassVar = {
+        "Running count": (0, 16, 86),
+        "True count": (92, 16, 84),
+        "Edge next round": (182, 16, 90),
+        "Next bet": (0, 54, 86),
+        "Balance": (92, 54, 84),
+        "Last round": (182, 54, 90),
+    }
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        second, third = LEFT_EDGE + 100, LEFT_EDGE + 192
-        self.running = self._figure("Running count", LEFT_EDGE, 18, 90)
-        self.true = self._figure("True count", second, 18, 88)
-        self.left = self._figure("Cards left", third, 18, 80)
-        self.edge = self._figure("Edge next round", LEFT_EDGE, 58, 90)
-        self.bet = self._figure("Next bet", second, 58, 172)
-        self.balance = self._figure("Balance", LEFT_EDGE, 98, 96)
-        self.stake = self._figure("Your bet", LEFT_EDGE + 100, 98, 54)
-        self.last = self._figure("Last round", LEFT_EDGE + 158, 98, 66)
-        self.last_name = self.findChildren(Text)[-2]  # the words above it
+        self._names: dict[str, Text] = {}
+        self._values: dict[str, Text] = {}
+        figures = [self._figure(name) for name in self._PLACES]
+        (
+            self.running,
+            self.true,
+            self.left,
+            self.edge,
+            self.bet,
+            self.balance,
+            self.stake,
+            self.last,
+            self.heat,
+        ) = figures
+        self.last_name = self._names["Last round"]
+        self._compact: bool | None = None
+        self._arrange(compact=False)
         self.last.installEventFilter(self)
         self._past = False
-        self.heat = self._figure("Table", LEFT_EDGE + 228, 98, 44)
         self.edge.setToolTip("Your edge on the next round, from the cards left in the shoe")
         self.heat.setToolTip(
             "Hot: the cards left favour you. Cold: they favour the dealer. It says nothing about any one hand."
@@ -819,21 +859,35 @@ class Figures(QWidget):
                 self.past_wanted.emit()
         return super().eventFilter(thing, event)
 
-    def _figure(self, name: str, x: int, baseline: int, room: int) -> Text:
-        label = Text(self, 12, ink=theme.DUST)
-        label.setText(name)
-        label.put(x, baseline, min(room, 90))
-        value = Text(self, 19, weight=theme.STRONG)
-        value.put(x, baseline + 20, room)
-        return value
+    def _figure(self, name: str) -> Text:
+        """What it is called, and below that the number."""
+        self._names[name] = Text(self, 12, ink=theme.DUST)
+        self._names[name].setText(name)
+        self._values[name] = Text(self, 19, weight=theme.STRONG)
+        return self._values[name]
+
+    def _arrange(self, *, compact: bool) -> None:
+        if compact == self._compact:
+            return
+        self._compact = compact
+        places = self._SMALL_PLACES if compact else self._PLACES
+        for name, value in self._values.items():
+            label = self._names[name]
+            for text in (label, value):
+                text.setVisible(name in places)
+            if name in places:
+                x, baseline, room = places[name]
+                label.put(LEFT_EDGE + x, baseline, min(room, 90))
+                value.put(LEFT_EDGE + x, baseline + 20, room)
 
     def show_state(self, state: PanelState) -> None:
+        self._arrange(compact=state.compact)
         self.running.setText(signed(state.running_count, 0))
         self.true.setText(signed(state.true_count, 1))
         self.left.setText(f"{state.cards_left:,}")
         self.left.setToolTip(f"{state.cards_seen:,} cards seen since the last shuffle")
         self.edge.setText(edge_text(state))
-        self.bet.setText(bet_text(state))
+        _fit(self.bet, bet_text(state))
         self.bet.setToolTip(state.bet.reason if state.bet else "")
         self.heat.setText(heat_text(state))
         for text in (self.edge, self.bet, self.heat):
@@ -873,20 +927,19 @@ def _fit(value: Text, text: str) -> None:
 
 
 class Footer(QWidget):
-    """What the app itself has to say, and two quiet lines."""
+    """What the app itself has to say, and two quiet lines. In the small panel there is room for one of them."""
 
-    HEIGHT = 58
+    HEIGHT, SMALL_HEIGHT = 58, 44
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._level = Level.OK
+        self._mark = QPointF()  # where the sign of the level goes
         self._paper: QRectF | None = None  # the part of a warning that is printed on card stock
         self.status = Text(self, 13)
         self.decisions = Text(self, 12, ink=theme.DUST)
         self.note = Text(self, 12, ink=theme.DUST)
         self.note.setText(PLAY_MONEY_NOTE)
-        self.note.put(LEFT_EDGE, self.HEIGHT - 8, WIDTH)
-        self.decisions.put(LEFT_EDGE, self.HEIGHT - 23, WIDTH)
 
     def show_state(self, state: PanelState, status: str) -> None:
         """A long message takes the line of the decision log. The height never changes."""
@@ -897,11 +950,23 @@ class Footer(QWidget):
         self.status.set_ink(theme.INK if loud else theme.CHALK)
         self.status.put(LEFT_EDGE + 16, 17, WIDTH - 16, lines=1)
         long = self.status.is_cut()
+        lower = 2 if long and state.compact else 0  # in the middle of its paper
         if long:
-            self.status.put(LEFT_EDGE + 16, 16, WIDTH - 16, lines=2)
+            self.status.put(LEFT_EDGE + 16, 16 + lower, WIDTH - 16, lines=2)
+        self._mark = QPointF(LEFT_EDGE + 5, 12 + lower)
         self.decisions.setText(decisions_text(state))
-        self.decisions.setVisible(not long)
-        self._paper = QRectF(0, 0, self.width(), 38 if long else 22) if loud else None
+        if state.compact:  # how many answers were right is worth a line
+            self.decisions.setVisible(state.test_me and not long)
+            self.note.setVisible(not (state.test_me or long))
+            self.note.put(LEFT_EDGE, self.SMALL_HEIGHT - 9, WIDTH)
+            self.decisions.put(LEFT_EDGE, self.SMALL_HEIGHT - 9, WIDTH)
+        else:
+            self.decisions.setVisible(not long)
+            self.note.setVisible(True)
+            self.note.put(LEFT_EDGE, self.HEIGHT - 8, WIDTH)
+            self.decisions.put(LEFT_EDGE, self.HEIGHT - 23, WIDTH)
+        high = 22 if not long else self.SMALL_HEIGHT if state.compact else 38
+        self._paper = QRectF(0, 0, self.width(), high) if loud else None
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -911,7 +976,7 @@ class Footer(QWidget):
             painter.fillRect(self._paper, theme.color(theme.PAPER))
         if self.status.text():
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            _paint_level(painter, QPointF(LEFT_EDGE + 5, 12), self._level)
+            _paint_level(painter, self._mark, self._level)
 
 
 def _paint_level(painter: QPainter, center: QPointF, level: Level) -> None:

@@ -34,11 +34,14 @@ from ..interfaces import (
     DecisionRecord,
     HandQuery,
     HandsLayout,
+    HandTotal,
     HandView,
+    LeaveTotal,
     MoveView,
     NewRound,
     NextHand,
     PickHand,
+    Question,
     ReportAction,
     RoundGoesOn,
     RoundQuestion,
@@ -66,6 +69,7 @@ from ..interfaces import (
 )
 from . import rules_check, same_round
 from .money import MyRound, Played
+from .printed_totals import Counted, Lying, PrintedTotals
 from .story import Story
 
 #: Ask about a missed shuffle once this much more of the shoe than expected has been dealt.
@@ -408,7 +412,8 @@ class _Replay:
     #: What cards turned out to be later, by id. None: no card at all. It counts from the moment they were seen, so
     #: the decisions made in between are right, too.
     truth: Mapping[int, str | None] = field(default_factory=dict)
-    #: The cards that the user has said are none.
+    #: The cards that the user has named, and those that they have said are none.
+    named: frozenset[int] = frozenset()
     struck: frozenset[int] = frozenset()
     #: One of those was dealt in this round, which therefore stays a round even without a card.
     struck_here: bool = False
@@ -1340,6 +1345,7 @@ class GameSession:
         #: What the rounds of this and earlier shoes showed about the table's rules, by (shoe, round).
         self._signs: dict[tuple[int, int], rules_check.Signs] = {}
         self._rewrites: dict[tuple[int, int], tuple[Draft, ...]] = {}
+        self._printed = PrintedTotals()
         self._state = self._replayed(())
 
     # .. input ..
@@ -1371,6 +1377,8 @@ class GameSession:
                 self._match_again(card_id)
             case HandsLayout():
                 self._add(item)
+            case HandTotal():
+                self._printed.note(item)
             case RoundGoesOn():
                 self._take_out_the_end(item)
             case NewRound() | StartNewRound():
@@ -1424,6 +1432,8 @@ class GameSession:
             case CorrectCard(card_id=card_id, label=label):
                 if card_id in self._state.cards or card_id in self._state.gone:
                     self._correct(card_id, label)
+            case LeaveTotal(card_id=card_id):
+                self._printed.leave(card_id)
             case Undo():
                 self._undo()
             case _:
@@ -1789,7 +1799,11 @@ class GameSession:
         self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = self._last_id
         self._taken_back, self._reported_over = set(), None
-        self._take_look(tuple(self._numbered(e) for e in events))
+        numbered = tuple(self._numbered(e) for e in events)
+        self._take_look(tuple(e for e in numbered if not isinstance(e, HandTotal)))
+        for event in numbered:
+            if isinstance(event, HandTotal):
+                self._do(event)
 
     def _take_look(self, events: tuple[TableEvent, ...], same: bool | None = None) -> None:
         """``same`` is the user's answer, if the question has been asked already."""
@@ -2136,6 +2150,7 @@ class GameSession:
         answers: dict[int, bool] = {}
         pairs: dict[int, int] = {}  # by the id of the card on the screen: the typed card that it may be
         struck = set()
+        named = set()
         for e in journal[start:]:
             match e:
                 case _SameCard(seen_id=i, typed_id=typed):
@@ -2144,8 +2159,10 @@ class GameSession:
                     answers[i] = same
                     if typed is not None:
                         pairs[i] = typed
-                case _Confirmed(card_id=i, label=None):
-                    struck.add(i)
+                case _Confirmed(card_id=i, label=label):
+                    named.add(i)
+                    if label is None:
+                        struck.add(i)
         same = {i: typed for i, typed in pairs.items() if answers.get(i, True)}
         late: dict[int, list[CardSeen]] = {}
         said: dict[int, dict[int, Action]] = {}
@@ -2158,6 +2175,7 @@ class GameSession:
             _rules_after(journal[:start], self._rules_at_first),
             _mode_after(journal[:start], self._manual_at_first),
             _truth(journal[start:]),
+            named=frozenset(named),
             struck=frozenset(struck),
             typed_as=same,
             seen_as={typed: i for i, typed in same.items()},
@@ -2349,7 +2367,7 @@ class GameSession:
             for p in reversed(self._state.history[-number:])
         )
 
-    def questions(self) -> tuple[CardQuestion | ShuffleQuestion | RoundQuestion | SameCardQuestion, ...]:
+    def questions(self) -> tuple[Question, ...]:
         """Everything the user should be asked, most urgent first."""
         cards = [
             CardQuestion(i, c.label, c.event.candidates, c.event.picture)
@@ -2357,7 +2375,46 @@ class GameSession:
         ]
         about_all = (self._look and self._look.question, self._asking.question)
         same = [SameCardQuestion(i, c.label, c.event.zone) for i, c in self._state.twins_in_doubt().items()]
-        return (*(q for q in about_all if q is not None), *same, *cards)
+        totals = [question for _, question in self._printed.in_question(self._lying())]
+        return (*(q for q in about_all if q is not None), *same, *totals, *cards)
+
+    def _lying(self) -> list[Lying]:
+        """The hands of this round and of the one before it."""
+        state = self._state
+        hands: list[tuple[int | None, Zone, int | None, Sequence[int]]] = [
+            *((None, Zone.PLAYER, n, hand.cards) for n, hand in enumerate(state.hands)),
+            (None, Zone.DEALER, None, state.dealer),
+            (None, Zone.OTHER, None, state.others),
+        ]
+        for past in state.history[-1:]:
+            if past.number > state.round - QUESTION_LIFETIME:
+                hands += [(past.number, Zone.PLAYER, n, ids) for n, ids in enumerate(past.hands)]
+                hands += [(past.number, Zone.DEALER, None, past.dealer)]
+                hands += [(past.number, Zone.OTHER, None, past.others)]
+        return [
+            Lying(zone, tuple(map(self._counted, self._views(ids))), n, number)
+            for number, zone, n, ids in hands
+        ]
+
+    def _counted(self, view: CardView) -> Counted:
+        state, i = self._state, view.card_id
+        event = state.cards[i].event
+        chances = dict(event.candidates) or {event.label: 1.0}
+        if view.label != event.label:  # it has been read again since then
+            chances = {view.label: 0.95, event.label: 0.05}
+        return Counted(view, chances, view.typed or i in state.named or i in state.merged)
+
+    def number_on_screen(self, card_id: int) -> int | None:
+        """The number by which whoever watches the table knows this card, if they have seen it."""
+        card = self._state.cards.get(card_id)
+        if card is None or card.event.source is not Source.SCREEN or card_id <= self._first_id:
+            return None
+        return card_id - self._first_id
+
+    def label_on_screen(self, number: int) -> str | None:
+        """What the card that they know by this number counts as now."""
+        card = self._state.cards.get(number + self._first_id)
+        return None if card is None else card.label
 
     def card_image(self, card_id: int) -> tuple[np.ndarray | None, str, float]:
         """(patch, label the recogniser gave, its confidence), for saving a correction.
@@ -2435,7 +2492,8 @@ class GameSession:
         # One that was over and is on the table again may still be put right. It is written down anew at its end.
         self._forget_rounds((shoe, self._state.round + 1 if self.cards_on_table else self._state.round))
         open_ = (*self._state.questions().values(), *self._state.twins_in_doubt().values())
-        doubtful = set() if all_of_them else {card.round for card in open_}
+        totals = (hand.round or self._state.round for hand, _ in self._printed.in_question(self._lying()))
+        doubtful = set() if all_of_them else {*(card.round for card in open_), *totals}
         for number, drafts in self._state.finished.items():
             key = (shoe, number)
             if number in doubtful:
@@ -2508,6 +2566,8 @@ def _renumbered[T](item: T, first: int) -> T:
             return replace(item, card_id=i + first)
         case HandsLayout(hands=groups):
             return replace(item, hands=tuple(tuple(i + first for i in group) for group in groups))
+        case HandTotal(cards=cards):
+            return replace(item, cards=tuple(i + first for i in cards))
         case RoundGoesOn(cards=cards, twice=twice):
             twice = tuple((second + first, i + first) for second, i in twice)
             return replace(item, cards=tuple(i + first for i in cards), twice=twice)

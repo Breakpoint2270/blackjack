@@ -220,6 +220,11 @@ class Eyes(QObject):
         if self._watch is not None:
             self._watch.order(lambda watcher: watcher.teach_shuffle(t))
 
+    def settle(self, card_id: int, label: str | None) -> None:
+        """The user says what the card with this number is. None: it is no card."""
+        if self._watch is not None:
+            self._watch.order(lambda watcher: watcher.settle(card_id, label), known_table=True)
+
     def _pass_on(self, watch: _Watch, name: str, value: Any) -> None:
         if watch is not self._watch:  # a late word from one that was stopped
             return
@@ -273,7 +278,8 @@ class _Watch:
         self._album = album or _Album()
         self._over, self._paused = threading.Event(), threading.Event()
         self._pictures = _Newest()
-        self._orders: queue.SimpleQueue[Callable[[TableWatcher], None]] = queue.SimpleQueue()
+        #: Each with whether it is only about the table that is known.
+        self._orders: queue.SimpleQueue[tuple[Callable[[TableWatcher], None], bool]] = queue.SimpleQueue()
         self._troubles: dict[str, str] = {}
         self._told = ""
         self._telling = threading.Lock()
@@ -295,9 +301,10 @@ class _Watch:
     def pause(self, paused: bool) -> None:
         (self._paused.set if paused else self._paused.clear)()
 
-    def order(self, order: Callable[[TableWatcher], None]) -> None:
-        """Something to be done with the watcher, on its own thread."""
-        self._orders.put(order)
+    def order(self, order: Callable[[TableWatcher], None], *, known_table: bool = False) -> None:
+        """Something to be done with the watcher, on its own thread. If it is about the ``known_table``, then not with
+        the one that looks at what can be seen while that cannot."""
+        self._orders.put((order, known_table))
 
     # .. both threads ..
 
@@ -370,8 +377,8 @@ class _Watch:
         while not self._over.is_set():
             taken = self._pictures.take(0.1)
             while not self._orders.empty():
-                order = self._orders.get()
-                for one in filter(None, (looker, stranger)):
+                order, known_table = self._orders.get()
+                for one in filter(None, (looker, None if known_table else stranger)):
                     order(one.watcher)
             taken = table.follow(taken) if taken is not None else None
             if taken is None:

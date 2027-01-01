@@ -21,6 +21,7 @@ from PySide6.QtGui import QImage, QPainter
 from ..interfaces import (
     LABEL_TO_VALUE,
     Action,
+    AddCard,
     Advice,
     BetAdvice,
     CardQuestion,
@@ -45,6 +46,7 @@ from ..interfaces import (
     RoundView,
     SameCardQuestion,
     ShuffleQuestion,
+    TotalQuestion,
     Zone,
     describe_hand,
     full_shoe,
@@ -254,6 +256,9 @@ MISSED_SHUFFLE = (
 SAME_ROUND = (
     "Counted before: 10 4 against 9. On the table now: K 4 against 5. The same cards must not count twice."
 )
+MISSED_CARD = TotalQuestion(
+    Zone.PLAYER, (CardView(2, "10"), CardView(3, "2")), "17", AddCard(5, Zone.PLAYER, hand=0)
+)
 
 
 def _finished_rounds() -> tuple[RoundView, ...]:
@@ -350,6 +355,9 @@ def panel_samples() -> dict[str, PanelState]:
         "same-card-question": replace(
             decision, question=SameCardQuestion(2, "6", Zone.PLAYER), questions_waiting=0
         ),
+        "total-question": _Table(POOR, dealer="4")
+        .hand("10 2", answer="twelve")
+        .state(**screen, edge=-0.010216, question=MISSED_CARD, questions_waiting=0),
         "paused": replace(decision, paused=True, status="Paused"),
         "warning": replace(decision, level=Level.WARN, status=LONG_WARNING),
         "error": _Table(RICH).state(

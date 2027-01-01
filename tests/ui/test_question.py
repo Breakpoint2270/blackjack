@@ -10,15 +10,19 @@ from PySide6.QtWidgets import QAbstractButton
 
 from blackjack_coach.interfaces import (
     FACE_LABELS,
+    AddCard,
     AnswerRound,
     AnswerSameCard,
     AnswerShuffle,
     CardQuestion,
+    CardView,
     CorrectCard,
+    LeaveTotal,
     PanelState,
     RoundQuestion,
     SameCardQuestion,
     ShuffleQuestion,
+    TotalQuestion,
     Zone,
 )
 from blackjack_coach.ui import question
@@ -139,6 +143,60 @@ def test_among_the_others_both_count_until_it_is_said(panel):
     assert overflow(panel) == [] and hard_to_read(panel) == []
     panel.ask(SameCardQuestion(8, "8", Zone.DEALER))
     assert any("counted once" in text for text in texts(panel))
+
+
+TEN_TWO = (CardView(1, "10"), CardView(3, "2"))
+
+
+@pytest.mark.parametrize(
+    ("zone", "fix", "reason", "yes"),
+    [
+        (Zone.PLAYER, AddCard(5, Zone.PLAYER, 0), "Your 10 and 2 make 12. Was a 5 missed?", "Add a 5"),
+        (Zone.DEALER, AddCard(8, Zone.DEALER), "The dealer's 10 and 2 make 12. Was an 8 missed?", "Add an 8"),
+        (Zone.OTHER, AddCard(1, Zone.OTHER), "Another player's 10 and 2 make 12. Was an ace missed?", "Add an ace"),
+        (Zone.PLAYER, CorrectCard(3, "7"), "Your 10 and 2 make 12. Is the 2 a 7?", "It is a 7"),
+        (Zone.PLAYER, CorrectCard(3, None), "Your 10 and 2 make 12. Was the 2 counted twice?", "Take it out"),
+    ],
+)  # fmt: skip
+def test_a_total_that_does_not_fit(panel, zone, fix, reason, yes):
+    panel.ask(TotalQuestion(zone, TEN_TWO, "17", fix))
+    assert {"The table says 17", reason} <= set(texts(panel))
+    assert names(panel) == [yes, "Leave it"]
+    assert overflow(panel) == [] and hard_to_read(panel) == []
+    QTest.mouseClick(key(panel.question, yes), LEFT_BUTTON)
+    assert panel.got == [fix]
+
+
+def test_the_cards_may_be_right_whatever_the_table_says(panel):
+    panel.ask(TotalQuestion(Zone.PLAYER, TEN_TWO, "17", AddCard(5, Zone.PLAYER, 0)))
+    QTest.mouseClick(key(panel.question, "Leave it"), LEFT_BUTTON)
+    assert panel.got == [LeaveTotal(1)]
+
+
+def test_a_total_that_nothing_explains(panel):
+    cards = (CardView(1, "A"), CardView(2, "3"), CardView(4, "4"))
+    panel.ask(TotalQuestion(Zone.PLAYER, cards, "13"))
+    reason = "Your A, 3 and 4 make 8/18. If one of these cards is wrong, click it above."
+    assert {"The table says 13", reason} <= set(texts(panel)) and names(panel) == ["Leave it"]
+    panel.ask(TotalQuestion(Zone.DEALER, cards[:1], "13", past=True))
+    reason = "The dealer's A made 1/11 in the last round. If that is wrong, click Last round to change it."
+    assert {"The table said 13", reason} <= set(texts(panel)) and names(panel) == ["Leave it"]
+    assert overflow(panel) == []
+
+
+def test_a_total_of_the_last_round(panel):
+    panel.ask(TotalQuestion(Zone.DEALER, TEN_TWO, "22", AddCard(10, Zone.DEALER, None, 7), past=True))
+    reason = "The dealer's 10 and 2 made 12 in the last round. Was a 10 missed?"
+    assert {"The table said 22", reason} <= set(texts(panel))
+    assert names(panel) == ["Add a 10", "Leave it"]
+
+
+def test_a_total_beside_a_long_hand(panel):
+    cards = tuple(
+        CardView(n, label) for n, label in enumerate(["A", "2", "A", "2", "A", "3", "A", "2", "3", "4"])
+    )
+    panel.ask(TotalQuestion(Zone.OTHER, cards, "10/20", CorrectCard(9, "3"), past=True), waiting=3)
+    assert overflow(panel) == []
 
 
 def test_by_keyboard(panel):

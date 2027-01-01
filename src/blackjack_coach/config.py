@@ -48,6 +48,9 @@ class UiConfig:
     global_hotkeys: bool = False
     #: Hold the best move back until the user has said what they would do.
     test_me: bool = False
+    #: The small panel, with only the move, the count and the bet. It has its own place.
+    compact: bool = False
+    compact_pos: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_mode", Mode(self.start_mode))
@@ -127,7 +130,7 @@ def from_dict(raw: dict[str, Any]) -> AppConfig:
         try:
             if name == "vision" and values.get("calibration") is not None:
                 values["calibration"] = _calibration(values["calibration"])
-            for key in ("panel_pos", "pad_pos"):
+            for key in ("panel_pos", "compact_pos", "pad_pos"):
                 if name == "ui" and values.get(key) is not None:
                     values[key] = _place(*values[key])
             for key, value in values.items():

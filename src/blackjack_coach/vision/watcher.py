@@ -1,7 +1,8 @@
 """Watches the table: gets one picture after the other and says what happened.
 
 It joins the parts of this package: the reader finds the cards in a picture, the tracker compares them with the
-cards it knows, and the shuffle spotter looks for signs that the shoe is being shuffled.
+cards it knows, and the shuffle spotter looks for signs that the shoe is being shuffled. If the table prints what each
+hand makes, that is read, too, as a second opinion on its cards.
 
 What it gets is whatever is on the screen in the chosen region, so nothing about a picture is taken for granted.
 """
@@ -28,12 +29,13 @@ from ..interfaces import (
     Zone,
 )
 from .memory import TableMemory
+from .printed import Totals
 from .ranks import load_rank_model
 from .reader import CardReader
 from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
 from .suits import alike
-from .tracker import Tracker, _touch
+from .tracker import Tracker, _touch, around
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,7 @@ class TableWatcher:
         self._reader = CardReader(calibration, load_rank_model(damaged=damaged) if model is None else model)
         self._tracker = Tracker(vision)
         self._shuffles = ShuffleSpotter()
+        self._totals = Totals()
         #: What the user should know about saved files, in whole sentences.
         self.complaints: tuple[str, ...] = ()
         if damaged:
@@ -135,6 +138,8 @@ class TableWatcher:
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
                 if not event.needs_confirmation:
                     self._tracker.shuffled()
+        for total in self._totals.look(picture, t, self._tracker.hands, covered):
+            events += [*self._tracker.compare(total), total]
         self._observation = observation
         return events
 
@@ -142,6 +147,10 @@ class TableWatcher:
         """Use another recogniser from the next picture on."""
         self._reader.model = model
         self._observation = None
+
+    def settle(self, card_id: int, label: str | None) -> None:
+        """The user says what this card is. None: it is no card."""
+        self._tracker.settle(card_id, label)
 
     def teach_shuffle(self, t: float) -> None:
         """The user says that the shoe is being shuffled or was just now. Remember what that looks like."""
@@ -153,6 +162,7 @@ class TableWatcher:
         self._reader.forget()
         self._tracker.reset()
         self._shuffles.reset()
+        self._totals.forget()
         self.table.forget()
         self._frame = self._observation = None
 
@@ -191,8 +201,7 @@ def _extent(card: DetectedCard) -> Rect:
     """Where the card lies, as far as it can be seen, or about so."""
     if isinstance(card, ReadCard) and card.face is not None:
         return card.face
-    box = card.box
-    return Rect(box.x - box.h // 4, box.y - box.h // 4, 3 * box.h, 4 * box.h)
+    return around(card.box)
 
 
 def _usable(frame: np.ndarray) -> np.ndarray | None:

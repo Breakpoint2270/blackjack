@@ -95,6 +95,9 @@ class Table:
     def teach_shuffle(self, t: float) -> None:
         self.told.append((threading.current_thread().name, t))
 
+    def settle(self, card_id: int, label: str | None) -> None:
+        self.told.append((threading.current_thread().name, card_id, label))
+
 
 @pytest.fixture
 def table() -> Table:
@@ -214,6 +217,15 @@ def test_a_shuffle_is_taught_on_the_thread_that_recognises(qtbot, eyes, table):
     eyes.teach_shuffle(12.5)
     qtbot.waitUntil(lambda: bool(table.told), timeout=3000)
     assert table.told == [("recognition", 12.5)]
+
+
+def test_what_the_user_calls_a_card_reaches_the_thread_that_recognises(qtbot, eyes, table):
+    eyes.settle(3, "8")  # nothing is being watched
+    eyes.start(CALIBRATION, VISION)
+    eyes.settle(4, "9")
+    eyes.settle(5, None)
+    qtbot.waitUntil(lambda: len(table.told) == 2, timeout=3000)
+    assert table.told == [("recognition", 4, "9"), ("recognition", 5, None)]
 
 
 def test_nothing_is_heard_after_stopping(qtbot, eyes, table):

@@ -288,6 +288,8 @@ class Icon(Enum):
     RESUME = auto()
     PAD = auto()
     MENU = auto()
+    FOLD = auto()
+    UNFOLD = auto()
     CLOSE = auto()
 
 
@@ -340,6 +342,11 @@ def _paint_icon(painter: QPainter, icon: Icon, ink: QColor) -> None:
         case Icon.MENU:
             for x in (-5, 0, 5):
                 painter.drawEllipse(QPointF(x, 0), 1.5, 1.5)
+        case Icon.FOLD | Icon.UNFOLD:
+            painter.setPen(QPen(ink, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            tip, ends = (-2.5, 2.5) if icon is Icon.FOLD else (2.5, -2.5)
+            painter.drawLine(QPointF(-5, ends), QPointF(0, tip))
+            painter.drawLine(QPointF(0, tip), QPointF(5, ends))
         case Icon.CLOSE:
             painter.setPen(QPen(ink, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             painter.drawLine(QPointF(-4, -4), QPointF(4, 4))

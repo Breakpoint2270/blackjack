@@ -1,0 +1,223 @@
+"""What the game makes of the totals that the table prints beside its hands."""
+
+from __future__ import annotations
+
+import pytest
+
+from blackjack_coach.interfaces import (
+    Action,
+    AddCard,
+    CardQuestion,
+    CardRelabelled,
+    CardRetracted,
+    CorrectCard,
+    HandsLayout,
+    HandTotal,
+    LeaveTotal,
+    NewRound,
+    Shuffle,
+    TotalQuestion,
+    Undo,
+    Zone,
+)
+
+from .test_session import a_window_passes, cards_of, labels, manual, play, records, screen, seen
+
+MINE, TWO = seen(1, "10"), seen(3, "2")
+DEALERS = seen(2, "9", Zone.DEALER)
+DEAL = (MINE, DEALERS, TWO)
+
+
+def asked(session) -> list[TotalQuestion]:
+    return [q for q in session.questions() if isinstance(q, TotalQuestion)]
+
+
+def test_a_total_that_fits_raises_no_question():
+    assert asked(play(screen(), *DEAL, HandTotal((1, 3), "12"), HandTotal((2,), "9+"))) == []
+
+
+def test_a_card_that_was_missed_is_added_with_one_click():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"))
+    [question] = asked(s)
+    assert (question.zone, question.total, labels(question.cards)) == (Zone.PLAYER, "17", ["10", "2"])
+    assert question.fix == AddCard(5, Zone.PLAYER, hand=0) and not question.past
+    play(s, question.fix)
+    assert asked(s) == [] and cards_of(s) == [("10", "2", "5")]
+    play(s, Undo())
+    assert asked(s) == [question]
+
+
+def test_a_card_that_the_dealer_has_and_nobody_saw():
+    s = play(screen(), *DEAL, HandTotal((2,), "19"))
+    [question] = asked(s)
+    assert question.zone is Zone.DEALER and question.fix == AddCard(10, Zone.DEALER)
+    play(s, question.fix)
+    assert asked(s) == [] and labels(s.dealer_cards) == ["9", "10"]
+
+
+def test_a_card_that_may_have_been_misread_is_put_right_with_one_click():
+    five = seen(3, "5", candidates=(("5", 0.97), ("3", 0.03)))
+    s = play(screen(), MINE, DEALERS, five, HandTotal((1, 3), "13"))
+    [question] = asked(s)
+    assert question.fix == CorrectCard(3, "3")
+    play(s, question.fix)
+    assert asked(s) == [] and cards_of(s) == [("10", "3")]
+
+
+def test_a_card_that_was_counted_twice_is_taken_out_with_one_click():
+    s = play(screen(), *DEAL, seen(4, "2"), HandTotal((1, 3, 4), "12"))
+    [question] = asked(s)
+    assert question.fix == CorrectCard(4, None)
+    play(s, question.fix)
+    assert asked(s) == [] and cards_of(s) == [("10", "2")]
+
+
+def test_a_total_that_nothing_explains_is_still_worth_a_look():
+    s = play(screen(), MINE, DEALERS, seen(3, "9"), seen(4, "9"), HandTotal((1, 3, 4), "8"))
+    [question] = asked(s)
+    assert question.fix is None
+
+
+def test_i_can_say_that_the_cards_are_right():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"))
+    play(s, LeaveTotal(1))
+    assert asked(s) == []
+    # It is the same with the next card of this hand.
+    play(s, seen(4, "3"), HandTotal((1, 3, 4), "20"))
+    assert asked(s) == []
+    play(s, NewRound(9.0), seen(5, "10"), seen(6, "9", Zone.DEALER), seen(7, "2"), HandTotal((5, 7), "17"))
+    assert len(asked(s)) == 1
+
+
+def test_a_total_from_before_the_last_card_says_nothing_about_it():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), seen(4, "5"))
+    assert asked(s) == []
+    play(s, HandTotal((1, 3, 4), "12"))  # it has not changed
+    assert len(asked(s)) == 1
+    play(s, HandTotal((1, 3, 4), "17"))  # now it has
+    assert asked(s) == []
+
+
+def test_a_card_added_by_hand_counts_too():
+    s = play(screen(), *DEAL, AddCard(5), HandTotal((1, 3), "17"))
+    assert asked(s) == []
+    s = play(screen(), *DEAL, AddCard(4), HandTotal((1, 3), "17"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2", "4"] and question.fix == AddCard(1, Zone.PLAYER, hand=0)
+
+
+def test_a_card_that_is_none_does_not_count():
+    s = play(screen(), *DEAL, seen(4, "5"), CorrectCard(4, None), HandTotal((1, 3, 4), "12"))
+    assert asked(s) == []
+
+
+def test_what_i_have_named_is_not_doubted():
+    five = seen(3, "5", candidates=(("5", 0.6), ("3", 0.4)))
+    s = play(screen(), MINE, DEALERS, five, CorrectCard(3, "5"), HandTotal((1, 3), "13"))
+    [question] = asked(s)
+    assert question.fix != CorrectCard(3, "3")
+
+
+def test_a_card_i_am_asked_about_already_comes_first():
+    doubtful = seen(3, "5", candidates=(("5", 0.6), ("7", 0.4)), needs_confirmation=True)
+    s = play(screen(), MINE, DEALERS, doubtful, HandTotal((1, 3), "12"))
+    assert [type(q) for q in s.questions()] == [CardQuestion]
+    play(s, CorrectCard(3, "5"))
+    assert [type(q) for q in s.questions()] == [TotalQuestion]
+
+
+def test_a_card_that_the_total_has_put_right_raises_no_question():
+    five = seen(3, "5", candidates=(("5", 0.7), ("3", 0.3)), needs_confirmation=True)
+    s = play(screen(), MINE, DEALERS, five, CardRelabelled(3, "3", total="13"), HandTotal((1, 3), "13"))
+    assert s.questions() == () and cards_of(s) == [("10", "3")]
+
+
+def test_split_hands_have_a_total_each():
+    eights = (seen(1, "8"), seen(2, "9", Zone.DEALER), seen(3, "8"))
+    s = play(screen(), *eights, HandsLayout(((1,), (3,))), seen(4, "3", joins=1), seen(5, "4", joins=3))
+    play(s, HandTotal((1, 4), "11"), HandTotal((3, 5), "22"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["8", "4"] and question.fix == AddCard(10, Zone.PLAYER, hand=1)
+    play(s, question.fix)
+    assert asked(s) == [] and cards_of(s) == [("8", "3"), ("8", "4", "10")]
+
+
+def test_the_hands_of_the_others():
+    others = [seen(n, label, Zone.OTHER) for n, label in ((4, "10"), (5, "7"), (6, "3"), (7, "4"))]
+    s = play(screen(), *DEAL, *others, HandTotal((4, 6), "13"), HandTotal((5, 7), "21"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["7", "4"] and question.fix == AddCard(10, Zone.OTHER)
+    play(s, question.fix)
+    assert asked(s) == []
+
+
+def test_the_question_stays_for_one_more_round():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), NewRound(9.0))
+    [question] = asked(s)
+    assert question.past and question.fix == AddCard(5, Zone.PLAYER, hand=0, round=1)
+    play(s, question.fix)
+    assert asked(s) == [] and s.cards_seen == 4
+    play(s, Undo())
+    play(s, seen(5, "10"), seen(6, "9", Zone.DEALER), seen(7, "2"))
+    assert len(asked(s)) == 1
+    play(s, NewRound(19.0))
+    assert asked(s) == []
+
+
+def test_my_hand_comes_before_the_others():
+    s = play(screen(), *DEAL, seen(4, "10", Zone.OTHER), seen(5, "7", Zone.OTHER))
+    play(s, HandTotal((4, 5), "19"), HandTotal((2,), "19"), HandTotal((1, 3), "17"))
+    assert [q.zone for q in asked(s)] == [Zone.PLAYER, Zone.DEALER, Zone.OTHER]
+
+
+def test_a_shuffle_ends_it():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), Shuffle())
+    assert asked(s) == []
+
+
+def test_a_window_that_passes_changes_nothing():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), *a_window_passes(*DEAL))
+    assert len(asked(s)) == 1 and not asked(s)[0].past
+
+
+def test_a_card_that_the_screen_takes_back():
+    s = play(screen(), *DEAL, seen(4, "5"), HandTotal((1, 3, 4), "12"), CardRetracted(4))
+    assert asked(s) == []
+
+
+def test_watching_begins_while_a_total_does_not_fit():
+    s = screen()
+    s.first_look([*DEAL, HandTotal((1, 3), "17")])
+    assert len(asked(s)) == 1
+    # The table is chosen again: the cards get new numbers.
+    s.first_look([*DEAL, HandTotal((1, 3), "17")])
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2"]
+    play(s, LeaveTotal(question.cards[0].card_id))
+    assert asked(s) == []
+
+
+def test_a_round_is_not_logged_while_its_cards_are_in_question():
+    dealt = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "2"))
+    s = play(screen(), *dealt, HandTotal((1, 3), "17"), seen(4, "10", Zone.DEALER), NewRound(9.0))
+    assert records(s, {Action.STAND: 0.1}) == []
+    play(s, asked(s)[0].fix)
+    [hit] = records(s, {Action.STAND: 0.1})  # with the card that was missed, I did not stand on 12
+    assert (hit.cards, hit.chosen) == ((10, 2), Action.HIT)
+
+
+@pytest.mark.parametrize("card_id, number", [(1, 1), (2, 2), (99, None)])
+def test_by_which_number_the_screen_knows_a_card(card_id, number):
+    s = play(screen(), *DEAL)
+    assert s.number_on_screen(card_id) == number
+
+
+def test_by_which_number_the_screen_knows_a_card_after_the_table_was_chosen_again():
+    s = screen()
+    s.first_look([seen(1, "4"), seen(2, "5", Zone.DEALER), NewRound(3.0), seen(4, "10"), seen(5, "7")])
+    s.first_look([seen(1, "10"), seen(2, "7"), seen(3, "9", Zone.DEALER)])
+    ten, seven = (c.card_id for h in s.hand_views(lambda q: None) for c in h.cards)
+    assert [s.number_on_screen(i) for i in (ten, seven)] == [1, 2]
+    typed = play(manual(), 10, 9, 7)
+    [hand] = typed.hand_views(lambda q: None)
+    assert [typed.number_on_screen(c.card_id) for c in hand.cards] == [None, None]

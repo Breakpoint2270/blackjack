@@ -116,12 +116,12 @@ You now have 60 seconds to choose that table, as described next. Then watch how 
 
 ## Choose the table on the screen
 
-You do this once for your simulator. Put its window where you want to have it, and move the panel and the pad to a
-place where they cover no cards. Have a round dealt on the table, so that there are cards to go by. Then press
-**Screen** in the panel. (If you want to choose again later, press **···** and then **Choose the table on the
-screen**.)
+You do this once for your simulator. Put its window where you want to have it. Have a round dealt on the table, so that
+there are cards to go by. Then press **Screen** in the panel. (If you want to choose again later, press **···** and then
+**Choose the table on the screen**.)
 
-The screen freezes, and you draw three boxes with the mouse. After each one press **Use this box** or Enter.
+The screen freezes, and you draw three boxes with the mouse. The panel and the pad are out of the way while you do.
+After each box press **Use this box** or Enter.
 
 1. **The table.** Everything inside this box is watched. Every place where a card can lie belongs inside. Buttons and
    chips do no harm, but the box should not be larger than it has to be. If your simulator shows the cards face up on
@@ -150,6 +150,12 @@ You can drag the edges and corners of a box, or move it with the arrow keys. **B
 
 **Then check it:** play one round and compare the cards in the panel with those on the table. If one is missing or
 wrong, see [Problems](#if-something-does-not-work).
+
+**The panel makes room by itself.** Nothing can be read through a window. So when you have chosen the table, the panel
+goes to the nearest place on that screen where it covers none of it, or as little as possible. After that it only
+gives way if the simulator's window has come to lie under it, or if it would open on top of your cards or the
+dealer's. The pad, the report and the review do the same. Where you drag a window yourself it stays, and if it hides
+cards there, the panel says so. If there is no room beside the table, use the [small panel](#the-small-panel).
 
 Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
 
@@ -213,6 +219,21 @@ From top to bottom:
 * **Your money:** your balance, what you are taken to have bet, what the last round won or lost, and whether the table
   is **Hot** or **Cold**. See [Your bankroll](#your-bankroll).
 
+### The small panel
+
+<img src="docs/images/small-panel.png" width="300" align="right" alt="The small panel: the move, its value, the count, the edge, the next bet, balance and last round">
+
+The arrow at the top folds the panel to a third of its height. What stays is the move with its value, the count, the
+edge, the next bet and your money. What needs you still comes up in the same place: a question about a card, or the
+keys of [Test me](#test-me). When insurance is offered, the line below the move says whether to take it.
+
+The same arrow opens it again, and so does **Small panel** in the menu **···**. Each size keeps its own place on the
+screen. To see the value of every option, or to correct or add a card, use the full one.
+
+<br clear="right">
+
+### When it asks you something
+
 Sometimes the panel asks something, right where you are looking:
 
 <img src="docs/images/question.png" width="300" alt="Which card is this? Three guesses, all ranks, and: Not a card">
@@ -246,6 +267,23 @@ counted until you click **Yes, the same**. This works for a card in the same pla
 
 If the screen could not see the table for a while, filling in what you missed puts the count right. The log of your
 decisions stays as it was written, unless you [say what you did](#surrender-and-double).
+
+<br clear="right">
+
+### It checks its cards against the table
+
+<img src="docs/images/total-question.png" width="300" align="right" alt="The table says 17. Your 10 and 2 make 12. Was a 5 missed? Keys: Add a 5, Leave it">
+
+Most tables print what a hand makes, such as **17**, **7/17** or **9+** for the dealer's open card. The app finds out by
+itself where yours prints it. That takes about four rounds. From then on it compares every total with the cards that it
+has counted:
+
+* **If it is clear which card was read wrong,** the app puts it right and says so at the bottom of the panel: *The table
+  says 13, so the 5 is a 3.*
+* **If a card seems to be missing, or it could be one card or another,** the panel asks, with what is most likely on the
+  first key. One click adds the card, changes it or takes it out. **Leave it** if your cards are right as they are.
+
+You do not have to set up anything. If your table prints no totals, all works as before, only without this check.
 
 <br clear="right">
 

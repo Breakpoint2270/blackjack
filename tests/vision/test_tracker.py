@@ -22,6 +22,7 @@ from blackjack_coach.interfaces import (
     CardSeen,
     FrameObservation,
     HandsLayout,
+    HandTotal,
     NewRound,
     Rect,
     RoundGoesOn,
@@ -379,6 +380,129 @@ def test_a_misreading_before_a_card_is_reported_is_forgotten():
     [seen] = table.show("8p@500,400", pictures=3)
     assert seen.label == "8"
     assert not seen.needs_confirmation
+
+
+# --------------------------------------------------------------------------------------------------
+# What the table says itself
+# --------------------------------------------------------------------------------------------------
+
+
+def says(table: Table, total: str, *ranks: str) -> list:
+    """The table prints this total beside the hand with these cards."""
+    ids = numbers(table.events)
+    return table.tracker.compare(HandTotal(tuple(ids[rank] for rank in ranks), total))
+
+
+def test_a_total_that_fits_settles_a_doubtful_card():
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    six = numbers(table.events)["6"]
+    [settled] = says(table, "16", "10", "6")
+    assert (settled.card_id, settled.label, settled.total) == (six, "6", "16")
+    assert says(table, "16", "10", "6") == []
+    assert table.show("10p@500,400 6p@520,400 9d@500,100", pictures=30) == []  # not once more
+
+
+def test_a_total_finds_the_card_that_was_misread():
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)  # it may also be a queen
+    [other] = says(table, "20", "10", "6")
+    assert (other.card_id, other.label) == (numbers(table.events)["6"], "Q")
+
+
+@pytest.mark.parametrize("read", ["6p@520,400?", "6p@520,400", "Qp@520,400", "Kp@520,400"])
+def test_what_a_total_has_settled_is_not_doubted_any_more_however_the_card_reads(read):
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    says(table, "20", "10", "6")
+    assert table.show(f"10p@500,400 {read} 9d@500,100", pictures=60) == []
+
+
+def test_a_card_that_was_clear_is_not_doubted_either_when_the_total_has_agreed():
+    table = Table()
+    table.show("10p@500,400 6p@520,400 9d@500,100", pictures=6)
+    assert says(table, "16", "10", "6") == []
+    assert table.show("10p@500,400 Qp@520,400 9d@500,100", pictures=60) == []
+
+
+def test_a_total_that_nothing_explains_changes_no_card():
+    table = Table()
+    table.show("10p@500,400 6p@520,400 9d@500,100", pictures=6)
+    assert says(table, "18", "10", "6") == []
+    assert says(table, "300", "10", "6") == []  # no total at all
+
+
+def test_what_a_total_says_about_a_hand_that_has_another_card_by_now():
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    table.show("10p@500,400 6p@520,400? 2p@540,400 9d@500,100", pictures=6)
+    assert says(table, "16", "10", "6") == []
+    assert [e.label for e in says(table, "18", "10", "6", "2")] == ["6"]
+
+
+def test_a_later_total_knows_better_than_the_one_before():
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    assert [e.label for e in says(table, "20", "10", "6")] == ["Q"]  # the number was misread itself
+    assert [e.label for e in says(table, "16", "10", "6")] == ["6"]
+
+
+def test_a_pair_is_a_pair_whatever_one_of_its_cards_reads_as():
+    table = Table()
+    table.show("6p@500,400? Qp@520,400 9d@500,100", pictures=12)
+    first, second = numbers(table.events)["6"], numbers(table.events)["Q"]
+    says(table, "20", "6", "Q")
+    events = table.show("6p@300,400? Qp@620,400 9d@500,100", pictures=12)
+    assert [type(e) for e in events] == [HandsLayout]
+    assert set(events[0].hands) == {(first,), (second,)}
+
+
+def test_what_the_user_says_about_a_card_counts_like_a_total():
+    table = Table()
+    table.show("10p@500,400 6p@520,400 9d@500,100", pictures=6)
+    table.tracker.settle(numbers(table.events)["6"], "8")
+    assert table.show("10p@500,400 6p@520,400 9d@500,100", pictures=30) == []
+    assert table.show("10p@500,400 8p@520,400 9d@500,100", pictures=30) == []
+    assert says(table, "18", "10", "6") == []
+    table.tracker.settle(12345, "8")  # a card that has left the table
+
+
+def test_what_the_user_says_is_no_card_does_not_belong_to_the_hand():
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    ids = numbers(table.events)
+    table.tracker.settle(ids["6"], None)
+    assert {hand.cards for hand in table.tracker.hands} == {(ids["10"],), (ids["9"],)}
+    assert says(table, "10", "10") == []
+    table.tracker.settle(ids["10"], None)
+    assert {hand.cards for hand in table.tracker.hands} == {(ids["9"],)}
+
+
+def test_where_a_hand_has_its_ranks_and_where_they_are_upside_down():
+    """A card is 80 by 112, and its rank 4 inside. The 10 is covered by the 6, but it goes on below it."""
+    table = Table()
+    table.seconds(1, "10p@500,400 6p@520,400")
+    [hand] = table.tracker.hands
+    assert set(hand.ranks) == {
+        Rect(500, 400, 14, 20), Rect(558, 484, 14, 20), Rect(520, 400, 14, 20), Rect(578, 484, 14, 20)
+    }  # fmt: skip
+
+
+def test_hands_that_lie_still_and_since_when():
+    table = Table()
+    table.show(ROUND, pictures=6)
+    ids = numbers(table.events)
+    begun = 100 + 1 / 15
+    mine, dealers = sorted(table.tracker.hands, key=lambda h: h.zone is Zone.DEALER)
+    assert (mine.cards, dealers.cards) == ((ids["10"], ids["6"]), (ids["9"],))
+    assert mine.since == dealers.since == pytest.approx(begun)
+    assert mine.place == Rect(496, 396, 100, 112)
+    table.show("10p@470,400 6p@490,400 9d@500,100")  # it makes room
+    moved = table.t
+    mine, dealers = sorted(table.tracker.hands, key=lambda h: h.zone is Zone.DEALER)
+    assert mine.since == moved and dealers.since == pytest.approx(begun)
+    table.show("10p@470,400 9d@500,100")
+    assert [hand.cards for hand in table.tracker.hands] == [(ids["9"],)]  # a card is covered
 
 
 # --------------------------------------------------------------------------------------------------
@@ -3002,6 +3126,22 @@ def test_my_own_card_with_a_tail_stays_mine_beside_another_players_small_one(lab
         "player"
     ] * 2
     assert not [e for e in table.events if isinstance(e, CardRetracted)]
+
+
+@pytest.mark.parametrize("pictures", [1, 2])
+def test_a_card_that_reads_too_large_as_the_table_fades_out_changes_no_seats(pictures):
+    """It was the dealer's 9. My J has a tail and is as high, so both of them together made the 6 and the ace beside it
+    look small: they went to the other players, and so did my first card of the next round."""
+    table = Table()
+    mine = [card("6p@500,400"), card("Ap@520,400"), with_rank("Jp@540,400", 25)]
+    table.look([*mine, card("9d@500,100"), card("5d@520,100")], pictures=15)
+    table.look([*mine, with_rank("9d@500,100", 25), card("5d@520,100")], pictures)
+    table.seconds(1)
+    table.seconds(1, "4p@500,400")
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert [str(e.zone) for e in table.events if isinstance(e, CardSeen) and e.label in "6AJ4"] == [
+        "player"
+    ] * 4
 
 
 def test_a_card_with_a_tail_follows_the_nearest_card_even_if_that_has_a_tail_too():

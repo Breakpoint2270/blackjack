@@ -45,7 +45,7 @@ _SECOND = 500_000
 #: Seeds of the texts for tuning start here, those for reported results at 2,000,000.
 _TUNING = 1_000_000
 #: Lettering that banners like, but that is too odd for cards.
-_FANCY = ("Z003", "URW Bookman", "Inter Black", "Inter Thin", "Unifont", "Courier 10 Pitch")
+FANCY = ("Z003", "URW Bookman", "Inter Black", "Inter Thin", "Unifont", "Courier 10 Pitch")
 
 _ANNOUNCEMENTS = (
     *SHUFFLE_TEXTS,
@@ -54,7 +54,7 @@ _ANNOUNCEMENTS = (
     "Shuffling, please wait", "New deck", "NEW DECK", "Starting a new shoe", "New shoe!", "A new deck is used",
     "Reshuffling cards", "Reshuffle!", "Shoe reshuffled", "Deck reshuffled", "Shuffle complete", "New shoe:",
 )  # fmt: skip
-_TABLE_TEXTS = (
+TABLE_TEXTS = (
     *BET_TEXTS, *(text for texts in RESULT_TEXTS.values() for text in texts),
     "Hit", "Stand", "Double", "Split", "Surrender", "Insurance?", "Even money?", "Deal", "Rebet", "Clear bets",
     "Your turn", "Dealer's turn", "Balance 1,250", "Bet 25", "Total 17", "Blackjack pays 3 to 2", "Soft 18",
@@ -72,7 +72,7 @@ _LOOKALIKES = (
     "show shot shoes shore shop shone phone hoe toe those house whose shame shape share shake store stone "
     "desk dock duck neck peck check decks clock block dark tuck deal dealt deep"
 )
-_ORDINARY = (
+ORDINARY = (
     "about after again all also always amount and another any ask away back balance bank best better between big "
     "black blue board both bonus button buy call cancel card cards cash change chat chip choose click close coin "
     "collect color come confirm continue count credit current customer daily day dealer default demo detail done "
@@ -98,7 +98,7 @@ def _phrase(rng: random.Random) -> str:
     if kind < 0.45:
         text = rng.choice(_ANNOUNCEMENTS)
     elif kind < 0.75:
-        text = rng.choice(_TABLE_TEXTS)
+        text = rng.choice(TABLE_TEXTS)
         if rng.random() < 0.3:
             text += rng.choice([" {}", " +{}", " ${}", " {}.50"]).format(
                 rng.choice([5, 10, 25, 50, 75, 100, 250])
@@ -106,7 +106,7 @@ def _phrase(rng: random.Random) -> str:
     elif kind < 0.82:
         text = " ".join(rng.choices(_LOOKALIKES.split(), k=rng.randint(1, 3)))
     elif kind < 0.95:
-        text = " ".join(rng.choices(_ORDINARY.split(), k=rng.randint(1, 4)))
+        text = " ".join(rng.choices(ORDINARY.split(), k=rng.randint(1, 4)))
     else:
         text = rng.choice(["{}", "+{}", "${}", "{}%", "x{}", "Bet {}", "{}/312", "{}:15", "{},000", "#{}"])
         text = text.format(rng.choice([rng.randrange(10), rng.randrange(100), rng.randrange(10000)]))
@@ -146,7 +146,7 @@ def labelled_words(picture: np.ndarray, places: list[tuple[str, QRectF]]) -> lis
 def _texts(seeds: Sequence[int], held_out: bool = False) -> list[tuple[np.ndarray, str]]:
     ensure_qt()
     cv2.setNumThreads(1)
-    fonts = families(held_out=held_out) if held_out else (*families(), *_FANCY)
+    fonts = families(held_out=held_out) if held_out else (*families(), *FANCY)
     out = []
     for seed in seeds:
         out += _some(labelled_words(*written(seed, fonts, _phrase)), random.Random(seed))

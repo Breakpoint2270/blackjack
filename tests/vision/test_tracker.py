@@ -21,6 +21,7 @@ from blackjack_coach.interfaces import (
     CardRetracted,
     CardSeen,
     FrameObservation,
+    HandsCleared,
     HandsLayout,
     HandTotal,
     NewRound,
@@ -1227,6 +1228,57 @@ def test_the_dealer_draws_faster_than_his_cards_come_to_rest():
 # --------------------------------------------------------------------------------------------------
 # Rounds
 # --------------------------------------------------------------------------------------------------
+
+
+BUST = "8o@100,300 5o@120,300 Ko@140,300"
+
+
+def bust_neighbour() -> tuple[Table, HandsCleared]:
+    """Another player has gone bust, and then that hand is taken off the table."""
+    table = Table()
+    table.covered = lambda place: False
+    number = numbers(table.show(f"{ROUND} {BUST}", pictures=10))
+    return table, HandsCleared((tuple(number[label] for label in ("8", "5", "K")),))
+
+
+def test_a_hand_that_is_taken_off_the_table_while_the_round_goes_on_is_told():
+    """Whoever looks at the table afresh later should not look for these cards."""
+    table, gone = bust_neighbour()
+    assert table.seconds(3, ROUND) == [gone]
+    bare = table.t + 1 / 15
+    assert table.seconds(1) == [NewRound(pytest.approx(bare))]
+    assert labels(new := table.show("2p@500,400", pictures=3)) == ["2"] and len(new) == 1
+
+
+def test_a_hand_that_lies_there_again_was_not_taken_off_the_table():
+    table, gone = bust_neighbour()
+    assert table.seconds(2, ROUND) == [gone]
+    assert table.seconds(1, f"{ROUND} {BUST}") == [HandsCleared(())]
+
+
+def test_a_hand_that_was_taken_off_the_table_is_not_back_when_something_else_lies_there():
+    table, gone = bust_neighbour()
+    assert table.seconds(2, ROUND) == [gone]
+    table.covered = lambda place: True
+    assert table.seconds(2, ROUND) == []
+
+
+@pytest.mark.parametrize("why", ["something lies over it", "only for a moment", "nobody can tell"])
+def test_a_hand_that_cannot_be_seen_is_not_always_taken_off_the_table(why):
+    table, _ = bust_neighbour()
+    if why == "something lies over it":
+        table.covered = lambda place: True
+    elif why == "nobody can tell":
+        table.covered = None
+    assert table.seconds(0.3 if why == "only for a moment" else 3, ROUND) == []
+
+
+def test_a_single_card_that_cannot_be_seen_was_not_taken_off_the_table():
+    """The mouse pointer may lie on it."""
+    table = Table()
+    table.covered = lambda place: False
+    table.show(f"{ROUND} 8o@100,300", pictures=10)
+    assert table.seconds(3, ROUND) == []
 
 
 def test_a_cleared_table_is_a_new_round():

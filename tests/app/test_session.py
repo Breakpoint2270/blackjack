@@ -23,6 +23,7 @@ from blackjack_coach.interfaces import (
     CorrectCard,
     CountCard,
     DealerOdds,
+    HandsCleared,
     HandsLayout,
     NewRound,
     NextHand,
@@ -977,6 +978,74 @@ class TestSwitchingModes:
             Played((5, 5, 10), from_split=True),
             Played((5, 5, 9), doubled=True, from_split=True),
         )
+
+    #: My 10 and 6, the dealer's 9, and another player who has gone bust with 9, 3 and Q.
+    BUST = (
+        seen(1, "10"),
+        seen(2, "9", Zone.DEALER),
+        seen(3, "6", joins=1),
+        seen(4, "9", Zone.OTHER),
+        seen(5, "3", Zone.OTHER, joins=4),
+        seen(6, "Q", Zone.OTHER, joins=5),
+    )
+
+    def test_a_card_like_one_that_was_cleared_away_is_a_new_one(self):
+        """The zoom was changed after another player's hand had been taken off the table."""
+        s = play(screen(), *self.BUST, HandsCleared(((4, 5, 6),)))
+        s.first_look([seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1)])
+        assert s.round == 1 and s.questions() == ()
+        play(s, seen(4, "3", joins=3), seen(5, "9", Zone.DEALER, joins=2))
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 9, 3, 10, 3, 9))
+
+    def test_also_after_another_look(self):
+        s = play(screen(), *self.BUST, HandsCleared(((4, 5, 6),)))
+        for _ in range(2):
+            s.first_look([seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1)])
+        play(s, seen(4, "3", joins=3))
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 9, 3, 10, 3))
+
+    def test_a_card_like_one_that_was_only_covered_is_that_one(self):
+        """It was cleared away for a moment, as it seemed, but it was back before the first look."""
+        s = play(screen(), *self.BUST, HandsCleared(((4, 5, 6),)), HandsCleared(()))
+        s.first_look([seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1)])
+        others = (
+            seen(4, "9", Zone.OTHER),
+            seen(5, "3", Zone.OTHER, joins=4),
+            seen(6, "Q", Zone.OTHER, joins=5),
+        )
+        play(s, AnswerRound(True), *others)
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 9, 3, 10))
+
+    def test_a_hand_that_seemed_to_be_cleared_away_but_lies_there_is_not_counted_again(self):
+        s = play(screen(), *self.BUST, HandsCleared(((4, 5, 6),)))
+        s.first_look(self.BUST)
+        assert s.round == 1 and s.questions() == ()
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 9, 3, 10))
+
+    def test_many_cards_that_were_cleared_away_are_no_sign_of_another_round(self):
+        """Nobody has to be asked. Only my hand and the dealer's are left of the cards of five players."""
+        others = [seen(10 + n, label, Zone.OTHER) for n, label in enumerate("48K37J5TQ".replace("T", "9"))]
+        s = play(
+            screen(), *self.BUST[:3], *others, HandsCleared((tuple(range(10, 15)), tuple(range(15, 19))))
+        )
+        before = s.unseen
+        s.first_look([seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1)])
+        assert s.round == 1 and s.questions() == () and s.unseen == before
+
+    def test_the_answer_about_the_round_remembers_what_was_cleared_away(self):
+        s = play(screen(), *self.BUST, HandsCleared(((4, 5, 6),)))
+        s.first_look([seen(1, "10"), seen(2, "4", Zone.DEALER), seen(3, "2", joins=1)])
+        (question,) = s.questions()
+        assert isinstance(question, RoundQuestion) and "9, 3" not in question.reason
+        play(s, AnswerRound(True), seen(4, "3", joins=3))
+        assert s.round == 1 and s.unseen[2] == 8 * 4 - 2
+
+    def test_what_is_cleared_away_during_the_first_look_counts_for_the_next_one(self):
+        s = screen()
+        s.first_look([*self.BUST, HandsCleared(((4, 5, 6),))])
+        s.first_look([seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1)])
+        play(s, seen(4, "3", joins=3))
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 6, 9, 3, 10, 3))
 
     def test_the_table_is_empty_so_the_round_is_over(self):
         s = play(manual(), 10, 9, 6)

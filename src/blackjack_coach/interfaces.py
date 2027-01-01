@@ -506,6 +506,17 @@ class HandTotal:
 
 
 @dataclass(frozen=True, slots=True)
+class HandsCleared:
+    """These hands have been taken off the table while the round goes on, such as that of a player who has gone bust.
+
+    Emitted whenever that changes, with all of them: a hand that is no longer among them lies there again. Their cards
+    stay counted. But whoever looks at the table afresh need not look for them. A new round begins with none.
+    """
+
+    hands: tuple[tuple[int, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RoundGoesOn:
     """The table had not been cleared at the last ``NewRound``, something had only covered it. The cards that lay there
     are on it still, under their numbers.
@@ -530,7 +541,15 @@ class ShuffleSeen:
 
 
 type TableEvent = (
-    CardSeen | CardRelabelled | CardRetracted | HandsLayout | HandTotal | NewRound | RoundGoesOn | ShuffleSeen
+    CardSeen
+    | CardRelabelled
+    | CardRetracted
+    | HandsCleared
+    | HandsLayout
+    | HandTotal
+    | NewRound
+    | RoundGoesOn
+    | ShuffleSeen
 )
 
 

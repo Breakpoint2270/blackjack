@@ -40,6 +40,7 @@ from ..interfaces import (
     CardSeen,
     DetectedCard,
     FrameObservation,
+    HandsCleared,
     HandsLayout,
     HandTotal,
     NewRound,
@@ -333,6 +334,8 @@ class _Hand:
     apart: float | None = None
     #: Where its cards were when all of them could be seen and lay still.
     layout: dict[_Card, Rect] = field(default_factory=dict)
+    #: It was seen to be taken off the table while others stayed.
+    cleared: bool = False
 
     @property
     def real_cards(self) -> list[_Card]:
@@ -407,6 +410,8 @@ class Tracker:
         self._nothing_left = False
         #: After a picture without any card: the hands that lay there a moment ago, until one of them is back.
         self._vanished: list[list[_Card]] = []
+        #: The hands of this round that have been taken off the table already, as last reported.
+        self._cleared: tuple[tuple[int, ...], ...] = ()
         self._card_width: float | None = None
 
     def shuffled(self) -> None:
@@ -584,7 +589,24 @@ class Tracker:
         events += self._phantoms(t, still_there)
         events += self._take_back_the_remnants()
         self._notice_new_size()
-        return events + self._reseat()
+        events += self._reseat()
+        return events + (self._cleared_hands(t) if covered is not None else [])
+
+    def _cleared_hands(self, t: float) -> list[TableEvent]:
+        """Reports which hands have been taken off the table while others of this round still lie there. Such a hand
+        is only back if its cards are seen again, and not when something else lies in its place later."""
+        if all(c.hidden for c in self._cards()):
+            return []
+        for hand in self._hands:
+            if hand.cleared:
+                hand.cleared = all(c.gone for c in hand.cards)
+            else:
+                hand.cleared = hand.away and t - max(c.seen_at for c in hand.cards) >= _CLEARED
+        cleared = tuple(sorted(tuple(c.id for c in h.real_cards) for h in self._hands if h.cleared))
+        if cleared == self._cleared:
+            return []
+        self._cleared = cleared
+        return [HandsCleared(cleared)]
 
     @staticmethod
     def _note_covered(hands: Iterable[_Hand], covered: Covered | None) -> None:
@@ -2334,7 +2356,7 @@ class Tracker:
         self._hands = [h for h in self._hands if h.cards]
         events += self._was_a_part_of_the_last_round(alike)
         self._last_round = self._hands
-        self._hands, self._bare_since, self._vanished = [], None, []
+        self._hands, self._bare_since, self._vanished, self._cleared = [], None, [], ()
         return [*events, NewRound(since)]
 
     def _was_a_part_of_the_last_round(self, alike: Alike | None) -> list[TableEvent]:

@@ -33,6 +33,7 @@ from ..interfaces import (
     Counts,
     DecisionRecord,
     HandQuery,
+    HandsCleared,
     HandsLayout,
     HandTotal,
     HandView,
@@ -1346,6 +1347,9 @@ class GameSession:
         self._signs: dict[tuple[int, int], rules_check.Signs] = {}
         self._rewrites: dict[tuple[int, int], tuple[Draft, ...]] = {}
         self._printed = PrintedTotals()
+        #: Hands that were taken off the table during their round, seen in this look, and in those before it.
+        self._cleared: tuple[tuple[int, ...], ...] = ()
+        self._cleared_before: tuple[tuple[int, ...], ...] = ()
         self._state = self._replayed(())
 
     # .. input ..
@@ -1379,6 +1383,8 @@ class GameSession:
                 self._add(item)
             case HandTotal():
                 self._printed.note(item)
+            case HandsCleared(hands=hands):
+                self._cleared = hands
             case RoundGoesOn():
                 self._take_out_the_end(item)
             case NewRound() | StartNewRound():
@@ -1799,10 +1805,11 @@ class GameSession:
         self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = self._last_id
         self._taken_back, self._reported_over = set(), None
+        self._cleared, self._cleared_before = (), self._cleared_before + self._cleared
         numbered = tuple(self._numbered(e) for e in events)
-        self._take_look(tuple(e for e in numbered if not isinstance(e, HandTotal)))
+        self._take_look(tuple(e for e in numbered if not isinstance(e, HandTotal | HandsCleared)))
         for event in numbered:
-            if isinstance(event, HandTotal):
+            if isinstance(event, HandTotal | HandsCleared):
                 self._do(event)
 
     def _take_look(self, events: tuple[TableEvent, ...], same: bool | None = None) -> None:
@@ -1811,7 +1818,7 @@ class GameSession:
         lying = _once_each(lying)
         shown = _shown(lying)
         end = self._end_of_known_round()
-        known = self._known_round(self._as_it_is_now(end)[0])
+        known = self._not_cleared(self._known_round(self._as_it_is_now(end)[0]), shown)
         pairs = same_round.pair_up(known, shown)
         sure = 0.0
         if shown and any(card.label is not None for card in known):
@@ -1833,6 +1840,22 @@ class GameSession:
             self._do(event)
         if look is not None:
             look.since.clear()
+
+    def _not_cleared(
+        self, known: Sequence[same_round.Counted], shown: Sequence[same_round.Shown]
+    ) -> list[same_round.Counted]:
+        """The cards that are still on the table. A hand that was seen to go is there after all if all of it is shown."""
+        gone = {i for hand in self._cleared_before for i in hand}
+        lying = [c for c in known if c.id not in gone]
+        taken = same_round.pair_up(lying, shown).values()
+        left = [s for s in shown if s not in taken]
+        for ids in self._cleared_before:
+            hand = [c for c in known if c.id in ids]
+            pairs = same_round.pair_up(hand, left)
+            if len(pairs) == len(hand) and all(c.fits(pairs[c.id]) for c in hand):
+                gone.difference_update(ids)
+                left = [s for s in left if s not in pairs.values()]
+        return [c for c in known if c.id not in gone]
 
     def _end_of_known_round(self) -> int:
         """Where the present round ends in the journal, or the last one if there are no cards on the table."""
@@ -2564,7 +2587,7 @@ def _renumbered[T](item: T, first: int) -> T:
             return replace(item, card_id=i + first, joins=None if joins is None else joins + first)
         case CardRelabelled(card_id=i) | CardRetracted(card_id=i):
             return replace(item, card_id=i + first)
-        case HandsLayout(hands=groups):
+        case HandsLayout(hands=groups) | HandsCleared(hands=groups):
             return replace(item, hands=tuple(tuple(i + first for i in group) for group in groups))
         case HandTotal(cards=cards):
             return replace(item, cards=tuple(i + first for i in cards))

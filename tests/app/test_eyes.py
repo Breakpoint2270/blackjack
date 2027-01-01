@@ -9,14 +9,18 @@ import pytest
 
 from blackjack_coach.app import eyes as eyes_module
 from blackjack_coach.app.eyes import Eyes, Sighting
+from blackjack_coach.app.session import GameSession
 from blackjack_coach.config import VisionConfig
 from blackjack_coach.interfaces import (
     Calibration,
+    CardRetracted,
     CardSeen,
     DetectedCard,
     FrameObservation,
     NewRound,
     Rect,
+    RoundGoesOn,
+    Rules,
     ShuffleSeen,
     Zone,
 )
@@ -667,6 +671,56 @@ def test_the_search_for_the_table_must_be_newer_than_the_cards_at_its_old_place(
             break
     assert sighting.first_look and len(sighting.cards) == 2
     assert asked and min(asked) >= 20.0
+
+
+TWO = (CardSeen(1, "7", Zone.PLAYER, 0.0), CardSeen(2, "9", Zone.DEALER, 0.0))
+NEXT = (CardSeen(3, "8", Zone.PLAYER, 0.0), CardSeen(4, "K", Zone.DEALER, 0.0))
+NOTHING = [()] * 10
+
+
+@pytest.mark.parametrize(
+    ("story", "known"),
+    [
+        ([TWO], ["7", "9"]),
+        ([TWO, [NewRound(0.0)], NEXT], ["8", "K"]),
+        ([TWO, [NewRound(0.0), *NEXT]], ["8", "K"]),
+        ([TWO, [NewRound(0.0)], [RoundGoesOn((1, 2))]], ["7", "9"]),
+        ([TWO, [NewRound(0.0)], *NOTHING, [RoundGoesOn((1, 2))]], ["7", "9"]),
+        ([TWO, [NewRound(0.0)], *NOTHING, NEXT], ["8", "K"]),
+        ([TWO, [NewRound(0.0)], [CardSeen(11, "7", Zone.PLAYER, 0.0)], [NewRound(0.0)], NEXT], ["8", "K"]),
+        (
+            [
+                TWO,
+                [NewRound(0.0)],
+                [CardSeen(11, "7", Zone.PLAYER, 0.0)],
+                [RoundGoesOn((1, 2), ((11, 1),)), CardRetracted(11), NewRound(0.0)],
+                [RoundGoesOn((1, 2))],
+            ],
+            ["7", "9"],
+        ),
+    ],
+)
+def test_while_it_is_not_certain_that_this_is_the_table_only_what_lies_there_now_counts(story, known):
+    """A window may cover the cards before that is certain, until they seem to be gone. Then they are there again."""
+    pictures = [list(events) for events in story]
+
+    class Reads:
+        last_observation = FrameObservation(0.0, ())
+        known_cards = ()
+
+        def process(self, picture, t, covered) -> list:
+            return pictures.pop(0) if pictures else []
+
+    looker = eyes_module._Looker(Reads(), 3, lambda since: not pictures)
+    for n in range(60):
+        sighting = looker.look(np.zeros((4, 4, 3), np.uint8), 20.0 + n / 2, [])
+        if sighting and sighting.cards:
+            break
+    session = GameSession(Rules(), manual=False)
+    session.first_look(sighting.events)
+    assert [c.label for h in session.hand_views(lambda q: None) for c in h.cards] == known[:1]
+    assert [c.label for c in session.dealer_cards] == known[1:]
+    assert sighting.first_look and session.cards_seen == 2
 
 
 WRONG_BOXES = (

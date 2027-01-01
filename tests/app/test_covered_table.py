@@ -1,9 +1,9 @@
 """A window lies over the table for a while. When it has gone, everything is as if it had never been there.
 
 After a time without a card the screen reports the round as over, for it cannot know better. When the cards turn up
-again it takes them back and counts them anew, under new numbers. Here the real tracker does that, with the
-hand-written tables of its own tests, and a real session listens to it. Each game is played twice, with the window and
-without.
+again it says that the round goes on, and takes back what it has counted twice by then. Here the real tracker does
+that, with the hand-written tables of its own tests, and a real session listens to it. Each game is played twice, with
+the window and without.
 """
 
 from collections.abc import Callable

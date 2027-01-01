@@ -38,6 +38,7 @@ from ..interfaces import (
     NewRound,
     NextHand,
     ReportAction,
+    RoundGoesOn,
     RoundQuestion,
     RoundView,
     Rules,
@@ -282,28 +283,6 @@ class _Look:
     since: list[TableEvent | UserCommand | _Mode] = field(default_factory=list)
 
 
-@dataclass(slots=True)
-class _Recount:
-    """The screen reported a round as over and now counts its cards anew: a window had covered the table. These are the
-    cards of before, only their numbers are new.
-    """
-
-    #: Cards that it has taken back and not reported again, by their old numbers.
-    gone: dict[int, CardSeen] = field(default_factory=dict)
-    #: Cards that it had counted a second time before it took the first ones back: which is which, by the old numbers.
-    twins: dict[int, CardSeen] = field(default_factory=dict)
-    #: Cards of other players that have not been seen again, by their numbers. They may still be covered.
-    unseen: dict[int, CardSeen] = field(default_factory=dict)
-    #: What it has counted since then and is none of the cards of before.
-    others: list[CardSeen] = field(default_factory=list)
-    #: The cards that were typed in since then.
-    typed: frozenset[int] = frozenset()
-    #: Cards of before that it had taken back already when this began.
-    waiting: tuple[int, ...] = ()
-    #: The new numbers.
-    numbers: set[int] = field(default_factory=set)
-
-
 # -- Working state while replaying --
 
 
@@ -405,8 +384,8 @@ class _Replay:
     advised: Mapping[HandQuery, Action] = field(default_factory=dict)
     #: What was said about this round when it seemed to be over before.
     kept: list[_Kept] = field(default_factory=list)
-    #: The first number of each card that the screen has counted anew, by its present one.
-    first_number: Mapping[int, int] = field(default_factory=dict)
+    #: All the numbers that a card has had, if there were several, by its present one.
+    numbers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     table: _Table = field(default_factory=_Table)
     cards: dict[int, _Card] = field(default_factory=dict)
     #: The cards typed in during this shoe that count as typed, oldest first.
@@ -553,9 +532,10 @@ class _Replay:
         )
         ids = [i for h in self.hands for i in h.cards]
         late = {card.card_id for cards in self.late.values() for card in cards}
-        first = tuple(self.first_number.get(i, i) for i in ids)
+        numbers = [self.numbers.get(i, (i,)) for i in ids]
+        known_by = (*(first for first, *_ in numbers), *(i for _, *others in numbers for i in others))
         return MyRound(
-            first, hands, self.values(self.dealer), self.insured, open, late.issuperset(ids), assumed
+            known_by, hands, self.values(self.dealer), self.insured, open, late.issuperset(ids), assumed
         )
 
     def twins_in_doubt(self) -> dict[int, _Card]:
@@ -1146,12 +1126,14 @@ class GameSession:
         self._collected: set[tuple[int, int]] = set()  # (shoe, round) whose decisions are in the outbox
         self._outbox: list[tuple[int, Draft]] = []
         self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
-        self._recount = _Recount()  # in this round
-        #: When the present watch first counted a card that had been counted before, by id. The journal keeps the
-        #: earlier time, but this is the one the screen reports if it ever counts the card anew.
-        self._counted_at: dict[int, float] = {}
-        #: The number under which each of those was counted first. The money knows the rounds by these.
-        self._first_number: dict[int, int] = {}
+        #: All the numbers that a card has had, first one first, if there were several, by its present one. The money
+        #: knows the rounds by these.
+        self._numbers: dict[int, tuple[int, ...]] = {}
+        #: The cards that the screen has taken back in the round that it sees now. One that comes again is not a new one,
+        #: it only lies somewhere else.
+        self._taken_back: set[int] = set()
+        #: The entry for the last round that the screen has reported as over, unless the user had said so before.
+        self._reported_over: NewRound | None = None
         #: The move that was advised for the cards, as far as advice has been shown.
         self._advised: dict[HandQuery, Action] = {}
         self._table_shows = _Table()
@@ -1172,26 +1154,27 @@ class GameSession:
             self._look.since.append(item)
         match item:
             case CardSeen():
-                if not (self._is_back(item) or self._uncovered(item)):
-                    name = self._name_given(item)
-                    known = item if name is None or name.label is None else replace(item, label=name.label)
-                    if (typed := self._typed_for(known)) is not None:
-                        self._add(_counted_with(item, typed))
-                    if name is not None:
-                        self._add(replace(name, card_id=item.card_id, implied=True))
+                if not (self._lies_elsewhere(item) or self._uncovered(item)):
+                    self._add_seen(item)
+            case CardRetracted(card_id=card_id):
+                self._taken_back.add(card_id)
+                if self._is_counted(card_id):
                     self._add(item)
-            case CardRetracted():
-                self._take_back(item)
             case CardRelabelled(card_id=card_id):
                 self._add(item)
                 self._match_again(card_id)
-            case HandsLayout(hands=groups):
-                if not self._is_old_news(groups):
-                    self._add(item)
+            case HandsLayout():
+                self._add(item)
+            case RoundGoesOn():
+                self._take_out_the_end(item)
             case NewRound() | StartNewRound():
-                self._forget_look(undoable=self._table_in_use)
-                if self._table_in_use:
-                    self._add(item if isinstance(item, NewRound) else NewRound(0.0, Source.MANUAL))
+                ends = item if isinstance(item, NewRound) else NewRound(0.0, Source.MANUAL)
+                in_use = self._table_in_use
+                self._forget_look(undoable=in_use)
+                if in_use:
+                    self._add(ends)
+                if ends.source is Source.SCREEN:
+                    self._taken_back, self._reported_over = set(), ends if in_use else None
             case ShuffleSeen(needs_confirmation=True):
                 question = ShuffleQuestion(item.reason or "The shoe may have been shuffled.")
                 self._asking = replace(self._asking, seen=question)
@@ -1280,6 +1263,16 @@ class GameSession:
         if zone is Zone.PLAYER and item.hand is not None and item.hand < len(hands):
             joins = next(iter(hands[item.hand].cards), None)
         self._add(CardSeen(self._next_id, label, zone, 0.0, Source.MANUAL, joins=joins))
+
+    def _add_seen(self, card: CardSeen) -> None:
+        """A card on the screen. It may be one that was typed in."""
+        said = self._taken_out(card.card_id)
+        known = card if said is None or said.label is None else replace(card, label=said.label)
+        if (typed := self._typed_for(known)) is not None:
+            self._add(_counted_with(card, typed))
+        if said is not None:
+            self._add(replace(said, implied=True))
+        self._add(card)
 
     def _typed_for(self, seen: CardSeen, among: Container[int] | None = None) -> int | None:
         """The card typed in while watching that this one on the screen seems to be, if any. It must be of the same
@@ -1404,163 +1397,112 @@ class GameSession:
             self._state.apply(entry)
             self._check_shoe()
 
-    # .. a table that was only covered ..
+    # .. cards and rounds that the screen sees otherwise now ..
 
-    def _take_back(self, item: CardRetracted) -> None:
-        """The screen takes a card back. If its round has been reported over, a window only covered the table, and the
-        screen counts the cards anew. They are the same ones under new numbers, so the round goes on where it was.
+    def _is_counted(self, card_id: int) -> bool:
+        return any(isinstance(e, CardSeen) and e.card_id == card_id for e in self._journal)
+
+    def _lies_elsewhere(self, card: CardSeen) -> bool:
+        """Has the screen just taken this card back, because it is somebody else's? It is the same card still, and it
+        was dealt when it was.
         """
-        recount, back = self._recount, self._open_again(item.card_id)
-        if back is not None:
-            recount = self._recount = back
-        self._add(item)
-        for old in (*recount.waiting, item.card_id):
-            if (card := self._seen_in_this_round(old)) is None:
-                continue
-            recount.unseen.pop(old, None)
-            if (twin := recount.twins.pop(old, None)) is not None:
-                self._now_called(card, twin)
-            else:
-                recount.gone[old] = card
-        recount.waiting = ()
-        if not any(twin.zone is not Zone.OTHER for twin in recount.twins.values()):
-            new, recount.others = recount.others, []
-            for seen in new:  # it may be a card that was typed in
-                self._match_again(seen.card_id)
-
-    def _open_again(self, card_id: int) -> _Recount | None:
-        """If this card, which is taken back, shows that the last round was not over, then its end comes out of the
-        journal.
-        """
-        end = self._start_of_round() - 1
-        if end < 0 or not isinstance(ends := self._journal[end], NewRound):
-            return None
-        start = self._start_of_round(end)
-        old = {i: e for i, e in _on_the_screen(self._journal[start:end]).items() if i > self._first_id}
-        if card_id not in old:
-            return None
-        gone = [e for e in self._journal[end:] if isinstance(e, CardRetracted) and e.card_id in old]
-        there = old.keys() - {card_id, *(e.card_id for e in gone)}
-        if ends.source is Source.MANUAL and any(old[i].zone is not Zone.OTHER for i in there):
-            return None  # the user's word stands, unless the whole round is counted anew
-        self._journal = [e for e in self._journal if e not in gone]
-        self._replay()
-        hands = next((len(p.hands) for p in self._state.history if p.ends is ends), 0)
-        if isinstance(before := self._journal[end - 1], _Unanswered):
-            self._covered |= before.covered
-        round_, since = self._opened(end)
-        read_as = _read_as([*round_, *since])
-        new, twins = list(_on_the_screen(since).values()), {}
-        for i, card in old.items():
-            same = (e for e in new if e.zone is card.zone and read_as[e.card_id] == read_as[i])
-            if (twin := next(same, None)) is not None:
-                twins[i] = twin
-                new.remove(twin)
-        numbers = {twin.card_id for twin in twins.values()}
-        since = [
-            e
-            for e in since
-            if not (isinstance(e, HandsLayout) and _says_nothing_new(e.hands, numbers, max(1, hands)))
-        ]
-        self._journal[start:] = [*round_, *since, *gone]
-        self._hold_the_rules()
-        self._replay()
-        typed = (e.card_id for e in since if isinstance(e, CardSeen) and e.source is Source.MANUAL)
-        unseen = {i: e for i, e in old.items() if e.zone is Zone.OTHER}
-        return _Recount(
-            twins=twins,
-            unseen=unseen,
-            others=new,
-            typed=frozenset(typed),
-            waiting=tuple(e.card_id for e in gone),
-        )
-
-    def _seen_in_this_round(self, card_id: int) -> CardSeen | None:
-        """The card on the screen, as it was counted."""
-        entries = self._journal[self._start_of_round() :]
-        return next(
-            (
-                e
-                for e in entries
-                if isinstance(e, CardSeen) and e.card_id == card_id and e.source is Source.SCREEN
-            ),
-            None,
-        )
-
-    def _is_back(self, seen: CardSeen) -> bool:
-        """Is this a card that the screen has taken back in this round, and now reports under another number? It keeps
-        the time at which it was first counted. One of another player that was still covered then has a new time.
-        """
-        recount = self._recount
-        read_as = _read_as(self._journal[self._start_of_round() :])
-        old = [
-            e
-            for i, e in recount.gone.items()
-            if e.zone is seen.zone and self._counted_at.get(i, e.t) == seen.t
-        ]
-        old = [e for e in old if read_as[e.card_id] == seen.label] or old
-        old = old or [
-            e
-            for i, e in recount.unseen.items()
-            if i not in recount.twins and e.zone is seen.zone and read_as[i] == seen.label
-        ]
-        if not old:
+        i = card.card_id
+        if i not in self._taken_back or not self._is_counted(i):
             return False
-        recount.gone.pop(old[0].card_id, None)
-        recount.unseen.pop(old[0].card_id, None)
-        self._now_called(old[0], seen)
-        if (typed := self._typed_for(seen, recount.typed)) is not None:  # typed in while it was covered
-            self._add(_counted_with(seen, typed))
+        # In another place it may be another typed card, unless the user has said that it is that one.
+        settled = any(isinstance(e, _SameAnswer) and e.card_id == i and e.same for e in self._journal)
+        self._journal = [
+            e
+            for e in _put_elsewhere(self._journal, card)
+            if settled or not (isinstance(e, _SameCard | _MaybeSame) and e.seen_id == i)
+        ]
+        self._replay()
+        self._match_again(i)
         return True
 
-    def _name_given(self, seen: CardSeen) -> _Confirmed | None:
-        """What the user has said about this card, if the screen has taken it back to report it somewhere else: it is
-        another player's, or the first one of the next round.
+    def _taken_out(self, card_id: int) -> _Confirmed | None:
+        """The screen had taken this card for one of the last round, but it is the first one of the next. So it comes
+        out of the journal, and this is what the user has said about it.
         """
-        before = self._start_of_round() - 1
-        entries = self._journal[self._start_of_round(before) if before > 0 else 0 :]
-        read_as = _read_as(entries)
-        gone = {e.card_id for e in entries if isinstance(e, CardRetracted)}
-        same = {
-            e.card_id
-            for e in entries
-            if isinstance(e, CardSeen)
-            and e.card_id in gone
-            and self._counted_at.get(e.card_id, e.t) == seen.t
-            and read_as.get(e.card_id) == seen.label
-        }
-        said = (e for e in reversed(entries) if isinstance(e, _Confirmed) and e.card_id in same)
-        return next(said, None)
+        said: _Confirmed | None = None
+        rest: list[_Entry] = []
+        for entry in self._journal:
+            match entry:
+                case _Confirmed(card_id=i) if i == card_id:
+                    said = entry
+                case (
+                    CardSeen(card_id=i)
+                    | CardRelabelled(card_id=i)
+                    | CardRetracted(card_id=i)
+                    | _SameAnswer(card_id=i)
+                    | _SameCard(seen_id=i)
+                    | _MaybeSame(seen_id=i)
+                ) if i == card_id:
+                    pass
+                case _:
+                    rest.append(entry)
+        if len(rest) < len(self._journal):
+            self._journal = rest
+            self._replay()
+        return said
 
-    def _now_called(self, card: CardSeen, seen: CardSeen) -> None:
-        """The card is still there, and nothing about it has changed but its number, and how clearly it is read."""
-        start, old, new = self._start_of_round(), card.card_id, seen.card_id
-        entries = [
-            e
-            for e in self._journal[start:]
-            if not (isinstance(e, CardRetracted) and e.card_id == old)
-            and not (isinstance(e, CardSeen) and e.card_id == new)
-        ]
-        now = replace(
-            seen,
-            joins=card.joins,
-            needs_confirmation=card.needs_confirmation and seen.needs_confirmation,
-            turned=card.turned or seen.turned,
+    def _take_out_the_end(self, item: RoundGoesOn) -> None:
+        """The screen has reported the last round as over, but a window had only covered the table. So the round goes on
+        where it was. What came after its end belongs to it, too, up to where the user has ended it, if they have.
+        """
+        for second, first in item.twice:
+            others = self._numbers.pop(second, (second,))
+            self._numbers[first] = (*self._numbers.get(first, (first,)), *others)
+        self._journal = _counted_once(self._journal, dict(item.twice))
+        ends, self._reported_over = self._reported_over, None
+        end = next((n for n, e in enumerate(self._journal) if e is ends), None)
+        if end is None:  # the user had ended it before, or has taken that back
+            self._replay()
+            return
+        start, before = self._start_of_round(end), self._journal[end - 1]
+        round_, rest = self._opened(end)
+        next_end = (n for n, e in enumerate(rest) if isinstance(e, NewRound | _Shuffled))
+        n = next(next_end, len(rest))
+        # How the cards of the round lie in hands is known. If more of them have come, the screen says it again.
+        since = [e for e in rest[:n] if not isinstance(e, HandsLayout)]
+        rules = [e for e in (*round_, *since) if isinstance(e, _TableRules)][-1:]
+        whole = [*rules, *(e for e in (*round_, *since) if not isinstance(e, _TableRules))]
+        covered = self._covered
+        self._covered = set(before.covered) if isinstance(before, _Unanswered) else set()
+        self._journal = [*self._journal[:start], *whole]
+        self._replay()
+        self._find_again(
+            {e.card_id for e in round_ if isinstance(e, CardSeen)}.intersection(item.cards), since
         )
-        self._journal[start:] = _with_cards(entries, {old: now})
-        self._remember({old: seen})
-        self._recount.numbers.add(new)
+        if later := rest[n:]:
+            self._journal += later
+            self._covered = covered
+        self._hold_the_rules()
         self._replay()
 
-    def _remember(self, taken: Mapping[int, CardSeen]) -> None:
-        """These cards have new numbers. The keys are the old ones."""
-        for old, seen in taken.items():
-            self._counted_at[seen.card_id] = seen.t
-            self._first_number[seen.card_id] = self._first_number.get(old, old)
-
-    def _is_old_news(self, groups: tuple[tuple[int, ...], ...]) -> bool:
-        """The screen says how my cards lie in hands. After it has counted them anew that is known already."""
-        return _says_nothing_new(groups, self._recount.numbers, len(self._state.hands))
+    def _find_again(self, old: Container[int], since: Sequence[_Entry]) -> None:
+        """Cards that were typed in while the table was covered may be ``old`` ones, and those that the screen has seen
+        since then may be ones that had been typed in.
+        """
+        cards = [e for e in since if isinstance(e, CardSeen)]
+        typed = {e.card_id for e in cards if e.source is Source.MANUAL}
+        for i, card in [(i, c) for i, c in self._state.cards.items() if i in old]:
+            partner = self._state.typed_as.get(i)
+            if partner in typed or i in self._state.answers:
+                continue
+            same = self._typed_for(replace(card.event, label=card.label, joins=i), typed)
+            if same is None:
+                continue
+            if partner is None:
+                self._add(_counted_with(card.event, same))
+            elif card.event.zone is not Zone.OTHER:  # it has been typed in twice
+                self._journal = [
+                    e for e in self._journal if not (isinstance(e, CardSeen) and e.card_id == same)
+                ]
+                self._replay()
+        for card in cards:
+            if not self._uncovered(card):
+                self._match_again(card.card_id)
 
     def _opened(self, end: int) -> tuple[list[_Entry], list[_Entry]]:
         """The entries of the round that ends there, as if it had not ended, and those that come after that. What was
@@ -1578,6 +1520,11 @@ class GameSession:
             round_.append(_Kept(past.hands, past.said))
         return round_, [e for e in rest[1:] if not (isinstance(e, _Said) and e.ends is ends)]
 
+    def _remember(self, taken: Mapping[int, CardSeen]) -> None:
+        """These cards have new numbers. The keys are the old ones."""
+        for old, seen in taken.items():
+            self._numbers[seen.card_id] = (*self._numbers.get(old, (old,)), seen.card_id)
+
     # .. watching begins ..
 
     def first_look(self, events: Iterable[TableEvent]) -> None:
@@ -1591,11 +1538,13 @@ class GameSession:
         self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = max((e.card_id for e in self._journal if isinstance(e, CardSeen)), default=0)
         self._first_id = max(0, self._first_id)
+        self._taken_back, self._reported_over = set(), None
         self._take_look(tuple(_renumbered(e, self._first_id) for e in events))
 
     def _take_look(self, events: tuple[TableEvent, ...], same: bool | None = None) -> None:
         """``same`` is the user's answer, if the question has been asked already."""
         lying, later = _until_cleared(events)
+        lying = _once_each(lying)
         shown = _shown(lying)
         end = self._end_of_known_round()
         known = self._known_round(self._as_it_is_now(end)[0])
@@ -1737,7 +1686,10 @@ class GameSession:
         card = min(known, key=lambda c: c.zone is not seen.zone)
         self._remember({card.id: seen})
         start = self._start_of_round()
-        self._journal[start:] = _with_cards(self._journal[start:], {card.id: seen})
+        round_ = [
+            e for e in self._journal[start:] if not (isinstance(e, CardSeen) and e.card_id == seen.card_id)
+        ]
+        self._journal[start:] = _with_cards(round_, {card.id: seen})
         self._covered.discard(card.id)
         self._replay()
         return True
@@ -1750,7 +1702,7 @@ class GameSession:
         self._look = None
         if same is not look.same:
             self._journal, self._asking, self._next_id = list(look.journal), look.asking, look.typed
-            self._target, self._recount = None, _Recount()
+            self._target, self._taken_back, self._reported_over = None, set(), None
             self._hold_the_rules()
             self._replay()
             self._take_look(look.events, same)
@@ -1768,7 +1720,6 @@ class GameSession:
         self._target, self._card_put_in = None, False
         self._look = None
         self._covered = set()
-        self._recount = _Recount()
 
     # .. shuffles ..
 
@@ -1817,7 +1768,6 @@ class GameSession:
     def _undo(self) -> None:
         """Take back the last thing that happened, whole. The mode is no such thing, it is a choice."""
         manual = self.manual
-        self._recount = _Recount()
         asking = replace(self._asking, counted=None)  # if it still does not fit, that will be noticed
         for n in reversed(range(len(self._journal))):
             entry = self._journal[n]
@@ -1931,7 +1881,7 @@ class GameSession:
             said=said,
             advised=self._advised,
             table=self._table_shows,
-            first_number=self._first_number,
+            numbers=self._numbers,
             right_first=journal[start - 1].right_first if start else self._right_first_at_first,
         )
         for entry in journal[start:]:
@@ -2193,36 +2143,6 @@ def _round_start(entries: Sequence[_Entry], end: int | None = None) -> int:
     return start
 
 
-def _on_the_screen(entries: Iterable[_Entry]) -> dict[int, CardSeen]:
-    """The cards that the screen has shown in these entries and not taken back, by id."""
-    cards: dict[int, CardSeen] = {}
-    for entry in entries:
-        if isinstance(entry, CardSeen) and entry.source is Source.SCREEN:
-            cards[entry.card_id] = entry
-        elif isinstance(entry, CardRetracted):
-            cards.pop(entry.card_id, None)
-    return cards
-
-
-def _read_as(entries: Iterable[_Entry]) -> dict[int, str]:
-    """What the screen last took each of its cards for, by id."""
-    labels: dict[int, str] = {}
-    for entry in entries:
-        match entry:
-            case CardSeen(card_id=i, label=label, source=Source.SCREEN):
-                labels[i] = label
-            case CardRelabelled(card_id=i, label=label) if i in labels:
-                labels[i] = label
-    return labels
-
-
-def _says_nothing_new(groups: tuple[tuple[int, ...], ...], numbers: Container[int], hands: int) -> bool:
-    """Is this layout only about cards with these ``numbers``, which the screen has counted anew, and does it show no
-    more hands than there were? How the cards came to lie so was seen better the first time.
-    """
-    return len(groups) <= hands and all(i in numbers for group in groups for i in group)
-
-
 def _counted_with(seen: CardSeen, typed_id: int) -> _SameCard | _MaybeSame:
     """What a card on the screen is to a typed one of the same value in the same place. In a hand of mine or of the
     dealer it is taken to be that card. Among the other players it is more likely another hand's card.
@@ -2250,7 +2170,7 @@ def _truth(entries: Iterable[_Entry]) -> dict[int, str | None]:
     """The last word on every card that was read again or named by the user.
 
     The user knows better than a second reading. But when the tracker takes a card back, it goes in any case: if it
-    lies there after all, it is reported under a new number.
+    lies there after all, it is reported again.
     """
     truth: dict[int, str | None] = {}
     named: set[int] = set()
@@ -2275,6 +2195,9 @@ def _renumbered[T](item: T, first: int) -> T:
             return replace(item, card_id=i + first)
         case HandsLayout(hands=groups):
             return replace(item, hands=tuple(tuple(i + first for i in group) for group in groups))
+        case RoundGoesOn(cards=cards, twice=twice):
+            twice = tuple((second + first, i + first) for second, i in twice)
+            return replace(item, cards=tuple(i + first for i in cards), twice=twice)
     return item
 
 
@@ -2300,6 +2223,27 @@ def _shown(events: Iterable[TableEvent]) -> list[same_round.Shown]:
     return list(cards.values())
 
 
+def _once_each(events: Iterable[TableEvent]) -> tuple[TableEvent, ...]:
+    """The same, with each card that was taken back and reported again only as it was reported last."""
+    result: list[Any] = []
+    for event in events:
+        if isinstance(event, CardSeen) and any(
+            isinstance(e, CardSeen) and e.card_id == event.card_id for e in result
+        ):
+            result = _put_elsewhere(result, event)
+        else:
+            result.append(event)
+    return tuple(result)
+
+
+def _put_elsewhere(entries: Iterable[_Entry], card: CardSeen) -> list[_Entry]:
+    """The same entries, with this card where it lies now. It had been taken back."""
+    i = card.card_id
+    return [
+        e for e in _with_cards(entries, {i: card}) if not (isinstance(e, CardRetracted) and e.card_id == i)
+    ]
+
+
 def _with_cards(entries: Iterable[_Entry], taken: Mapping[int, CardSeen]) -> list[_Entry]:
     """The same entries, with each of these cards as it was seen now. The keys are the ids it had before."""
 
@@ -2314,19 +2258,53 @@ def _with_cards(entries: Iterable[_Entry], taken: Mapping[int, CardSeen]) -> lis
                 if zone is card.zone and joins is not None:
                     card = replace(card, joins=now(joins))
                 result.append(replace(card, t=t))
-            case CardSeen(joins=joins) if joins in taken:
-                result.append(replace(entry, joins=now(joins)))
             case CardRelabelled(card_id=i) if i in taken:
                 pass  # it has just been read anew
-            case _Confirmed(card_id=i) | _SameAnswer(card_id=i):
-                result.append(replace(entry, card_id=now(i)))
-            case _SameCard(seen_id=i) | _MaybeSame(seen_id=i):
-                result.append(replace(entry, seen_id=now(i)))
-            case HandsLayout(hands=groups) | _Kept(hands=groups):
-                result.append(replace(entry, hands=tuple(tuple(now(i) for i in group) for group in groups)))
             case _:
-                result.append(entry)
+                result.append(_about(entry, now))
     return result
+
+
+def _counted_once(entries: Iterable[_Entry], first: Mapping[int, int]) -> list[_Entry]:
+    """The same entries without the cards that the screen has counted a second time. ``first``: the number that each of
+    them had before, by the second one. What was said about the card under that number is said about the same card.
+    """
+    entries = list(entries)
+    about_typed = (_SameCard, _MaybeSame, _SameAnswer)
+    settled = {_seen_id(e) for e in entries if isinstance(e, about_typed)}
+    result: list[_Entry] = []
+    for entry in entries:
+        match entry:
+            case CardSeen(card_id=i) | CardRelabelled(card_id=i) | CardRetracted(card_id=i) if i in first:
+                pass
+            case _Confirmed(card_id=i, label=None) if i in first:
+                pass  # no card, that is, none that had not been counted
+            case _SameCard() | _MaybeSame() | _SameAnswer() if first.get(_seen_id(entry)) in settled:
+                pass
+            case _:
+                result.append(_about(entry, lambda i: first.get(i, i)))
+    return result
+
+
+def _seen_id(entry: _SameCard | _MaybeSame | _SameAnswer) -> int:
+    """Which card on the screen this is about."""
+    return entry.card_id if isinstance(entry, _SameAnswer) else entry.seen_id
+
+
+def _about(entry: _Entry, now: Callable[[int], int]) -> _Entry:
+    """The same entry about the same cards under other numbers. A card that was seen keeps its own."""
+    match entry:
+        case CardSeen(joins=int(i)):
+            return replace(entry, joins=now(i))
+        case _Late(card=CardSeen(joins=int(i)) as card):
+            return replace(entry, card=replace(card, joins=now(i)))
+        case _Confirmed(card_id=i) | _SameAnswer(card_id=i):
+            return replace(entry, card_id=now(i))
+        case _SameCard(seen_id=i) | _MaybeSame(seen_id=i):
+            return replace(entry, seen_id=now(i))
+        case HandsLayout(hands=groups) | _Kept(hands=groups):
+            return replace(entry, hands=tuple(tuple(now(i) for i in group) for group in groups))
+    return entry
 
 
 def _read_differently(seen: CardSeen, now: str, before: str | None) -> CardSeen:

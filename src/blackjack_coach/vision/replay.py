@@ -125,7 +125,8 @@ def _shuffles(score: Score) -> str:
 
 
 def is_clean(score: Score) -> bool:
-    return score.missed == score.doubled == 0
+    """In a round that is torn and goes on, cards count twice for a moment. The score of doubled ones no longer tells."""
+    return score.missed == score.doubled == score.rounds_torn == 0
 
 
 def shoes_to_play(count: int, first: int, large: int = 0) -> list[Shoe]:

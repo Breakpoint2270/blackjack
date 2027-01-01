@@ -326,7 +326,7 @@ def test_a_named_bet_is_not_lost_when_its_round_is_taken_back_and_entered_again(
     money = money_with()
     money.follow([dealing(1)], S17)
     money.say(100.0)
-    money.follow([], S17)  # a wrong card was taken back, or a window covered the table
+    money.follow([], S17)  # a wrong card was taken back
     money.offer(30.0)
     money.follow([won(3)], S17)
 
@@ -343,14 +343,41 @@ def test_a_bet_named_for_the_next_round_outlasts_cards_that_were_taken_for_mine(
     assert money.balance == 1100.0
 
 
-def test_a_round_seen_again_keeps_the_bet_it_was_dealt_for() -> None:
+def test_a_round_entered_again_keeps_the_bet_it_was_dealt_for() -> None:
     money = money_with()
     money.follow([won(1)], S17)
-    money.follow([], S17)  # the window over the table made it look cleared
+    money.follow([], S17)
     money.offer(40.0)  # worked out from what was seen until then
     money.follow([won(3)], S17)
 
     assert money.balance == 1025.0
+
+
+def test_a_round_that_goes_on_keeps_its_bet_and_leaves_none_to_the_next_one() -> None:
+    """A window had covered it, and when its cards were counted a second time they seemed to be another round."""
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    money.offer(40.0)
+    money.follow([won(1), dealing(3)], S17)
+    assert money.stake == 40.0
+
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10,), open=True)], S17)
+    assert money.stake == 25.0
+    money.offer(60.0)
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10, 7)), dealing(5)], S17)
+    assert money.stake == 60.0 and money.balance == 1025.0
+
+
+@pytest.mark.parametrize("named_before", [False, True])
+def test_a_bet_named_for_cards_that_were_counted_a_second_time_is_that_of_their_round(named_before) -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    if named_before:
+        money.say(50.0)
+    money.follow([won(1), dealing(3)], S17)
+    money.say(100.0)
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10, 7))], S17)
+    assert money.balance == 1100.0
 
 
 def test_the_bet_of_a_round_that_was_never_mine_is_not_carried_to_another_one() -> None:

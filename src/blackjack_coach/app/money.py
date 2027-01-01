@@ -35,7 +35,8 @@ type Cards = tuple[tuple[int, ...], tuple[int, ...]]
 class MyRound:
     """A round in which I had cards."""
 
-    #: The ids of my cards, which tell the round apart from all others.
+    #: The ids of my cards, which tell the round apart from all others. Those that they have had before, or for a while,
+    #: are among them.
     ids: tuple[int, ...]
     hands: tuple[Played, ...]
     dealer: tuple[int, ...]
@@ -145,7 +146,8 @@ class Bankroll:
     app starts to watch again, and it must not be counted a second time.
 
     A round is told apart from all others by the ids of my cards in it. These change when cards are taken back and
-    entered again, so the bet of a round that is gone is held ready for the one that takes its place.
+    entered again, so the bet of a round that is gone is held ready for the one that takes its place. And a round may
+    turn out to be the one before it, which a window had only covered. Then that one has the ids of both.
     """
 
     def __init__(self, balance: float, *, min_bet: float, counted: Cards | None = None) -> None:
@@ -266,7 +268,7 @@ class Bankroll:
         self._after_empty = False
 
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
-        """A wrong card was taken back, or a window covered the table and its cards were counted anew."""
+        """A wrong card was taken back, or the user has entered the round anew."""
         ids = {i for played in known for i in played.ids}
         for played in self._rounds:
             if not ids.isdisjoint(played.ids):
@@ -279,7 +281,9 @@ class Bankroll:
                 self._taken_back = self._stake(played), _cards_of(played), named
 
     def _take_stake(self, played: MyRound) -> None:
-        stake = next((self._stakes[i] for i in played.ids if i in self._stakes), None)
+        # What the user has named holds, and of two such bets the newer one.
+        named = [i for i in reversed(played.ids) if i in self._named]
+        stake = next((self._stakes[i] for i in (*named, *played.ids) if i in self._stakes), None)
         if stake is None:
             taken_back, self._taken_back = self._taken_back, None
             if self._said is not None and not played.added_later:  # what was said is about a round to come
@@ -297,7 +301,7 @@ class Bankroll:
                 return
             # Cards of mine were dealt, so something was bet.
             stake = (taken_back[0] if again else self._offer) or self.min_bet
-        elif self._named.intersection(played.ids):
+        elif named:
             self._named.update(played.ids)
         self._stakes.update(dict.fromkeys(played.ids, stake))
 

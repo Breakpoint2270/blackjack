@@ -30,7 +30,6 @@ from blackjack_coach.interfaces import (
     AppCommand,
     Calibration,
     CardQuestion,
-    CardRetracted,
     CardSeen,
     CorrectCard,
     CountCard,
@@ -59,6 +58,8 @@ from blackjack_coach.interfaces import (
 from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
 from blackjack_coach.vision.rows import look_at
+
+from .test_session import AT_ONCE, BIT_BY_BIT, a_window_passes
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
 ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
@@ -1052,16 +1053,20 @@ def test_a_named_bet_stays_with_a_card_taken_back_and_typed_again(play):
     assert state.last_round == LastRound(100.0, 100.0)
 
 
-def test_a_named_bet_stays_with_a_round_that_a_window_covered_for_a_while(play):
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_the_bet_stays_with_a_round_that_a_window_covered_for_a_while(play, way):
     config = AppConfig(vision=VisionConfig(calibration=TABLE))
     player = play(config, Mode.SCREEN, ask_amount=told(100.0))
-    player.sees(seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    table = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    player.sees(*table)
     player.do(AppCommand.CHANGE_BET)
-    player.sees(NewRound(5.0))  # what is reported when the table is out of sight
-    again = (seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "9"))
-    state = player.sees(CardRetracted(1), CardRetracted(2), CardRetracted(3), *again)
+    state = player.sees(*a_window_passes(*table, way=way))
+    assert state.stake == 100 and state.last_round is None
 
-    assert state.stake == 100
+    state = player.sees(seen(300, "7", Zone.DEALER), NewRound(400.0))
+    assert state.last_round == LastRound(100.0, 100.0)
+    state = player.sees(seen(401, "10"), seen(402, "10", Zone.DEALER), seen(403, "9"))
+    assert state.stake != 100
 
 
 @pytest.mark.parametrize("how", [AppCommand.MODE_SCREEN, AppCommand.CALIBRATE])

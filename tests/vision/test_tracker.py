@@ -3287,6 +3287,21 @@ def test_an_ace_that_lands_beside_others_has_not_moved_over_with_them(seen):
     assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A"])
 
 
+def test_an_ace_that_is_pushed_aside_is_not_the_one_before_it_that_has_moved_over():
+    """It lay still for two pictures only. When its hand closes up, one of three others can still be read at the left end,
+    and together with that one it looks like a hand that has moved over a little."""
+    table = Table(still_there=lambda place: True)
+    aces = "Ao@258,300 Ao@279,300 Ao@300,300"
+    table.show(f"{ROUND} {aces}", pictures=10)
+    for place in ("770,100", "500,210", "374,275", "328,296"):
+        table.show(f"{ROUND} {aces} Ao@{place}")
+    table.show(f"{ROUND} {aces} Ao@321,300", pictures=2)
+    for x in (315, 307, 305, 305):
+        table.show(f"{ROUND} Ao@257,300 Ao@{x},300")
+    table.show(f"{ROUND} Ao@257,300 Jo@324,300", pictures=10)
+    assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A", "J"])
+
+
 def test_a_card_that_lands_while_the_last_one_is_covered_is_not_an_old_one_that_closed_up():
     """Of my five, two, four and ace, only the two and the ace can still be read. The next four lands on the ace, so that it
     looks as if the ace had been taken away and the old four had moved over."""

@@ -864,6 +864,20 @@ class TestLookingAgain:
         assert cards_of(s) == [("3", "5")]
         assert s.questions() == ()
 
+    @pytest.mark.parametrize("now", ["misread again", "read rightly"])
+    @pytest.mark.parametrize("wrong", [1, 3])
+    def test_so_does_one_beside_another_card_of_the_rank_that_it_was_read_as(self, wrong, now):
+        """Two nines, one of which is a six. If only one of them is read as a nine now, that is the real one."""
+        table = (seen(1, "9"), seen(2, "K", Zone.DEALER), seen(3, "9", joins=1))
+        s = play(screen(), *table, CorrectCard(wrong, "6"))
+        before = cards_of(s)
+        if now == "read rightly":
+            table = tuple(replace(c, label="6") if c.card_id == wrong else c for c in table)
+        s.first_look(table)
+        assert s.unseen == remove_cards(EIGHT, (9, 10, 6))
+        assert cards_of(s) == before
+        assert s.questions() == ()
+
     def test_what_is_no_card_stays_none(self):
         s = play(screen(), *self.TABLE, seen(4, "7", joins=3), CorrectCard(4, None))
         s.first_look([*self.TABLE, seen(4, "7", joins=3)])
@@ -1232,14 +1246,14 @@ class TestACoveredTable:
 
     LATE = Rules(surrender="late")
 
-    def uncovered(self, session, *again):
+    def uncovered(self, session, *cards):
         """The table is found again: what was counted is taken back, and the same cards are reported once more."""
-        play(session, NewRound(5.0), CardRetracted(1), CardRetracted(2), CardRetracted(3), *again)
+        play(session, NewRound(5.0), CardRetracted(1), CardRetracted(2), CardRetracted(3), *cards)
 
     def test_a_surrender_that_was_reported_stays(self):
         s = play(screen(self.LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"))
         play(s, ReportAction(Action.SURRENDER))
-        self.uncovered(s, seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+        self.uncovered(s, again(4, "10", 1), again(5, "10", 2, Zone.DEALER), again(6, "6", 3))
 
         (now,) = s.my_rounds()
         assert now.hands == (Played((10, 6), surrendered=True),)
@@ -1248,7 +1262,7 @@ class TestACoveredTable:
     def test_a_double_that_was_reported_before_its_card_came_stays(self):
         s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"))
         play(s, ReportAction(Action.DOUBLE))
-        self.uncovered(s, seen(4, "5"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+        self.uncovered(s, again(4, "5", 1), again(5, "10", 2, Zone.DEALER), again(6, "6", 3))
         play(s, seen(7, "9"))
 
         (now,) = s.my_rounds()
@@ -1258,7 +1272,7 @@ class TestACoveredTable:
         s = play(screen(), seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "6"))
         play(s, ReportAction(Action.DOUBLE), seen(4, "9"))
         play(s, NewRound(5.0), CardRetracted(1), CardRetracted(2), CardRetracted(3), CardRetracted(4))
-        play(s, seen(5, "5"), seen(6, "10", Zone.DEALER), seen(7, "6"), seen(8, "9"))
+        play(s, again(5, "5", 1), again(6, "10", 2, Zone.DEALER), again(7, "6", 3), again(8, "9", 4))
 
         (now,) = s.my_rounds()
         assert now.hands == (Played((5, 6, 9), doubled=True),)
@@ -1266,7 +1280,7 @@ class TestACoveredTable:
     def test_insurance_that_was_reported_stays(self):
         s = play(screen(), seen(1, "10"), seen(2, "A", Zone.DEALER), seen(3, "9"))
         play(s, ReportAction(Action.INSURANCE))
-        self.uncovered(s, seen(4, "10"), seen(5, "A", Zone.DEALER), seen(6, "9"))
+        self.uncovered(s, again(4, "10", 1), again(5, "A", 2, Zone.DEALER), again(6, "9", 3))
 
         (now,) = s.my_rounds()
         assert now.insured
@@ -1284,9 +1298,9 @@ class TestACoveredTable:
     def test_a_round_that_is_reported_over_twice_keeps_it_still(self):
         s = play(screen(self.LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6"))
         play(s, ReportAction(Action.SURRENDER))
-        self.uncovered(s, seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "6"))
+        self.uncovered(s, again(4, "10", 1), again(5, "10", 2, Zone.DEALER), again(6, "6", 3))
         play(s, NewRound(9.0), CardRetracted(4), CardRetracted(5), CardRetracted(6))
-        play(s, seen(7, "10"), seen(8, "10", Zone.DEALER), seen(9, "6"))
+        play(s, again(7, "10", 1), again(8, "10", 2, Zone.DEALER), again(9, "6", 3))
 
         (now,) = s.my_rounds()
         assert now.hands == (Played((10, 6), surrendered=True),)
@@ -1997,13 +2011,13 @@ class TestACoveredTableAndCardsThatWereTyped:
 
     def test_also_if_it_stays_covered(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER))
-        self.over_and_back(s, (1, 2), seen(3, "10"), seen(4, "6", Zone.DEALER))
+        self.over_and_back(s, (1, 2), again(3, "10", 1), again(4, "6", 2, Zone.DEALER))
         assert s.cards_seen == 3
         assert not s.past_rounds()
 
     def test_a_card_that_was_on_the_table_before_is_not_the_typed_one(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(10, Zone.PLAYER))
-        self.over_and_back(s, (1, 2), seen(3, "10"), seen(4, "6", Zone.DEALER))
+        self.over_and_back(s, (1, 2), again(3, "10", 1), again(4, "6", 2, Zone.DEALER))
         assert s.cards_seen == 3
         assert cards_of(s) == [("10", "10")]
 
@@ -2119,21 +2133,21 @@ class TestACoveredTableAndCardsThatWereTyped:
 
     def test_a_typed_hole_card_does_not_become_the_up_card(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "9"), AddCard(10, Zone.DEALER))
-        self.over_and_back(s, (1, 2, 3), seen(4, "10"), seen(5, "6", Zone.DEALER), seen(6, "9"))
+        self.over_and_back(s, (1, 2, 3), again(4, "10", 1), again(5, "6", 2, Zone.DEALER), again(6, "9", 3))
         assert labels(s.dealer_cards) == ["6", "10"]
         assert s.dealer_up == 6
         assert s.cards_seen == 4
 
     def test_a_typed_up_card_stays_the_up_card(self):
         s = play(screen(), seen(1, "10"), AddCard(6, Zone.DEALER), seen(2, "9"), seen(3, "10", Zone.DEALER))
-        self.over_and_back(s, (1, 2, 3), seen(4, "10"), seen(5, "9"), seen(6, "10", Zone.DEALER))
+        self.over_and_back(s, (1, 2, 3), again(4, "10", 1), again(5, "9", 2), again(6, "10", 3, Zone.DEALER))
         assert labels(s.dealer_cards) == ["6", "10"]
         assert s.cards_seen == 4
 
     def test_one_that_was_added_to_the_round_afterwards_goes_along_too(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), NewRound(50.0))
         play(s, AddCard(9, Zone.PLAYER, round=1), CardRetracted(1), CardRetracted(2))
-        play(s, seen(3, "10"), seen(4, "6", Zone.DEALER))
+        play(s, again(3, "10", 1), again(4, "6", 2, Zone.DEALER))
         assert s.cards_seen == 3
         assert not s.past_rounds()
 
@@ -2145,8 +2159,8 @@ class TestACoveredTableAndCardsThatWereTyped:
 
     def test_twice_over(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "9"), AddCard(10, Zone.DEALER))
-        self.over_and_back(s, (1, 2, 3), seen(4, "10"), seen(5, "6", Zone.DEALER), seen(6, "9"))
-        self.over_and_back(s, (4, 5, 6), seen(7, "10"), seen(8, "6", Zone.DEALER), seen(9, "9"))
+        self.over_and_back(s, (1, 2, 3), again(4, "10", 1), again(5, "6", 2, Zone.DEALER), again(6, "9", 3))
+        self.over_and_back(s, (4, 5, 6), again(7, "10", 1), again(8, "6", 2, Zone.DEALER), again(9, "9", 3))
         assert labels(s.dealer_cards) == ["6", "10"]
         assert s.cards_seen == 4
         assert not s.past_rounds()
@@ -2155,6 +2169,57 @@ class TestACoveredTableAndCardsThatWereTyped:
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), AddCard(9, Zone.PLAYER), StartNewRound())
         play(s, CardRetracted(1))
         assert [round_labels(r) for r in s.past_rounds()] == [(["6"], [["9"]], [])]
+
+
+class TestACardThatChangesItsPlace:
+    """The screen takes a card back and reports it again: it is another player's, or the first of the next round. It is
+    still the same card, so what the user has said about it holds.
+    """
+
+    TABLE = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", needs_confirmation=True))
+
+    def moved(self, said):
+        s = play(screen(), *self.TABLE, CorrectCard(3, said))
+        return play(s, CardRetracted(3), again(4, "6", 3, Zone.OTHER, needs_confirmation=True))
+
+    def test_a_corrected_card_stays_corrected(self):
+        s = self.moved("5")
+        assert labels(s.other_cards) == ["5"] and cards_of(s) == [("10",)]
+        assert s.unseen == remove_cards(EIGHT, (10, 9, 5))
+
+    def test_what_has_been_answered_is_not_asked_again(self):
+        s = self.moved("6")
+        assert labels(s.other_cards) == ["6"] and s.questions() == ()
+
+    def test_what_is_no_card_stays_none(self):
+        s = self.moved(None)
+        assert s.other_cards == () and s.cards_seen == 2
+
+    def test_also_if_it_changes_its_place_once_more(self):
+        s = play(self.moved("5"), CardRetracted(4), again(5, "6", 3))
+        assert cards_of(s) == [("10", "5")] and s.other_cards == ()
+
+    def test_the_first_card_of_the_next_round_was_counted_too_early(self):
+        s = play(
+            screen(), *self.TABLE, seen(4, "8", Zone.DEALER), seen(5, "6", Zone.OTHER), CorrectCard(5, "5")
+        )
+        play(s, CardRetracted(5), NewRound(9.0), again(6, "6", 5, Zone.OTHER))
+        assert s.round == 2 and labels(s.other_cards) == ["5"]
+
+    def test_undo_takes_it_back_with_what_was_said(self):
+        s = play(self.moved("5"), Undo())
+        assert s.cards_seen == 2
+        play(s, Undo())  # that it was taken back
+        assert cards_of(s) == [("10", "5")]
+
+    def test_a_card_added_by_hand_may_be_that_one(self):
+        s = play(screen(), *self.TABLE, CorrectCard(3, "5"), AddCard(5, Zone.OTHER))
+        play(s, CardRetracted(3), again(4, "6", 3, Zone.OTHER))
+        assert [q.card_id for q in same_card_questions(s)] == [4]
+
+    def test_another_card_is_read_as_it_shows(self):
+        s = play(screen(), *self.TABLE, CorrectCard(3, "5"), CardRetracted(3), seen(4, "6", Zone.OTHER))
+        assert labels(s.other_cards) == ["6"]
 
 
 class TestLookingAgainWithCardsThatTheScreenCannotSee:

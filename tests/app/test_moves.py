@@ -1,5 +1,7 @@
 """Surrender and double: two moves that the cards do not always show."""
 
+from dataclasses import replace
+
 import pytest
 
 from blackjack_coach.app.money import Bankroll, Played
@@ -21,7 +23,7 @@ from blackjack_coach.interfaces import (
     Zone,
 )
 
-from .test_session import NO_DEALER, manual, play, screen, seen
+from .test_session import NO_DEALER, again, manual, play, screen, seen
 
 LATE = Rules(surrender="late")
 H17_LATE = Rules(surrender="late", hit_soft_17=True)
@@ -408,8 +410,8 @@ class TestWhatWasSaidOutlastsASecondLook:
     def test_a_window_covered_the_table(self):
         s = self.round_with_my_word()
         play(s, *[CardRetracted(i) for i in (1, 2, 3, 4)])
-        play(s, seen(11, "10"), seen(12, "10", zone=Zone.DEALER), seen(13, "6"))
-        play(s, seen(14, "9", zone=Zone.DEALER), NewRound(20.0))
+        play(s, again(11, "10", 1), again(12, "10", 2, zone=Zone.DEALER), again(13, "6", 3))
+        play(s, again(14, "9", 4, zone=Zone.DEALER), NewRound(20.0))
         assert not hands(s)[0].surrendered and settled(s) == -10.0
 
     def test_it_is_not_put_on_another_hand(self):
@@ -428,6 +430,42 @@ def test_a_dealer_who_stops_short_proves_nothing_when_others_are_playing():
     told(s, Action.HIT)
     play(s, seen(11, "5", zone=Zone.DEALER), NewRound(20.0))  # he had 12; a card of his was not seen
     assert not hands(s)[0].surrendered
+
+
+class TestAMoveThatIsSaidBeforeItsCardIsEntered:
+    """The dealer has turned over already, and I notice that a card of mine is missing."""
+
+    def logged(self, s):
+        return [(d.chosen, d.query.cards, d.reported) for _, d in s.collect_decisions()]
+
+    def test_one_more_hit(self):
+        s = play(manual(), 5, dealer(10), 3, 4, dealer(8), ReportAction(Action.HIT), AddCard(6, Zone.PLAYER))
+        play(s, StartNewRound())
+        assert [(chosen, cards) for chosen, cards, _ in self.logged(s)] == [
+            (Action.HIT, (5, 3)),
+            (Action.HIT, (5, 3, 4)),
+        ]
+
+    @pytest.mark.parametrize("advised", [Action.HIT, Action.DOUBLE])
+    @pytest.mark.parametrize("move", [Action.HIT, Action.DOUBLE])
+    def test_the_third_card(self, move, advised):
+        s = play(manual(), 5, dealer(10), 6)
+        told(s, advised)
+        play(s, dealer(7), ReportAction(move), AddCard(9, Zone.PLAYER), StartNewRound())
+        assert self.logged(s)[0] == (move, (5, 6), True)
+        assert settled(s, Rules()) == (20.0 if move is Action.DOUBLE else 10.0)
+
+    @pytest.mark.parametrize("move", [Action.HIT, Action.DOUBLE])
+    def test_without_a_card_it_is_still_a_stand(self, move):
+        s = play(manual(LATE), 10, dealer(10), 6, dealer(7), ReportAction(move), StartNewRound())
+        assert self.logged(s) == [(Action.STAND, (10, 6), False)]
+        assert settled(s) == -10.0
+        assert s.past_rounds()[0].moves == (MoveView(0, Action.STAND, Action.SURRENDER, assumed=True),)
+
+    def test_a_double_that_the_rules_do_not_allow_is_a_hit(self):
+        s = play(manual(), 8, dealer(10), 8, ReportAction(Action.SPLIT), 3, 9, 9, dealer(7))
+        play(s, ReportAction(Action.DOUBLE), AddCard(2, Zone.PLAYER), StartNewRound())
+        assert not any(h.doubled for h in hands(s))
 
 
 class TestRulesThatAreChangedMidShoe:
@@ -487,10 +525,12 @@ class TestTheMoneyOfARoundThatIsOverButStillOnTheTable:
 
 
 def covered(session, *cards):
-    """Something lies over the table: the screen takes its cards back and counts them anew."""
+    """Something lies over the table: the screen takes its cards back and counts them anew. It keeps the time at which
+    it had counted each for the first time.
+    """
     for card_id in [c.card_id for c in cards]:
         session.handle(CardRetracted(card_id - 10))
-    return play(session, *cards, NewRound(40.0))
+    return play(session, *(replace(c, t=float(c.card_id - 10)) for c in cards), NewRound(40.0))
 
 
 class TestARoundWithATypedCardThatIsCountedAnew:

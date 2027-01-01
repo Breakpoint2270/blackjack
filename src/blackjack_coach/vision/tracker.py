@@ -968,7 +968,8 @@ class Tracker:
         self, hands: Sequence[_Hand], cards: Sequence[DetectedCard], alike: Alike | None = None
     ) -> _Explained:
         """Finds the known cards in a picture."""
-        out = _Explained(rest=list(cards))
+        arriving = [d for d in cards if self._is_arriving(d, cards)]
+        out = _Explained(rest=[d for d in cards if not _is_in(d, arriving)])
         # A hand that lay there until now is more likely to have moved than one that has been away for a while is
         # to be back.
         for some in ([h for h in hands if not h.away], [h for h in hands if h.away]):
@@ -984,7 +985,25 @@ class Tracker:
         for hand in hands:
             if not self._is_replaced(hand, out.seen):
                 self._find_misread(hand, out)
+        out.rest += arriving
         return out
+
+    def _is_arriving(self, place: DetectedCard, cards: Sequence[DetectedCard]) -> bool:
+        """Is it a card that is flying in, and not one that lies here or has moved over? It was read off this row a picture
+        ago, and nothing else of its rank that has gone from its place since was nearer."""
+        same = [d.box for d in cards if d.label == place.label]
+
+        def nearest(places: Iterable[Rect]) -> float:
+            gone = (box for box in places if not any(_is_still(box, there) for there in same))
+            return min((_distance(box, place.box) for box in gone), default=math.inf)
+
+        known = [c.box for c in self._cards(place.zone) if c.label == place.label and not c.hidden]
+        if any(_is_still(box, place.box) for box in known):
+            return False
+        row, room = place.box.center[1], _room(place.box)
+        read = [r.latest.box for r in self._readings if not r.missed and r.latest.label == place.label]
+        come = nearest(box for box in read if abs(box.center[1] - row) > room)
+        return come < nearest(known) and come <= _NEIGHBOURS * self._width(place.box)
 
     def _in_place(self, hand: _Hand, places: Sequence[DetectedCard]) -> dict[_Card, DetectedCard]:
         """Its cards that lie where they lay."""
@@ -994,6 +1013,22 @@ class Tracker:
             # it could be either card, though: a hand moves by half a step when it gets another one.
             spaces = [_distance(c.box, card.box) for c in hand.cards if c is not card]
             return max(3.0, min([_room(card.box), *(0.4 * space for space in spaces)]))
+
+        last = max(hand.cards, key=lambda c: c.box.x)
+
+        def is_the_last(card: _Card, place: DetectedCard) -> bool:
+            """When a hand closes up, its last card slides to about where an equal one before it lay, and covers it. It may
+            not have been counted yet."""
+            if not card.hidden and _is_still(card.box, place.box):
+                return False
+            came = [r.latest.box for r in self._readings if not r.missed and self._was_pushed_aside(r, place)]
+            if card is not last and not last.hidden and last.label == place.label:
+                came.append(last.box)
+            same = [d for d in places if d.label == place.label]
+            return any(
+                self._has_slid(box, place.box) and min(same, key=lambda d: _distance(box, d.box)) is place
+                for box in came
+            )
 
         # A buried card is not where it was last seen: what lies there is another one.
         pairs = sorted(
@@ -1005,6 +1040,7 @@ class Tracker:
             and not c.buried
             and _distance(c.box, d.box) <= reach(c)
             and (_lies_alike(c, d) or _is_still(c.box, d.box))
+            and not is_the_last(c, d)
         )
         found: dict[_Card, DetectedCard] = {}
         for _, n, m in pairs:
@@ -1509,6 +1545,7 @@ class Tracker:
         beside = _NEIGHBOURS * self._width(lay)
         return (
             before.pictures > 1
+            and (before.latest.label, before.latest.zone) == (now.label, now.zone)
             and self._has_slid(lay, now.box)
             and any(
                 abs(c.box.y - lay.y) <= _room(lay) and 0 < lay.x - c.box.x <= beside
@@ -1589,10 +1626,11 @@ class Tracker:
         """Is this a counted card on its way off the table, which has only come to a stop there for a moment?
 
         Cards leave the table by whole hands, so neither this one nor any of the others has stayed where it was. What
-        is still there after a while is something else, and so is what lies on a hand that has stayed.
+        is still there after a while is something else, and so is what lies on a hand that has stayed. And no card that
+        leaves comes back to its row.
         """
         card, place = reading.leaving, reading.latest
-        if card is None or t - reading.since >= _STUTTER:
+        if card is None or t - reading.since >= _STUTTER or self._has_flown_into_the_row(reading, card):
             return False
         if card.label == place.label and _is_another_suit(card, place, alike):
             return False

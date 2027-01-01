@@ -3249,6 +3249,44 @@ def test_a_card_that_is_pushed_aside_right_after_it_landed_does_not_start_over(n
     assert len(labels(table.events)) == 7
 
 
+def test_a_card_that_flies_in_does_not_make_a_hand_seem_to_have_moved():
+    """Only the last card of my three, nine and three can still be read when another nine is about to land beside it. For
+    one picture the two lie as far apart as the first three and the nine did."""
+    table = Table(still_there=lambda place: place.label == "3")  # half of the last one can still be seen
+    table.show("3p@400,400 9p@421,400 3p@443,400 8d@500,100", pictures=10)
+    for three, nine in ((436, "720,240"), (430, "575,330"), (429, "490,365"), (429, "452,389")):
+        table.show(f"3p@{three},400 9p@{nine} 8d@500,100")
+    events = table.show("9p@444,399 8d@500,100") + table.show("9p@443,400 8d@500,100", pictures=10)
+    assert labels(events) == ["9"]
+
+
+def test_one_ace_after_the_other_in_a_hand_that_closes_up():
+    """For each new one the last one slides to about where the one before it lay, and covers that. Then the new one lands
+    just where the last one had been."""
+    table = Table(still_there=lambda place: True)
+    table.show(f"{ROUND} Ao@300,300 Ao@321,300", pictures=10)
+    for _ in range(2):
+        for last, new in ((307, "770,121"), (301, "526,219"), (300, "392,272"), (300, "334,295")):
+            table.show(f"{ROUND} Ao@{last},300 Ao@{new}")
+        table.show(f"{ROUND} Ao@321,300", pictures=2)
+    table.show(f"{ROUND} Ao@321,300", pictures=10)
+    assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A"])
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_an_ace_that_lands_beside_others_has_not_moved_over_with_them(seen):
+    """The first two of three aces are covered. The last one and the one that is about to land lie nearly as far apart as
+    the last two did, but the last one still lies where it was. Whether what is left of them can be told or not, no card
+    of theirs leaves the table that way: it would not come back to their row."""
+    table = Table(still_there=lambda place: seen)
+    table.show(f"{ROUND} Ao@279,300 Ao@300,300 Ao@321,300", pictures=10)
+    table.show(f"{ROUND} Ao@321,300", pictures=2)
+    for place in ("770,100", "500,210", "395,277", "349,295"):
+        table.show(f"{ROUND} Ao@321,300 Ao@{place}")
+    table.show(f"{ROUND} Ao@342,300", pictures=10)
+    assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A"])
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

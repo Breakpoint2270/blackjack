@@ -46,6 +46,7 @@ from blackjack_coach.interfaces import (
     NewRound,
     NextHand,
     PanelState,
+    PickHand,
     PlayedRound,
     Rect,
     ReportAction,
@@ -1394,6 +1395,59 @@ def test_what_i_say_after_my_answer_is_what_i_did(play):
     assert state.score == (0, 1)
 
 
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+@pytest.mark.parametrize("said", [Action.DOUBLE, Action.HIT])  # wrong, and right
+def test_undo_takes_back_the_answer_and_no_card(play, say, said):
+    player = play(TESTING)
+    sixteen(player)
+    assert player.do(say(said)).score[1] == 1
+    state = player.do(Undo())
+    (hand,) = state.hands
+    assert [c.label for c in hand.cards] == ["10", "6"] and hand.status == "playing"
+    assert state.score == (0, 0) and hand.guess is None
+    assert not hand.hidden, "the best move has been on the panel"
+    state = player.do(Undo())
+    assert [c.label for c in state.hands[0].cards] == ["10"]
+
+
+def test_undo_takes_back_one_thing_after_the_other(play):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(AddCard(5, Zone.OTHER))
+    state = player.do(Undo())
+    assert not state.others and state.score == (0, 1)
+    assert player.do(Undo()).score == (0, 0)
+
+
+def test_an_answer_taken_back_before_the_maths_was_ready_may_be_given_again(play):
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), AnswerMove(Action.DOUBLE), Undo())
+    (hand,) = state.hands
+    assert [c.label for c in hand.cards] == ["10", "6"] and hand.hidden and state.score == (0, 0)
+    assert player.do(AnswerMove(Action.HIT)).score == (1, 1)
+
+
+def test_undo_does_not_stop_at_an_answer_that_is_not_shown(play):
+    """Test me has been switched off: nothing on the panel would change."""
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(AppCommand.TEST_ME)
+    assert [c.label for c in player.do(Undo()).hands[0].cards] == ["10"]
+
+
+def test_an_answer_that_was_taken_back_is_not_in_the_log(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(Undo())
+    player.do(ReportAction(Action.STAND))
+    player.do(AddCard(10), StartNewRound())
+    player.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["stand"]
+
+
 def test_what_i_did_before_the_maths_was_ready_is_done(play):
     """Nobody had named a better move by then."""
     player = play(TESTING)
@@ -1557,6 +1611,19 @@ def test_after_a_wrong_answer_a_click_leads_to_the_question_of_the_other_hand(te
     assert state.active_hand == 1 and state.hands[1].hidden
     state = tested.do(AnswerMove(Action.DOUBLE))
     assert state.score == (2, 3) and not state.hands[1].hidden
+
+
+def test_undo_takes_back_the_answers_about_both_hands_the_last_one_first(tested):
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.HIT))  # on 18
+    tested.do(PickHand(1))
+    assert tested.do(AnswerMove(Action.STAND)).score == (1, 3)  # on 11
+    state = tested.do(Undo())
+    assert state.score == (1, 2) and [h.guess is None for h in state.hands] == [False, True]
+    assert state.active_hand == 1 and tested.do(Undo()).active_hand == 0  # the click on it
+    state = tested.do(Undo())
+    assert state.score == (1, 1) and [h.guess is None for h in state.hands] == [True, True]
+    assert [len(h.cards) for h in state.hands] == [2, 2]
 
 
 def test_whether_a_split_was_right_is_shown_until_one_of_the_two_hands_has_its_card(play):

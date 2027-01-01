@@ -2088,8 +2088,13 @@ class GameSession:
         return min(self._state.active, max(0, len(self._state.hands) - 1))
 
     @property
+    def last_thing(self) -> object | None:
+        """What Undo would take back: the same thing as long as nothing else happens."""
+        return next((e for e in reversed(self._journal) if not isinstance(e, _NOT_UNDONE)), None)
+
+    @property
     def can_undo(self) -> bool:
-        return any(not isinstance(e, _NOT_UNDONE) for e in self._journal)
+        return self.last_thing is not None
 
     @property
     def target(self) -> Zone:

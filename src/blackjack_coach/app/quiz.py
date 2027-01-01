@@ -41,6 +41,11 @@ class Quiz:
         self._answers[asked] = query, action
         return True
 
+    def take_back(self, asked: Question) -> None:
+        """That answer was not meant. It counts for nothing."""
+        self._answers.pop(asked, None)
+        self._guesses.pop(asked, None)
+
     def judge(self, advice: Callable[[HandQuery], Advice | None]) -> None:
         """Hold the answers against the best moves, as far as these are known."""
         for asked, (query, action) in self._answers.items():

@@ -56,6 +56,7 @@ from ..interfaces import (
     Shuffle,
     ShuffleSeen,
     TableEvent,
+    Undo,
     UserCommand,
 )
 from ..reckoning import reckon
@@ -225,6 +226,8 @@ class Coach(QObject):
         self.quiz = Quiz()
         #: Test me: the last answer, as long as it is not known whether it was right.
         self._word: tuple[Question, HandQuery, Action] | None = None
+        #: For Undo, each answer with the last thing that had happened by then. That may be the move it stands for.
+        self._answered: dict[Question, tuple[object, bool]] = {}
         #: The hands whose best move the user has seen on the panel. Test me does not ask about them any more.
         self._on_show: set[Question] = set()
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
@@ -331,6 +334,8 @@ class Coach(QObject):
                 return
             case ReportAction(action=action) if self._is_answer(action):
                 return
+            case Undo() if self._took_back_an_answer():
+                return
         self._take_my_word()
         if self.session.starts_a_round(command):
             self._offer_the_next_bet()  # as before "New round": the bet goes with what is known before this card
@@ -406,8 +411,27 @@ class Coach(QObject):
         if asked in self._on_show or not self.quiz.answer(asked, query, action, self.config.rules):
             return False
         self._word = asked, query, action
+        self._answered[asked] = self.session.last_thing, False
         self._weigh_my_word()
         self.refresh_soon()
+        return True
+
+    def _took_back_an_answer(self) -> bool:
+        """Undo takes back what the user has said last, if nothing has happened since. Without this it would take a
+        card away that lies on the table."""
+        last = self.session.last_thing
+        said = [(asked, moved) for asked, (after, moved) in self._answered.items() if after is last]
+        if not said or not self.config.ui.test_me:
+            return False
+        asked, moved = said[-1]
+        if self.quiz.guess(asked) is not None:
+            self._on_show.add(asked)
+        del self._answered[asked]
+        self.quiz.take_back(asked)
+        self._word = None
+        if moved:
+            self.session.handle(Undo())
+        self._something_happened()
         return True
 
     def _weigh_my_word(self) -> None:
@@ -429,11 +453,12 @@ class Coach(QObject):
         could name a better move."""
         if self._word is None:
             return
-        _, query, action = self._word
+        asked, query, action = self._word
         self._word = None
         hand = self.session.active_hand
         if self.session.queries().get(hand) == query:
             self.session.handle(ReportAction(action))
+            self._answered[asked] = self.session.last_thing, True
             self._something_happened()
 
     def _question(self, hand: int, cards: Iterable[int]) -> Question:

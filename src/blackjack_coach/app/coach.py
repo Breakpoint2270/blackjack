@@ -71,7 +71,7 @@ from ..ui import (
 from ..ui.windows import ToolWindow
 from ..vision.rows import look_at
 from .brain import Brain
-from .diary import Diary
+from .diary import Diary, give_way
 from .eyes import Eyes, Sighting
 from .money import Bankroll
 from .quiz import Question, Quiz, question
@@ -818,6 +818,7 @@ class Coach(QObject):
         """On the thread for files: a long diary takes a moment."""
         sessions, of_them = [], Report()
         for session in self._diary.earlier():
+            give_way()
             sessions.append((session.started, reckon(session.rounds)))
             of_them = reckon(session.rounds, since=of_them)
         self._diary_read.emit(tuple(sessions), of_them)

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from blackjack_coach.app import diary as diary_module
 from blackjack_coach.app.diary import Diary, Session
 from blackjack_coach.interfaces import PlayedRound
 
@@ -58,6 +60,16 @@ def test_a_session_in_which_nothing_is_left_is_none(tmp_path) -> None:
     assert diary(tmp_path, MONDAY + 60).earlier() == []
 
 
+def test_a_long_history_is_read_in_small_steps(tmp_path, monkeypatch) -> None:
+    """Between them the window can paint. Without that, opening the report with 200 sessions stopped it for 0.2 s."""
+    for day in range(5):
+        diary(tmp_path, MONDAY + 86400 * day).write(ROUNDS)
+    steps = []
+    monkeypatch.setattr(diary_module.time, "sleep", steps.append)
+    assert len(diary(tmp_path).earlier()) == len(steps) == 5
+    assert 0 < min(steps) <= max(steps) <= 0.002
+
+
 def test_one_damaged_file_does_not_hide_the_others(tmp_path, caplog) -> None:
     diary(tmp_path, MONDAY).write(ROUNDS)
     diary(tmp_path, MONDAY + 60).write(ROUNDS[:1])
@@ -103,6 +115,21 @@ def test_what_a_later_version_has_added_is_passed_over(tmp_path) -> None:
     assert diary(tmp_path, MONDAY + 60).earlier() == [Session(MONDAY, ROUNDS)]
 
     content["version"] = 2  # it says itself that it means something else
+    path.write_text(json.dumps(content))
+    assert diary(tmp_path, MONDAY + 60).earlier() == []
+
+
+def test_what_an_earlier_version_did_not_know_is_as_if_there_was_none(tmp_path) -> None:
+    diary(tmp_path).write(ROUNDS)
+    (path,) = tmp_path.iterdir()
+    content = json.loads(path.read_text())
+    assert content["columns"].pop() == "unjudged"
+    content["rounds"] = [row[:-1] for row in content["rounds"]]
+    path.write_text(json.dumps(content))
+    (session,) = diary(tmp_path, MONDAY + 60).earlier()
+    assert session.rounds == tuple(replace(r, unjudged=0) for r in ROUNDS)
+
+    content["columns"][2] = "bet"  # but nobody can do without the stake
     path.write_text(json.dumps(content))
     assert diary(tmp_path, MONDAY + 60).earlier() == []
 

@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import logging
 import math
+import time
 from collections.abc import Sequence
-from dataclasses import astuple, dataclass, fields
+from dataclasses import MISSING, astuple, dataclass, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,7 @@ class Diary:
         for path in self._folder.glob("*.json"):
             if path == self._path:
                 continue
+            give_way()
             try:
                 found.append(_read(path))
             except (OSError, ValueError, KeyError, TypeError, RecursionError) as problem:
@@ -71,6 +73,12 @@ class Diary:
         while path.exists():
             path, n = self._folder / f"{name}-{n}.json", n + 1
         return path
+
+
+def give_way() -> None:
+    """Between two steps of a long job on another thread: the window gets its turn at once. Otherwise every step of
+    painting it would have to wait, which adds up."""
+    time.sleep(0.001)
 
 
 def _read(path: Path) -> Session:
@@ -88,6 +96,8 @@ def _read(path: Path) -> Session:
 def _round(row: dict[str, Any]) -> PlayedRound:
     known = {}
     for field in fields(PlayedRound):
+        if field.name not in row and field.default is not MISSING:
+            continue  # written by a version that did not know it
         value = row[field.name]
         if value is None and field.name in _OPEN:
             known[field.name] = None

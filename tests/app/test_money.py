@@ -380,6 +380,16 @@ def test_a_bet_named_for_cards_that_were_counted_a_second_time_is_that_of_their_
     assert money.balance == 1100.0
 
 
+def test_the_bet_that_was_named_last_holds_whichever_cards_of_the_round_come_back() -> None:
+    money = money_with(offer=10)
+    money.say(5)
+    money.follow([MyRound((1, 2), one(10, 6), (10,), open=True)], S17)
+    money.follow([MyRound((2,), one(6), (10,), open=True)], S17)  # the first card was none of mine
+    money.say(75)
+    money.follow([MyRound((2, 1), one(6, 10), (10,), open=True)], S17)  # it was, after all
+    assert money.stake == 75
+
+
 def test_a_bet_named_for_the_next_round_is_still_for_that_one_when_the_present_one_goes_on() -> None:
     """The table was covered, so the round seemed to be over, and the panel asked for the bet on the next one."""
     money = money_with(offer=10)

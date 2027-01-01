@@ -10,6 +10,7 @@ that taking back a card, naming it right or answering a question about the shoe 
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -160,7 +161,8 @@ class Bankroll:
         # What is known of a round, by the id of a card of mine in it.
         self._stakes: dict[int, float] = {}
         self._rules_of: dict[int, Rules] = {}  # those it is played by, which are the ones it is settled by
-        self._named: set[int] = set()  # those whose bet the user has named
+        self._named: dict[int, int] = {}  # when the user has named the bet of it, as a running number
+        self._now = itertools.count()
         self._named_before: set[int] = set()  # and those of a round that had not begun when they did
         self._offer = 0.0  # suggested for the next round, 0 to sit out
         self._said: float | None = None  # what the user says the next round's bet is
@@ -279,8 +281,8 @@ class Bankroll:
                     continue
                 if self._said is None:
                     self._said = self._stake(part)
-                self._named.difference_update(part.ids)
                 for i in part.ids:
+                    self._named.pop(i, None)
                     del self._stakes[i]
 
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
@@ -291,7 +293,7 @@ class Bankroll:
         for played in self._rounds:
             if not ids.isdisjoint(played.ids):
                 continue
-            named = bool(self._named.intersection(played.ids))
+            named = self._named_last(played) is not None
             if named and played.open:
                 if self._said is None:
                     self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
@@ -300,8 +302,8 @@ class Bankroll:
 
     def _take_stake(self, played: MyRound) -> None:
         # What the user has named holds, and of two such bets the newer one.
-        named = [i for i in reversed(played.ids) if i in self._named]
-        stake = next((self._stakes[i] for i in (*named, *played.ids) if i in self._stakes), None)
+        named = self._named_last(played)
+        stake = next((self._stakes[i] for i in (named, *played.ids) if i in self._stakes), None)
         if stake is None:
             taken_back, self._taken_back = self._taken_back, None
             if self._said is not None and not played.added_later:  # what was said is about a round to come
@@ -319,14 +321,18 @@ class Bankroll:
                 return
             # Cards of mine were dealt, so something was bet.
             stake = (taken_back[0] if again else self._offer) or self.min_bet
-        elif named:
-            self._named.update(played.ids)
+        elif named is not None:
+            self._named.update(dict.fromkeys(played.ids, self._named[named]))
         self._stakes.update(dict.fromkeys(played.ids, stake))
 
     def _name(self, played: MyRound, stake: float) -> None:
         self._stakes.update(dict.fromkeys(played.ids, stake))
-        self._named.update(played.ids)
+        self._named.update(dict.fromkeys(played.ids, next(self._now)))
         self._named_before.difference_update(played.ids)
+
+    def _named_last(self, played: MyRound) -> int | None:
+        """The card of mine in it that has the bet which the user named last."""
+        return max((i for i in played.ids if i in self._named), key=self._named.__getitem__, default=None)
 
     def _take_rules(self, played: MyRound, rules: Rules) -> None:
         """The present round follows the rules as they are now; one that is over keeps those it ended with."""

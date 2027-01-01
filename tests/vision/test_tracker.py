@@ -2983,6 +2983,28 @@ def test_a_card_laid_on_the_last_one_of_a_closed_up_hand_is_a_new_card():
     assert not any(isinstance(e, CardRelabelled) for e in table.events)
 
 
+@pytest.mark.parametrize("other_hand", ["", "10p@200,507 "])
+@pytest.mark.parametrize("before", ["8p@300,507 2p@340,507", "8p@300,507 2p@330,507 4p@355,507"])
+def test_a_card_laid_exactly_on_the_last_one_of_a_closed_up_hand_is_a_new_card(before, other_hand):
+    """Its flight was not seen, and it is the only card of the hand that can still be read. But the card that was read
+    there for certain has not turned into another one."""
+    table = Partly()
+    table.show(f"{other_hand}{before} 3p@380,507 9d@500,100", pictures=10)
+    table.show(f"{other_hand}7p@381,507 9d@500,100", under="8p@300,507 2p@320,507 3p@360,507", pictures=10)
+    assert labels(table.events)[-1] == "7"
+    assert rounds(table.events) == 0
+
+
+def test_a_last_card_that_reads_as_another_one_when_something_covers_the_others_is_the_same():
+    """A banner lies over my hand, and leaves a piece of its last card."""
+    table = Partly()
+    table.show("8p@300,507 2p@340,507 3p@380,507 9d@500,100", pictures=10)
+    table.covered = lambda place: place.box.y == 507 and place.box.x < 380
+    table.show("7p@381,507 9d@500,100", pictures=40)
+    assert labels(table.events) == ["8", "9", "2", "3"]
+    assert rounds(table.events) == 0
+
+
 @pytest.mark.parametrize("zone", ["p", "o"])
 def test_what_is_left_to_see_of_a_covered_card_does_not_take_over_the_flight_of_the_card_on_it(zone):
     """A king lands on a ten, and what can still be seen of the ten reads as a king too."""

@@ -103,6 +103,8 @@ _TOGETHER, _ONE_BY_ONE = 0.3, 1.2
 _MAKING_ROOM = 0.6
 #: How long another reading of a counted card must last before it is believed.
 _SECOND_THOUGHTS = 1.0
+#: How sure two readings at one place have to be, so that they are of two cards.
+_SURELY = 0.95
 #: A lone card that was only seen this long and then is gone for that long was none.
 _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
 #: A card that read clearly while it slid to its place has to lie still for only so many pictures, if they are at
@@ -572,10 +574,16 @@ class Tracker:
         self._find_closed_up(explained)
         events = self._follow(explained, t)
         self._read([*explained.rest, *explained.doubted.values()], t, still_there, alike)
+        closed_up: list[_Card] = []
         for card, place in list(explained.doubted.items()):
             reading = next((r for r in self._readings if r.latest is place), None)
-            if reading is not None and self._is_dealt_on_top(reading, card, seen.cards):
-                del explained.doubted[card]
+            if reading is None:
+                continue
+            if self._has_closed_up_for(reading, card, seen.cards):
+                closed_up += self._hand_of(card).cards
+            elif not self._has_flown_in(reading, card):
+                continue
+            del explained.doubted[card]  # it is another one, which lies on that card
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
         taken_back, waiting = self._take_back_the_unarrived(ready, still_there, alike)
@@ -602,7 +610,7 @@ class Tracker:
         if all(self._is_leaving(r, t, still_there, alike) for r in new):
             new = []
         misread = [c for c in explained.doubted if c not in replaced]
-        if self._is_new_deal(new, misread, replaced, still_there, alike):
+        if self._is_new_deal(new, [*misread, *closed_up], replaced, still_there, alike):
             gone = max((c.seen_at for c in self._cards() if c.gone), default=t)
             events += self._clear_table(min((r.since for r in new), default=gone), alike, new_deal=True)
             new = [r for r in self._readings if self._is_ready(r)]
@@ -1771,27 +1779,35 @@ class Tracker:
     def _lies_beside(self, card: _Card, other: _Card) -> bool:
         return self._lies_on(card.box, other.box) or self._lies_on(other.box, card.box)
 
-    def _is_dealt_on_top(self, reading: _Reading, card: _Card, picture: Sequence[DetectedCard]) -> bool:
-        """Is what is read at the place of a card that cannot be seen another card, which has been laid on it?"""
+    def _has_closed_up_for(self, reading: _Reading, card: _Card, picture: Sequence[DetectedCard]) -> bool:
+        """Is what is read at the place of a card that cannot be seen the next one of its hand, which was not seen to
+        fly in?"""
         place = reading.latest
         if self._has_flown_in(reading, card):
-            return True
+            return False
         if self._lies_under_another(place, picture):
             return False  # it is what is left to see of the card
         if card not in self._cards():
             return False  # one of the last round, whose hands get no more cards
-        # Its flight may not have been seen. A fan that has no room left puts the next card where the last one lay,
-        # which takes at least three cards. That one gives way, from one picture to the next, to something that lies
-        # further right than a card that lies still may seem to move. And to make room, the others move over or go
-        # out of sight: in a hand that has not stirred, nothing was dealt.
+        # A fan that has no room left puts the next card where the last one lay, which takes at least three cards. That
+        # one gives way, from one picture to the next. And to make room, the others move over or go out of sight: in a
+        # hand that has not stirred, nothing was dealt.
         hand = self._hand_of(card)
         last = card is max(hand.cards, key=lambda c: c.box.x)
+        others = [c for c in hand.cards if c is not card]
         at_once = card.hidden <= reading.pictures + 1
-        made_room = any(
-            c.hidden or c.moved_at >= reading.since - _MAKING_ROOM for c in hand.cards if c is not card
-        )
+        made_room = any(c.hidden or c.moved_at >= reading.since - _MAKING_ROOM for c in others)
+        if len(others) < 2 or not (last and at_once and made_room):
+            return False
+        # It lies further right than a card that lies still may seem to move, or it is surely not the same.
         shifted = place.box.x - card.box.x > _give(card.box)
-        return len(hand.cards) >= 3 and last and at_once and made_room and shifted
+        return shifted or (self._are_both_sure(card, reading) and not any(c.under for c in others))
+
+    def _are_both_sure(self, card: _Card, reading: _Reading) -> bool:
+        """Was it read for certain, and is something else read there now as certainly? No card changes its rank."""
+        label, chance = self._best(reading)
+        sure = min(card.confidence, chance) >= _SURELY and len(reading.lately) >= self._confirm
+        return sure and label != card.label
 
     def _lies_under_another(self, place: DetectedCard, picture: Sequence[DetectedCard]) -> bool:
         """Does a card lie over this one?"""

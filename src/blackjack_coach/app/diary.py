@@ -88,7 +88,7 @@ def _round(row: dict[str, Any]) -> PlayedRound:
         else:
             known[field.name] = _number(value, whole=field.type == "int")
     made = PlayedRound(**known)
-    if min(made.stake, made.moves, made.mistakes, made.ev_lost, made.variance or 0.0) < 0:
+    if min(made.stake, made.moves, made.mistakes, made.ev_lost, made.unjudged, made.variance or 0.0) < 0:
         raise ValueError(f"{made} cannot be")
     return made
 

@@ -23,7 +23,7 @@ def reckon(rounds: Sequence[PlayedRound], since: Report | None = None) -> Report
     curve: list[Reckoning] = []
     result, variance = before.result, before.spread**2
     staked, worth, lost = before.staked, before.worth, before.lost
-    moves, mistakes = before.moves, before.mistakes
+    moves, mistakes, unjudged = before.moves, before.mistakes, before.unjudged
     for r in _with_odds(rounds):
         if r.net is None or r.edge is None or r.variance is None:
             continue
@@ -34,10 +34,11 @@ def reckon(rounds: Sequence[PlayedRound], since: Report | None = None) -> Report
         variance += r.stake**2 * r.variance
         moves += r.moves
         mistakes += r.mistakes
+        unjudged += r.unjudged
         curve.append(Reckoning(result, worth - lost, math.sqrt(variance)))
     left_out = before.left_out + len(rounds) - len(curve)
     everything, whole = (*before.rounds, *rounds), (*before.curve, *curve)
-    return Report(everything, whole, left_out, staked, worth, lost, moves, mistakes)
+    return Report(everything, whole, left_out, staked, worth, lost, moves, mistakes, unjudged)
 
 
 def _with_odds(rounds: Sequence[PlayedRound]) -> list[PlayedRound]:

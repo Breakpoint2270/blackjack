@@ -189,8 +189,9 @@ class Bankroll:
         self._taken_back: _Gone | None = None
         self._after_empty = False  # the next round that is seen follows a table without a card
         self._settled: list[PlayedRound] = []  # the rounds that cannot change any more
-        #: How many decisions were judged, how many were not the best, and what they gave up, by shoe and round.
-        self._judged: dict[tuple[int, int], tuple[int, int, float]] = {}
+        #: How many decisions were judged, how many were not the best, what they gave up, and how many were not judged,
+        #: by shoe and round.
+        self._judged: dict[tuple[int, int], tuple[int, int, float, int]] = {}
 
     @property
     def balance(self) -> float:
@@ -222,7 +223,7 @@ class Bankroll:
                 continue
             net = None if units is None else units * stake
             edge, variance = (None, None) if odds is None else (odds.edge, odds.variance)
-            judged = self._judged.get((played.shoe, played.number), (0, 0, 0.0))
+            judged = self._judged.get((played.shoe, played.number), (0, 0, 0.0, 0))
             listed.append(PlayedRound(played.shoe, played.number, stake, net, edge, variance, *judged))
         return listed
 
@@ -288,13 +289,24 @@ class Bankroll:
         """This is what there is now. Rounds that turn out otherwise later still count the difference."""
         self._base = balance - sum(self._money(r) for r in self._rounds)
 
-    def judge(self, shoe: int, number: int, *, moves: int, mistakes: int, ev_lost: float) -> None:
+    def judge(
+        self,
+        shoe: int,
+        number: int,
+        *,
+        moves: int = 0,
+        mistakes: int = 0,
+        ev_lost: float = 0.0,
+        unjudged: int = 0,
+    ) -> None:
         """What is known by now of my decisions in this round: how many were judged, how many of them were not the best,
-        and what those gave up, in bets."""
-        key, found = (shoe, number), (moves, mistakes, ev_lost)
-        self._judged[key] = found
+        what those gave up, in bets, and how many were not judged."""
+        key = (shoe, number)
+        self._judged[key] = moves, mistakes, ev_lost, unjudged
         self._settled = [
-            replace(r, moves=moves, mistakes=mistakes, ev_lost=ev_lost) if (r.shoe, r.number) == key else r
+            replace(r, moves=moves, mistakes=mistakes, ev_lost=ev_lost, unjudged=unjudged)
+            if (r.shoe, r.number) == key
+            else r
             for r in self._settled
         ]
 

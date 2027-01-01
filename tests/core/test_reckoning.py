@@ -44,12 +44,14 @@ def test_nothing_played_yet() -> None:
 
 def test_a_round_whose_end_was_not_seen_is_left_out_of_every_number() -> None:
     seen = [played(15.0), played(-10.0, moves=1, mistakes=1, ev_lost=0.1)]
-    unseen = played(None, stake=500.0, edge=0.02, moves=3, mistakes=2, ev_lost=0.7)
+    unseen = played(None, stake=500.0, edge=0.02, moves=3, mistakes=2, ev_lost=0.7, unjudged=1)
     with_it, without = reckon([seen[0], unseen, seen[1]]), reckon(seen)
 
     assert with_it.left_out == 1 and with_it.counted == 2
     assert with_it.rounds == (seen[0], unseen, seen[1])  # the list still shows it
-    for name in ("staked", "result", "worth", "lost", "luck", "spread", "moves", "mistakes", "curve"):
+    for name in (
+        "staked", "result", "worth", "lost", "luck", "spread", "moves", "mistakes", "unjudged", "curve",
+    ):  # fmt: skip
         assert getattr(with_it, name) == getattr(without, name), name
 
 
@@ -123,13 +125,15 @@ def test_the_sums_go_on_from_an_earlier_session() -> None:
             moves=2,
             mistakes=1,
             ev_lost=0.1,
+            unjudged=choose.choice((0, 0, 3)),
         )
         for _ in range(40)
     ]
     parts, whole = reckon(rounds[25:], reckon(rounds[10:25], reckon(rounds[:10]))), reckon(rounds)
-    assert (parts.rounds, parts.left_out, parts.moves, parts.mistakes) == (
-        (whole.rounds, whole.left_out, whole.moves, whole.mistakes)
+    assert (parts.rounds, parts.left_out, parts.moves, parts.mistakes, parts.unjudged) == (
+        (whole.rounds, whole.left_out, whole.moves, whole.mistakes, whole.unjudged)
     )
+    assert whole.unjudged == sum(r.unjudged for r in rounds if r.net is not None) > 0
     for name in ("staked", "result", "worth", "lost", "spread"):
         assert getattr(parts, name) == pytest.approx(getattr(whole, name)), name
     for one, other in zip(parts.curve, whole.curve, strict=True):

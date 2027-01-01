@@ -59,7 +59,7 @@ class TestEveryState:
             words.verdict(report),
             words.small_print(report),
         ]
-        wanted += [text for part in words.parts(report, judged=rendered.state.judged) for text in part]
+        wanted += [text for part in words.parts(report) for text in part]
         wanted += [words.outlook(report)] if words.outlook(report) else []
         assert [text for text in wanted if text not in shown] == []
 

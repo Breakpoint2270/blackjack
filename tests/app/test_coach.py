@@ -46,6 +46,7 @@ from blackjack_coach.interfaces import (
     NewRound,
     NextHand,
     PanelState,
+    PlayedRound,
     Rect,
     ReportAction,
     ReportState,
@@ -1738,7 +1739,7 @@ def test_the_report_opens_and_follows_the_game(play):
     window = player.coach.report
     assert window.isVisible() and not window.frameGeometry().intersects(player.coach.panel.frameGeometry())
     first = report(player)
-    assert (first.session.counted, first.session.result, first.judged) == (1, 10.0, True)
+    assert (first.session.counted, first.session.result) == (1, 10.0)
     assert first.everything == first.session and first.earlier == ()
     assert first.started == pytest.approx(time.time(), abs=60)
     player.do(StartNewRound(), *A_WIN)
@@ -1806,8 +1807,49 @@ def test_the_bet_named_afterwards_is_on_file_at_once(play):
 def test_without_a_log_nothing_is_known_of_mistakes(play):
     player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
     player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
-    state = report(player)
-    assert not state.judged and state.session.moves == 0 and state.session.result == 10.0
+    session = report(player).session
+    assert (session.moves, session.unjudged, session.result) == (0, 2, 10.0)
+
+
+def test_moves_that_were_not_logged_are_counted_apart(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.apply(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (2, 1, 2)
+    player.coach.apply(AppConfig())
+    player.do(*A_LUCKY_MISTAKE)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (4, 2, 2)
+
+
+def test_where_there_was_nothing_to_decide_no_move_is_missing(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(AddCard(10), AddCard(6), AddCard(1), StartNewRound(), AppCommand.REPORT)
+    session = report(player).session
+    assert session.counted == 1 and (session.moves, session.unjudged) == (0, 0)
+
+
+def test_moves_that_the_maths_could_not_judge_are_counted_apart(play):
+    player = play()
+    price = player.coach.brain.cost_of_moves
+    player.coach.brain.cost_of_moves = lambda query: (
+        Refusal("no answer") if len(query.cards) == 2 else price(query)
+    )
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (1, 0, 1)
+
+
+def test_a_move_that_could_not_be_judged_before_the_app_was_closed(play):
+    """The maths is not ready any more when the last round ends."""
+    player = play()
+    player.coach.brain.cost_of_moves = lambda query: None
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    ((row,),) = (json.loads(file.read_text())["rounds"] for file in paths.sessions_dir().iterdir())
+    assert PlayedRound(*row).moves == 0 and PlayedRound(*row).unjudged == 2
 
 
 def test_rounds_that_cannot_be_written_down_are_mentioned(play, monkeypatch):
@@ -1916,8 +1958,9 @@ def test_a_misread_round_is_taken_out_of_everything_that_is_known_of_mistakes(pl
     assert after.everything.decisions == after.session.decisions == 0
     (played,) = player.coach.money.played
     assert (played.moves, played.mistakes, played.ev_lost, played.net) == (0, 0, 0.0, 10.0)
+    assert played.unjudged == 2  # a mistake in it would count as luck
     ((row,),) = (session["rounds"] for session in sessions_on_file(player))
-    assert row[:4] == [1, 1, 10.0, 10.0] and not any(row[6:])
+    assert PlayedRound(*row) == played
     player.do(ForgetDecisions(hand.t, hand.shoe, hand.round))  # once more changes nothing
     assert player.states[-1].decisions_logged == 0
 

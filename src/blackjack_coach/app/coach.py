@@ -644,11 +644,12 @@ class Coach(QObject):
         for shoe, number, drafts in self.session.take_rewrites():
             self._unwrite(shoe, number)
             self._drafts += [(shoe, d) for d in drafts]
-        if not self.config.learning.log_decisions:
-            self._drafts.clear()
         waiting = []
         for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
             drafts = [d for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            self.money.judge(shoe, number, unjudged=len(drafts))
+            if not self.config.learning.log_decisions:
+                continue
             said = [self.quiz.as_said(d) for d in drafts]
             answers = {d.query: self.brain.cost_of_moves(d.query) for d in (*drafts, *said)}
             if None in answers.values():
@@ -666,7 +667,12 @@ class Coach(QObject):
             )
             costs = [record.ev_loss for record in done]
             self.money.judge(
-                shoe, number, moves=len(costs), mistakes=sum(c > NOTHING for c in costs), ev_lost=sum(costs)
+                shoe,
+                number,
+                moves=len(costs),
+                mistakes=sum(c > NOTHING for c in costs),
+                ev_lost=sum(costs),
+                unjudged=len(drafts) - len(costs),
             )
             for record in records:
                 self._decisions.record(record)
@@ -680,7 +686,7 @@ class Coach(QObject):
     def _unwrite(self, shoe: int, number: int) -> None:
         """A round has turned out otherwise: what is known of it so far is to be replaced."""
         self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
-        self.money.judge(shoe, number, moves=0, mistakes=0, ev_lost=0.0)
+        self.money.judge(shoe, number)
         if written := self._written.pop((shoe, number), None):
             t, count, lost = written
             self._decisions.forget(t, shoe, number)
@@ -692,7 +698,9 @@ class Coach(QObject):
         """The cards of this round were read wrong, says the review. It may be one of an earlier session: shoes and
         rounds are counted anew in each, but no two rounds were recorded at the same time."""
         if (shoe, number) in self._written and self._written[shoe, number][0] == t:
+            _, count, _ = self._written[shoe, number]
             self._unwrite(shoe, number)
+            self.money.judge(shoe, number, unjudged=count)
             self._keep_money()
         elif self._decisions is not None:
             self._decisions.forget(t, shoe, number)
@@ -775,13 +783,12 @@ class Coach(QObject):
         return window
 
     def _fill_report(self) -> None:
-        played, judged = self.money.played, self.config.learning.log_decisions
-        what = played, self._earlier, judged
+        what = played, _ = self.money.played, self._earlier
         if what != self._reported:
             self._reported = what
             earlier, of_them = self._earlier
             everything = reckon(played, since=of_them)
-            self.report.render(ReportState(reckon(played), self._started, earlier, everything, judged))
+            self.report.render(ReportState(reckon(played), self._started, earlier, everything))
 
     def _read_diary(self) -> None:
         """On the thread for files: a long diary takes a moment."""

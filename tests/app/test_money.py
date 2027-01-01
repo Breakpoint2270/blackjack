@@ -745,10 +745,13 @@ def test_what_mistakes_gave_up_belongs_to_their_round() -> None:
     money.judge(1, 2, moves=2, mistakes=0, ev_lost=0.0)  # the round has turned out otherwise
     assert [(r.moves, r.mistakes, r.ev_lost) for r in money.played] == [(0, 0, 0.0), (2, 0, 0.0)]
 
+    money.judge(1, 2, moves=1, mistakes=0, ev_lost=0.0, unjudged=2)
+    assert [(r.moves, r.unjudged) for r in money.played] == [(0, 0), (1, 2)]
+
 
 def test_a_judgement_that_comes_late_still_reaches_its_round() -> None:
     money = money_with(offer=10.0)
     money.follow([won(1)], S17)
     money.follow([], S17, forgotten=[won(1)])
-    money.judge(1, 1, moves=1, mistakes=1, ev_lost=0.5)
-    assert [(r.moves, r.mistakes, r.ev_lost) for r in money.played] == [(1, 1, 0.5)]
+    money.judge(1, 1, moves=1, mistakes=1, ev_lost=0.5, unjudged=1)
+    assert [(r.moves, r.mistakes, r.ev_lost, r.unjudged) for r in money.played] == [(1, 1, 0.5, 1)]

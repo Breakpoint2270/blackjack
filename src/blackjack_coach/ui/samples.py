@@ -383,7 +383,7 @@ _DAY = 86_400.0
 
 
 def _rounds(
-    seed: int, number: int, *, bets: tuple[float, ...] = (10.0,), unseen: float = 0.0, moves: int = 1
+    seed: int, number: int, *, bets: tuple[float, ...] = (10.0,), unseen: float = 0.0, logged: bool = True
 ) -> list[PlayedRound]:
     """As they come at a real table: 43 of 100 are won and 48 lost, some at double the bet or paid 3 to 2."""
     lot, played = random.Random(seed), []
@@ -391,23 +391,24 @@ def _rounds(
         (units,) = lot.choices((-2.0, -1.0, 0.0, 1.0, 1.5, 2.0), (4.2, 43.9, 8.6, 33.3, 4.5, 5.5))
         edge = lot.gauss(-0.005, 0.006)
         bet = lot.choice(bets) if edge > 0 else bets[0]
-        wrong = moves and lot.random() < 0.07
+        wrong = logged and lot.random() < 0.07
         net = None if lot.random() < unseen else units * bet
         lost = lot.choice((0.008, 0.02, 0.055, 0.16)) if wrong else 0.0
-        played.append(PlayedRound(1 + n // 40, 1 + n % 40, bet, net, edge, 1.31, moves, int(wrong), lost))
+        moves = (1, int(wrong), lost, 0) if logged else (0, 0, 0.0, 1)
+        played.append(PlayedRound(1 + n // 40, 1 + n % 40, bet, net, edge, 1.31, *moves))
     return played
 
 
 def report_samples() -> dict[str, ReportState]:
     """Name -> state, for every kind of thing the report can look like."""
 
-    def state(rounds: list[PlayedRound], *earlier: list[PlayedRound], judged: bool = True) -> ReportState:
+    def state(rounds: list[PlayedRound], *earlier: list[PlayedRound]) -> ReportState:
         everything, sessions = reckon([]), []
         for n, session in enumerate(earlier):
             sessions.append((_MORNING + n * _DAY, reckon(session)))
             everything = reckon(session, everything)
         today = _MORNING + len(earlier) * _DAY + 3600
-        return ReportState(reckon(rounds), today, tuple(sessions), reckon(rounds, everything), judged)
+        return ReportState(reckon(rounds), today, tuple(sessions), reckon(rounds, everything))
 
     spread = (25.0, 50.0, 75.0)
     return {
@@ -421,7 +422,8 @@ def report_samples() -> dict[str, ReportState]:
             _rounds(4, 24) + [PlayedRound(2, n, 10.0, 15.0, 0.004, 1.31) for n in range(1, 13)]
         ),
         "left-out": state(_rounds(8, 40, unseen=0.4)),
-        "not-logged": state(_rounds(11, 30, moves=0), judged=False),
+        "not-logged": state(_rounds(11, 30, logged=False)),
+        "partly-logged": state(_rounds(8, 60, unseen=0.05) + _rounds(9, 4, logged=False)),
         "long": state(
             _rounds(1, 400, bets=(25.0, 100.0, 400.0)),
             *(_rounds(20 + n, 500, bets=(25.0, 100.0, 400.0)) for n in range(40)),

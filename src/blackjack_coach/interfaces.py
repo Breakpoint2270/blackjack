@@ -870,6 +870,8 @@ class PlayedRound:
     moves: int = 0
     mistakes: int = 0
     ev_lost: float = 0.0
+    #: And those that were not, because nothing is logged for instance. A mistake among them passes for bad luck.
+    unjudged: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -901,6 +903,7 @@ class Report:
     lost: float = 0.0
     moves: int = 0
     mistakes: int = 0
+    unjudged: int = 0
 
     @property
     def counted(self) -> int:
@@ -933,6 +936,11 @@ class Report:
         """More than a tenth is left out. My own busts always show, so what is left has too many lost rounds."""
         return self.left_out > 0.1 * (self.counted + self.left_out)
 
+    @property
+    def blind(self) -> bool:
+        """More than a tenth of my moves were not judged, so mistakes cannot be told from bad luck."""
+        return self.unjudged > 0.1 * (self.moves + self.unjudged)
+
 
 @dataclass(frozen=True, slots=True)
 class ReportState:
@@ -945,8 +953,6 @@ class ReportState:
     earlier: tuple[tuple[float, Report], ...] = ()
     #: All of those and this one together.
     everything: Report = field(default_factory=Report)
-    #: Decisions are being logged, so what mistakes gave up is known.
-    judged: bool = True
 
 
 # --------------------------------------------------------------------------------------------------

@@ -53,7 +53,7 @@ _Written = tuple[str, QRectF]  # a text, and its place
 class ReportWindow(ToolWindow):
     """Shows a ``ReportState``. Which session and whether as a table is all that it decides itself."""
 
-    HEADER, SUMMARY, FOOTER = 34, 94, 46
+    HEADER, SUMMARY = 34, 94
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Session report", parent)
@@ -82,7 +82,6 @@ class ReportWindow(ToolWindow):
         self.chart = Chart(self)
         self.table = Table(self)
         self.footer = Footer(self)
-        self.footer.setGeometry(0, HEIGHT - self.FOOTER, WIDTH, self.FOOTER)
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.close)
         self.render(self.state)
 
@@ -92,17 +91,18 @@ class ReportWindow(ToolWindow):
         report = state.everything if self._whole else state.session
         self.this.setChecked(not self._whole)
         self.all.setChecked(self._whole)
-        self.summary.show_report(report, judged=state.judged)
+        self.summary.show_report(report)
         self.verdict.setText(words.verdict(report))
         self.outlook.setText(words.outlook(report))
-        self.footer.note.setText(words.small_print(report))
+        deep = self.footer.show_note(words.small_print(report))
+        self.footer.setGeometry(0, HEIGHT - deep, WIDTH, deep)
         y = self.HEADER + self.SUMMARY + 22
         for text in (self.verdict, self.outlook):
             text.put(MARGIN, y, _ROOM, lines=2)
             y += len(text.lines()) * text.fontMetrics().lineSpacing() if text.text() else 0
             y += 1
         top = y - 10
-        high = HEIGHT - self.FOOTER - top
+        high = HEIGHT - deep - top
         self.chart.setGeometry(0, top, WIDTH, high)
         self.table.setGeometry(MARGIN - 4, top + 4, WIDTH - MARGIN, high - 4)
         self.as_table.setText("Chart" if self._tabled else "Table")
@@ -156,7 +156,7 @@ class Summary(QWidget):
             for text in texts:
                 text.setToolTip(tip)
 
-    def show_report(self, report: Report, *, judged: bool) -> None:
+    def show_report(self, report: Report) -> None:
         self.result.setText(words.result(report))
         for size in self._SIZES:  # a fortune is written smaller rather than cut off
             self.result.set_size(size)
@@ -164,9 +164,7 @@ class Summary(QWidget):
             if not self.result.is_cut():
                 break
         self.extent.setText(words.extent(report))
-        for name, amount, part in zip(
-            self.names, self.amounts, words.parts(report, judged=judged), strict=True
-        ):
+        for name, amount, part in zip(self.names, self.amounts, words.parts(report), strict=True):
             name.setText(part[0])
             amount.setText(part[1])
 
@@ -175,10 +173,17 @@ class Summary(QWidget):
 
 
 class Footer(QWidget):
+    _LINES = 3
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.note = Text(self, 12, ink=theme.DUST, lines=2)
+        self.note = Text(self, 12, ink=theme.DUST, lines=self._LINES)
         self.note.put(MARGIN, 19, _ROOM)
+
+    def show_note(self, text: str) -> int:
+        """Returns the height that the note needs. Two lines are the rule, and a shorter one leaves the rest free."""
+        self.note.setText(text)
+        return 46 + max(0, len(self.note.lines()) - 2) * self.note.fontMetrics().lineSpacing()
 
     def paintEvent(self, event: QPaintEvent) -> None:
         QPainter(self).fillRect(self.rect(), theme.color(theme.CUSHION))

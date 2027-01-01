@@ -2,6 +2,7 @@
 
 import math
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -25,7 +26,7 @@ def number(text: str) -> float:
 
 class TestTheSum:
     def test_the_three_parts_and_their_names(self):
-        said = words.parts(after(59, result=85.0), judged=True)
+        said = words.parts(after(59, result=85.0))
         assert said == [
             ("Expected from your bets", f"{MINUS}2.53"),
             ("4 mistakes in 58 moves", f"{MINUS}9.47"),
@@ -36,22 +37,20 @@ class TestTheSum:
     @pytest.mark.parametrize("worth", [-2.534, 0.0049, 812.345])
     def test_they_add_up_as_they_are_written(self, result, worth):
         report = after(59, result=result, worth=worth, lost=9.478)
-        total = sum(number(text) for _, text in words.parts(report, judged=True))
+        total = sum(number(text) for _, text in words.parts(report))
         assert total == pytest.approx(number(words.result(report)), abs=0.5 if abs(result) >= 1000 else 0.005)
 
     def test_one_mistake_and_none(self):
-        assert (
-            words.parts(after(5, result=1, moves=1, mistakes=1), judged=True)[1][0] == "1 mistake in 1 move"
-        )
-        assert words.parts(after(5, result=1, lost=0.0, mistakes=0), judged=True)[1] == (
+        assert words.parts(after(5, result=1, moves=1, mistakes=1))[1][0] == "1 mistake in 1 move"
+        assert words.parts(after(5, result=1, lost=0.0, mistakes=0))[1] == (
             "No mistake in 58 moves",
             "0.00",
         )
 
     def test_moves_that_nobody_has_judged_are_not_called_right(self):
         report = after(5, result=1, lost=0.0, moves=0, mistakes=0)
-        assert words.parts(report, judged=True)[1] == ("No move judged yet", "\u2013")
-        assert words.parts(report, judged=False)[1] == ("Mistakes: not logged", "\u2013")
+        assert words.parts(report)[1] == ("No move judged yet", "\u2013")
+        assert words.parts(replace(report, unjudged=8))[1] == ("Mistakes: not logged", "\u2013")
 
     def test_the_result(self):
         assert words.result(after(3, result=85.0)) == "+85"
@@ -116,6 +115,13 @@ class TestTheVerdict:
             "looks worse than it was."
         )
 
+    def test_nor_when_mistakes_may_hide_in_it(self):
+        """A mistake that nobody knows of counts as luck. 58 moves were judged."""
+        some, many = (after(59, result=-300.0, unjudged=number) for number in (6, 7))
+        assert words.verdict(some).startswith("Rare luck")
+        assert words.verdict(many) == "Too many moves were not logged to tell luck from mistakes."
+        assert words.outlook(some) and not words.outlook(many)
+
     def test_before_the_first_round(self):
         assert words.verdict(Report()) == "A round shows up here as soon as it has ended."
         assert words.verdict(Report(left_out=2)) == "No round has shown yet how it ended."
@@ -160,6 +166,15 @@ class TestTheSmallPrint:
         )
         assert words.small_print(after(59, result=85.0, left_out=3)) == (
             f"3 rounds are left out, because the cards did not show how they ended. {assumed}"
+        )
+
+    def test_which_mistakes_are_taken_for_luck(self):
+        one, three = (words.small_print(after(59, result=85.0, unjudged=number)) for number in (1, 3))
+        assert one.startswith("1 move was not logged: a mistake there counts as luck. It is taken")
+        assert three.startswith("3 moves were not logged: a mistake there counts as luck. It is taken")
+        both = words.small_print(after(59, result=85.0, left_out=1, unjudged=3))
+        assert both.startswith(
+            "1 round is left out, because the cards did not show how it ended. 3 moves were"
         )
 
 
@@ -222,6 +237,15 @@ class TestTheTable:
     def test_rounds_for_which_the_maths_was_never_ready(self):
         report = Report((PlayedRound(1, 1, 10.0, 15.0),), left_out=1)
         assert words.round_rows(report) == [("", "10", "", "", "+15", "")]
+
+    def test_what_was_not_logged_is_not_called_free_of_mistakes(self):
+        unknown = PlayedRound(1, 1, 10.0, 15.0, -0.006, 1.3, unjudged=2)
+        part = replace(unknown, moves=1, mistakes=1, ev_lost=0.05)
+        curve = (Reckoning(15.0, -0.06, 11.4), Reckoning(30.0, -0.62, 16.1))
+        rows = words.round_rows(Report((unknown, part), curve, unjudged=4, lost=0.5))
+        assert [row[3] for row in rows] == [f"{MINUS}0.50", "\u2013"]
+        session = after(3, result=5.0, lost=0.0, moves=0, mistakes=0, unjudged=4)
+        assert words.session_rows([(1_798_761_600.0, session)])[0][3] == "\u2013"
 
     def test_as_many_cells_as_headings(self):
         for rows, headings in (

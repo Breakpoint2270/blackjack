@@ -15,7 +15,7 @@ MONDAY = 1_798_761_600.0
 ROUNDS = (
     PlayedRound(1, 1, 10.0, 15.0, -0.0061, 1.31, 2, 0, 0.0),
     PlayedRound(1, 2, 12.5, None, 0.0102, 1.29, 1, 1, 0.034),
-    PlayedRound(2, 1, 10.0, -10.0, None, None),
+    PlayedRound(2, 1, 10.0, -10.0, None, None, unjudged=3),
 )
 
 

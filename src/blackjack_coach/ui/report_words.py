@@ -62,11 +62,8 @@ def extent(report: Report) -> str:
     return f"{_several(report.counted, 'round')}, {staked}{' in all' if report.counted > 1 else ''}"
 
 
-def parts(report: Report, *, judged: bool) -> list[tuple[str, str]]:
-    """(name, amount) of the three parts of the result. As written, they add up to it.
-
-    ``judged``: decisions are being logged, so that what they gave up is known.
-    """
+def parts(report: Report) -> list[tuple[str, str]]:
+    """(name, amount) of the three parts of the result. As written, they add up to it."""
     largest = max(abs(report.worth), report.lost, abs(report.luck))
     decimals = 0 if largest >= 1000 else 2
     worth, lost = round(report.worth, decimals), round(report.lost, decimals)
@@ -75,7 +72,7 @@ def parts(report: Report, *, judged: bool) -> list[tuple[str, str]]:
         what = _several(report.mistakes, "mistake") if report.mistakes else "No mistake"
         mistakes = f"{what} in {_several(report.moves, 'move')}", _signed(-lost, decimals)
     else:
-        mistakes = "No move judged yet" if judged else "Mistakes: not logged", UNKNOWN
+        mistakes = "Mistakes: not logged" if report.unjudged else "No move judged yet", UNKNOWN
     shown = [
         ("Expected from your bets", _signed(worth, decimals)),
         mistakes,
@@ -97,6 +94,8 @@ def verdict(report: Report) -> str:
             "Too many rounds are left out to tell luck from skill. A bust always shows, other ends may not, so this "
             "looks worse than it was."
         )
+    if report.blind:
+        return "Too many moves were not logged to tell luck from mistakes."
     if abs(report.luck) <= report.reach:
         low, high = report.expected - report.reach, report.expected + report.reach
         after = f"after {_several(report.counted, 'round')}"
@@ -112,7 +111,7 @@ def verdict(report: Report) -> str:
 
 def outlook(report: Report) -> str:
     """After how many rounds the average is as large as what luck adds or takes. Players of cards call that N0."""
-    if report.counted < _ENOUGH or report.lopsided or not report.expected:
+    if report.counted < _ENOUGH or report.lopsided or report.blind or not report.expected:
         return ""
     rounds = report.counted * (report.spread / report.expected) ** 2
     if rounds <= report.counted:
@@ -122,12 +121,16 @@ def outlook(report: Report) -> str:
 
 
 def small_print(report: Report) -> str:
-    assumed = "It is taken for granted that you bet what was suggested, unless you named another bet."
-    if not report.left_out:
-        return assumed
-    one = report.left_out == 1
-    left_out = f"{_several(report.left_out, 'round')} {'is' if one else 'are'} left out"
-    return f"{left_out}, because the cards did not show how {'it' if one else 'they'} ended. {assumed}"
+    said = []
+    if report.left_out:
+        one = report.left_out == 1
+        left_out = f"{_several(report.left_out, 'round')} {'is' if one else 'are'} left out"
+        said.append(f"{left_out}, because the cards did not show how {'it' if one else 'they'} ended.")
+    if report.unjudged:
+        moves = f"{_several(report.unjudged, 'move')} {'was' if report.unjudged == 1 else 'were'} not logged"
+        said.append(f"{moves}: a mistake there counts as luck.")
+    said.append("It is taken for granted that you bet what was suggested, unless you named another bet.")
+    return " ".join(said)
 
 
 # -- The chart --
@@ -177,8 +180,9 @@ ROUND_COLUMNS = ("Round", "Bet", "Expected", "Mistakes", "Result", "So far")
 SESSION_COLUMNS = ("Session", "Rounds", "Expected", "Mistakes", "Result", "So far")
 
 
-def _cost(lost: float) -> str:
-    return _rough(-lost) if lost else ""
+def _cost(lost: float, unjudged: int) -> str:
+    """Nothing is written only where it is known that nothing was given up."""
+    return _rough(-lost) if lost else UNKNOWN if unjudged else ""
 
 
 def round_rows(report: Report) -> list[tuple[str, ...]]:
@@ -190,7 +194,8 @@ def round_rows(report: Report) -> list[tuple[str, ...]]:
             number += 1
             so_far = won(report.curve[number - 1].result)
             expected = _rough(r.stake * r.edge) if r.edge is not None else UNKNOWN
-            rows.append((f"{number:,}", bet, expected, _cost(r.stake * r.ev_lost), won(r.net), so_far))
+            lost = _cost(r.stake * r.ev_lost, r.unjudged)
+            rows.append((f"{number:,}", bet, expected, lost, won(r.net), so_far))
         else:
             rows.append(("", bet, "", "", "unclear" if r.net is None else won(r.net), ""))
     return rows[::-1]
@@ -201,7 +206,7 @@ def session_rows(sessions: Sequence[tuple[float, Report]]) -> list[tuple[str, ..
     rows, total = [], 0.0
     for started, report in sessions:
         total += report.result
-        expected, lost = _rough(report.worth), _cost(report.lost)
+        expected, lost = _rough(report.worth), _cost(report.lost, report.unjudged)
         day = datetime.fromtimestamp(started)
         when = f"{day.day} {day:%b} {day:%H:%M}"
         rows.append((when, f"{report.counted:,}", expected, lost, won(report.result), won(total)))

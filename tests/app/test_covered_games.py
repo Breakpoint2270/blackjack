@@ -6,6 +6,7 @@ again, the panel, the log and the balance show what they would have shown withou
 
 import random
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 
@@ -22,14 +23,16 @@ from blackjack_coach.interfaces import (
     CorrectCard,
     ReportAction,
     RoundQuestion,
+    Rules,
     SameCardQuestion,
     SayMove,
+    ShuffleQuestion,
     Undo,
     Zone,
 )
 
 from ..vision.test_tracker import Rect, under
-from .test_covered_table import Watched
+from .test_covered_table import LATE, Watched
 
 RANKS = tuple(LABEL_TO_VALUE)
 EVERYTHING = Rect(-100, -100, 3000, 3000)
@@ -38,8 +41,9 @@ EVERYTHING = Rect(-100, -100, 3000, 3000)
 class Player(Watched):
     """Somebody with a purse, who bets what the app suggests, and more when the count is high."""
 
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules = LATE) -> None:
         super().__init__()
+        self.session = GameSession(rules, manual=False)
         self.purse = Bankroll(1000, min_bet=10)
 
     def look_at_the_panel(self) -> None:
@@ -148,7 +152,7 @@ def answer(dice: random.Random, s: GameSession):
             return CorrectCard(card, guess)
         case RoundQuestion():
             return AnswerRound(dice.random() < 0.5)
-    return AnswerShuffle(False)
+    return AnswerShuffle(dice.random() < 0.5)
 
 
 class Evening:
@@ -156,12 +160,16 @@ class Evening:
 
     def __init__(self, seed: int) -> None:
         self.dice = random.Random(seed)
-        self.free, self.covered = Player(), Player()
+        # Every third game is for one deck, which soon shows more cards than the app expects.
+        decks, self.rounds = (1, 6) if seed % 3 == 0 else (8, 3)
+        rules = replace(LATE, decks=decks)
+        self.free, self.covered = Player(rules), Player(rules)
+        self.both = self.free, self.covered
         self.seats = [seat for seat in (60, 900) if self.dice.random() < 0.4]
         self.story = [f"seed {seed}"]
 
-    def play(self, rounds: int = 3) -> None:
-        for _ in range(rounds):
+    def play(self) -> None:
+        for _ in range(self.rounds):
             for table in deal(self.dice, self.seats):
                 self._both(
                     lambda who, table=table: who.show(table, 20 if table else 45),
@@ -195,7 +203,7 @@ class Evening:
     def _answer_all(self) -> None:
         """The log of a round waits for the answers, and so do I. Only what is known then can be compared."""
         seed = self.dice.random()
-        for who in (self.free, self.covered):
+        for who in self.both:
             dice = random.Random(seed)
             while who.session.questions():
                 who.do(answer(dice, who.session))
@@ -211,6 +219,14 @@ class Evening:
             )  # the system may know about it
             self.story.append(f"   {pictures} pictures of: {seen or 'nothing'}")
             self.covered.show(seen, pictures)
+            asked = [
+                any(isinstance(q, ShuffleQuestion) for q in who.session.questions()) for who in self.both
+            ]
+            if all(asked) and self.dice.random() < 0.5:
+                yes = self.dice.random() < 0.5
+                self.story.append(f"   shuffled? {yes}")
+                for who in self.both:
+                    who.do(AnswerShuffle(yes))
         watched.covered = None
         if self.dice.random() < 0.5:
             way = self.dice.choice((lambda p: p[0], lambda p: -p[0], lambda p: p[1], lambda p: -p[1]))

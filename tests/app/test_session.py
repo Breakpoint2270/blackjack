@@ -386,6 +386,26 @@ class TestMissedShuffle:
         assert s.unseen == remove_cards(full_shoe(1), (5,))
         assert s.questions() == ()
 
+    def test_yes_is_about_the_round_in_which_the_question_came_up(self):
+        """I answer when that round is over, or later still. All its cards came out of the new shoe."""
+        one = Rules(decks=1, penetration=1.0)
+        s = play(manual(one), SetTarget(Zone.OTHER), 5, 5, 5, 5, StartNewRound(), SetTarget(Zone.OTHER), 2)
+        play(s, 5, 10, StartNewRound())
+        question = s.questions()
+        later = play(
+            manual(one), SetTarget(Zone.OTHER), 5, 5, 5, 5, StartNewRound(), SetTarget(Zone.OTHER), 2
+        )
+        play(later, 5, 10, StartNewRound(), 9, 9, 9)
+        assert later.questions() == question
+        play(s, AnswerShuffle(True))
+        play(later, AnswerShuffle(True))
+        assert s.unseen == remove_cards(full_shoe(1), (2, 5, 10))
+        assert later.unseen == remove_cards(full_shoe(1), (2, 5, 10, 9, 9, 9))
+        assert (s.shoe, s.round) == (later.shoe, later.round) == (2, 2)
+        assert [labels(p.others) for p in later.past_rounds()] == [["2", "5", "10"]]
+        play(s, Undo())
+        assert (s.shoe, s.round, s.cards_seen, s.questions()) == (1, 3, 7, question)
+
     def test_no_is_respected_for_a_while(self):
         s = manual(Rules(decks=1, penetration=0.5))
         play(s, SetTarget(Zone.OTHER), *[10] * 14, *range(1, 10), *range(1, 10), *range(1, 9))
@@ -730,6 +750,39 @@ class TestDecisionLog:
         s = play(manual(), 10, 10, 6, 5, 10, StartNewRound(), 9, 10, 9)
         play(s, ShuffleSeen(1.0, needs_confirmation=True), AnswerShuffle(True))
         assert [d.chosen for _, d in s.collect_decisions()] == [Action.HIT]
+
+    def test_a_round_that_turns_out_to_be_of_the_next_shoe_is_written_down_once(self):
+        s = play(manual(Rules(decks=1, penetration=1.0)), SetTarget(Zone.OTHER), 5, 5, 5, 5, StartNewRound())
+        play(s, 10, 5, 6, 4, StartNewRound())
+        log = {}
+
+        def write():
+            for shoe, draft in s.collect_decisions():
+                log.setdefault((shoe, draft.round), []).append(draft.chosen)
+            for shoe, number, drafts in s.take_rewrites():
+                log[shoe, number] = [d.chosen for d in drafts]
+            return {number: moves for number, moves in log.items() if moves}
+
+        moves = [Action.HIT, Action.STAND]
+        assert write() == {(1, 2): moves}
+        play(s, AnswerShuffle(True))
+        assert write() == {(2, 1): moves}
+        play(s, Undo())
+        assert write() == {(1, 2): moves}
+        play(s, AnswerShuffle(True), 10, 5, 6, 4, StartNewRound())
+        assert write() == {(2, 1): moves, (2, 2): moves}
+
+    def test_rounds_that_were_taken_back_are_not_written_down(self):
+        s = play(manual(), 10, 5, 6, 4, StartNewRound(), 9, 5, 6, 4, StartNewRound())
+        assert [(shoe, d.round) for shoe, d in s.collect_decisions()] == [(1, 1)] * 2 + [(1, 2)] * 2
+        play(s, *[Undo()] * 4)
+        assert s.collect_decisions() == [] and s.take_rewrites() == []  # it is being put right
+        play(s, Undo())
+        assert s.collect_decisions() == [] and s.take_rewrites() == [(1, 2, ())]
+        play(s, 9, 5, 6, StartNewRound())
+        assert s.collect_decisions() == []
+        ((shoe, number, drafts),) = s.take_rewrites()
+        assert (shoe, number, [d.chosen for d in drafts]) == (1, 2, [Action.STAND])
 
     def test_a_round_with_an_open_question_waits_for_the_answer(self):
         s = play(
@@ -2034,6 +2087,35 @@ class TestACoveredTable:
         assert cards_of(s) == [("8", "3"), ("8", "10")]
         play(s, seen(200, "2", joins=5))
         assert cards_of(s) == [("8", "3"), ("8", "10", "2")] and s.cards_seen == 6
+
+    @pytest.mark.parametrize("seen_by", ["the count", "the screen"])
+    @pytest.mark.parametrize("yes", [True, False])
+    def test_an_answer_about_the_shoe_is_about_the_cards_under_the_window(self, way, yes, seen_by):
+        """I do not see that the app takes the round for over. What I say holds as if nothing lay over the table."""
+        rules = Rules(decks=1, penetration=1.0 if seen_by == "the screen" else 0.5)
+        before = [seen(20 + n, str(2 + n % 9), Zone.OTHER) for n in range(38)]
+        doubt = (ShuffleSeen(45.0, needs_confirmation=True, reason="x"),) if seen_by == "the screen" else ()
+        free = play(screen(rules), *before, NewRound(40.0), *self.SIXTEEN, *doubt)
+        covered = play(screen(rules), *before, NewRound(40.0), *self.SIXTEEN, *doubt)
+        assert [type(q) for q in free.questions()] == [ShuffleQuestion]
+        play(free, AnswerShuffle(yes))
+        over_and_back(covered, *self.SIXTEEN, way=way, meanwhile=[AnswerShuffle(yes)])
+
+        def known(s):
+            rounds = [(r.hands, r.dealer, r.open) for r in s.my_rounds()]
+            views = cards_of(s), labels(s.dealer_cards), s.queries(), s.past_rounds(), rounds
+            return *views, s.unseen, s.shoe, s.round, s.questions(), s.cards_on_table
+
+        *_, on_table = known(covered)
+        assert on_table and known(covered) == known(free)
+        for s in (free, covered):
+            s.collect_decisions(), s.take_rewrites()
+            play(s, seen(300, "2", joins=3), NewRound(400.0))
+        assert known(covered) == known(free)
+        assert covered.collect_decisions() == free.collect_decisions() != []
+        for s in (free, covered):
+            play(s, *[Undo()] * 3)
+        assert known(covered) == known(free) and covered.shoe == 1
 
     def test_undo_takes_back_what_came_before_the_window(self, way):
         s = over_and_back(play(screen(), *self.SIXTEEN), *self.SIXTEEN, way=way)

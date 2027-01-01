@@ -202,6 +202,8 @@ class _Asking:
     seen: ShuffleQuestion | None = None
     #: What was counted does not fit in one shoe.
     counted: ShuffleQuestion | None = None
+    #: The round in which that was noticed.
+    counted_in: int = 0
     #: The user has denied it, so do not ask about the count again before this many cards.
     silent_until: int = 0
 
@@ -1470,6 +1472,11 @@ class GameSession:
             return
         start, before = self._start_of_round(end), self._journal[end - 1]
         round_, rest = self._opened(end)
+        # An answer about the shoe is about the cards on the table, which had not gone away.
+        shuffle = next((e for e in rest if isinstance(e, NewRound | _Shuffled)), None)
+        if not any(isinstance(e, _Answered) and e.shuffle is shuffle for e in rest):
+            shuffle = None
+        rest = [e for e in rest if e is not shuffle]
         next_end = (n for n, e in enumerate(rest) if isinstance(e, NewRound | _Shuffled))
         n = next(next_end, len(rest))
         # How the cards of the round lie in hands is known. If more of them have come, the screen says it again.
@@ -1479,6 +1486,8 @@ class GameSession:
         covered = self._covered
         self._covered = set(before.covered) if isinstance(before, _Unanswered) else set()
         self._journal = [*self._journal[:start], *whole]
+        if shuffle is not None:
+            self._begin_the_shoe_at(start, shuffle)
         self._replay()
         self._find_again(
             {e.card_id for e in round_ if isinstance(e, CardSeen)}.intersection(item.cards), since
@@ -1735,7 +1744,8 @@ class GameSession:
         self._replay()
 
     def _answer_shuffle(self, yes: bool) -> None:
-        """A shuffle that was missed happened before the cards now on the table were dealt."""
+        """A shuffle that was missed happened before the cards now on the table were dealt. If it was the count that gave
+        it away, then before those of the round in which it did."""
         before = self._asking
         if before.question is None:
             return
@@ -1743,7 +1753,10 @@ class GameSession:
         if yes:
             self._gather_decisions(all_of_them=True)
             shuffle = _Shuffled(before, Source.MANUAL, self._state.right_first)
-            self._begin_the_shoe_at(self._start_of_round(), shuffle)
+            first = self.round if before.seen is not None else before.counted_in
+            ends = next((p.ends for p in self._state.history if p.number == first), None)
+            end = next((n for n, e in enumerate(self._journal) if e is ends), None)
+            self._begin_the_shoe_at(self._start_of_round(end), shuffle)
             self._asking = _Asking()
         else:
             self._asking = _Asking(silent_until=self.cards_seen + round(0.1 * 52 * self.rules.decks))
@@ -1751,10 +1764,12 @@ class GameSession:
         self._replay()
 
     def _begin_the_shoe_at(self, start: int, shuffle: _Shuffled) -> None:
-        """Puts the shuffle before the present round. What was added or said since then about earlier rounds belongs
-        to the old shoe all the same, and goes before it, too.
+        """Puts the shuffle before the round that starts there. What was added or said since then about earlier rounds
+        belongs to the old shoe all the same, and goes before it, too.
         """
         old, new = self._journal[:start], self._journal[start:]
+        shoe = 1 + self._forgotten_shoes + sum(isinstance(e, _Shuffled) for e in old)
+        self._forget_rounds((shoe, self._replayed(old).round), (shoe + 1, 0))
         ends = {id(e) for e in old if isinstance(e, NewRound)}
         theirs = {e.card_id for e in old if isinstance(e, CardSeen | _Gone)}
         theirs |= {e.card.card_id for e in new if isinstance(e, _Late) and id(e.ends) in ends}
@@ -1905,7 +1920,7 @@ class GameSession:
             self._asking = replace(asking, counted=None)  # a correction may have settled it
         elif asking.question is None:
             question = ShuffleQuestion(f"{reason} Was the shoe shuffled before this round?")
-            self._asking = replace(asking, counted=question)
+            self._asking = replace(asking, counted=question, counted_in=self._state.round)
 
     # .. state ..
 
@@ -2118,9 +2133,22 @@ class GameSession:
             self._note_the_signs()
         return rules_check.doubt(self._signs, self.rules, self.shoe)
 
+    def _forget_rounds(self, first: tuple[int, int], end: tuple[int, int] | None = None) -> None:
+        """There are no such rounds (shoe, number) any more, from the ``first`` one on and before ``end``: they have been
+        taken back, or they have got other numbers."""
+
+        def gone(key: tuple[int, int]) -> bool:
+            return first <= key and (end is None or key < end)
+
+        self._signs = {key: signs for key, signs in self._signs.items() if not gone(key)}
+        for key in [key for key, drafts in self._handed.items() if drafts and gone(key)]:
+            self._handed[key] = self._rewrites[key] = ()
+
     def _gather_decisions(self, *, all_of_them: bool = False) -> None:
         self._note_the_signs()  # before a shuffle puts the shoe out of reach
         shoe = self.shoe
+        # One that was over and is on the table again may still be put right. It is written down anew at its end.
+        self._forget_rounds((shoe, self._state.round + 1 if self.cards_on_table else self._state.round))
         open_ = (*self._state.questions().values(), *self._state.twins_in_doubt().values())
         doubtful = set() if all_of_them else {card.round for card in open_}
         for number, drafts in self._state.finished.items():

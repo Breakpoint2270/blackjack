@@ -223,7 +223,9 @@ class Evening:
                 any(isinstance(q, ShuffleQuestion) for q in who.session.questions()) for who in self.both
             ]
             if all(asked) and self.dice.random() < 0.5:
-                yes = self.dice.random() < 0.5
+                # After a no it is silent for some cards, which are more if some are counted twice at the moment.
+                more = self.covered.session.cards_seen > self.free.session.cards_seen
+                yes = self.dice.random() < 0.5 or more
                 self.story.append(f"   shuffled? {yes}")
                 for who in self.both:
                     who.do(AnswerShuffle(yes))

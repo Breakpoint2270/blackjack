@@ -2239,6 +2239,117 @@ def test_split_hands_that_are_drawn_smaller_stay_mine():
     assert sorted(counted, key=str) == sorted([*mine, ("9", Zone.DEALER)], key=str)
 
 
+def drawn(label: str, x: float, size: float = 1.0, *, visible: float = 1.0, tail: float = 1.0) -> SeenCard:
+    """A card in my row at a table that draws its cards at several sizes. A J or a Q reads ``tail`` times as high."""
+    high = size * 20 * (tail if label in ("J", "Q") else 1)
+    face = Rect(round(x) - 4, 396, round(size * visible * WIDTH), round(size * HEIGHT))
+    rank = Rect(round(x), 400, round(size * 14), round(high))
+    return SeenCard(rank, label, 0.98, Zone.PLAYER, ((label, 0.98),), face=face)
+
+
+@pytest.mark.parametrize("theirs", ["", "2p@100,400~ Ap@114,400~"], ids=["alone", "others have small cards"])
+@pytest.mark.parametrize("size", [0.8, 0.75, 0.7])
+@pytest.mark.parametrize("dealt", ["3 10", "J 4", "5 Q", "J Q"])
+@pytest.mark.parametrize("pair", ["8", "J", "Q"])
+@pytest.mark.parametrize("tail", [1.1, 1.3])
+def test_split_hands_that_are_drawn_smaller_stay_mine_with_a_j_or_a_q_in_them(
+    tail, pair, dealt, size, theirs
+):
+    """Its tail makes such a J look as high as the dealer's cards. So what lay beside it looked like the small cards of
+    another player. And where others do have small cards, all my split hands looked like theirs.
+    """
+
+    def mine(label: str, x: float, size: float = 1.0, visible: float = 1.0) -> SeenCard:
+        return drawn(label, x, size, visible=visible, tail=tail)
+
+    table, rest = Table(), [card("9d@400,100"), *map(card, theirs.split())]
+    table.look([mine(pair, 360, 1, 0.4), mine(pair, 392), *rest], 10)
+    assert counted(table.events) == {pair: "player", "9": "dealer"} | dict.fromkeys(
+        "2A" if theirs else "", "other"
+    )
+    table.events.clear()
+    table.look([mine(pair, 220, size), mine(pair, 520, size), *rest], 15)
+    left, right = dealt.split()
+    first = [mine(pair, 220, size, 0.4), mine(left, 220 + 32 * size, size)]
+    table.look([*first, mine(pair, 520, size), *rest], 15)
+    second = [mine(pair, 520, size, 0.4), mine(right, 520 + 32 * size, size)]
+    table.look([*first, *second, *rest], 20)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert [(e.label, str(e.zone)) for e in table.events if isinstance(e, CardSeen)] == [
+        (left, "player"),
+        (right, "player"),
+    ]
+
+
+@pytest.mark.parametrize("pair", ["8", "Q"])
+@pytest.mark.parametrize("theirs", ["", "2p@100,400~ Ap@114,400~"], ids=["alone", "others have small cards"])
+def test_a_pair_that_becomes_smaller_while_it_slides_apart_stays_mine(theirs, pair):
+    table, rest = Table(), [card("9d@400,100"), *map(card, theirs.split())]
+    table.look([drawn(pair, 360, visible=0.4), drawn(pair, 392), *rest], 10)
+    table.events.clear()
+    for n in range(1, 7):
+        size = 1 - 0.3 * n / 7
+        table.look([drawn(pair, 360 - 20 * n, size), drawn(pair, 392 + 20 * n, size), *rest])
+    table.look([drawn(pair, 220, 0.7), drawn(pair, 532, 0.7), *rest], 15)
+    assert [type(e) for e in table.events] == [HandsLayout]
+
+
+def test_a_pair_that_is_drawn_smaller_further_over_stays_mine():
+    """Both cards come from places that are closer to the left one of the two hands."""
+    table, rest = Table(), [card("9d@400,100"), card("2p@100,400~"), card("Ap@114,400~")]
+    table.look([drawn("8", 360, visible=0.4), drawn("8", 392), *rest], 10)
+    table.events.clear()
+    table.look([drawn("8", 420, 0.75), drawn("8", 620, 0.75), *rest], 15)
+    assert [type(e) for e in table.events] == [HandsLayout]
+
+
+def test_split_hands_that_are_drawn_smaller_do_not_make_the_large_cards_of_others_mine():
+    """Nobody has small cards at this table, so one of that size in my row says nothing."""
+    table, rest = Table(), [card("9d@400,100"), card("5o@800,400"), card("Ko@820,400")]
+    table.look([drawn("8", 360, visible=0.4), drawn("8", 392), *rest], 10)
+    table.look([drawn("8", 220, 0.7), drawn("8", 520, 0.7), *rest], 10)
+    split = [drawn("8", 220, 0.7, visible=0.4), drawn("J", 242, 0.7, tail=1.3), drawn("8", 520, 0.7)]
+    table.look([*split, *rest], 10)
+    table.events.clear()
+    table.look([*split, *rest, card("3o@840,400")], 10)
+    table.seconds(2)
+    table.look([card("6p@400,400"), card("Ao@800,400")], 10)
+    assert [(e.label, str(e.zone)) for e in table.events if isinstance(e, CardSeen)] == [
+        ("3", "other"),
+        ("6", "player"),
+        ("A", "other"),
+    ]
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_a_card_of_the_dealers_with_a_tail_changes_nothing_while_my_split_hands_are_drawn_smaller(label):
+    """The whole table seemed to be drawn larger, so which cards were small was forgotten, and all of those were counted
+    once more as mine."""
+    table = Table()
+    table.seconds(1, "10p@360,400 6p@392,400 9d@400,100 5p@100,400~ Kp@114,400~")
+    table.seconds(2)
+    rest = [card("4d@400,100"), card("2p@100,400~"), card("Ap@114,400~")]
+    table.look([drawn("7", 360, visible=0.4), drawn("7", 392), *rest], 10)
+    split = [drawn("7", 220, 0.75), drawn("7", 520, 0.75)]
+    table.look([*split, *rest], 15)
+    table.events.clear()
+    table.look([*split, *rest, with_rank(f"{label}d@420,100", 26)], 40)
+    assert [(type(e), e.label, e.zone) for e in table.events] == [(CardSeen, label, Zone.DEALER)]
+
+
+def test_a_small_card_of_another_player_is_not_mine_because_one_of_mine_is_out_of_sight():
+    """Something lies over my 8, and then somebody else gets one. Or has had one all the time."""
+    table = Table()
+    there = "9d@500,100 4p@300,400~"
+    table.seconds(1, f"8p@440,400 {there}")
+    table.seconds(2, there)
+    eight = table.seconds(1, f"{there} 8p@314,400~")
+    assert [(e.label, e.zone) for e in eight] == [("8", Zone.OTHER)]
+    there += " 8p@314,400~ 5p@460,400"
+    assert labels(table.seconds(1, f"8p@440,400 {there}")) == ["5"]
+    assert table.seconds(0.9, there) == []
+
+
 def test_another_players_card_says_in_which_hand_it_lies():
     """Then the app can tell whether that player acts before me or after me."""
     table = Table()
@@ -3373,6 +3484,16 @@ def test_in_later_rounds_a_small_card_that_comes_first_is_another_players_at_onc
     assert not [e for e in later if isinstance(e, CardRetracted)]
 
 
+def test_rounds_in_which_everything_may_have_a_tail_do_not_change_how_large_my_cards_are():
+    table = Table()
+    table.seconds(1, "5p@300,400~ 10p@500,400 6p@520,400 Jd@500,100")
+    for x in (500, 540):
+        table.seconds(2)
+        table.seconds(1, f"Jp@{x},400 Qp@{x + 20},400 Jd@500,100")
+    table.seconds(2)
+    assert counted(table.seconds(1, "4p@300,400~")) == {"4": "other"}
+
+
 def test_a_table_that_was_made_smaller_keeps_my_cards_mine():
     table = Table()
     table.seconds(1, "5p@300,400~ 10p@500,400 6p@520,400 9d@500,100")
@@ -3381,6 +3502,18 @@ def test_a_table_that_was_made_smaller_keeps_my_cards_mine():
     table.seconds(1, "8p@400,300~ 7p@414,300~ 3d@400,80~")
     assert counted(table.events)["8"] == "player"
     assert counted(table.events)["7"] == "player"
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_a_card_of_the_dealers_with_a_tail_does_not_make_the_table_look_larger(label):
+    """Then the small cards of others would be taken for mine, and counted once more."""
+    table = Table()
+    table.seconds(1, "5p@300,400~ 10p@500,400 6p@520,400 9d@500,100")
+    table.seconds(2)
+    seen = [card("4p@300,400~"), with_rank(f"{label}p@500,400", 26)]
+    table.look(seen, pictures=15)
+    new = table.look([*seen, with_rank(f"{label}d@500,100", 26)], pictures=15)
+    assert [(type(e), e.label, e.zone) for e in new] == [(CardSeen, label, Zone.DEALER)]
 
 
 def test_small_cards_are_not_others_at_a_table_where_every_card_is_as_small_as_the_others():
@@ -3441,6 +3574,47 @@ def test_small_cards_are_not_mine_when_all_i_hold_have_tails(label):
 
 
 @pytest.mark.parametrize("label", ["J", "Q"])
+@pytest.mark.parametrize("height", [18, 20, 24, 27])
+def test_the_small_cards_of_others_show_however_long_the_tail_of_my_first_card_is(height, label):
+    """None of theirs would look that high, tail or not."""
+    table = Table()
+    theirs = [with_rank("5p@300,400", 12), with_rank("Kp@320,400", 12)]
+    first = [*theirs, with_rank(f"{label}p@500,400", height), card("9d@500,100")]
+    table.look(first, pictures=10)
+    assert counted(table.events) == {"5": "other", "K": "other", label: "player", "9": "dealer"}
+    [six] = table.look([*first, card("6p@520,400")], pictures=10)
+    assert (six.zone, six.needs_confirmation) == (Zone.PLAYER, False)
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_the_small_cards_of_others_show_when_the_dealers_first_card_has_a_tail_as_well(label):
+    table = Table()
+    theirs = [with_rank("5p@300,400", 12), with_rank("Kp@320,400", 12)]
+    first = [*theirs, with_rank(f"{label}p@500,400", 24), with_rank("Jd@500,100", 24)]
+    table.look(first, pictures=10)
+    zones = {e.card_id: (e.label, str(e.zone)) for e in table.events if isinstance(e, CardSeen)}
+    assert sorted(zones.values()) == sorted(
+        [("5", "other"), ("K", "other"), (label, "player"), ("J", "dealer")]
+    )
+
+
+def test_my_cards_are_not_the_odd_ones_where_most_cards_in_my_box_are_small_ones_of_others():
+    """Nothing told whose they were: my first card and the dealer's had tails. So the small ones set the measure."""
+    table = Table()
+    theirs = [with_rank(f"{c}p@{300 + 20 * n},400", 12) for n, c in enumerate(("5", "K", "3", "A"))]
+    first = [*theirs, with_rank("Jp@500,400", 26), with_rank("Qd@500,100", 26)]
+    table.look(first, pictures=10)
+    table.look([*first, card("6p@520,400")], pictures=10)
+    table.look([*first, card("6p@520,400"), card("9d@520,100")], pictures=10)
+    assert counted(table.events) == dict.fromkeys("5K3A", "other") | {
+        "J": "player",
+        "6": "player",
+        "Q": "dealer",
+        "9": "dealer",
+    }
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
 def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
     table = Table()
     table.seconds(1, "10p@500,400 9d@500,100")
@@ -3448,6 +3622,18 @@ def test_another_players_card_with_a_tail_goes_with_the_card_beside_it(label):
     table.look([card("10p@500,400"), card("9d@500,100"), tall], pictures=15)  # the first of another player
     table.look([card("10p@500,400"), card("9d@500,100"), tall, card("4p@300,400~")], pictures=15)
     assert counted(table.events)[label] == "other"
+
+
+@pytest.mark.parametrize("label", ["J", "Q"])
+def test_another_players_card_with_a_tail_stays_theirs_when_it_leaves_my_box(label):
+    """Their hand grew and was centred again. Beside my box, it looked like one of my split hands."""
+    table = Table()
+    mine = [card("Ap@389,400"), card("9p@421,400"), card("9d@500,100")]
+    table.look([with_rank(f"{label}p@154,400", 17), card("6p@177,400~"), *mine], pictures=15)
+    assert counted(table.events)[label] == "other"
+    grown = [with_rank(f"{label}o@143,400", 17), card("6p@165,400~"), card("3p@188,400~")]
+    new = table.look([*grown, *mine], pictures=30)
+    assert [(type(e), e.label, e.zone) for e in new] == [(CardSeen, "3", Zone.OTHER)]
 
 
 @pytest.mark.parametrize("label", ["J", "Q"])
@@ -3499,6 +3685,18 @@ def test_two_cards_with_tails_of_another_player_go_together():
     table.look([*theirs, mine, dealer], pictures=15)
     table.look([*theirs, mine, dealer, card("4p@400,400~")], pictures=15)
     assert counted(table.events) == {"J": "other", "Q": "other", "4": "other", "10": "player", "9": "dealer"}
+
+
+@pytest.mark.parametrize("tall, low", ["JQ", "QJ"])
+@pytest.mark.parametrize("mine", [420, 500])
+def test_a_card_with_a_tail_goes_with_one_that_is_surely_small_although_that_could_have_a_tail_too(
+    mine, tall, low
+):
+    """Only the Q has one in many fonts. The one that looks as high as mine lies closer to mine than the other."""
+    table = Table()
+    theirs = [with_rank(f"{low}p@300,400", 14), with_rank(f"{tall}p@320,400", 18)]
+    table.look([*theirs, card(f"10p@{mine},400"), card("9d@500,100")], pictures=15)
+    assert counted(table.events) == {"J": "other", "Q": "other", "10": "player", "9": "dealer"}
 
 
 # Hands that reach beyond my box where nobody else sits

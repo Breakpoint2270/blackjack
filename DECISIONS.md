@@ -386,9 +386,14 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Cards of another size are another player's.** Many simulators draw the other players' cards smaller, and they can
   lie inside the box that was drawn for your own. A card that is under 0.83 times as high as both yours and the
   dealer's is counted as another player's, wherever it lies. This only applies once two sizes have been seen at the same
-  time, so a table that shrinks all cards as a hand grows is read as before. J and Q are not used to measure, because
-  their tail makes them look taller in some fonts, unless one of mine is about as high as the dealer's: then it has no
-  tail to speak of. Without that, a hand of nothing but J and Q left the small cards of others counted as mine.
+  time, so a table that shrinks all cards as a hand grows is read as before. J and Q say less than the other ranks,
+  because in some fonts their tail makes them look up to 1.35 times as tall. One that is taller than that makes a small
+  card still shows that mine are large. Where its height leaves it open, a J or a Q goes with the card beside it.
+* **While the table draws my own hands smaller, size says nothing.** Some tables shrink the hands of a split. A J with a
+  tail in them looked as tall as the dealer's cards, so the rest of the hand looked like the small cards of another
+  player. Now, as long as one of my cards is drawn smaller than when it was counted, no card changes its owner, and a new
+  one belongs to the hand beside it. Tried with 800 random games that mix split hands, tails and other players' cards
+  of six sizes: 799 ended with the right count. Before, about one in four of those with smaller split hands did not.
 * **At such a table a full-size card in my row is mine, inside the box or not.** Split into three or four, my hands can
   spread beyond the box drawn for them. Their cards then read as other players', and a round could be counted twice.
 * **A place that reads differently for good starts its clock again.** When what is left of a covered card reads vaguely

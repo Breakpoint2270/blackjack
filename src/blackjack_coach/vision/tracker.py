@@ -78,9 +78,11 @@ _SMALLEST, _TINY = 0.83, 0.62
 #: The ranks which many fonts let hang below the others, with a tail or a hook. Their height says less than that
 #: of the others.
 _TAILED = ("J", "Q")
-#: A J or a Q of mine whose rank is about as high as the dealer's, within these shares, has no tail to speak of and
-#: says how high mine are. Another player's small one is lower than that, tail or not.
-_NO_TAIL = (0.9, 1.15)
+#: A J or a Q of mine whose rank is at least so many times as high as the dealer's shows that mine are as high as those.
+#: Another player's small one is lower than that, tail or not.
+_NO_SMALL_ONE = 0.9
+#: A card of mine whose rank is less high than this share of what it was when it was counted, is drawn smaller now.
+_SHRUNK = 0.9
 #: A tail may make a rank look up to this many times as high as the other ranks of its card, and no more.
 _LONGEST_TAIL = 1.35
 #: So many rounds tell how high my ranks are, so that one with something odd in it does not count.
@@ -316,6 +318,11 @@ class _Card:
             return self.height
         return max(self.height, self.tallest)
 
+    @property
+    def shrunk(self) -> bool:
+        """Does the table draw it smaller than when it was counted, as some do with the hands of a split?"""
+        return self.full_height < _SHRUNK * self.first.rank_height
+
     def measure(self) -> None:
         """Notes the size of the rank as it was last read, if that is the best so far for a card of this width."""
         face = getattr(self.latest, "face", None)
@@ -528,7 +535,8 @@ class Tracker:
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
-        seen = replace(seen, cards=tuple(self._as_seated(card) for card in seen.cards))
+        mine = self._drawn_smaller(seen)
+        seen = replace(seen, cards=tuple(c if _is_in(c, mine) else self._as_seated(c) for c in seen.cards))
         if piece_of is not None:
             seen = replace(seen, cards=tuple(self._as_known(card, piece_of) for card in seen.cards))
         self._measure_cards(seen.cards)
@@ -633,11 +641,7 @@ class Tracker:
 
     def _my_size(self) -> float | None:
         """How high the ranks of my cards are, as far as that is known."""
-        heights = [
-            c.height
-            for c in self._cards()
-            if c.in_my_box and not c.odd and self._tells_height(c.height, c.label)
-        ]
+        heights = [self._told_height(c.height, c.label) for c in self._cards() if c.in_my_box and not c.odd]
         if self._my_sizes:
             heights.append(median_high(self._my_sizes))
         return max(heights, default=None)
@@ -649,12 +653,12 @@ class Tracker:
             return max(heights)
         return median_high(self._dealer_sizes) if self._dealer_sizes else None
 
-    def _tells_height(self, height: float, label: str) -> bool:
-        """Does this rank in my box say how high the ranks of my cards are?"""
-        if label not in _TAILED:
-            return True
+    def _told_height(self, height: float, label: str) -> float:
+        """How high the ranks of my cards are at least, if this one in my box is mine."""
         dealers = self._dealer_size()
-        return dealers is not None and _NO_TAIL[0] * dealers <= height <= _NO_TAIL[1] * dealers
+        if label not in _TAILED or (dealers is not None and height >= _NO_SMALL_ONE * dealers):
+            return height
+        return height / _LONGEST_TAIL
 
     def _level(self, height: float, label: str) -> float:
         """The height of a rank, so that it can be compared with those of other ranks."""
@@ -670,33 +674,46 @@ class Tracker:
             and (dealers is None or height < _SMALLEST * dealers)
         )
 
+    def _has_shrunk(self) -> bool:
+        """Does the table draw hands of mine smaller than before? Then the size does not tell whose a card is."""
+        return any(c.shrunk for c in self._cards(Zone.PLAYER))
+
     def _their_size(self) -> float | None:
         """How high the ranks of the other players' small cards on the table are."""
         heights = [c.height for c in self._cards() if c.latest.small and not (c.odd or c.label in _TAILED)]
         return median_high(heights) if heights else None
 
+    def _is_small(self, height: float, label: str) -> bool | None:
+        """Does a rank of this height in my box belong to another player, at a table with two sizes of cards? None if
+        the height alone does not tell.
+        """
+        shrunk = self._has_shrunk()
+        if not shrunk and self._is_much_lower(height, self._my_size()):
+            return True  # a tail would only make it look higher
+        if not shrunk and label not in _TAILED:
+            return False
+        theirs = self._their_size()
+        # No tail makes one of theirs look that high.
+        return False if theirs is not None and height > _LONGEST_TAIL * theirs else None
+
     def _is_anothers(self, card: DetectedCard, label: str, beside: Sequence[_Card] | None = None) -> bool:
-        """Is a card in my box another player's? Only a table with two sizes of cards can tell. ``beside`` are the
-        cards that a J or a Q may follow, by default all on the table.
+        """Is a card in my box or beside it another player's? Only a table with two sizes of cards can tell.
+        ``beside`` are the cards that it may follow if its height does not tell, by default all on the table.
         """
         if not self._two_sizes:
             return False
-        box = card.box
-        if label in _TAILED:
-            if self._is_much_lower(card.rank_height, self._my_size()):
-                return True  # a tail would only make it look higher
-            theirs = self._their_size()
-            if theirs is not None and card.rank_height > _LONGEST_TAIL * theirs:
-                return False  # no tail makes one of theirs look that high
-            # Its height may mislead, but not what it lies with.
-            near = _NEIGHBOURS * self._width(box)
-            mates = [
-                c
-                for c in (self._cards() if beside is None else beside)
-                if c.in_my_box and _distance(c.box, box) <= near
-            ]
-            if mates:
-                return min(mates, key=lambda c: _distance(c.box, box)).latest.small
+        small = self._is_small(card.rank_height, label)
+        if small is not None:
+            return small
+        # Its height may mislead, but not what it lies with.
+        near = _NEIGHBOURS * self._width(card.box)
+        mates = [
+            c
+            for c in (self._cards() if beside is None else beside)
+            if c.in_my_box and _distance(c.box, card.box) <= near
+        ]
+        if mates:
+            return min(mates, key=lambda c: _distance(c.box, card.box)).latest.small
         return self._is_much_lower(self._level(card.rank_height, label), self._my_size())
 
     def _as_seated(self, card: DetectedCard) -> DetectedCard:
@@ -711,6 +728,28 @@ class Tracker:
         if card.zone is Zone.OTHER and self._is_mine_outside(card):
             return replace(card, zone=Zone.PLAYER)
         return card
+
+    def _drawn_smaller(self, seen: FrameObservation) -> list[DetectedCard]:
+        """My cards that the table draws smaller from one picture to the next, as some do with the hands of a split.
+
+        They look like the small cards of another player. But he does not get one just when mine of that rank has gone.
+        """
+        mine: list[DetectedCard] = []
+        for card in self._cards(Zone.PLAYER):
+            if seen.t - card.seen_at > _FLIGHT:
+                continue  # by now it would have been found at its new place
+            others = [c.box for c in self._cards() if c.label == card.label and c is not card]
+            free = [
+                c
+                for c in seen.cards
+                if c.label == card.label
+                and c.zone is Zone.PLAYER
+                and not _is_in(c, mine)
+                and not any(_distance(c.box, box) <= _room(box) for box in others)
+            ]
+            if free:
+                mine.append(min(free, key=lambda c: _distance(c.box, card.box)))
+        return mine
 
     def _is_mine_covered(self, card: DetectedCard) -> bool:
         """Is this a card of mine whose upper part something covers? Its rank then looks low, but it reads as it
@@ -746,10 +785,7 @@ class Tracker:
         in one row with mine can be no one else's. Split into three or four, my hands may reach that far."""
         if not self._two_sizes:
             return self._has_run_over(card)
-        mine = self._my_size()
-        if mine is None:
-            return False
-        if self._is_much_lower(self._level(card.rank_height, card.label), mine):
+        if self._my_size() is None or self._is_anothers(card, card.label):
             return False
         return any(
             abs(c.box.y - card.box.y) <= max(c.box.h, card.box.h)
@@ -761,25 +797,25 @@ class Tracker:
         """A tail makes a J or a Q look higher, never lower: they can show that a card of another player is small,
         but not how high mine are. ``new`` are heights and labels of cards that are about to be counted.
         """
+        if self._has_shrunk():
+            return  # a small card is probably mine now, and a J that looks as high as the dealer's has a tail
         cards = [(c.full_height, c.label) for c in self._cards() if c.in_my_box and not (c.odd or c.hidden)]
         cards += new
-        high = [height for height, label in cards if self._tells_height(height, label)]
-        if high and self._is_much_lower(min(height for height, _ in cards), max(high)):
+        high = max((self._told_height(*card) for card in cards), default=None)
+        if cards and self._is_much_lower(min(height for height, _ in cards), high):
             self._two_sizes = True
 
     def _notice_new_size(self) -> None:
         """If the dealer's cards are suddenly larger or smaller, so is the whole table, and my cards with it."""
-        heights = [c.height for c in self._cards(Zone.DEALER) if not c.odd]
+        heights = [c.height for c in self._cards(Zone.DEALER) if not (c.odd or c.label in _TAILED)]
         if heights and self._dealer_sizes:
             change = max(heights) / median_high(self._dealer_sizes)
             if not _SMALLEST <= change <= 1 / _SMALLEST:
                 self.forget_sizes()
 
     def _remember_sizes(self, cards: Sequence[_Card]) -> None:
-        mine = max(
-            (c.height for c in cards if c.in_my_box and not c.odd and self._tells_height(c.height, c.label)),
-            default=None,
-        )
+        told = [self._told_height(c.height, c.label) for c in cards if c.in_my_box and not c.odd]
+        mine = max(told, default=None)
         # In a round that I sit out, all cards in my box are those of others.
         if mine is not None and not (self._my_sizes and mine < _SMALLEST * median_high(self._my_sizes)):
             self._my_sizes.append(mine)
@@ -794,6 +830,13 @@ class Tracker:
 
     def _reseat(self) -> list[TableEvent]:
         """Cards in my box that now turn out not to be mine go to the others, and back if that was wrong."""
+        if self._has_shrunk():
+            return []  # nothing turns out now
+        dealers = self._dealer_size()
+        for card in self._cards(Zone.PLAYER):
+            if card.odd and dealers is not None and _LOWEST <= card.height / dealers <= _HIGHEST:
+                # Most of those in my box may be small ones of others. Mine are like the dealer's.
+                card.odd = False
         self._notice_two_sizes()
         events: list[TableEvent] = []
         wrong = [
@@ -806,13 +849,16 @@ class Tracker:
         for card in sorted(wrong, key=lambda c: c.counted_at):
             events += self._change_seat(card)
         # A J or a Q follows the card beside it, which may be another one that has followed its own neighbour: so
-        # those that lie closest to the others come first.
+        # those that lie closest to the others come first. Before them come those whose height tells.
         settled = [c for c in self._cards() if c.in_my_box and c.label not in _TAILED]
         waiting = [c for c in self._cards() if c.in_my_box and c.label in _TAILED]
+
+        def turn(card: _Card) -> tuple[bool, float]:
+            to_settled = min((_distance(card.box, c.box) for c in settled), default=math.inf)
+            return self._is_small(card.full_height, card.label) is None, to_settled
+
         while waiting:
-            card = min(
-                waiting, key=lambda c: min((_distance(c.box, s.box) for s in settled), default=math.inf)
-            )
+            card = min(waiting, key=turn)
             waiting.remove(card)
             if card.latest.small != self._is_anothers(card.at_its_best, card.label, settled):
                 events += self._change_seat(card)

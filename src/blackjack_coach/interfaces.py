@@ -414,7 +414,11 @@ class Source(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CardSeen:
-    """A new card is on the table. Emitted exactly once per physical card."""
+    """A new card is on the table.
+
+    Every physical card has one number for as long as the table is watched, and is emitted once. Only if the card turns
+    out to be somebody else's, or the first one of the next round, it is taken back and comes again, under its number.
+    """
 
     card_id: int  # unique for the life of the tracker
     label: str
@@ -447,7 +451,9 @@ class CardRelabelled:
 
 @dataclass(frozen=True, slots=True)
 class CardRetracted:
-    """An already counted card turned out not to be a card."""
+    """An already counted card turned out not to be a card, or has been counted twice. Or it comes again at once, see
+    ``CardSeen``.
+    """
 
     card_id: int
 
@@ -473,6 +479,18 @@ class NewRound:
 
 
 @dataclass(frozen=True, slots=True)
+class RoundGoesOn:
+    """The table had not been cleared at the last ``NewRound``, something had only covered it. The cards that lay there
+    are on it still, under their numbers.
+    """
+
+    cards: tuple[int, ...]
+    #: Those that were counted a second time before that was clear: the second number, which is taken back right after
+    #: this, and the first one.
+    twice: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ShuffleSeen:
     """The shoe was shuffled: every card is unseen again."""
 
@@ -484,7 +502,9 @@ class ShuffleSeen:
     reason: str = ""
 
 
-type TableEvent = CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | ShuffleSeen
+type TableEvent = (
+    CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | RoundGoesOn | ShuffleSeen
+)
 
 
 # -- Commands: what the user asked for, emitted by the panel and the pad. --

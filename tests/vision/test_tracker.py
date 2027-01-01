@@ -8,6 +8,7 @@ that the card is small, as other players' cards are at some tables. The suit may
 
 import random
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
@@ -22,6 +23,7 @@ from blackjack_coach.interfaces import (
     HandsLayout,
     NewRound,
     Rect,
+    RoundGoesOn,
     Rules,
     Source,
     Zone,
@@ -79,6 +81,11 @@ class Table:
 
 def labels(events) -> list[str]:
     return [e.label for e in events if isinstance(e, CardSeen)]
+
+
+def numbers(events) -> dict[str, int]:
+    """The number of each card that was reported, by its rank."""
+    return {e.label: e.card_id for e in events if isinstance(e, CardSeen)}
 
 
 def rounds(events) -> int:
@@ -412,6 +419,112 @@ def test_a_table_that_was_covered_for_long_keeps_the_count_right():
     )
     assert mine.joins in counted
     assert latest == max(e.card_id for e in table.events if isinstance(e, CardSeen))
+
+
+def test_cards_keep_their_numbers_when_a_table_was_covered_for_long():
+    table = Table()
+    card = numbers(table.show(ROUND, pictures=5))
+    assert [type(e) for e in table.seconds(3)] == [NewRound]
+    assert table.seconds(1, ROUND) == [RoundGoesOn(tuple(sorted(card.values())))]
+    assert table.tracker.places.keys() == set(card.values())
+    [hit] = table.show(f"{ROUND} 5p@540,400", pictures=5)
+    assert hit.joins == card["6"]
+
+
+CARDS = ("10hp@500,400", "6sp@520,400", "9cd@500,100")
+
+
+def one_by_one(table: Table, cards: Sequence[str], pictures: int = 6) -> list:
+    """What covered the table for long goes away bit by bit. So the first cards look like those of a new round."""
+    assert [type(e) for e in table.seconds(3)] == [NewRound]
+    events = []
+    for n in range(1, len(cards) + 1):
+        events += table.show(" ".join(cards[:n]), pictures=pictures)
+    return events
+
+
+def test_cards_that_were_counted_twice_keep_their_first_numbers():
+    table = Table()
+    first = numbers(table.show(" ".join(CARDS), pictures=5))
+    events = one_by_one(table, CARDS)
+    second = numbers(events)
+    [back] = [e for e in events if isinstance(e, RoundGoesOn)]
+    assert back.cards == tuple(sorted(first.values()))
+    assert dict(back.twice) == {second[label]: first[label] for label in first}
+    assert events[events.index(back) + 1 :] == [CardRetracted(again) for again, _ in back.twice]
+    assert table.tracker.places.keys() == set(first.values())
+    [hit] = table.show(f"{' '.join(CARDS)} 5hp@540,400", pictures=5)
+    assert hit.joins == first["6"]
+
+
+def test_a_card_that_was_dealt_behind_the_cover_joins_the_others():
+    table = Table()
+    first = numbers(table.show(" ".join(CARDS), pictures=5))
+    events = one_by_one(table, (*CARDS[:2], "4cp@540,400", CARDS[2]))
+    assert count(table.events) == ["10", "4", "6", "9"]
+    assert table.tracker.places.keys() == {*first.values(), numbers(events)["4"]}
+    [hit] = table.show(f"{' '.join(CARDS)} 4cp@540,400 2hp@560,400", pictures=6)
+    assert hit.joins == numbers(events)["4"]
+
+
+def test_split_hands_are_still_two_when_their_cards_come_to_light_one_after_the_other():
+    table = Table()
+    table.show("8sp@460,400 8hp@505,400 9cd@500,100", pictures=6)
+    table.show("8sp@300,400 8hp@620,400 9cd@500,100", pictures=6)
+    hands = ("8sp@300,400", "3cp@345,400", "8hp@620,400", "10dp@665,400", "9cd@500,100")
+    dealt = numbers(table.show(" ".join(hands), pictures=6))
+    one_by_one(table, hands)
+    assert count(table.events) == ["10", "3", "8", "8", "9"]
+    events = table.show(" ".join((*hands, "2hp@390,400")), pictures=8)
+    assert [(e.label, e.joins) for e in events] == [("2", dealt["3"])]
+
+
+@pytest.mark.parametrize("seen_between", [1, 2])
+def test_a_window_that_comes_back_before_it_has_gone_altogether(seen_between):
+    """The cards that came to light in between seemed to be a round of their own."""
+    table = Table()
+    first = numbers(table.show(" ".join(CARDS), pictures=5))
+    table.seconds(3)
+    table.show(" ".join(CARDS[:seen_between]), pictures=8)
+    table.seconds(3)
+    assert count(table.events) == ["10", "6", "9"]
+    table.seconds(1, " ".join(CARDS))
+    assert count(table.events) == ["10", "6", "9"]
+    assert table.tracker.places.keys() == set(first.values())
+
+
+def test_a_window_that_covers_first_one_half_of_the_table_and_then_the_other():
+    """The other player's cards were counted a second time, too, but they are covered when the rest is there again."""
+    table = Table()
+    mine, others = " ".join(CARDS), "7so@60,300 8so@80,300"
+    first = numbers(table.show(f"{mine} {others}", pictures=5))
+    table.show(mine, pictures=10)
+    table.seconds(3, others)
+    table.seconds(2, mine)
+    table.seconds(1, f"{mine} {others}")
+    assert count(table.events) == ["10", "6", "7", "8", "9"]
+    assert table.tracker.places.keys() == set(first.values())
+
+
+def test_a_round_that_was_covered_while_it_was_dealt_is_not_the_last_one():
+    """Its first card looks like one of the last round, but the second one does not."""
+    table = Table()
+    table.show(" ".join(CARDS), pictures=5)
+    table.seconds(3)
+    table.show("10hp@500,400 Kcd@500,100", pictures=8)
+    table.seconds(3)
+    assert count(table.events) == ["10", "10", "6", "9", "K"]
+    assert rounds(table.events) == 2
+
+
+def test_the_cards_of_another_player_may_come_to_light_last():
+    table = Table()
+    others = "8ho@100,300 4so@120,300"
+    dealt = numbers(table.show(f"{others} {' '.join(CARDS)}", pictures=5))
+    one_by_one(table, CARDS)
+    assert table.seconds(2, f"{others} {' '.join(CARDS)}") == []
+    assert count(table.events) == ["10", "4", "6", "8", "9"]
+    assert table.tracker.places.keys() == set(dealt.values())
 
 
 @pytest.mark.parametrize("seconds", [1, 5, 60])
@@ -1223,6 +1336,8 @@ def test_a_card_that_was_first_taken_for_one_of_the_last_round_is_counted_once()
     table.show("Ap@560,400 8d@545,100", pictures=4)
     table.still_there = None
     table.show("Ap@500,400 Qp@520,400 8d@545,100 7d@455,100", pictures=10)
+    aces = [e.card_id for e in table.events if isinstance(e, CardSeen) and e.label == "A"]
+    assert len(aces) == 2 and len(set(aces)) == 1  # the same card, reported twice
     counted = {}
     for event in table.events:
         if isinstance(event, CardSeen):
@@ -1231,6 +1346,40 @@ def test_a_card_that_was_first_taken_for_one_of_the_last_round_is_counted_once()
             del counted[event.card_id]
     assert sorted(counted.values()) == sorted(["K", "2", "K", "3", "8", "A", "Q", "8", "7"])
     assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("nothing", [3, 6, 8])
+def test_another_player_gets_the_first_card_before_the_table_seemed_to_be_cleared(nothing):
+    table = Table()
+    table.show(ROUND, pictures=8)
+    table.show("", pictures=nothing)
+    table.show("4o@100,300", pictures=30)
+    table.show("4o@100,300 2p@500,400", pictures=8)
+    table.show("4o@100,300 2p@500,400 7d@500,100", pictures=8)
+    assert count(table.events) == ["10", "2", "4", "6", "7", "9"]
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("before_they_go", [5, 30])
+@pytest.mark.parametrize("after_mine", [4, 8, 20, 30])
+@pytest.mark.parametrize("first", ["4o@300,300", "4o@140,300"])
+def test_the_next_deal_begins_while_other_players_still_have_their_last_cards(
+    first, after_mine, before_they_go
+):
+    """My cards and the dealer's are cleared first. The others' stay on the table for some time."""
+    table = Table()
+    others = "7o@100,300 8o@120,300"
+    table.show(f"{ROUND} {others}", pictures=8)
+    table.show(others, pictures=after_mine)
+    table.show(f"{others} {first}", pictures=before_they_go)
+    table.show(first, pictures=8)
+    table.show(f"{first} 2p@500,400", pictures=8)
+    table.show(f"{first} 2p@500,400 5d@500,100", pictures=8)
+    assert count(table.events) == ["10", "2", "4", "5", "6", "7", "8", "9"]
+    assert rounds(table.events) == 1
+    assert not [e for e in table.events if isinstance(e, RoundGoesOn)]
+    new = table.events[next(n for n, e in enumerate(table.events) if isinstance(e, NewRound)) :]
+    assert sorted(labels(new)) == ["2", "4", "5"]  # the four belongs to the new round
 
 
 def test_the_dealers_last_card_stays_counted_when_all_others_were_gone_before_it_came():
@@ -2125,11 +2274,13 @@ def test_a_small_card_beside_my_own_is_another_players():
 
 def test_a_small_card_that_came_first_is_moved_out_of_my_hand_when_mine_appears():
     table = Table()
-    table.seconds(1, "5p@300,400~")
+    [five] = table.seconds(1, "5p@300,400~")
     assert counted(table.events) == {"5": "player"}  # nothing to compare it with yet
-    table.seconds(1, "5p@300,400~ 10p@500,400")
+    events = table.seconds(1, "5p@300,400~ 10p@500,400")
     assert counted(table.events) == {"5": "other", "10": "player"}
     assert len(labels(table.events)) == 3  # the five was taken back and given to the others
+    again = next(e for e in events if isinstance(e, CardSeen) and e.label == "5")
+    assert (again.card_id, again.t) == (five.card_id, five.t)  # it is the same card
 
 
 def test_in_later_rounds_a_small_card_that_comes_first_is_another_players_at_once():

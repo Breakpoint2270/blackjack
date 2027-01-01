@@ -85,15 +85,15 @@ class SidePanel(ToolWindow):
         self.figures.setGeometry(0, self._middle_end, PANEL_WIDTH, Figures.HEIGHT)
         self.footer.setGeometry(0, self._middle_end + Figures.HEIGHT, PANEL_WIDTH, Footer.HEIGHT)
 
-        for source in (self.header, self.question, self.picker, self.adding, self.figures):
+        for source in (self.header, self.options, self.question, self.picker, self.adding, self.figures):
             source.command.connect(self.command)
         for view in (self.table, self.past):
+            view.command.connect(self.command)
             view.picked.connect(self._open_picker)
             view.add.connect(self._open_adding)
         self.past.older.connect(lambda: self._step(1))
         self.past.newer.connect(lambda: self._step(-1))
         self.past.back.connect(self._close_past)
-        self.past.command.connect(self.command)
         self.figures.past_wanted.connect(self._open_past)
         self.odds.past_wanted.connect(self._open_past)
         self.picker.closed.connect(self._close_picker)
@@ -111,6 +111,7 @@ class SidePanel(ToolWindow):
         call = call_for(state, self._memory)
         hand = state.hands[active_number(state)] if state.hands else None
         advice, stale = self._memory.advice(hand, state) if hand is not None else (None, False)
+        ask = hand is not None and hand.hidden
 
         self.header.show_state(state)
         self.band.show_call(call)
@@ -121,7 +122,10 @@ class SidePanel(ToolWindow):
             source=state.advice_source,
             guidance=guidance(state),
             why=why_line(advice, state.true_count),
+            ask=ask,
         )
+        if ask:  # from here on nothing may give the answer away
+            advice = None
         self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)
         self.footer.show_state(state, footer_status(state, call))

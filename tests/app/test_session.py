@@ -26,6 +26,7 @@ from blackjack_coach.interfaces import (
     HandsLayout,
     NewRound,
     NextHand,
+    PickHand,
     ReportAction,
     RoundGoesOn,
     RoundQuestion,
@@ -619,7 +620,7 @@ class TestDecisionLog:
         play(s, HandsLayout(((1,), (3,))), CardSeen(4, "K", Zone.PLAYER, 10.0, joins=3))
         assert s.active_hand == 1
         play(s, CardSeen(5, "2", Zone.PLAYER, 10.4 if at_once else 12.0, joins=1))
-        assert s.active_hand == 0
+        assert s.active_hand == (1 if at_once else 0)  # dealt at once, neither has been played yet
         play(s, CardSeen(6, "9", Zone.PLAYER, 14.0, joins=5), seen(20, "9", Zone.DEALER), NewRound(21.0))
         got = records(s, {Action.SPLIT: 0.4, Action.STAND: 0.2, Action.HIT: 0.3})
         assert [(r.hand, r.cards, r.chosen) for r in got] == [
@@ -668,6 +669,55 @@ class TestDecisionLog:
         play(s, seen(5, "K", joins=1))
         assert s.active_hand == 0 and list(s.queries()) == [0, 1]
 
+    def dealt_at_once(self, *cards):
+        """8 and 8 against a 6 are split, and each hand gets its second card before the first one is played."""
+        s = play(
+            screen(Rules(double_after_split=True)), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8")
+        )
+        play(s, HandsLayout(((1,), (3,))))
+        for number, (label, joins) in enumerate(cards, start=4):
+            play(s, CardSeen(number, label, Zone.PLAYER, 9.6 + 0.1 * number, joins=joins))
+        return s
+
+    def test_of_two_hands_that_are_filled_at_once_the_first_one_is_played_now(self):
+        s = self.dealt_at_once(("3", 1), ("K", 3))
+        assert s.active_hand == 0
+        assert self.dealt_at_once(("K", 3), ("3", 1)).active_hand == 1
+        play(s, HandsLayout(((1, 4), (3, 5))))  # the screen may say so once more
+        assert s.active_hand == 0
+
+    @pytest.mark.parametrize(
+        "ends",
+        [
+            seen(11, "K", joins=1),  # 21
+            seen(11, "9", joins=1, turned=True),  # doubled
+            ReportAction(Action.STAND),
+        ],
+    )
+    def test_and_then_the_other_one(self, ends):
+        s = play(self.dealt_at_once(("3", 1), ("K", 3)), ends)
+        assert s.active_hand == 1 and list(s.queries()) == [1]
+
+    def test_and_then_the_other_one_after_a_bust(self):
+        s = play(self.dealt_at_once(("K", 1), ("K", 3)), seen(11, "9", joins=1))
+        assert s.active_hand == 1
+
+    def test_a_hand_that_has_no_second_card_yet_has_to_wait(self):
+        s = play(self.dealt_at_once(("K", 1)), seen(11, "9", joins=1))
+        assert s.active_hand == 0 and s.hand_views(lambda q: None)[0].status == "bust"
+        play(s, seen(12, "K", joins=3))
+        assert s.active_hand == 1
+
+    def test_a_hand_that_i_have_stood_on_does_not_come_back(self):
+        """Nothing on the table shows a stand, but the other hand has got cards since."""
+        s = play(self.dealt_at_once(("3", 1)), seen(11, "2", joins=1), seen(15, "K", joins=3))
+        play(s, seen(18, "9", joins=3))  # a bust
+        assert s.active_hand == 1
+
+    def test_a_card_that_i_add_to_a_hand_is_not_dealt_at_once_with_another(self):
+        s = play(self.dealt_at_once(("3", 1)), seen(11, "9", joins=1), AddCard(10, Zone.PLAYER, 1))
+        assert s.active_hand == 1
+
     def test_two_fresh_split_hands_are_advised_from_the_one_that_is_played_first(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"))
         play(s, HandsLayout(((1, 3),)), HandsLayout(((1,), (3,))))
@@ -684,6 +734,22 @@ class TestDecisionLog:
         assert (cards_of(s), s.active_hand) == ([("8",), ("8",), ("8",)], 2)
         play(s, NextHand())
         assert s.active_hand == 1
+
+    def test_i_can_pick_the_split_hand_that_i_want_to_see(self):
+        s = self.dealt_at_once(("3", 1), ("K", 3))
+        assert play(s, PickHand(1)).active_hand == 1
+        assert play(s, PickHand(0)).active_hand == 0
+        assert play(s, PickHand(2)).active_hand == 0  # there is none
+        assert play(s, PickHand(1), seen(11, "4", joins=1)).active_hand == 0  # this is where the game goes on
+
+    def test_a_hand_that_is_over_cannot_be_picked(self):
+        """The next card that I type goes to the hand that is being played."""
+        s = play(manual(), 8, 6, 8, ReportAction(Action.SPLIT), 10, ReportAction(Action.STAND), 5)
+        assert play(s, PickHand(0)).active_hand == 1
+        play(s, 3)
+        assert cards_of(s) == [("8", "10"), ("8", "5", "3")]
+        play(s, ReportAction(Action.STAND), PickHand(1), 10)
+        assert labels(s.dealer_cards) == ["6", "10"]
 
     def test_a_typed_card_of_another_player_comes_after_what_is_on_the_screen(self):
         s = play(screen(), seen(1, "10"), seen(2, "6", Zone.DEALER), seen(3, "2"), seen(4, "3"))
@@ -709,6 +775,17 @@ class TestDecisionLog:
         s = play(manual(), 10, 10, 6, SetTarget(Zone.DEALER), 1, StartNewRound())
         assert records(s, self.HIT_IS_BEST) == []
 
+    def test_but_what_there_was_to_decide_is_told(self):
+        """In "Test me" I may have said what I would do."""
+        s = play(manual(), 10, 1, 6, SetTarget(Zone.DEALER), 10, StartNewRound())
+        ((_, cut_short),) = s.collect_decisions()
+        assert cut_short.query.cards == (10, 6) and cut_short.query.dealer_up == 1
+        assert cut_short.chosen is None and not cut_short.made and len(cut_short.numbers) == 2
+
+    def test_unless_there_was_nothing_to_decide(self):
+        s = play(manual(), 10, 1, 1, SetTarget(Zone.DEALER), 10, StartNewRound())  # I have a blackjack, too
+        assert s.collect_decisions() == []
+
     def test_split_from_the_screen(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1, 3),)))
         play(s, HandsLayout(((1,), (3,))), seen(4, "K", joins=1), HandsLayout(((1, 4), (3,))))
@@ -730,6 +807,12 @@ class TestDecisionLog:
             "reported",
         )
         assert got[0].ev_loss == pytest.approx(0.04)
+
+    def test_insurance_that_is_said_twice_is_taken_once(self):
+        twice = (ReportAction(Action.INSURANCE), ReportAction(Action.INSURANCE))
+        s = play(manual(), 10, 1, 6, *twice, 4, StartNewRound())
+        got = records(s, {**self.HIT_IS_BEST, Action.INSURANCE: -0.08})
+        assert [r.chosen for r in got] == [Action.INSURANCE, Action.HIT, Action.STAND]
 
     def test_unreported_insurance_is_assumed_to_follow_the_advice(self):
         s = play(manual(), 10, 1, 6, 4, StartNewRound())
@@ -867,6 +950,33 @@ class TestSwitchingModes:
         assert s.unseen == remove_cards(EIGHT, (9, 10, 6))
         assert cards_of(s) == [("K", "6")]
         assert s.dealer_up == 9
+
+    def split_fives(self):
+        """Each hand has a five, and the left one has got another."""
+        s = play(
+            screen(Rules(double_after_split=True)), seen(1, "5"), seen(2, "2", Zone.DEALER), seen(3, "5")
+        )
+        return play(s, HandsLayout(((1,), (3,))), seen(4, "5", joins=1))
+
+    def test_the_same_card_in_two_split_hands_stays_where_it_is(self):
+        """The cards were dealt to and fro, but the first look goes from one hand to the next."""
+        s = self.split_fives()
+        s.first_look(
+            [seen(11, "5"), seen(12, "2", Zone.DEALER), seen(13, "5", joins=11), seen(14, "5", joins=13)]
+        )
+        play(s, seen(15, "10", joins=13), seen(16, "6", joins=14))
+        assert cards_of(s) == [("5", "5", "10"), ("5", "6")]
+
+    def test_and_so_does_a_double_if_the_first_look_tells_the_hands_apart(self):
+        """Then its cards may come in any order."""
+        s = play(self.split_fives(), seen(5, "K", joins=4), seen(6, "5", joins=3))
+        play(s, ReportAction(Action.DOUBLE), seen(7, "9", joins=6))
+        look = [seen(n, label) for n, label in enumerate("555K59", start=11)]
+        s.first_look([*look, seen(17, "2", Zone.DEALER), HandsLayout(((11, 13, 14), (12, 15, 16)))])
+        assert s.my_rounds()[-1].hands == (
+            Played((5, 5, 10), from_split=True),
+            Played((5, 5, 9), doubled=True, from_split=True),
+        )
 
     def test_the_table_is_empty_so_the_round_is_over(self):
         s = play(manual(), 10, 9, 6)
@@ -1376,14 +1486,29 @@ class TestMyRounds:
     def test_a_shuffle_that_was_missed_keeps_both_rounds(self):
         s = play(manual(), 10, 10, 9, StartNewRound(), 10, 10, 8)
         before = s.my_rounds()
+        assert [(r.shoe, r.number) for r in before] == [(1, 1), (1, 2)]
         play(s, ShuffleSeen(0.0, needs_confirmation=True), AnswerShuffle(True))
         assert s.shoe == 2
-        assert s.my_rounds() == before
+        first, second = before
+        assert s.my_rounds() == (first, replace(second, shoe=2, number=1))
 
     def test_taking_back_the_new_round_opens_it_again(self):
         s = play(manual(), 10, 10, 9, StartNewRound(), Undo())
         (now,) = s.my_rounds()
         assert now.open
+
+    def test_a_round_says_which_one_it_is(self):
+        s = play(manual(), 10, 10, 9, StartNewRound(), 10, 9, 8, Shuffle(), 10, 10, 7)
+        assert [(r.shoe, r.number) for r in s.my_rounds()] == [(1, 1), (1, 2), (2, 1)]
+
+    def test_rounds_and_decisions_go_by_the_same_numbers(self):
+        s = play(manual(), 10, 10, 6, StartNewRound(), 10, 9, 6, Shuffle(), 10, 10, 5)
+        for cards in ((10, 9, 5), (10, 8, 5), (10, 7, 5)):
+            play(s, Shuffle(), *cards)
+        play(s, StartNewRound())
+        mine = [(r.shoe, r.number) for r in (*s.take_forgotten(), *s.my_rounds())]
+        assert mine == [(1, 1), (1, 2), (2, 1), (3, 1), (4, 1), (5, 1)]
+        assert [(shoe, d.round) for shoe, d in s.collect_decisions()] == mine
 
     def test_rounds_of_shoes_that_are_forgotten_are_handed_over_once(self):
         s = play(manual(), 10, 10, 9, Shuffle(), 10, 10, 8, Shuffle(), 10, 10, 7)

@@ -8,7 +8,18 @@ from .hotkeys import GlobalHotkeys
 from .pad import ManualPad
 from .panel import SidePanel
 from .region import calibrate
+from .report import ReportWindow
+from .review import ReviewWindow
 from .settings import SettingsDialog
 from .theme import apply_theme
 
-__all__ = ["GlobalHotkeys", "ManualPad", "SettingsDialog", "SidePanel", "apply_theme", "calibrate"]
+__all__ = [
+    "GlobalHotkeys",
+    "ManualPad",
+    "ReportWindow",
+    "ReviewWindow",
+    "SettingsDialog",
+    "SidePanel",
+    "apply_theme",
+    "calibrate",
+]

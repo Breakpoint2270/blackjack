@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -80,6 +80,14 @@ def hand_total(cards: Iterable[int]) -> tuple[int, bool]:
     if 1 in cards and hard + 10 <= 21:
         return hard + 10, True
     return hard, False
+
+
+def describe_hand(cards: tuple[int, ...]) -> str:
+    """What a player would call this hand: "hard 16", "soft 18", "pair of 8s"."""
+    if len(cards) == 2 and cards[0] == cards[1]:
+        return "pair of " + {1: "aces", 10: "tens"}.get(cards[0], f"{cards[0]}s")
+    total, soft = hand_total(cards)
+    return f"{'soft' if soft else 'hard'} {total}"
 
 
 # --------------------------------------------------------------------------------------------------
@@ -252,6 +260,10 @@ class DealerOdds:
     p21: float  # 21 that is not blackjack
     bust: float
     blackjack: float  # 0.0 when the dealer has already checked and does not have it
+
+
+#: Two moves whose EVs differ by no more than this are equally good: the rest is rounding.
+NOTHING = 1e-9
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,6 +552,15 @@ class NextHand:
 
 
 @dataclass(frozen=True, slots=True)
+class PickHand:
+    """Go to this one of the split hands, unless it is over: what is typed or said next is about it. A card that the
+    screen shows on another one goes on there.
+    """
+
+    hand: int  # from the left, the first one is 0
+
+
+@dataclass(frozen=True, slots=True)
 class Undo:
     pass
 
@@ -562,12 +583,28 @@ class ReportAction:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerMove:
+    """Test me: what the user would do with the active hand, said before they have seen the best move."""
+
+    action: Action
+
+
+@dataclass(frozen=True, slots=True)
 class SayMove:
     """The user says what they did in a round that is over, where its cards leave two moves open."""
 
     round: int
     hand: int
     action: Action  # STAND or SURRENDER, HIT or DOUBLE
+
+
+@dataclass(frozen=True, slots=True)
+class ForgetDecisions:
+    """The cards of a round were read wrong, so what is in the log about it was never decided."""
+
+    t: float  # as in the DecisionRecord, like the other two
+    shoe: int
+    round: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -606,9 +643,12 @@ class AppCommand(StrEnum):
     SHOW_PAD = "show_pad"
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
+    TEST_ME = "test_me"  # hold the best move back until the user has said theirs, or stop that
     RETRAIN = "retrain"
     CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
     CHANGE_BET = "change_bet"  # ask what was put on the round
+    REVIEW = "review"  # open the review of the mistakes
+    REPORT = "report"  # open the session report
     QUIT = "quit"
 
 
@@ -618,11 +658,14 @@ type UserCommand = (
     | AnswerSameCard
     | SetTarget
     | NextHand
+    | PickHand
     | Undo
     | StartNewRound
     | Shuffle
     | ReportAction
+    | AnswerMove
     | SayMove
+    | ForgetDecisions
     | CorrectCard
     | AnswerShuffle
     | AnswerRound
@@ -679,6 +722,21 @@ class RoundView:
 
 
 @dataclass(frozen=True, slots=True)
+class Guess:
+    """Test me: what the user would have done with a hand, next to the best move."""
+
+    chosen: Action
+    best: Action
+    #: EV given up against the best move, in bets.
+    cost: float
+
+    @property
+    def right(self) -> bool:
+        """Also with another move than ``best``, if that is exactly as good."""
+        return self.cost <= NOTHING
+
+
+@dataclass(frozen=True, slots=True)
 class HandView:
     cards: tuple[CardView, ...]
     total: int
@@ -689,6 +747,10 @@ class HandView:
     advice: Advice | None = None
     #: True while the engine is still working on the current cards.
     pending: bool = False
+    #: Test me: the user has not said yet what they would do, so nothing may show what is best.
+    hidden: bool = False
+    #: Test me: what they have said about these cards.
+    guess: Guess | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -781,6 +843,118 @@ class PanelState:
     #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.
     stake: float = 0.0
     last_round: LastRound | None = None
+    #: The best move is held back until the user has said theirs.
+    test_me: bool = False
+    #: Test me: how many answers were right, and how many there were, since the app was started.
+    score: tuple[int, int] = (0, 0)
+
+
+# --------------------------------------------------------------------------------------------------
+# Session report
+# --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PlayedRound:
+    """A round in which I had cards, as the session report sees it."""
+
+    shoe: int
+    number: int
+    #: What I am taken to have bet.
+    stake: float
+    #: Won or lost, in money. None: the cards did not show how the round ended.
+    net: float | None
+    #: What a bet of 1 was worth before the first card, played at its best, and the variance of what comes of it.
+    #: None: that had not been worked out yet.
+    edge: float | None = None
+    variance: float | None = None
+    #: Decisions of mine that were judged, how many of them were not the best, and what those gave up, in bets.
+    moves: int = 0
+    mistakes: int = 0
+    ev_lost: float = 0.0
+    #: And those that were not, because nothing is logged for instance. A mistake among them passes for bad luck.
+    unjudged: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Reckoning:
+    """Where a session stands after a round, in money."""
+
+    result: float
+    #: What was to be expected: the worth of the bets, less what mistakes gave up.
+    expected: float
+    #: The standard deviation of the result, which is how far luck usually goes either way.
+    spread: float
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    """What came out of a number of rounds, and why. All amounts are money."""
+
+    #: So many standard deviations either way hold 19 of 20 results.
+    NORMAL: ClassVar[float] = 1.96
+
+    rounds: tuple[PlayedRound, ...] = ()
+    #: After each round that counts. Those with an unknown end do not.
+    curve: tuple[Reckoning, ...] = ()
+    left_out: int = 0
+    staked: float = 0.0
+    #: What the bets were worth when they were made, played at their best.
+    worth: float = 0.0
+    #: What the mistakes gave up. Never negative.
+    lost: float = 0.0
+    moves: int = 0
+    mistakes: int = 0
+    unjudged: int = 0
+
+    @property
+    def counted(self) -> int:
+        return len(self.curve)
+
+    @property
+    def result(self) -> float:
+        return self.curve[-1].result if self.curve else 0.0
+
+    @property
+    def expected(self) -> float:
+        return self.curve[-1].expected if self.curve else 0.0
+
+    @property
+    def spread(self) -> float:
+        return self.curve[-1].spread if self.curve else 0.0
+
+    @property
+    def luck(self) -> float:
+        """What neither the bets nor the mistakes explain."""
+        return self.result - self.expected
+
+    @property
+    def reach(self) -> float:
+        """Normal luck goes so far either way."""
+        return self.NORMAL * self.spread
+
+    @property
+    def lopsided(self) -> bool:
+        """More than a tenth is left out. My own busts always show, so what is left has too many lost rounds."""
+        return self.left_out > 0.1 * (self.counted + self.left_out)
+
+    @property
+    def blind(self) -> bool:
+        """More than a tenth of my moves were not judged, so mistakes cannot be told from bad luck."""
+        return self.unjudged > 0.1 * (self.moves + self.unjudged)
+
+
+@dataclass(frozen=True, slots=True)
+class ReportState:
+    """A complete snapshot of what the report window displays, as ``PanelState`` is for the panel."""
+
+    session: Report = field(default_factory=Report)
+    #: When the app was started, in seconds since 1970.
+    started: float = 0.0
+    #: The sessions before this one, oldest first: when each began, and what came of it.
+    earlier: tuple[tuple[float, Report], ...] = ()
+    #: All of those and this one together.
+    everything: Report = field(default_factory=Report)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -814,6 +988,47 @@ class DecisionRecord:
     hands_in_play: int = 1
     advice_source: str = "engine"
     rules: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Habit:
+    """One kind of mistake, made once or again and again, and what it has cost so far."""
+
+    hand: str  # as ``describe_hand`` says it, or "insurance"
+    dealer_up: int
+    chosen: Action
+    best: Action
+    times: int
+    #: EV given up in all, in bets.
+    ev_lost: float
+    #: The time it cost most.
+    example: DecisionRecord
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    """How well the user has decided, and the mistakes that cost most. From the decision log."""
+
+    decisions: int = 0
+    #: How many of them were the best move, or one exactly as good.
+    best: int = 0
+    #: EV given up, in bets.
+    ev_lost: float = 0.0
+    #: The costliest first, in both lists.
+    habits: tuple[Habit, ...] = ()
+    worst: tuple[DecisionRecord, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewState:
+    """A complete snapshot of what the review window displays. None: the log has not answered yet."""
+
+    session: Review | None = None
+    everything: Review | None = None
+    #: Decisions are being logged.
+    logging: bool = True
+    #: There was an answer, but it was no.
+    unreadable: bool = False
 
 
 @runtime_checkable

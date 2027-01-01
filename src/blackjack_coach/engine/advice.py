@@ -282,6 +282,6 @@ def _require_pips(shoe: np.ndarray, needed: float) -> None:
     if pips(shoe) < needed:
         cards = int(shoe.sum())
         raise ValueError(
-            f"Only {cards} unseen card{'' if cards == 1 else 's'} left. That is not enough to be sure the "
-            "round can be finished, so there is no exact answer."
+            f"Only {cards} unseen card{'' if cards == 1 else 's'} left. That is not enough to finish every "
+            "round, so there are no exact odds."
         )

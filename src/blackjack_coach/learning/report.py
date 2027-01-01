@@ -18,8 +18,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import paths
-from ..interfaces import Action, value_label
-from .decision_log import DecisionSummary, Tally, describe_hand, leaks, summarise, worst, write_csv
+from ..interfaces import Action, describe_hand, value_label
+from .decision_log import DecisionSummary, Tally, leaks, summarise, worst, write_csv
 
 ROWS = 10
 

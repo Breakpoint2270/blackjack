@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QPainter, QPaintEvent, QPen, QPolygonF
+from PySide6.QtGui import QAction, QActionGroup, QFontMetricsF, QPainter, QPaintEvent, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
 from ..interfaces import (
@@ -18,21 +18,25 @@ from ..interfaces import (
     VALUE_LABELS,
     Action,
     Advice,
+    AnswerMove,
     AppCommand,
     CardView,
+    DecisionRecord,
     HandView,
     Level,
     Mode,
     MoveView,
     PanelState,
+    PickHand,
     RoundView,
     SayMove,
     Zone,
     hand_total,
 )
 from . import theme
-from .parts import CENTER, RIGHT, AddChip, CardChip, Icon, IconButton, Key, Looks, Text
+from .parts import CENTER, RIGHT, AddChip, Button, CardChip, Icon, IconButton, Key, Looks, Text
 from .wording import (
+    DONE,
     MOVE_NAMES,
     UNKNOWN,
     AdviceMemory,
@@ -105,6 +109,12 @@ class Header(QWidget):
             modes.addAction(action)
             self._mode_actions[mode] = action
         menu.addSeparator()
+        self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
+        self.test_me.setCheckable(True)
+        self.test_me.setToolTip("Say what you would do before the panel shows the best move")
+        self._add(menu, "Review my mistakes", AppCommand.REVIEW)
+        self._add(menu, "Session report", AppCommand.REPORT)
+        menu.addSeparator()
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
         self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)
         self._add(menu, "Settings", AppCommand.SETTINGS)
@@ -128,6 +138,7 @@ class Header(QWidget):
         self.screen_mode.setChecked(state.mode is Mode.SCREEN)
         self.manual_mode.setChecked(state.mode is Mode.MANUAL)
         self._mode_actions[state.mode].setChecked(True)
+        self.test_me.setChecked(state.test_me)
         # There is nothing to pause while cards are entered by hand.
         self.pause.setVisible(state.paused or state.mode is Mode.SCREEN)
         if state.paused:
@@ -236,13 +247,18 @@ class OptionRow(QWidget):
 
 
 class OptionList(QWidget):
-    """Why: every option with its EV, best first."""
+    """Why: every option with its EV, best first. Or, while the best move is held back, a key for every option."""
 
     _TOP = 28
     #: Room for this many is always kept, so that nothing below moves from hand to hand.
     USUAL = 4
 
     _CAPTION = "Average result of each option, in bets"
+    _QUESTION = "Tap what you would do"
+    #: Every move has its own place, whether the others can be played or not.
+    _MOVES = (Action.HIT, Action.STAND, Action.DOUBLE, Action.SPLIT, Action.SURRENDER)
+
+    command = Signal(object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -256,28 +272,50 @@ class OptionList(QWidget):
         self.rows = [OptionRow(self) for _ in range(5)]
         for n, row in enumerate(self.rows):
             row.setGeometry(0, self._TOP + n * OptionRow.HEIGHT, RIGHT_EDGE + LEFT_EDGE, OptionRow.HEIGHT)
+        self.keys = []
+        for n, move in enumerate(self._MOVES):
+            name = MOVE_NAMES[move]
+            key = Key(self, name, size=14, name=f"I would {name.lower()}")
+            key.set_tick(theme.MOVE_COLORS[move])
+            key.setGeometry(LEFT_EDGE + n % 2 * 138, self._TOP + n // 2 * 26, 134, 24)
+            key.clicked.connect(lambda _=False, move=move: self.command.emit(AnswerMove(move)))
+            self.keys.append(key)
         self.count = 0
 
     def height_needed(self) -> int:
         return self._TOP + max(self.USUAL, self.count) * OptionRow.HEIGHT + 5
 
     def show_advice(
-        self, advice: Advice | None, *, pending: bool, stale: bool, source: str, guidance: str, why: str = ""
+        self,
+        advice: Advice | DecisionRecord | None,
+        *,
+        pending: bool,
+        stale: bool,
+        source: str,
+        guidance: str,
+        why: str = "",
+        ask: bool = False,
     ) -> None:
         """While the engine is ``pending`` the caption stays, so that only the numbers come and go.
 
         ``why`` takes the caption's place where the best move is not basic strategy, so that nothing moves.
+        ``ask``: do not show the advice, but ask for the user's move.
         """
         found = options(advice) if advice is not None else ()
         self.count = len(found)
+        asked = ask and advice is not None
+        for move, key in zip(self._MOVES, self.keys, strict=True):
+            key.setVisible(asked and move in advice.evs)
+        if asked:
+            found, why = (), self._QUESTION
         for row, option in zip(self.rows, found, strict=False):
             row.show_option(option.action, option.loss, option.loss_text, option.ev_text, stale=stale)
         for n, row in enumerate(self.rows):
             row.setVisible(n < len(found))
         self.guidance.setText(guidance)
         self.guidance.setVisible(bool(guidance))
-        self.caption.setVisible(bool(found) or pending)
-        why = why if found else ""
+        self.caption.setVisible(bool(found) or pending or asked)
+        why = why if found or asked else ""
         self.caption.setText(why or self._CAPTION)
         self.caption.set_ink(theme.CHALK if why else theme.DUST)
         self.caption.put(LEFT_EDGE, 20, WIDTH if why else 200)
@@ -311,31 +349,47 @@ class InsuranceStrip(QWidget):
             QPainter(self).fillRect(self.rect(), theme.color(theme.PAPER))
 
 
-class MoveTag(Text):
-    """The advice for one of several split hands, small. Filled for the hand being played."""
+class MoveTag(Button):
+    """The advice for one of several split hands, small. Filled for the hand being played. A click goes to that
+    hand: its numbers are shown, or its question in test me. That makes no sense once the hand is over.
+    """
 
     def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent, 13, weight=theme.STRONG, align=CENTER)
+        super().__init__(parent, "hand")
+        self.setFont(theme.font(13, theme.STRONG))
+        self.ink = theme.DUST
         self._fill: str | None = None
         self._outline: str | None = None
 
-    def show_move(self, text: str, action: Action | None, *, active: bool) -> None:
+    def show_move(self, owner: str, text: str, action: Action | None, over: bool, *, active: bool) -> None:
+        asked = text == "?"
+        self.setEnabled(not over)
+        self.setToolTip("" if over else "Go to this hand")
+        self.setCursor(Qt.CursorShape.ArrowCursor if over else Qt.CursorShape.PointingHandCursor)
         self.setText(text)
+        self.setAccessibleName(f"{owner}: {'your move?' if asked else text}")
         colour = theme.MOVE_COLORS[action] if action else None
         self._fill, self._outline = (colour, None) if active else (None, colour)
-        self.set_ink(theme.INK if active and action else (colour or theme.DUST))
+        self.ink = theme.INK if active and action else (colour or theme.DUST)
+        if asked:  # looks like the + beside the cards, which can be clicked as well
+            self._outline, self.ink = theme.DUST, theme.CHALK
         self.update()
+
+    def label_width(self) -> float:
+        return QFontMetricsF(self.font()).horizontalAdvance(self.text())
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        lit = self.isEnabled() and (self.underMouse() or self.isDown())
+        face = self._fill or (theme.CUSHION_LIT if lit else None)
         painter.setPen(QPen(theme.color(self._outline), 1) if self._outline else Qt.PenStyle.NoPen)
-        painter.setBrush(theme.color(self._fill) if self._fill else Qt.BrushStyle.NoBrush)
+        painter.setBrush(theme.color(face) if face else Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(box, 3, 3)
         painter.setPen(theme.color(self.ink))
-        painter.setFont(self.font())
         painter.drawText(box, CENTER | Qt.AlignmentFlag.AlignVCenter, self.text())
+        self.paint_ring(painter, self.ink, radius=3)
 
 
 class CardRow(QWidget):
@@ -363,7 +417,7 @@ class CardRow(QWidget):
         cards: Sequence[CardView],
         *,
         total: str = "",
-        tag: tuple[str, Action | None] | None = None,
+        tag: tuple[str, Action | None, bool] | None = None,
         active: bool = False,
         chip: tuple[int, int],
         lines: int = 1,
@@ -379,7 +433,7 @@ class CardRow(QWidget):
         end = RIGHT_EDGE
         self.tag.setVisible(tag is not None)
         if tag is not None:
-            self.tag.show_move(*tag, active=active)
+            self.tag.show_move(owner, *tag, active=active)
             self.tag.setGeometry(end - 52, (self.height() - 18) // 2, 52, 18)
             end -= 60
         if total:
@@ -442,6 +496,7 @@ class TableView(QWidget):
     picked = Signal(int)
     #: (Zone, which of my hands after a split or None)
     add = Signal(object, object)
+    command = Signal(object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -455,6 +510,7 @@ class TableView(QWidget):
         self.others.add.connect(lambda: self.add.emit(Zone.OTHER, None))
         for n, row in enumerate(self.mine):
             row.add.connect(lambda n=n: self.add.emit(Zone.PLAYER, n if self._split else None))
+            row.tag.clicked.connect(lambda _=False, n=n: self.command.emit(PickHand(n)))
 
     def show_state(
         self, state: PanelState, memory: AdviceMemory, *, room: Callable[[int], bool], chosen: int | None
@@ -503,13 +559,6 @@ class TableView(QWidget):
         row.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, height)
 
 
-#: What a move is called once it has been made.
-_DONE = {
-    Action.STAND: "stood",
-    Action.SURRENDER: "surrendered",
-    Action.HIT: "hit",
-    Action.DOUBLE: "doubled",
-}
 _OFFERED = {
     Action.STAND: "I stood",
     Action.SURRENDER: "I surrendered",
@@ -535,7 +584,7 @@ class MoveLine(QWidget):
     def show_move(self, round_: int, move: MoveView, hand: str) -> None:
         """``hand``: the name of the hand, if I have more than one."""
         self._say = SayMove(round_, move.hand, move.other)
-        self.text.setText(f"{'Counted as' if move.assumed else 'You'} {_DONE[move.counted]}")
+        self.text.setText(f"{'Counted as' if move.assumed else 'You'} {DONE[move.counted]}")
         self.text.put(LEFT_EDGE, 15, 160)
         self.key.setText(_OFFERED[move.other])
         self.key.setAccessibleName(f"{hand}: {self.key.text()}" if hand else self.key.text())
@@ -553,7 +602,6 @@ class PastView(TableView):
     still be put right after the table has moved on. The cards work as they do in the present round."""
 
     HEADER = 30
-    command = Signal(object)
     older = Signal()
     newer = Signal()
     back = Signal()
@@ -622,11 +670,16 @@ def _total_text(cards: Sequence[CardView]) -> str:
     return str(hand_total(LABEL_TO_VALUE[c.label] for c in cards)[0]) if cards else ""
 
 
-def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None]:
+def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None, bool]:
+    """The word beside a split hand, the move that it names, and whether the hand is over."""
+    if hand.hidden:
+        return "?", None, False
     if hand.status == "playing":
         advice, _ = memory.advice(hand, state)
-        return (MOVE_NAMES[advice.best], advice.best) if advice else ("...", None)
-    return {"waiting": "Dealing", "bust": "Bust"}.get(hand.status, "Done"), None
+        return (MOVE_NAMES[advice.best], advice.best, False) if advice else ("...", None, False)
+    if hand.status == "waiting":
+        return "Dealing", None, False
+    return "Bust" if hand.status == "bust" else "Done", None, True
 
 
 class OddsView(QWidget):

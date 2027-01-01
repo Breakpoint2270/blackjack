@@ -19,7 +19,7 @@ card and shows the best move, what it is worth, the chances of the next card, th
 **Contents:** [Install](#install) · [Start](#start) · [Try it first](#try-it-first-with-the-practice-table) ·
 [Choose the table](#choose-the-table-on-the-screen) · [Splits and other players](#splits-doubles-and-other-players) ·
 [Read the panel](#read-the-panel) · [Missed cards](#cards-the-screen-misses) · [Your bankroll](#your-bankroll) ·
-[Manual mode](#manual-mode) · [Settings](#settings) ·
+[Play better](#play-better) · [Manual mode](#manual-mode) · [Settings](#settings) ·
 [Make it better](#teach-it-your-simulator) ·
 [What to expect](#what-to-expect) · [Problems](#if-something-does-not-work) · [Check it yourself](#check-it-yourself)
 
@@ -180,7 +180,9 @@ rounds: cards that change their colour on the table can be taken for new ones.
 * **Splits.** After a split the panel shows your hands as **Left** and **Right** (three or four are **Hand 1** to
   **Hand 4**, from the left) and marks the one that is played now. Some tables play the right hand first. The app sees
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
-  dealt to.
+  dealt to. Each hand has its best move beside it in small letters. Click it to see the values of that hand. The next
+  card that you type, and what you say with **I did**, then goes to that hand, too. A hand that is over has nothing to
+  click.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
   and if it is the third card of a hand the app takes it for a double. Where the card lies upright, see
   [Surrender and double](#surrender-and-double).
@@ -277,16 +279,98 @@ The balance is kept when you close the app. If you change the bankroll in the se
 The cards do not always show what you did. A surrender looks like a stand, and a double whose card lies upright looks
 like a hit. Where both are possible, the app goes by the first of these that it has:
 
-1. What you say, with **I did** on the pad or its hotkey.
+1. What you say, with **I did** on the pad or its hotkey. Was it the wrong key? Press the right one: what you say last
+   about the same cards counts.
 2. What the cards prove. A dealer who stops below 17 while your hand is still in had nobody to play against, so you
    surrendered. A table that has shown a double card on its side would have done that again, so an upright card was a
    hit.
-3. What the panel advised, which is what you usually do.
+3. What the panel advised, which is what you usually do. If it has kept that to itself in [Test me](#test-me), the app
+   takes the plain move: a hit, or a stand.
+
+If you say one thing and the cards show another, the cards count: whoever gets one more card has not stood, and whoever
+gets none has not hit. There is one exception: if you have said that you stood and then type in a card, the app takes it
+for one that was missed before, and the stand counts.
 
 When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
 **Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
 the other move: **I only hit**, **I stood**, **I doubled** or **I surrendered**. One click puts the balance and the log
 of your decisions right.
+
+## Play better
+
+Three things in the menu (**···**) help you to learn. They all go by what a move was worth at the moment you made it,
+never by whether the hand was won.
+
+### Test me
+
+<img src="docs/images/test-me.png" width="300" align="right" alt="Your move? 16 against 10. Three keys: Hit, Stand, Double">
+
+**···** → **Test me**. From now on the panel asks **Your move?** and keeps the best move, the values and the bust
+chance to itself until you have said what you would do. Then it shows all of it, and how much your move gave up if
+there was a better one. The line at the bottom counts how many you had right.
+
+* Answer with the keys on the panel, with **I did** on the pad, or with its hotkeys. Only your first answer to a hand
+  counts. A new card is a new question, and so is a card that turns out to be another one.
+* If you name the best move, the app takes it as done, too. Did you then do something else? Say it with **I did**.
+* After any other answer it goes by what you do at the table. The cards show a hit, a stand and a split. If you doubled
+  or gave up, say it with **I did**, or [afterwards](#surrender-and-double).
+* The log and the review keep what you said. Your balance and the session report follow what was played.
+* If the dealer shows a blackjack just after your answer, the round is over before your move. Your answer still counts,
+  and you lose one bet, whatever it was. Only an early surrender is in time and costs half a bet.
+* Wrong key? **Undo** on the pad takes the answer back, and it does not count.
+* If you play on without an answer, nothing is lost: the cards are counted as always. One more card is taken for a hit,
+  none for a stand.
+* After a split you are asked about one hand after the other. A click on the small **?** beside a hand goes to that one.
+
+The same entry turns it off again. A hand whose best move you have already seen is not asked about.
+
+<br clear="right">
+
+### Review my mistakes
+
+<img src="docs/images/review.png" width="300" align="right" alt="97.4% of the moves were best. Five habits and five hands that cost most, each with a key: Try it">
+
+**···** → **Review my mistakes** shows what has cost you most, for this session or for all of them:
+
+* **Costliest habits:** the same mistake, made again and again. A small one that you make every evening can cost more
+  than one big slip.
+* **Costliest hands:** the single moves that gave up most.
+
+The cost is in bets: 0.368 means that this move gives up 37% of a bet on average.
+
+**Try it** asks a hand once more, with the cards, the count and the rules from then. **Practise these hands** asks all
+of them, in a new order every time, and what you get wrong comes again at the end. Nothing that you answer here goes
+into the log.
+
+**Were the cards read wrong?** Then it was no mistake of yours. Click **Try it**, answer, then click **Cards read
+wrong?** and **Take it out of the log**. That takes the moves of that round out for good.
+
+<br clear="right">
+
+### Session report
+
+<img src="docs/images/report.png" width="460" alt="Won 115 in 60 rounds: expected −2.63, mistakes −3.08, luck +120.71. A chart of the result against the range of normal luck">
+
+**···** → **Session report** answers one question: was it skill or luck? It takes the result apart into three:
+
+1. **Expected from your bets:** what your bets were worth at the moment you made them, with perfect play.
+2. **Mistakes:** what your moves gave up.
+3. **Luck:** everything else.
+
+The shaded area is where 19 of 20 results end up by luck alone. In the picture, 60 rounds won 115, and nearly all of
+that was luck. One evening nearly always looks like this: it takes tens of thousands of rounds before skill weighs as
+much. The report says how many.
+
+* Point at the chart to read a round, or press **Table** to see the numbers. **All sessions** puts everything together.
+  A session goes from the start of the app to its end.
+* It is taken for granted that you bet what the panel suggested. If you bet something else, [say so](#your-bankroll).
+* Rounds whose end the cards did not show are left out, and the report says how many. It also says how many moves were
+  not logged, because a mistake among them counts as luck. If too many of either are missing, it does not judge your
+  luck.
+* Correcting your balance does not change the report. It only knows the rounds.
+
+The review and the mistakes in the report need the log: **Settings** → **App** → **Log my decisions and what they cost**.
+It is on unless you turn it off.
 
 ## Manual mode
 
@@ -377,7 +461,8 @@ a higher number.
 * **Shuffles:** the app knows the usual words, such as "Shuffling". If your simulator shows something else, press
   **Shuffle** on the pad while it can be seen. From then on the app knows what it looks like.
 * **Your decisions:** the app notes every decision and what it cost compared with the best move, never whether you won.
-  To see where you lose the most:
+  [Review my mistakes](#review-my-mistakes) shows where you lose the most. For the same as text, or as a file for a
+  spreadsheet (add `--csv moves.csv`):
 
   | Windows | Mac, Linux |
   |---|---|
@@ -432,10 +517,11 @@ that is not there, click it and pick **Not a card** (**Remove** for a card that 
 
 | Problem | What helps |
 |---|---|
-| The panel says that it covers the table | Move the panel or the pad aside. What it covers cannot be read. |
+| The panel says that one of its windows covers the table | Move that window aside: the panel, the pad, the review or the report. What it covers cannot be read. |
 | No cards appear | Is **Screen** chosen, and not paused? Choose the table again. On a Mac, allow the terminal to record the screen. |
 | A card is missing or wrong | Click it in the panel and pick the right one, or add it with the **+** in its row. If the next round has begun, click **Last round** first. If it happens often, make the simulator's window larger and choose the table again. |
 | My cards show up as the dealer's or as those of others, or the panel says the boxes do not fit | Choose the table again while a round is dealt. Before you press **Use this box**, check the line **Now read as**, and drag a box if a card is in the wrong one. |
+| The review shows a mistake that I did not make | The cards were read wrong. **Try it**, answer, **Cards read wrong?**, **Take it out of the log**. |
 | The count is wrong | Press **Shuffle** on the pad when the next shoe begins. Until then the count includes the mistake. |
 | "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |
 | "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
@@ -443,8 +529,8 @@ that is not there, click it and pick **Not a card** (**Remove** for a card that 
 | Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, send the file `logs/app.log` from the data folder with your report. |
 | Something else | The file `logs/app.log` in the data folder says what happened. |
 
-**The data folder** holds the settings, your corrections, the log of your decisions and the trained models. Delete it to
-start from scratch:
+**The data folder** holds the settings, your balance, your corrections, the log of your decisions, the rounds of every
+session (in the folder `sessions`) and the trained models. Delete it to start from scratch:
 
 * Windows: `%LOCALAPPDATA%\BlackjackCoach`
 * Mac: `~/Library/Application Support/BlackjackCoach`

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from itertools import combinations
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -37,6 +38,7 @@ from ..interfaces import (
     MoveView,
     NewRound,
     NextHand,
+    PickHand,
     ReportAction,
     RoundGoesOn,
     RoundQuestion,
@@ -97,10 +99,25 @@ class _Moved:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerIsDone(ReportAction):
+    """What the user has answered to "test me" is what they do. Unlike a move that they say they have made, this goes
+    for the cards that the answer was about, and for no others.
+    """
+
+
+@dataclass(slots=True, eq=False)
 class _Reported:
+    """What the user says they do with a hand."""
+
     action: Action
-    #: The values of the hand it was about, in no order. A card may be put right or taken back later.
-    cards: tuple[int, ...] = ()
+    #: The values of its cards then, by their first numbers, see ``_Card.first``. A card may be put right or taken back
+    #: later.
+    cards: Mapping[int, int] = field(default_factory=dict)
+    dealer_up: int | None = None
+    #: It was an answer, see ``AnswerIsDone``.
+    answer: bool = False
+    #: The cards are still those, or were when the game went on. If not, an answer counts for nothing.
+    holds: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +322,9 @@ class _Card:
     label: str
     unsure: bool
     round: int
+    #: The number that it was counted under first. It keeps that one when the screen sees a card that was typed in, or
+    #: the table is chosen again.
+    first: int
 
     @property
     def value(self) -> int:
@@ -340,11 +360,18 @@ class Draft:
     round: int
     hand: int
     query: HandQuery
-    chosen: Action | None  # None: insurance was possible and nothing was reported
+    chosen: Action | None  # None: insurance was possible and nothing was reported. Or see ``made``
     reported: bool
     insurance: bool = False
     #: It is clear which move this was, so it is not read any other way when it is priced.
     settled: bool = False
+    #: The cards of the hand by their first numbers, see ``_Card.first``, in the order of ``query.cards``.
+    numbers: tuple[int, ...] = field(default=(), compare=False)
+
+    @property
+    def made(self) -> bool:
+        """If not, the dealer's blackjack came first, and nothing says what I would have done with the hand."""
+        return self.insurance or self.chosen is not None
 
 
 @dataclass(slots=True)
@@ -393,8 +420,8 @@ class _Replay:
     late: Mapping[int, Sequence[CardSeen]] = field(default_factory=dict)
     #: What the user says about moves afterwards, by the ``id`` of that entry and then by hand.
     said: Mapping[int, Mapping[int, Action]] = field(default_factory=dict)
-    #: The move that was advised for the cards, where advice has been shown.
-    advised: Mapping[HandQuery, Action] = field(default_factory=dict)
+    #: See ``GameSession._advised``.
+    advised: Mapping[HandQuery, tuple[Action, ...]] = field(default_factory=dict)
     #: What was said about this round when it seemed to be over before.
     kept: list[_Kept] = field(default_factory=list)
     table: _Table = field(default_factory=_Table)
@@ -448,6 +475,19 @@ class _Replay:
 
     def values(self, ids: Iterable[int]) -> tuple[int, ...]:
         return tuple(self.cards[i].value for i in ids)
+
+    def first_numbers(self, hand: _Hand) -> tuple[int, ...]:
+        return tuple(self.cards[i].first for i in hand.cards)
+
+    def first_values(self, *hands: _Hand) -> dict[int, int]:
+        """What the cards of these hands are worth, by their first numbers."""
+        return {self.cards[i].first: self.cards[i].value for hand in hands for i in hand.cards}
+
+    def is_new(self, e: CardSeen) -> bool:
+        """A card of mine or of the dealer's that had not been counted before, under whichever number. With it the
+        game has gone on. It may have been typed, and have the number of the same card on the screen since.
+        """
+        return e.zone is not Zone.OTHER and any(c.first == _numbers(e)[0] for c in self.cards.values())
 
     def on_the_table(self) -> list[int]:
         """The ids of all cards of this round."""
@@ -546,7 +586,14 @@ class _Replay:
         numbers = [_numbers(self.cards[i].event) for i in ids]
         known_by = (*(first for first, *_ in numbers), *(i for _, *others in numbers for i in others))
         return MyRound(
-            known_by, hands, self.values(self.dealer), self.insured, open, late.issuperset(ids), assumed
+            known_by,
+            hands,
+            self.values(self.dealer),
+            self.insured,
+            open,
+            late.issuperset(ids),
+            assumed,
+            number=self.round,
         )
 
     def twins_in_doubt(self) -> dict[int, _Card]:
@@ -586,8 +633,9 @@ class _Replay:
                 self.kept.append(entry)
             case _TableRules(rules=rules):
                 self.rules = rules
-            case _Reported(action=action, cards=was):
-                self._report(action, was)
+            case _Reported(action=action, cards=was, holds=holds):
+                if holds:
+                    self._report(action, tuple(was.values()))
             case _Moved(to=to):
                 self.active = to
             case _Mode(manual=manual):
@@ -602,7 +650,8 @@ class _Replay:
         if label is None:
             self.struck_here = self.struck_here or e.card_id in self.struck
             return
-        card = _Card(e, label, e.needs_confirmation and e.card_id not in self.truth, self.round)
+        unsure = e.needs_confirmation and e.card_id not in self.truth
+        card = _Card(e, label, unsure, self.round, first=_numbers(e)[0])
         if e.source is Source.MANUAL:
             if self._was_seen(card):
                 return
@@ -646,7 +695,7 @@ class _Replay:
             card.value != typed.value and e.card_id not in self.truth
         ):  # an unsure reading: what was typed holds
             card.label = typed.label
-        card.unsure, card.round = False, typed.round
+        card.unsure, card.round, card.first = False, typed.round, typed.first
         del self.cards[typed_id]
         self.cards[e.card_id] = card
         for pile in (self.dealer, self.others, *(h.cards for h in self.hands)):
@@ -703,10 +752,15 @@ class _Replay:
         for earlier in played_before:
             if len(earlier.cards) > 2 or not at_once:
                 self._turn_is_over(earlier, e)
-        if len(hand.cards) >= 2 and self.status(hand) == "playing":
-            self._decide(hand, Action.DOUBLE if double else Action.HIT, drawn=e)
+        drew = Action.DOUBLE if double else Action.HIT
+        # A card that I type in may have been missed before I stood, but not before I doubled or gave up.
+        tells = e.source is Source.SCREEN or hand.doubled or hand.surrendered
+        if tells and self._is_over_by_my_word(hand):
+            self._was_not_over(hand, drew, e)
+        elif len(hand.cards) >= 2 and self.status(hand) == "playing":
+            self._decide(hand, drew, drawn=e)
         elif len(hand.cards) >= 2 and hand.reported in (None, Action.HIT, Action.DOUBLE):
-            self._drew_after_all(self.active, hand)
+            self._drew_after_all(hand)
         hand.left = None  # it was not over after all
         self.cards[e.card_id] = card
         self.seen[card.value - 1] += 1
@@ -714,24 +768,48 @@ class _Replay:
         hand.reported = None
         hand.doubled = hand.doubled or doubled
         hand.closed = hand.closed or doubled
+        self.active = self._played_now(self.active)
         self._advance()
 
-    def _drew_after_all(self, number: int, hand: _Hand) -> None:
+    def _is_over_by_my_word(self, hand: _Hand) -> bool:
+        """I have said that I stood on it, gave it up or doubled it, and nothing on the table has shown that."""
+        on_its_side = hand.doubled and self.cards[hand.cards[2]].event.turned
+        return (hand.closed or hand.surrendered) and not on_its_side
+
+    def _was_not_over(self, hand: _Hand, drew: Action, e: CardSeen) -> None:
+        """What I said cannot be: there is one more card on this hand. Cards beat words."""
+        doubled = hand.doubled
+        hand.closed = hand.doubled = hand.surrendered = False
+        hand.reported = None
+        over = (Action.STAND, Action.SURRENDER, Action.DOUBLE)
+        self.drafts = [
+            replace(d, chosen=Action.HIT if doubled else drew, reported=False)
+            if d.chosen in over and self._is_about(d, hand)
+            else d
+            for d in self.drafts
+        ]
+        if doubled:
+            self._decide(hand, drew, drawn=e)
+
+    def _drew_after_all(self, hand: _Hand) -> None:
         """This card shows that I did not stand on the cards before it, as was taken from what the dealer did: it
         was not seen in time.
         """
-        held = sorted(self.values(hand.cards))
         doubled = hand.reported is Action.DOUBLE and len(hand.cards) == 2
         drew = Action.DOUBLE if doubled else Action.HIT
         self.drafts = [
             replace(d, chosen=drew, reported=hand.reported is not None)
-            if d.hand == number
-            and d.chosen is Action.STAND
-            and not (d.reported or d.insurance)
-            and sorted(d.query.cards) == held
+            if d.chosen is Action.STAND and not d.reported and self._is_about(d, hand, now=True)
             else d
             for d in self.drafts
         ]
+
+    def _is_about(self, d: Draft, hand: _Hand, *, now: bool = False) -> bool:
+        """Was this decided about the hand, or even about the cards that it has ``now``? Its cards tell. A hand's
+        number does not, as others move up when one is split again.
+        """
+        held = self.first_numbers(hand)
+        return not d.insurance and set(d.numbers) <= set(held) and (len(d.numbers) == len(held) or not now)
 
     def _notice_order(self, number: int) -> None:
         """A split hand gets its second card while another still waits for one: that one is played later."""
@@ -760,13 +838,34 @@ class _Replay:
         if hand.left is None and self.status(hand) == "playing":
             hand.left = self.query_before(hand, e)
 
+    def _played_now(self, newest: int) -> int:
+        """Which hand is, if the last card went to ``newest``. That one, as a rule. But if the table has dealt several
+        split hands their second cards at once, none of them has been played yet, and the first one is next.
+        """
+
+        def filled(hand: _Hand) -> float | None:
+            second = self.cards[hand.cards[1]].event if hand.from_split and len(hand.cards) == 2 else None
+            return second.t if second is not None and second.source is Source.SCREEN else None
+
+        when = None if self.manual else filled(self.hands[newest])
+        if when is None:
+            return newest
+        for n in self._in_order_of_play(len(self.hands)):
+            t = filled(self.hands[n])
+            if t is not None and abs(t - when) < DEALT_AT_ONCE and self.open(self.hands[n]):
+                return n
+        return newest
+
     def _advance(self) -> None:
-        """After a split, move to the next hand that still needs cards."""
-        if not self.manual or len(self.hands) < 2 or self.open(self.hands[self.active]):
+        """After a split, move to the next hand that still needs cards. On the screen it may take a while until that
+        one is dealt its second card, and until then there is nothing to say about it.
+        """
+        if len(self.hands) < 2 or self.open(self.hands[self.active]):
             return
         for step in range(1, len(self.hands)):
             i = (self.active + (-step if self.right_first else step)) % len(self.hands)
-            if self.open(self.hands[i]):
+            dealt = len(self.hands[i].cards) > 1 and self.hands[i].left is None  # and not played yet
+            if self.open(self.hands[i]) and (self.manual or dealt):
                 self.active = i
                 return
 
@@ -811,6 +910,8 @@ class _Replay:
             for hand in self.hands:
                 if len(hand.cards) == 2 and not any(set(hand.cards) <= set(g) for g in known):
                     splitting = hand
+                    if hand.reported is not Action.SPLIT:
+                        self._unsay(hand)  # whatever I said, here it is split
             if len(splitting.cards) == 2 and self.status(splitting) == "playing":
                 self._decide(splitting, Action.SPLIT)
         was = {h.cards[0]: h for h in self.hands if h.cards}
@@ -838,6 +939,7 @@ class _Replay:
         newest = next(i for i in reversed(self.cards) if i in placed)
         self.hands = hands
         self.active = next(n for n, h in enumerate(hands) if newest in h.cards or n == len(hands) - 1)
+        self.active = self._played_now(self.active)
         # A hand with one card has nothing to say about which one is played now.
         if len(hands[self.active].cards) < 2 or not self.open(hands[self.active]):
             order = self._in_order_of_play(len(hands))
@@ -854,23 +956,25 @@ class _Replay:
         return Action.SPLIT in legal_actions(then, self.rules)
 
     def _report(self, action: Action, was: tuple[int, ...] = ()) -> None:
+        """I say what I did with the hand. What I say last about the same cards is what counts."""
         if not self.hands:
             return
         self.active = min(self.active, len(self.hands) - 1)
         hand = self.hands[self.active]
-        if action is Action.DOUBLE and self._doubled_already(hand):
+        if action is Action.INSURANCE:
+            self._insure(hand)
+            return
+        if action is hand.reported:
+            return  # nothing new
+        if (action is Action.DOUBLE and self._doubled_already(hand)) or (
+            action is Action.HIT and self._only_hit(hand)
+        ):
             return
         query = self.query(hand)
-        if action is Action.INSURANCE:
-            if query is not None and query.dealer_up == 1 and len(hand.cards) == 2 and not hand.from_split:
-                self.insured = True
-                self.drafts.append(
-                    Draft(self.round, self.active, query, Action.INSURANCE, True, insurance=True)
-                )
-            return
+        still_there = hand if hand.reported is None else replace(hand, closed=False)
         fits = (
             query is not None
-            and self.status(hand) == "playing"
+            and self.status(still_there) == "playing"
             and action in legal_actions(query, self.rules)
         )
         if not (fits or (action is Action.SPLIT and self.manual and self._could_split(hand, was))):
@@ -881,6 +985,7 @@ class _Replay:
                 hand.reported = action  # likewise
             return
         if fits:
+            self._unsay(hand)
             self._decide(hand, action, reported=True)
         hand.reported = action
         hand.surrendered = action is Action.SURRENDER
@@ -892,6 +997,39 @@ class _Replay:
             here = self.hands.index(hand)
             self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand(second, from_split=True)]
             self.active = here + 1 if self.right_first else here
+
+    def _insure(self, hand: _Hand) -> None:
+        query = self.query(hand)
+        if query is None or query.dealer_up != 1 or len(hand.cards) != 2 or hand.from_split or self.insured:
+            return
+        self.insured = True
+        numbers = self.first_numbers(hand)
+        insured = Draft(
+            self.round, self.active, query, Action.INSURANCE, True, insurance=True, numbers=numbers
+        )
+        self.drafts.append(insured)
+
+    def _unsay(self, hand: _Hand) -> None:
+        """What was said about these cards before was not so."""
+        if hand.reported is None:
+            return
+        self.drafts = [d for d in self.drafts if not (d.reported and self._is_about(d, hand, now=True))]
+        hand.reported, hand.closed, hand.surrendered = None, False, False
+
+    def _only_hit(self, hand: _Hand) -> bool:
+        """By my word the hand was doubled, and now that its card is there I say that it was a hit."""
+        if not hand.doubled or len(hand.cards) != 3 or self.dealer_playing:
+            return False
+        if self.cards[hand.cards[2]].event.turned:
+            return False
+        self.drafts = [
+            replace(d, chosen=Action.HIT, reported=True)
+            if d.chosen is Action.DOUBLE and self._is_about(d, hand)
+            else d
+            for d in self.drafts
+        ]
+        hand.doubled = hand.closed = False
+        return True
 
     def _showdown_on_two_cards(self, hand: _Hand) -> bool:
         """The dealer has turned over, and my hand is one that I could have given up before he did."""
@@ -916,9 +1054,10 @@ class _Replay:
         """The card of a double has been entered or seen before the double was reported."""
         if len(hand.cards) != 3 or hand.doubled or hand.closed:
             return False
-        number = self.hands.index(hand)
-        mine = [d for d in self.drafts if d.hand == number and not d.insurance]
-        hit = next((d for d in mine if d.chosen is Action.HIT and len(d.query.cards) == 2), None)
+        mine = [d for d in self.drafts if self._is_about(d, hand)]
+        # I may have said that I split the pair, but here are all three cards.
+        drew = (Action.HIT, Action.SPLIT)
+        hit = next((d for d in mine if d.chosen in drew and len(d.query.cards) == 2), None)
         if hit is None or Action.DOUBLE not in legal_actions(hit.query, self.rules):
             return False
         later = [d for d in mine if len(d.query.cards) == 3]  # "stand", taken from what came after
@@ -945,7 +1084,35 @@ class _Replay:
         else:
             query = self.query(hand) if drawn is None else self.query_before(hand, drawn)
         if query is not None:
-            self.drafts.append(Draft(self.round, self.hands.index(hand), query, action, reported))
+            numbers = self.first_numbers(hand)[: len(query.cards)]
+            self.drafts.append(
+                Draft(self.round, self.hands.index(hand), query, action, reported, numbers=numbers)
+            )
+
+    def _as_the_cards_show(self, d: Draft) -> Draft:
+        """The round is over. Each hand has its final number, and a move that I have spoken of, but that is not to be
+        seen, was another one: a hit brings a card, and a split brings at least two.
+        """
+        if d.insurance:
+            return d
+        number = next((n for n, hand in enumerate(self.hands) if self._is_about(d, hand)), None)
+        if number is None:  # it was a pair, and its hands are where its cards are now
+            pair = set(d.numbers)
+            at = (n for n, hand in enumerate(self.hands) if pair & set(self.first_numbers(hand)))
+            return replace(d, hand=next(at, d.hand))
+        d = replace(d, hand=number)
+        if not (d.reported and self.dealer_playing):  # if he has not played, more may have gone unseen
+            return d
+        drawn = len(self.hands[number].cards) - len(d.numbers)
+        disproved = (
+            drawn < 2 if d.chosen is Action.SPLIT else d.chosen in (Action.HIT, Action.DOUBLE) and not drawn
+        )
+        if self._ended_on_the_peek(hand := self.hands[number]):
+            # He had looked before a card could come. But what I have said since then counts.
+            disproved &= hand.reported in (Action.STAND, Action.SURRENDER)
+        if not disproved:
+            return d
+        return replace(d, chosen=Action.HIT if drawn else Action.STAND, reported=False)
 
     # .. moves that leave no mark ..
 
@@ -956,7 +1123,8 @@ class _Replay:
         """
         moves = []
         for number, hand in enumerate(self.hands):
-            drafts = [d for d in self.drafts if self._on_the_cards(d, number, hand)]
+            # A split is no decision on the cards that the hand ends with: it was made on the pair.
+            drafts = [d for d in self.drafts if d.chosen is not Action.SPLIT and self._is_about(d, hand)]
             if not drafts:
                 continue
             read = self._stood_or_surrendered if len(hand.cards) == 2 else self._hit_or_doubled
@@ -984,12 +1152,16 @@ class _Replay:
             and not hand.from_split
         )
 
-    def _on_the_cards(self, d: Draft, number: int, hand: _Hand) -> bool:
-        """Is it a decision on the cards that the hand ends with? A split is none: it was made on the pair."""
-        if d.hand != number or d.insurance or d.chosen is Action.SPLIT:
-            return False
-        held = self.values(hand.cards[: len(d.query.cards)])
-        return sorted(d.query.cards) == sorted(held)
+    def _cut_short(self) -> list[Draft]:
+        """What there would have been to decide if the dealer had not had a blackjack."""
+        return [
+            Draft(self.round, number, query, None, False, numbers=self.first_numbers(hand))
+            for number, hand in enumerate(self.hands)
+            if self._ended_on_the_peek(hand)
+            and self.status(hand) != "blackjack"
+            and not any(self._is_about(d, hand) for d in self.drafts)
+            and (query := self.query(hand)) is not None
+        ]
 
     def _stood_or_surrendered(
         self, number: int, hand: _Hand, drafts: list[Draft], said: Action | None
@@ -1004,11 +1176,10 @@ class _Replay:
         reported = reported or next((d.chosen for d in reversed(drafts) if d.reported), None)
         chosen = said or reported
         if chosen is None:
-            advised = self.advised.get(first)
             # A dealer who stops short had nobody left to play against.
             short = len(self.dealer) >= 2 and not self.others and not self._dealer_may_stop()
-            surrendered = advised is Action.SURRENDER or (short and advised is not Action.STAND)
-            chosen = Action.SURRENDER if surrendered else Action.STAND
+            otherwise = Action.SURRENDER if short else Action.STAND
+            chosen = self._likelier(first, Action.STAND, Action.SURRENDER) or otherwise
         known = said is not None or reported is not None
         hand.surrendered = chosen is Action.SURRENDER
         if chosen is Action.STAND and not known and self._ended_on_the_peek(hand):
@@ -1016,8 +1187,14 @@ class _Replay:
             self._settle(drafts)
         else:
             self._settle(drafts, replace(drafts[0], chosen=chosen, reported=known, settled=True))
+        if self._ended_on_the_peek(hand) and self.rules.surrender is SurrenderRule.LATE:
+            return None  # he had looked before I could give up, so there is nothing to put right
         other = Action.STAND if chosen is Action.SURRENDER else Action.SURRENDER
         return MoveView(number, chosen, other, assumed=not known)
+
+    def _likelier(self, query: HandQuery, *alike: Action) -> Action | None:
+        """Which of these moves, which look alike on the table, there is something to be said for."""
+        return next((action for action in self.advised.get(query, ()) if action in alike), None)
 
     def _hit_or_doubled(
         self, number: int, hand: _Hand, drafts: list[Draft], said: Action | None
@@ -1042,8 +1219,8 @@ class _Replay:
             doubled = first.chosen is Action.DOUBLE
         elif self.table.turns_doubles and self.cards[hand.cards[2]].event.source is Source.SCREEN:
             doubled = False  # the card would lie on its side
-        elif (advised := self.advised.get(first.query)) is not None:
-            doubled = advised is Action.DOUBLE
+        elif first.query in self.advised:
+            doubled = self._likelier(first.query, Action.HIT, Action.DOUBLE) is Action.DOUBLE
         else:  # nothing to go by: the log takes the reading that gives up less
             return MoveView(number, Action.HIT, Action.DOUBLE, assumed=True)
         hand.doubled = doubled
@@ -1062,7 +1239,8 @@ class _Replay:
         query = self.query(hand)
         if query is None or hand_total(query.cards)[0] >= 21:
             return []
-        return [Draft(self.round, number, hand.left or query, Action.STAND, False, settled=True)]
+        stood = Draft(self.round, number, hand.left or query, Action.STAND, False, settled=True)
+        return [replace(stood, numbers=self.first_numbers(hand))]
 
     def _settle(self, old: list[Draft], *new: Draft) -> None:
         """These are the decisions, in place of what was noted before."""
@@ -1078,12 +1256,15 @@ class _Replay:
         for hand in self.hands:
             if not self.dealer_playing and self.status(hand) == "playing":
                 self._decide(hand, Action.STAND)
+        self.drafts = [self._as_the_cards_show(d) for d in self.drafts]
         said = {**self._said_before(), **self.said.get(id(ends), {})}
         moves = tuple(self._read_the_moves(said))
         insured = [d for d in self.drafts if d.insurance]
         first = next((d for d in self.drafts if not d.insurance and not d.query.from_split), None)
         if first is not None and first.query.dealer_up == 1 and len(first.query.cards) == 2 and not insured:
-            self.drafts.insert(0, Draft(self.round, 0, first.query, None, False, insurance=True))
+            offer = Draft(self.round, 0, first.query, None, False, insurance=True, numbers=first.numbers)
+            self.drafts.insert(0, offer)
+        self.drafts += self._cut_short()
         self.finished[self.round] = self.drafts
         self.drafts = []
         if self.playing:
@@ -1143,8 +1324,10 @@ class GameSession:
         self._taken_back: set[int] = set()
         #: The entry for the last round that the screen has reported as over, unless the user had said so before.
         self._reported_over: NewRound | None = None
-        #: The move that was advised for the cards, as far as advice has been shown.
-        self._advised: dict[HandQuery, Action] = {}
+        #: What speaks for a move with these cards if they leave two open: first the move that was advised, where advice
+        #: has been shown, then the one that the user had said they would make. Nothing does where the advice was kept
+        #: from the user.
+        self._advised: dict[HandQuery, tuple[Action, ...]] = {}
         self._table_shows = _Table()
         #: The decisions of each round that was handed out, and those of rounds that have turned out otherwise.
         self._handed: dict[tuple[int, int], tuple[Draft, ...]] = {}
@@ -1218,15 +1401,19 @@ class GameSession:
             case NextHand():
                 if len(self._state.hands) > 1:
                     step = -1 if self._state.right_first else 1
-                    self._add(_Moved((self._state.active + step) % len(self._state.hands)))
-                    self._target = None if self.auto_target else self._target
+                    self._go_to((self._state.active + step) % len(self._state.hands))
+            case PickHand(hand=number):
+                hands = self._state.hands
+                if number < len(hands) and self._state.open(hands[number]):
+                    self._go_to(number)
             case SayMove(round=number, hand=hand, action=action):
                 self._say_move(number, hand, action)
             case ReportAction(action=action):
                 self._forget_the_kept_word()
                 hands = self._state.hands
-                playing = hands[min(self._state.active, len(hands) - 1)].cards if hands else []
-                self._add(_Reported(action, tuple(sorted(self._state.values(playing)))))
+                cards = self._state.first_values(hands[self.active_hand]) if hands else {}
+                answer = isinstance(item, AnswerIsDone)
+                self._add(_Reported(action, cards, self.dealer_up, answer))
             case CorrectCard(card_id=card_id, label=label):
                 if card_id in self._state.cards or card_id in self._state.gone:
                     self._correct(card_id, label)
@@ -1234,6 +1421,10 @@ class GameSession:
                 self._undo()
             case _:
                 raise TypeError(f"the session does not handle {item!r}")
+
+    def _go_to(self, hand: int) -> None:
+        self._add(_Moved(hand))
+        self._target = None if self.auto_target else self._target
 
     def _remember(self, item: TableEvent | UserCommand | _Mode) -> None:
         """If the user can still say, now or later, that the guess at the first look was wrong, then all that has
@@ -1413,6 +1604,12 @@ class GameSession:
         """All the ids that the cards of this round have had, in the order of the deal. The money knows it by them."""
         here = set(self._state.on_the_table())
         return tuple(i for n, c in self._state.cards.items() if n in here for i in _numbers(c.event))
+
+    def numbers_of_hand(self, hand: int) -> tuple[int, ...]:
+        """The numbers that its cards were counted under first. They tell it from every other hand, and stay the same
+        when rounds and shoes are numbered anew.
+        """
+        return self._state.first_numbers(self._state.hands[hand])
 
     @property
     def _table_in_use(self) -> bool:
@@ -1658,6 +1855,8 @@ class GameSession:
             manual = _mode_after((entry,), manual)
             if isinstance(entry, CardSeen) and entry.source is Source.MANUAL and not manual:
                 hidden.add(entry.card_id)
+        # As they lie in their hands. They were dealt to and fro, and two split hands may have the same card.
+        place = {i: n for n, i in enumerate(state.on_the_table())}
         return [
             same_round.Counted(
                 i,
@@ -1667,7 +1866,7 @@ class GameSession:
                 i in named,
                 i in hidden,
             )
-            for i, card in cards.items()
+            for i, card in sorted(cards.items(), key=lambda item: place.get(item[0], len(place)))
             if i in state.cards or (i in named and named[i] is None)
         ]
 
@@ -1869,8 +2068,11 @@ class GameSession:
     def _rounds_of_old_shoes(self, journal: Sequence[_Entry]) -> list[MyRound]:
         """The rounds in which I had cards, of every shoe that ends in ``journal``."""
         ends = (n for n, e in enumerate(journal) if isinstance(e, _Shuffled))
-        rounds = (r for n in ends for r in self._ended(journal[:n]).rounds())
-        return [replace(r, open=False) for r in rounds]
+        return [
+            replace(r, open=False, shoe=shoe)
+            for shoe, n in enumerate(ends, start=1 + self._forgotten_shoes)
+            for r in self._ended(journal[:n]).rounds()
+        ]
 
     def _ended(self, journal: Sequence[_Entry]) -> _Replay:
         """The state after these entries with the round on the table over, which is how a shuffle leaves it."""
@@ -1881,7 +2083,31 @@ class GameSession:
 
     def _replay(self) -> None:
         self._state = self._replayed(self._journal)
+        if self._weigh_the_answers():
+            self._state = self._replayed(self._journal)
         self._check_shoe()
+
+    def _weigh_the_answers(self) -> bool:
+        """An answer says what is done with the cards that it was given for. If one of these turns out to be another
+        one before the game has gone on, then the hand is a new question. Says whether anything has changed.
+        """
+        state, changed = self._state, False
+        now = state.first_values(*state.hands)
+        last: _Reported | None = None
+        for entry in reversed(self._journal[self._start_of_round() :]):
+            if isinstance(entry, CardSeen) and state.is_new(entry):
+                break
+            if not isinstance(entry, _Reported):
+                continue
+            if last is not None and last.cards.keys().isdisjoint(entry.cards):
+                break  # the user has gone on to the next hand
+            last = entry
+            if entry.answer:
+                known = entry.dealer_up == state.dealer_up
+                holds = known and all(now.get(number) == value for number, value in entry.cards.items())
+                changed = changed or holds is not entry.holds
+                entry.holds = holds
+        return changed
 
     def _replayed(self, journal: Sequence[_Entry]) -> _Replay:
         """The state after these entries, of which only those since the last shuffle matter."""
@@ -1990,8 +2216,13 @@ class GameSession:
         return min(self._state.active, max(0, len(self._state.hands) - 1))
 
     @property
+    def last_thing(self) -> object | None:
+        """What Undo would take back: the same thing as long as nothing else happens."""
+        return next((e for e in reversed(self._journal) if not isinstance(e, _NOT_UNDONE)), None)
+
+    @property
     def can_undo(self) -> bool:
-        return any(not isinstance(e, _NOT_UNDONE) for e in self._journal)
+        return self.last_thing is not None
 
     @property
     def target(self) -> Zone:
@@ -2028,15 +2259,21 @@ class GameSession:
         self,
         advice: Callable[[HandQuery], Advice | None],
         thinking: Callable[[HandQuery], bool] = lambda query: True,
+        said: Mapping[int, Action | None] = MappingProxyType({}),
     ) -> tuple[HandView, ...]:
-        """``advice`` gives None if it has no answer, and ``thinking`` says whether there will be one."""
+        """``advice`` gives None if it has no answer, and ``thinking`` says whether there will be one. ``said`` names the
+        hands whose advice is shown only after the user has said what they would do, and what that was, or None.
+        """
         queries = self.queries()
         views = []
         for n, hand in enumerate(self._state.hands):
             total, soft = hand_total(self._state.values(hand.cards))
             found = advice(queries[n]) if n in queries else None
-            if found is not None:
-                self._advised[queries[n]] = found.best
+            answer = said.get(n)
+            if n in queries and n in said and answer is None:
+                self._advised.setdefault(queries[n], ())
+            elif found is not None:
+                self._advised[queries[n]] = (found.best,) if answer is None else (found.best, answer)
             views.append(
                 HandView(
                     cards=self._views(hand.cards),
@@ -2112,7 +2349,7 @@ class GameSession:
         if rounds and rounds[-1].open and self._state.over():
             # What it comes to is known, and so is what its moves are taken to have been: the money says so at once.
             rounds[-1] = replace(self._ended(self._journal).rounds()[-1], open=True)
-        return (*self._rounds_of_old_shoes(self._journal), *rounds)
+        return (*self._rounds_of_old_shoes(self._journal), *(replace(r, shoe=self.shoe) for r in rounds))
 
     def take_forgotten(self) -> tuple[MyRound, ...]:
         """Rounds that have dropped out of ``my_rounds`` for good, each handed out once."""
@@ -2260,8 +2497,9 @@ def _until_cleared(events: tuple[TableEvent, ...]) -> tuple[tuple[TableEvent, ..
 
 
 def _shown(events: Iterable[TableEvent]) -> list[same_round.Shown]:
-    """The cards that these events put on the table."""
+    """The cards that these events put on the table, in the order in which they lie in my hands."""
     cards: dict[int, same_round.Shown] = {}
+    place: dict[int, int] = {}
     for event in events:
         match event:
             case CardSeen(card_id=i, label=label, zone=zone):
@@ -2270,7 +2508,9 @@ def _shown(events: Iterable[TableEvent]) -> list[same_round.Shown]:
                 cards[i] = replace(cards[i], label=label)
             case CardRetracted(card_id=i):
                 cards.pop(i, None)
-    return list(cards.values())
+            case HandsLayout(hands=hands):
+                place = {i: n for n, i in enumerate(i for hand in hands for i in hand)}
+    return sorted(cards.values(), key=lambda card: place.get(card.id, len(place)))
 
 
 def _once_each(events: Iterable[TableEvent]) -> tuple[TableEvent, ...]:
@@ -2405,9 +2645,12 @@ def price_decisions(
     was, the reading that gives up less EV is logged, marked "inferred".
     """
     records = []
+    drafts = [d for d in drafts if d.made]
     for number in sorted({d.hand for d in drafts if not d.insurance}):
         hand = [d for d in drafts if d.hand == number and not d.insurance]
-        for d in _double_or_hit(hand, advice):
+        split = [d for d in hand if d.chosen is Action.SPLIT]  # comes first
+        played = [d for d in hand if d.chosen is not Action.SPLIT]
+        for d in (*split, *_double_or_hit(played, advice)):
             records.append(_record(d, advice(d.query), rules, shoe, now))
     for d in drafts:
         if d.insurance:

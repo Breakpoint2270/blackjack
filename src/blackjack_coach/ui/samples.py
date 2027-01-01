@@ -1,15 +1,16 @@
-"""Example states: one for everything the panel and the pad can look like.
+"""Example states: one for everything the panel, the pad, the report and the review can look like.
 
 They serve the preview pictures (``python -m blackjack_coach.ui.preview``) and the tests, so a state that is
 drawn in the README is also a state that is tested.
 
 The numbers are not invented. Every state belongs to one of three shoes, counts and next-card odds are
 worked out from it here, and the EVs, bust chances and edges are what the maths engine answered for exactly
-these cards.
+these cards. The rounds in the reports are drawn by lot, with the chances of real ones.
 """
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -26,24 +27,33 @@ from ..interfaces import (
     CardView,
     Counts,
     DealerOdds,
+    DecisionRecord,
     EdgeEstimate,
+    Guess,
+    Habit,
     HandQuery,
     HandView,
     LastRound,
     Level,
     Mode,
     PanelState,
+    PlayedRound,
+    ReportState,
+    Review,
+    ReviewState,
     RoundQuestion,
     RoundView,
     SameCardQuestion,
     ShuffleQuestion,
     Zone,
+    describe_hand,
     full_shoe,
     hand_total,
     remove_cards,
     running_count,
     true_count,
 )
+from ..reckoning import reckon
 from . import theme
 
 DECKS = 8
@@ -268,6 +278,10 @@ def panel_samples() -> dict[str, PanelState]:
 
     decision = _Table(RICH, dealer="K").hand("10 6", answer="sixteen").state(**screen, **sixteen)
     decision = replace(decision, past=_finished_rounds())
+    sixteen_v_ten = decision.hands[0]
+    testing = replace(decision, hands=(replace(sixteen_v_ten, hidden=True),), test_me=True, score=(7, 9))
+    answer = Guess(Action.HIT, Action.STAND, 0.0057)
+    answered = replace(testing, hands=(replace(sixteen_v_ten, guess=answer),), score=(7, 10))
     four = (
         _Table(RICH, dealer="7")
         .hand("8 K", answer="four_first", split=True)
@@ -291,6 +305,8 @@ def panel_samples() -> dict[str, PanelState]:
         .hand("10 6 2")
         .state(**screen, edge=0.006073, stake=20, kelly=46.9),
         "stand": decision,
+        "test-me": testing,
+        "test-me-answered": answered,
         "double": _Table(RICH, dealer="6")
         .hand("6 5", answer="eleven")
         .state(**screen, edge=0.009746, stake=35, kelly=74.9),
@@ -358,3 +374,153 @@ def panel_samples() -> dict[str, PanelState]:
         status=LONG_WARNING,
     )
     return states
+
+
+# -- The session report --
+
+_MORNING = 1_798_790_400.0
+_DAY = 86_400.0
+
+
+def _rounds(
+    seed: int, number: int, *, bets: tuple[float, ...] = (10.0,), unseen: float = 0.0, logged: bool = True
+) -> list[PlayedRound]:
+    """As they come at a real table: 43 of 100 are won and 48 lost, some at double the bet or paid 3 to 2."""
+    lot, played = random.Random(seed), []
+    for n in range(number):
+        (units,) = lot.choices((-2.0, -1.0, 0.0, 1.0, 1.5, 2.0), (4.2, 43.9, 8.6, 33.3, 4.5, 5.5))
+        edge = lot.gauss(-0.005, 0.006)
+        bet = lot.choice(bets) if edge > 0 else bets[0]
+        wrong = logged and lot.random() < 0.07
+        net = None if lot.random() < unseen else units * bet
+        lost = lot.choice((0.008, 0.02, 0.055, 0.16)) if wrong else 0.0
+        moves = (1, int(wrong), lost, 0) if logged else (0, 0, 0.0, 1)
+        played.append(PlayedRound(1 + n // 40, 1 + n % 40, bet, net, edge, 1.31, *moves))
+    return played
+
+
+def report_samples() -> dict[str, ReportState]:
+    """Name -> state, for every kind of thing the report can look like."""
+
+    def state(rounds: list[PlayedRound], *earlier: list[PlayedRound]) -> ReportState:
+        everything, sessions = reckon([]), []
+        for n, session in enumerate(earlier):
+            sessions.append((_MORNING + n * _DAY, reckon(session)))
+            everything = reckon(session, everything)
+        today = _MORNING + len(earlier) * _DAY + 3600
+        return ReportState(reckon(rounds), today, tuple(sessions), reckon(rounds, everything))
+
+    spread = (25.0, 50.0, 75.0)
+    return {
+        "empty": state([]),
+        "first-round": state([PlayedRound(1, 1, 10.0, 15.0, -0.0061, 1.31, 1, 0, 0.0)]),
+        "normal": state(
+            _rounds(4, 62, bets=(10.0, *spread), unseen=0.04),
+            *(_rounds(n, 90, bets=spread) for n in range(5)),
+        ),
+        "rare-luck": state(
+            _rounds(4, 24) + [PlayedRound(2, n, 10.0, 15.0, 0.004, 1.31) for n in range(1, 13)]
+        ),
+        "left-out": state(_rounds(8, 40, unseen=0.4)),
+        "not-logged": state(_rounds(11, 30, logged=False)),
+        "partly-logged": state(_rounds(8, 60, unseen=0.05) + _rounds(9, 4, logged=False)),
+        "long": state(
+            _rounds(1, 400, bets=(25.0, 100.0, 400.0)),
+            *(_rounds(20 + n, 500, bets=(25.0, 100.0, 400.0)) for n in range(40)),
+        ),
+    }
+
+
+# -- The review of the mistakes --
+
+
+def _mistake(
+    cards: str,
+    up: str,
+    shoe: Counts,
+    chosen: Action,
+    evs: Mapping[Action, float],
+    *,
+    days_ago: int = 0,
+    decks: int = DECKS,
+    hit_soft_17: bool = False,
+    from_split: bool = False,
+) -> DecisionRecord:
+    mine, dealer = tuple(LABEL_TO_VALUE[c] for c in cards.split()), LABEL_TO_VALUE[up]
+    unseen = remove_cards(shoe, (*mine, dealer))
+    best = max(evs, key=evs.__getitem__)
+    return DecisionRecord(
+        t=_MORNING + (30 - days_ago) * _DAY,
+        shoe=1 + len(mine),
+        round=40 - days_ago,
+        hand=0,
+        cards=mine,
+        dealer_up=dealer,
+        unseen=unseen,
+        evs=evs,
+        best=best,
+        chosen=chosen,
+        ev_loss=evs[best] - evs[chosen],
+        chosen_from="reported",
+        true_count=true_count(unseen, decks),
+        from_split=from_split,
+        rules={"decks": decks, "hit_soft_17": hit_soft_17},
+    )
+
+
+def _habit(example: DecisionRecord, times: int) -> Habit:
+    what = "insurance" if Action.INSURANCE in example.evs else describe_hand(example.cards)
+    lost = times * example.ev_loss
+    return Habit(what, example.dealer_up, example.chosen, example.best, times, lost, example)
+
+
+def review_samples() -> dict[str, ReviewState]:
+    """Name -> state, for every kind of thing the review can look like."""
+    insurance = Action.INSURANCE
+    sixteen = _mistake("10 6", "K", POOR, S, {S: -0.540166, H: -0.522417, D: -1.044835})
+    eighteen = _mistake("A 7", "9", RICH, S, {S: -0.193306, H: -0.116101, D: -0.312109}, days_ago=3)
+    eleven = _mistake("6 5", "6", RICH, H, {S: -0.136093, H: 0.368473, D: 0.736946}, days_ago=8)
+    aces = _mistake("A A", "6", FRESH, H, {S: -0.147712, H: 0.187459, D: 0.187954, P: 0.678612}, days_ago=12)
+    both_aces = {S: -0.666586, H: -0.021787, D: -0.621280, P: 0.122585}
+    worst_case = _mistake("A A", "A", FRESH, S, both_aces, days_ago=14)
+    nine = _mistake("5 4", "5", FRESH, H, {S: -0.158799, H: 0.168199, D: 0.262734}, days_ago=5)
+    insured = _mistake("10 9", "A", RICH, insurance, {insurance: -0.035124, S: 0.0}, days_ago=1)
+    declined = _mistake("10 9", "A", TENS, S, {insurance: 0.043668, S: 0.0}, days_ago=29)
+    many = _mistake("2 A 3 2 4 4", "A", FRESH, S, {S: -0.665628, H: -0.527917}, days_ago=2)
+    most = _mistake("A 2 A 3 A 2 2 4", "Q", RICH, H, {S: -0.559001, H: -0.581488}, days_ago=20)
+    table = {"decks": 6, "hit_soft_17": True}
+    shoe = tuple(f - s for f, s in zip(full_shoe(6), (10, 14, 15, 13, 16, 14, 13, 12, 12, 52), strict=True))
+    given = {S: -0.566579, H: -0.577980, D: -1.155960, R: -0.5}
+    surrender = _mistake("10 6", "J", shoe, H, given, days_ago=4, **table)
+    gave_up = _mistake("6 5", "6", RICH, R, {**eleven.evs, R: -0.5}, days_ago=9, **table)
+    after_split = replace(eighteen, from_split=True, t=eighteen.t + 3600, round=3)
+
+    def lost(*habits: Habit) -> float:
+        return sum(habit.ev_lost for habit in habits)
+
+    today = _habit(sixteen, 2), _habit(insured, 1)
+    ever = (
+        _habit(aces, 1), _habit(eleven, 1), _habit(insured, 9), _habit(eighteen, 4), _habit(sixteen, 11),
+    )  # fmt: skip
+    longest = (
+        _habit(gave_up, 1_204), _habit(worst_case, 318), _habit(insured, 412),
+        _habit(declined, 207), _habit(surrender, 96),
+    )  # fmt: skip
+    nothing = Review()
+    one = Review(1, 0, eleven.ev_loss, (_habit(eleven, 1),), (eleven,))
+    return {
+        "reading": ReviewState(),
+        "unreadable": ReviewState(unreadable=True),
+        "empty": ReviewState(nothing, nothing),
+        "not-logged": ReviewState(nothing, nothing, logging=False),
+        "no-mistake": ReviewState(Review(30, 30), Review(412, 412)),
+        "first-mistake": ReviewState(one, one),
+        "normal": ReviewState(
+            Review(61, 58, lost(*today), today, (insured, sixteen)),
+            Review(1_284, 1_251, lost(*ever) + 0.41, ever, (aces, eleven, many, nine, after_split)),
+        ),
+        "long": ReviewState(
+            Review(1, 0, surrender.ev_loss, (_habit(surrender, 1),), (surrender,)),
+            Review(83_412, 78_004, lost(*longest) + 91.3, longest, (gave_up, many, eighteen, declined, most)),
+        ),
+    }

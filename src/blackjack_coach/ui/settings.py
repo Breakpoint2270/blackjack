@@ -175,6 +175,11 @@ APP: tuple[Field, ...] = (
         note="Your card, the dealer's, your second; after the dealer's last card, a new round.",
     ),
     Switch(
+        "ui.test_me",
+        "Test me: ask for my move before showing the best one",
+        note="The log then keeps what you said, not what you did after seeing the answer.",
+    ),
+    Switch(
         "ui.global_hotkeys",
         "Hotkeys also work while the simulator has the keyboard",
         note=hotkey_note(sys.platform),
@@ -557,10 +562,7 @@ QComboBox QAbstractItemView {{
     color: {theme.CHALK}; background: {theme.CUSHION}; border: 1px solid {theme.SEAM};
     selection-color: {theme.INK}; selection-background-color: {theme.PAPER}; outline: none;
 }}
-QScrollBar:vertical {{ background: {theme.RAIL}; width: 10px; margin: 0; border: none; }}
-QScrollBar::handle:vertical {{ background: {theme.SEAM}; border-radius: 4px; min-height: 30px; margin: 1px; }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+{theme.SCROLL_BAR}
 QPushButton {{
     color: {theme.CHALK}; background: {theme.CUSHION}; border: 1px solid {theme.CUSHION};
     border-radius: 4px; padding: 6px 18px;

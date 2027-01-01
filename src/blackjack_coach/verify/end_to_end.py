@@ -49,7 +49,7 @@ from ..interfaces import (
 )
 from ..vision.mock import game as g
 from ..vision.mock.looks import THEMES
-from .judge import FREEZE_LIMIT, Check, Witness, judge, moments, read_log
+from .judge import FREEZE_LIMIT, Check, Witness, judge, moments, read_files
 
 LEFT = Qt.MouseButton.LeftButton
 #: Where the table stands, and its usual size.
@@ -116,11 +116,10 @@ def finish(coach: Coach, witness: Witness, home: Path, facts: list[dict], *, typ
     """Close the app, so that everything is on file, and compare."""
     witness.stop()
     coach.close()
-    log = home / "decisions.sqlite"
     checks = judge(
         moments(facts, coach.config.rules.decks),
         witness.painted,
-        read_log(log) if log.exists() else [],
+        read_files(home),
         coach.config,
         typed=typed,
     )

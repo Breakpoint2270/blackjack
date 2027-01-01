@@ -19,11 +19,13 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QLineEdit
 
 from ..config import AppConfig
-from ..interfaces import CardView, Rules, SurrenderRule, Zone
+from ..interfaces import Action, CardView, Rules, SurrenderRule, Zone
 from .pad import ManualPad
 from .panel import SidePanel
 from .region import MonitorShot, RegionSelector
-from .samples import panel_samples, table_picture
+from .report import ReportWindow
+from .review import Question, ReviewWindow
+from .samples import panel_samples, report_samples, review_samples, table_picture
 from .settings import TABS, SettingsDialog
 from .theme import apply_theme
 
@@ -32,6 +34,8 @@ def pictures() -> Iterator[tuple[str, QPixmap]]:
     """(name, picture) one after the other. Nothing is ever shown on a screen."""
     yield from _panel()
     yield from _pad()
+    yield from _report()
+    yield from _review()
     yield from _selector()
     yield from _settings()
 
@@ -72,6 +76,58 @@ def _pad() -> Iterator[tuple[str, QPixmap]]:
     pad.set_rules(Rules(surrender=SurrenderRule.LATE))
     pad.render(samples["five-options"])
     yield "pad-surrender", pad.grab()
+
+
+def _report() -> Iterator[tuple[str, QPixmap]]:
+    report = ReportWindow()
+    samples = report_samples()
+    for name, state in samples.items():
+        report.render(state)
+        yield f"report-{name}", report.grab()
+    report.render(samples["normal"])
+    report.chart.point_at(40)
+    yield "report-read", report.grab()
+    report.look(table=True)
+    yield "report-table", report.grab()
+    report.look(whole=True)
+    yield "report-table-of-sessions", report.grab()
+    report.look(table=False)
+    yield "report-all-sessions", report.grab()
+
+
+def _review() -> Iterator[tuple[str, QPixmap]]:
+    review = ReviewWindow()
+    samples = review_samples()
+    for name, state in samples.items():
+        review.render(state)
+        yield f"review-{name}", review.grab()
+    everything = samples["normal"].everything
+    assert everything is not None
+    review.render(samples["normal"])
+    review.look(whole=False)
+    yield "review-this-session", review.grab()
+    review.look(whole=True)
+    sixteen, insurance = (
+        next(habit for habit in everything.habits if (habit.best is best))
+        for best in (Action.HIT, Action.STAND)
+    )
+    review.begin([Question(sixteen.example, sixteen.times), Question(insurance.example, insurance.times)])
+    yield "review-ask", review.grab()
+    review.practice.answer(Action.STAND)
+    yield "review-wrong", review.grab()
+    review.practice.say_misread()
+    yield "review-misread", review.grab()
+    review.practice.ask_next()
+    yield "review-ask-insurance", review.grab()
+    review.practice.answer(Action.INSURANCE)
+    yield "review-insurance", review.grab()
+    review.practice.ask_next()
+    review.practice.answer(Action.HIT)
+    yield "review-right", review.grab()
+    review.practice.ask_next()
+    review.practice.answer(Action.STAND)
+    review.practice.ask_next()
+    yield "review-score", review.grab()
 
 
 def _selector() -> Iterator[tuple[str, QPixmap]]:

@@ -7,6 +7,7 @@ questions are answered on this thread, so that a test does not have to wait for 
 import inspect
 import json
 import sqlite3
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -24,16 +25,21 @@ from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiC
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
+    AnswerMove,
     AnswerRound,
     AnswerSameCard,
     AnswerShuffle,
     AppCommand,
     Calibration,
     CardQuestion,
+    CardRelabelled,
     CardSeen,
     CorrectCard,
     CountCard,
+    ForgetDecisions,
+    Guess,
     HandQuery,
+    HandsLayout,
     LastRound,
     Level,
     Mode,
@@ -41,8 +47,13 @@ from blackjack_coach.interfaces import (
     NewRound,
     NextHand,
     PanelState,
+    PickHand,
+    PlayedRound,
     Rect,
     ReportAction,
+    ReportState,
+    ReviewState,
+    RoundGoesOn,
     RoundQuestion,
     Rules,
     SameCardQuestion,
@@ -60,6 +71,7 @@ from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
 from blackjack_coach.vision.rows import look_at
 
+from ..ui.inspection import key
 from .test_session import AT_ONCE, BIT_BY_BIT, a_window_passes
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
@@ -178,6 +190,8 @@ def play(qtbot, home, monkeypatch):
     monkeypatch.setattr(brain_module, "Worker", SameThread)
     monkeypatch.setattr(coach_module, "Worker", SameThread)
     monkeypatch.setattr(SameThread, "instead", {})
+    patience = QApplication.doubleClickInterval()
+    QApplication.setDoubleClickInterval(0)  # a test says one thing after the other faster than anybody clicks
     coaches = []
 
     def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
@@ -195,6 +209,7 @@ def play(qtbot, home, monkeypatch):
     yield start
     for coach in coaches:
         coach.close()
+    QApplication.setDoubleClickInterval(patience)
 
 
 @pytest.fixture
@@ -1276,3 +1291,1211 @@ def test_a_correction_of_the_last_round_moves_the_money(play):
     mine = state.past[0].hands[0][0]
     state = player.do(CorrectCard(mine.card_id, "5"))
     assert state.balance == 9_990
+
+
+# -- test me ------------------------------------------------------------------------------------------
+
+
+TESTING = AppConfig(ui=UiConfig(test_me=True))
+
+
+def sixteen(player) -> PanelState:
+    """16 against a 10: hitting is a shade better than standing, and doubling is much worse."""
+    return player.do(AddCard(10), AddCard(10), AddCard(6))
+
+
+def test_the_best_move_is_held_back_until_i_have_said_mine(play):
+    player = play(TESTING)
+    state = sixteen(player)
+    (hand,) = state.hands
+    assert state.test_me and hand.hidden and hand.guess is None and hand.advice is not None
+    best = hand.advice.best
+    state = player.do(AnswerMove(best))
+    (hand,) = state.hands
+    assert not hand.hidden and hand.guess == Guess(best, best, 0.0) and hand.guess.right
+    assert state.score == (1, 1)
+
+
+def test_a_wrong_answer_says_what_it_would_have_cost(play):
+    player = play(TESTING)
+    evs = sixteen(player).hands[0].advice.evs
+    state = player.do(AnswerMove(Action.DOUBLE))
+    guess = state.hands[0].guess
+    assert guess.chosen is Action.DOUBLE and guess.best is Action.HIT and not guess.right
+    assert guess.cost == pytest.approx(max(evs.values()) - evs[Action.DOUBLE])
+    assert state.score == (0, 1)
+
+
+def test_only_the_first_answer_counts(play):
+    player = play(TESTING)
+    best = sixteen(player).hands[0].advice.best
+    state = player.do(AnswerMove(Action.DOUBLE), AnswerMove(best))
+    assert state.hands[0].guess.chosen is Action.DOUBLE and state.score == (0, 1)
+
+
+def test_a_move_that_the_hand_does_not_have_is_no_answer(play):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.SPLIT), AnswerMove(Action.INSURANCE))
+    assert state.hands[0].hidden and state.score == (0, 0)
+
+
+def test_where_there_is_nothing_to_decide_nothing_is_asked(play):
+    player = play(TESTING)
+    state = player.do(
+        AddCard(10), AddCard(1), AddCard(1), AnswerMove(Action.STAND)
+    )  # a blackjack against an ace
+    assert state.hands[0].status == "blackjack" and not state.hands[0].hidden and state.score == (0, 0)
+
+
+def test_an_answer_that_comes_before_the_maths_is_ready_is_kept(play):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(10))
+    state = player.do(AddCard(6), AnswerMove(Action.HIT))  # in the same breath
+    assert not state.hands[0].hidden and state.hands[0].guess.right and state.score == (1, 1)
+
+
+@pytest.fixture
+def tested(play):
+    """Test me, at a table on the screen that plays as the trainer does."""
+    rules = Rules(decks=6, hit_soft_17=True, surrender=SurrenderRule.LATE, double_after_split=True)
+    return play(replace(TESTING, rules=rules, vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
+
+
+def deal(player, mine, up) -> PanelState:
+    first, second = mine
+    return player.sees(seen(1, first), seen(2, up, Zone.DEALER), seen(3, second))
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+def test_the_best_move_is_taken_as_done_once_i_have_said_it(play, say):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(6), AddCard(6))
+    state = player.do(say(Action.STAND))
+    (hand,) = state.hands
+    assert hand.status == "done" and hand.guess.right and state.score == (1, 1)
+    assert state.target is Zone.DEALER
+    state = player.do(AddCard(10))
+    assert [c.label for c in state.dealer] == ["6", "10"]
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+def test_a_wrong_answer_is_no_move(play, say):
+    """The panel has just named a better one, and that is what I do now."""
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(say(Action.STAND))
+    (hand,) = state.hands
+    assert hand.status == "playing" and not hand.hidden and not hand.guess.right and state.score == (0, 1)
+    state = player.do(AddCard(2))
+    assert [c.label for c in state.hands[0].cards] == ["10", "6", "2"]
+
+
+def test_what_i_say_after_my_answer_is_what_i_did(play):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(ReportAction(Action.STAND))
+    state = player.do(ReportAction(Action.STAND))
+    assert state.hands[0].status == "done" and state.target is Zone.DEALER
+    assert state.score == (0, 1)
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+@pytest.mark.parametrize("said", [Action.DOUBLE, Action.HIT])  # wrong, and right
+def test_undo_takes_back_the_answer_and_no_card(play, say, said):
+    player = play(TESTING)
+    sixteen(player)
+    assert player.do(say(said)).score[1] == 1
+    state = player.do(Undo())
+    (hand,) = state.hands
+    assert [c.label for c in hand.cards] == ["10", "6"] and hand.status == "playing"
+    assert state.score == (0, 0) and hand.guess is None
+    assert not hand.hidden, "the best move has been on the panel"
+    state = player.do(Undo())
+    assert [c.label for c in state.hands[0].cards] == ["10"]
+
+
+def test_undo_takes_back_one_thing_after_the_other(play):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(AddCard(5, Zone.OTHER))
+    state = player.do(Undo())
+    assert not state.others and state.score == (0, 1)
+    assert player.do(Undo()).score == (0, 0)
+
+
+def test_an_answer_taken_back_before_the_maths_was_ready_may_be_given_again(play):
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), AnswerMove(Action.DOUBLE), Undo())
+    (hand,) = state.hands
+    assert [c.label for c in hand.cards] == ["10", "6"] and hand.hidden and state.score == (0, 0)
+    assert player.do(AnswerMove(Action.HIT)).score == (1, 1)
+
+
+def test_undo_does_not_stop_at_an_answer_that_is_not_shown(play):
+    """Test me has been switched off: nothing on the panel would change."""
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(AppCommand.TEST_ME)
+    assert [c.label for c in player.do(Undo()).hands[0].cards] == ["10"]
+
+
+def test_an_answer_that_was_taken_back_is_not_in_the_log(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.DOUBLE))
+    player.do(Undo())
+    player.do(ReportAction(Action.STAND))
+    player.do(AddCard(10), StartNewRound())
+    player.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["stand"]
+
+
+def test_what_i_did_before_the_maths_was_ready_is_done(play):
+    """Nobody had named a better move by then."""
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.STAND), AddCard(7))
+    assert [c.label for c in state.dealer] == ["10", "7"]
+    assert state.hands[0].guess.chosen is Action.STAND and state.score == (0, 1)
+
+
+def test_the_round_that_my_word_ends_is_paid_before_the_next_bet(play):
+    """All in one breath: the next round begins before the maths is ready."""
+    player = play(replace(TESTING, rules=Rules(surrender=SurrenderRule.LATE)))
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.SURRENDER), StartNewRound())
+    assert state.last_round.net == -0.5 * state.last_round.stake
+
+
+def test_where_the_maths_has_no_answer_my_word_is_enough(play, monkeypatch):
+    player = play(TESTING)
+    monkeypatch.setitem(SameThread.instead, brain_module.AboutHand, Refusal("Too few cards."))
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.STAND))
+    assert state.hands[0].status == "done" and state.target is Zone.DEALER and state.score == (0, 0)
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+@pytest.mark.parametrize(
+    ("mine", "up", "said", "drawn", "hole", "net"),
+    [
+        (("10", "3"), "6", Action.HIT, (), ("10", "9"), 1),
+        (("10", "4"), "10", Action.SURRENDER, ("7",), ("10",), 1),
+        (("5", "4"), "10", Action.DOUBLE, ("2", "10"), ("10",), 1),
+        (("10", "2"), "10", Action.STAND, ("2", "7"), ("10",), 1),
+        (("6", "5"), "6", Action.HIT, ("9",), ("10", "9"), 2),
+    ],
+)
+def test_after_a_wrong_answer_the_round_is_what_the_cards_show(tested, say, mine, up, said, drawn, hole, net):
+    """I answer wrong, and then play the move that the panel names."""
+    deal(tested, mine, up)
+    state = tested.do(say(said))
+    assert not state.hands[0].guess.right
+    for n, label in enumerate(drawn, start=4):
+        state = tested.sees(seen(n, label))
+        assert state.hands[0].status != "done" or net == 2
+    for n, label in enumerate(hole, start=10):
+        tested.sees(seen(n, label, Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == net * state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert played.mistakes == 0 and played.ev_lost == 0
+
+
+def test_a_double_that_i_have_said_is_over_with_its_card(tested):
+    """The card may lie upright. Without my word there would be a question about a hand that cannot be played."""
+    deal(tested, ("6", "5"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    (hand,) = tested.sees(seen(4, "4")).hands
+    assert hand.status == "done" and not hand.hidden
+
+
+def test_after_a_right_answer_i_may_say_that_i_did_something_else(tested, home):
+    """11 against a 6 is to be doubled, and I have said so. But then I only hit."""
+    deal(tested, ("6", "5"), "6")
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[0].guess.right
+    tested.do(ReportAction(Action.HIT))
+    assert tested.sees(seen(4, "9")).hands[0].status == "playing"
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "9", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake and state.score == (1, 1)
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (2, 1)
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double", "stand"], "the log has what I said"
+
+
+@pytest.mark.parametrize(
+    ("mine", "said"),
+    [(("6", "5"), Action.DOUBLE), (("10", "4"), Action.HIT), (("10", "6"), Action.SURRENDER)],
+)
+def test_a_right_answer_is_no_mistake_if_the_dealer_then_shows_a_blackjack(tested, home, mine, said):
+    """He had looked before I could do it. So it cost one bet, whatever I said."""
+    deal(tested, mine, "10")
+    assert tested.do(AnswerMove(said)).hands[0].guess.right
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    assert state.last_round.net == -state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (1, 0)
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == [said.value]
+
+
+@pytest.mark.parametrize("surrender", [SurrenderRule.LATE, SurrenderRule.NONE])
+def test_and_a_wrong_one_is_in_the_log_like_any_other(tested, home, surrender):
+    """The panel has counted it, so the review has to show it. But I have not played that hand."""
+    tested.coach.config = replace(tested.coach.config, rules=Rules(decks=6, surrender=surrender))
+    tested.coach.session.set_rules(tested.coach.config.rules)
+    deal(tested, ("10", "6"), "10")
+    assert tested.do(AnswerMove(Action.STAND)).score == (0, 1)
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    assert state.last_round.net == -state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes, played.unjudged) == (0, 0, 0)
+    tested.coach.close()
+    assert [(row["chosen"], row["chosen_from"]) for row in decisions(home)] == [("stand", "reported")]
+
+
+def test_a_hand_that_the_dealers_blackjack_cut_short_is_no_decision_without_an_answer(tested):
+    deal(tested, ("10", "6"), "10")
+    state = tested.sees(seen(4, "A", Zone.DEALER), NewRound(9.0))
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.unjudged) == (0, 0) and state.decisions_logged == 0
+
+
+def soon(player, *events) -> None:
+    """These are seen in the same breath as what comes next: the maths is not ready in between."""
+    player.eyes.saw.emit(Sighting(tuple(events), False))
+
+
+def test_a_neighbours_card_says_nothing_about_my_move(tested):
+    """I am wrong, and nobody has named the better move yet when that card comes."""
+    tested.sees(seen(1, "5"), seen(2, "10", Zone.DEALER))
+    soon(tested, seen(3, "4"))
+    tested.coach.handle(AnswerMove(Action.DOUBLE))
+    soon(tested, seen(20, "7", Zone.OTHER))
+    (hand,) = tested.settled().hands
+    assert hand.status == "playing" and hand.guess.best is Action.HIT
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == "playing" and hand.hidden  # a hit, as the panel has advised, and a new question
+
+
+def test_if_i_was_right_my_move_is_done_all_the_same(tested):
+    tested.sees(seen(1, "10"), seen(2, "6", Zone.DEALER))
+    soon(tested, seen(3, "3"))
+    tested.coach.handle(AnswerMove(Action.STAND))
+    soon(tested, seen(20, "7", Zone.OTHER))
+    (hand,) = tested.settled().hands
+    assert hand.status == "done" and hand.guess.right
+
+
+def test_my_own_card_shows_that_i_have_played(tested):
+    """As before: nobody has named a better move by then, so it is the card of the double."""
+    tested.sees(seen(1, "5"), seen(2, "10", Zone.DEALER))
+    soon(tested, seen(3, "4"))
+    tested.coach.handle(AnswerMove(Action.DOUBLE))
+    soon(tested, seen(4, "9"))
+    assert tested.settled().hands[0].status == "done"
+
+
+A_LONG_TIME = 60_000  # for a double click, in milliseconds
+
+
+@pytest.mark.parametrize(("within", "then"), [(A_LONG_TIME, "playing"), (0, "done")])
+def test_a_double_click_is_one_answer(tested, within, then):
+    """Its second half does not say that I have done what I had just said. A click that comes later does."""
+    deal(tested, ("5", "4"), "10")
+    QApplication.setDoubleClickInterval(within)
+    tested.do(ReportAction(Action.DOUBLE), ReportAction(Action.DOUBLE))
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == then
+
+
+@pytest.mark.parametrize("again", [Action.STAND, Action.HIT])
+def test_nor_does_it_answer_the_next_question(tested, again):
+    """Which may have another key in that place."""
+    eights_split_against_6(tested)
+    tested.do(PickHand(0))  # so the last answer was another click
+    QApplication.setDoubleClickInterval(A_LONG_TIME)
+    state = tested.do(AnswerMove(Action.STAND), AnswerMove(again))
+    assert state.score == (2, 2) and [hand.hidden for hand in state.hands] == [False, True]
+    QApplication.setDoubleClickInterval(0)
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (3, 3)
+
+
+def test_a_card_that_i_type_after_my_answer_is_no_double_click(play):
+    player = play(TESTING)
+    sixteen(player)
+    QApplication.setDoubleClickInterval(A_LONG_TIME)
+    state = player.do(AnswerMove(Action.HIT), AddCard(2), AnswerMove(Action.STAND))
+    assert state.score == (2, 2)
+
+
+def cover(player, *cards) -> None:
+    """Something covers the table for a moment, and the round seems to be over."""
+    player.sees(NewRound(9.0))
+    player.sees(RoundGoesOn(cards))
+
+
+def test_an_answer_is_in_the_log_also_when_the_round_had_seemed_to_be_over(tested, home):
+    deal(tested, ("10", "9"), "10")
+    cover(tested, 1, 2, 3)
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (0, 1)
+    tested.sees(seen(4, "K", Zone.DEALER), NewRound(15.0))
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double"]
+
+
+def test_and_one_that_was_taken_back_is_not(tested, home):
+    deal(tested, ("10", "9"), "10")
+    tested.do(AnswerMove(Action.DOUBLE))
+    cover(tested, 1, 2, 3)
+    assert tested.do(Undo()).score == (0, 0)
+    tested.sees(seen(4, "K", Zone.DEALER), NewRound(15.0))
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["stand"]
+
+
+@pytest.fixture(params=["by me", "by the screen"])
+def put_right(request):
+    """A card turns out to be another one than it was read as: I say so, or the screen does."""
+
+    def now(player, card_id, label) -> PanelState:
+        if request.param == "by me":
+            return player.do(CorrectCard(card_id, label))
+        return player.sees(CardRelabelled(card_id, label))
+
+    return now
+
+
+def test_an_answer_goes_for_the_cards_that_it_was_given_for(tested, put_right):
+    """9 against a 6 is a double. The 6 is a 10, and against that it is a hit: one card, and the single bet won."""
+    deal(tested, ("5", "4"), "6")
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[0].guess.right
+    (hand,) = put_right(tested, 2, "10").hands
+    assert hand.hidden and hand.status == "playing"
+    assert tested.do(AnswerMove(Action.HIT)).hands[0].guess.right
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == "playing"
+    state = tested.sees(seen(5, "7", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake and state.score[1] == 2
+    assert [(m.counted, m.assumed) for m in state.past[0].moves] == [(Action.HIT, False)]
+    (played,) = tested.coach.money.played
+    assert played.mistakes == 0
+
+
+def test_a_hand_given_up_that_was_another_one_is_still_to_be_played(tested, put_right):
+    """16 against a 10 is given up. My 6 is a 3, and nobody gives up 13: I stand on it, and the dealer busts."""
+    deal(tested, ("10", "6"), "10")
+    assert tested.do(AnswerMove(Action.SURRENDER)).hands[0].status == "done"
+    (hand,) = put_right(tested, 3, "3").hands
+    assert hand.status == "playing" and hand.hidden
+    tested.sees(seen(4, "6", Zone.DEALER), seen(5, "K", Zone.DEALER))
+    state = tested.sees(NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake
+
+
+def test_an_answer_about_a_card_that_the_app_was_unsure_of(tested):
+    tested.sees(seen(1, "5"), seen(2, "6", Zone.DEALER, needs_confirmation=True), seen(3, "4"))
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.question is not None and state.hands[0].guess.right
+    (hand,) = tested.do(CorrectCard(2, "10")).hands
+    assert hand.hidden
+    assert tested.sees(seen(4, "9")).hands[0].status == "playing"
+
+
+def test_the_next_typed_card_is_mine_if_my_answer_was_about_other_cards(play):
+    """16 against a 10, given up. But the 6 is a 3: 13 is hit, and the 8 makes 21."""
+    player = play(replace(TESTING, rules=Rules(surrender=SurrenderRule.LATE)))
+    state = sixteen(player)
+    player.do(AnswerMove(Action.SURRENDER))
+    state = player.do(CorrectCard(state.hands[0].cards[1].card_id, "3"))
+    assert state.hands[0].hidden and state.target is Zone.PLAYER
+    state = player.do(AnswerMove(Action.HIT), AddCard(8))
+    assert [c.label for c in state.hands[0].cards] == ["10", "3", "8"] and state.hands[0].status == "21"
+
+
+def test_a_pair_that_was_none_is_not_split(play):
+    player = play(TESTING)
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert len(state.hands) == 2
+    (hand,) = player.do(CorrectCard(state.hands[1].cards[0].card_id, "3")).hands
+    assert [c.label for c in hand.cards] == ["8", "3"] and hand.hidden
+
+
+def test_if_the_card_was_read_right_at_first_my_answer_counts_again(play):
+    """Undo takes the correction back, or I correct it once more."""
+    for again in (Undo(), None):
+        player = play(TESTING)
+        player.do(AddCard(10), AddCard(6), AddCard(6))
+        state = player.do(AnswerMove(Action.STAND))
+        up = state.dealer[0].card_id
+        assert player.do(CorrectCard(up, "10")).hands[0].status == "playing"
+        state = player.do(again or CorrectCard(up, "6"))
+        (hand,) = state.hands
+        assert hand.status == "done" and hand.guess.right and not hand.hidden
+        assert state.target is Zone.DEALER and state.score == (1, 1)
+
+
+def test_undo_after_that_takes_back_the_answer(play):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(6), AddCard(6))
+    state = player.do(AnswerMove(Action.STAND))
+    player.do(CorrectCard(state.dealer[0].card_id, "10"))
+    player.do(AnswerMove(Action.HIT))
+    assert player.do(Undo()).score == (1, 1)
+    assert player.do(Undo()).dealer[0].label == "6"
+    state = player.do(Undo())
+    assert state.score == (0, 0) and state.hands[0].status == "playing" and len(state.hands[0].cards) == 2
+
+
+def test_a_picture_card_read_as_another_one_changes_nothing(tested, put_right):
+    deal(tested, ("J", "6"), "6")
+    tested.do(AnswerMove(Action.STAND))
+    (hand,) = put_right(tested, 1, "K").hands
+    assert hand.status == "done" and not hand.hidden
+
+
+def test_what_was_done_before_a_card_was_put_right_stays_done(tested, put_right):
+    """I have doubled by then, whatever the dealer's card was."""
+    deal(tested, ("6", "5"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    tested.sees(seen(4, "9"))
+    state = put_right(tested, 2, "5")
+    (hand,) = state.hands
+    assert hand.status == "done" and not hand.hidden
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "9", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == 2 * state.last_round.stake
+
+
+def test_also_if_its_card_was_typed_before_it_was_seen(tested, put_right):
+    deal(tested, ("6", "5"), "5")
+    tested.do(AnswerMove(Action.DOUBLE), AddCard(4, Zone.PLAYER))
+    question = tested.sees(seen(4, "4")).question
+    assert isinstance(question, SameCardQuestion)
+    tested.do(AnswerSameCard(question.card_id, True))
+    (hand,) = put_right(tested, 2, "6").hands
+    assert hand.status == "done" and not hand.hidden
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "10", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == 2 * state.last_round.stake
+
+
+def test_a_neighbours_card_is_no_sign_that_i_have_done_what_i_said(tested, put_right):
+    deal(tested, ("5", "4"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    tested.sees(seen(4, "9", Zone.OTHER))
+    assert put_right(tested, 2, "10").hands[0].hidden
+    tested.do(AnswerMove(Action.HIT))
+    state = tested.sees(seen(5, "9"), seen(6, "7", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake
+
+
+def test_an_answer_about_one_split_hand_stays_when_the_next_one_is_asked_about(tested):
+    """18 stands, and 11 doubles. Then the dealer's 6 is a 10: 11 is asked about again, 18 is over and done."""
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.STAND))
+    tested.do(AnswerMove(Action.DOUBLE))
+    state = tested.do(CorrectCard(2, "10"))
+    assert [h.status for h in state.hands] == ["done", "playing"] and state.active_hand == 1
+    assert state.hands[1].hidden
+    tested.do(AnswerMove(Action.HIT))
+    assert tested.sees(seen(6, "2", joins=5)).hands[1].status == "playing"
+
+
+def test_what_i_did_is_done_whatever_the_cards_turn_out_to_be(tested):
+    """That is no answer: I have said it after I had seen the best move."""
+    deal(tested, ("10", "6"), "10")
+    tested.do(AnswerMove(Action.HIT))
+    tested.do(ReportAction(Action.STAND))
+    assert tested.do(CorrectCard(3, "5")).hands[0].status == "done"
+
+
+@pytest.mark.parametrize(
+    ("mine", "up", "drawn", "hole", "logged"),
+    [
+        (("10", "6"), "10", (), ("4", "9"), ["stand"]),  # giving up is best
+        (("6", "5"), "6", ("9",), ("10", "9"), ["hit", "stand"]),  # doubling is best
+    ],
+)
+def test_without_an_answer_the_round_is_what_the_cards_show(tested, home, mine, up, drawn, hole, logged):
+    """The panel has not shown the best move, so nothing says that it was played."""
+    assert deal(tested, mine, up).hands[0].hidden
+    for n, label in enumerate(drawn, start=4):
+        tested.sees(seen(n, label))
+    for n, label in enumerate(hole, start=10):
+        tested.sees(seen(n, label, Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == state.last_round.stake and state.last_round.assumed is None
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (len(logged), 1)
+    tested.coach.close()
+    assert [(row["chosen"], row["chosen_from"]) for row in decisions(home)] == [
+        (move, "inferred") for move in logged
+    ]
+
+
+def test_i_gave_up_though_hitting_was_better(tested):
+    """The cards show that the better move was not played. So I did what I had said."""
+    deal(tested, ("10", "4"), "10")
+    tested.do(AnswerMove(Action.SURRENDER))
+    tested.sees(seen(4, "10", Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == -0.5 * state.last_round.stake
+
+
+def test_a_new_card_is_a_new_question_and_the_same_cards_are_not(play):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.HIT))
+    state = player.do(AddCard(2))
+    assert state.hands[0].hidden and state.hands[0].guess is None and state.score == (1, 1)
+    state = player.do(Undo())
+    assert not state.hands[0].hidden and state.hands[0].guess.chosen is Action.HIT
+    state = player.do(AddCard(3, Zone.OTHER))  # somebody else's changes the shoe, not the question
+    assert not state.hands[0].hidden and state.score == (1, 1)
+
+
+def test_a_shuffle_that_was_missed_asks_nothing_twice(tested, home):
+    """ "Yes, shuffled" gives the round on the table another number, and the shoe as well."""
+    tested.sees(seen(1, "9"), seen(2, "7", Zone.DEALER), seen(3, "10"), seen(4, "10", Zone.DEALER))
+    tested.sees(NewRound(5.0), ShuffleSeen(6.0, needs_confirmation=True, reason="The cards were gathered."))
+    tested.sees(seen(7, "10"), seen(8, "10", Zone.DEALER), seen(9, "6"))
+    before = tested.do(AnswerMove(Action.DOUBLE))
+    state = tested.do(AnswerShuffle(True))
+    assert (before.shoe, state.shoe) == (1, 2)
+    (hand,) = state.hands
+    assert not hand.hidden and hand.guess.chosen is Action.DOUBLE and state.score == (0, 1)
+    assert not tested.do(Undo()).hands[0].hidden
+    tested.do(AnswerShuffle(True))
+    tested.sees(seen(11, "9", Zone.DEALER), NewRound(20.0))
+    tested.coach.close()
+    assert [(row["shoe"], row["cards"], row["chosen"]) for row in decisions(home)][-1] == (
+        2,
+        "10,6",
+        "double",
+    )
+
+
+def test_a_second_pair_is_a_new_question(play):
+    """Also one that cannot be split any more, although it has the same cards as the pair before."""
+    player = play(replace(TESTING, rules=Rules(max_split_hands=3)))
+    player.do(AddCard(8), AddCard(10), AddCard(8))
+    for score in (1, 2):
+        state = player.do(AnswerMove(Action.SPLIT))
+        assert state.score == (score, score)
+        state = player.do(AddCard(8))
+        assert state.hands[0].hidden
+    assert Action.SPLIT not in state.hands[0].advice.evs
+    player.do(AnswerMove(Action.HIT))
+    player.do(NextHand(), AddCard(10), NextHand())
+
+
+def eights_split_against_6(player) -> PanelState:
+    """A ten and a three are dealt to the two hands at once: 18 on the left, 11 on the right."""
+    deal(player, ("8", "8"), "6")
+    player.do(AnswerMove(Action.SPLIT))
+    player.sees(HandsLayout(((1,), (3,))))
+    return player.sees(seen(4, "10", joins=1), replace(seen(5, "3", joins=3), t=4.2))
+
+
+def test_split_hands_that_are_dealt_at_once_are_asked_one_after_the_other(tested):
+    state = eights_split_against_6(tested)
+    assert state.active_hand == 0 and [h.hidden for h in state.hands] == [True, True]
+    state = tested.do(AnswerMove(Action.STAND))
+    assert state.active_hand == 1 and [h.hidden for h in state.hands] == [False, True]
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.score == (3, 3) and not any(h.hidden for h in state.hands)
+
+
+def test_after_a_wrong_answer_a_click_leads_to_the_question_of_the_other_hand(tested):
+    eights_split_against_6(tested)
+    state = tested.do(AnswerMove(Action.HIT))  # on 18
+    assert state.active_hand == 0 and state.hands[0].guess.best is Action.STAND
+    key(tested.coach.panel, "Right: your move?").click()
+    state = tested.settled()
+    assert state.active_hand == 1 and state.hands[1].hidden
+    state = tested.do(AnswerMove(Action.DOUBLE))
+    assert state.score == (2, 3) and not state.hands[1].hidden
+
+
+def test_a_click_on_a_hand_that_is_over_leaves_the_game_where_it_is(tested):
+    """What I say next is about the hand that is being played."""
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.STAND))
+    tested.coach.panel.table.mine[0].tag.click()
+    assert tested.settled().active_hand == 1
+    tested.do(PickHand(0))  # the click may have been on its way when the hand ended
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[1].guess.right
+
+
+def test_undo_takes_back_the_answers_about_both_hands_the_last_one_first(tested):
+    eights_split_against_6(tested)
+    tested.do(AnswerMove(Action.HIT))  # on 18
+    tested.do(PickHand(1))
+    assert tested.do(AnswerMove(Action.STAND)).score == (1, 3)  # on 11
+    state = tested.do(Undo())
+    assert state.score == (1, 2) and [h.guess is None for h in state.hands] == [False, True]
+    assert state.active_hand == 1 and tested.do(Undo()).active_hand == 0  # the click on it
+    state = tested.do(Undo())
+    assert state.score == (1, 1) and [h.guess is None for h in state.hands] == [True, True]
+    assert [len(h.cards) for h in state.hands] == [2, 2]
+
+
+def test_whether_a_split_was_right_is_shown_until_one_of_the_two_hands_has_its_card(play):
+    player = play(TESTING)
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert [h.status for h in state.hands] == ["waiting", "waiting"]
+    assert [h.guess.chosen for h in state.hands] == [Action.SPLIT] * 2 and state.hands[0].guess.right
+    state = player.do(AddCard(3))
+    assert state.hands[0].hidden and [h.guess for h in state.hands] == [None, None]
+
+
+def test_also_when_it_was_wrong(tested):
+    deal(tested, ("10", "10"), "6")
+    assert not tested.do(AnswerMove(Action.SPLIT)).hands[0].guess.right
+    state = tested.sees(HandsLayout(((1,), (3,))))
+    assert [(h.status, h.guess.best) for h in state.hands] == [("waiting", Action.STAND)] * 2
+
+
+def test_the_second_split_has_a_verdict_of_its_own(play):
+    player = play(replace(TESTING, rules=Rules(max_split_hands=4)))
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    player.do(AnswerMove(Action.SPLIT))
+    player.do(AddCard(10))
+    player.do(AnswerMove(Action.HIT))  # on 18
+    first = player.do(NextHand(), AddCard(8))
+    assert first.hands[1].hidden and first.hands[1].guess is None
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert [h.guess and h.guess.chosen for h in state.hands] == [Action.HIT, Action.SPLIT, Action.SPLIT]
+
+
+def test_a_card_that_was_typed_and_is_seen_later_asks_nothing_twice(tested):
+    tested.sees(seen(1, "10"), seen(2, "10", Zone.DEALER))
+    tested.do(AddCard(6, Zone.PLAYER))
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (0, 1)
+    (hand,) = tested.sees(seen(3, "6")).hands
+    assert [c.typed for c in hand.cards] == [False, False] and not hand.hidden
+
+
+def test_nor_does_choosing_the_table_again(tested):
+    deal(tested, ("10", "6"), "10")
+    tested.do(AnswerMove(Action.DOUBLE))
+    same = [replace(seen(n, label, zone), t=40.0 + n) for n, label, zone in (
+        (1, "10", Zone.PLAYER), (2, "10", Zone.DEALER), (3, "6", Zone.PLAYER),
+    )]  # fmt: skip
+    (hand,) = tested.sees(*same, first_look=True).hands
+    assert len(hand.cards) == 2 and not hand.hidden
+
+
+def test_every_split_hand_is_a_question_of_its_own(play):
+    rules = Rules(double_after_split=True)
+    player = play(replace(TESTING, rules=rules))
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(
+        ReportAction(Action.SPLIT), AddCard(3), AnswerMove(Action.DOUBLE), NextHand(), AddCard(3)
+    )
+    assert [c.label for c in state.hands[0].cards] == [c.label for c in state.hands[1].cards] == ["8", "3"]
+    assert [h.hidden for h in state.hands] == [False, True]
+    assert state.score == (2, 2)
+
+
+def test_my_answer_is_what_is_logged_and_the_money_follows_the_cards(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.DOUBLE), AddCard(9, Zone.DEALER), StartNewRound())
+    assert state.last_round.net == -state.last_round.stake  # 16 stood and lost; nothing was doubled
+    assert state.decisions_logged == 1 and state.ev_lost > 0.4
+    player.coach.close()
+    (row,) = decisions(home)
+    assert (row["chosen"], row["chosen_from"]) == ("double", "reported")
+
+
+def test_my_answer_is_judged_by_the_cards_that_were_out_when_i_gave_it(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.STAND), *(AddCard(5, Zone.OTHER) for _ in range(6)))
+    cost = state.hands[0].guess.cost
+    state = player.do(AddCard(9, Zone.DEALER), StartNewRound())
+    assert state.ev_lost == pytest.approx(cost) and cost > 0
+
+
+def test_without_test_me_nothing_is_held_back(play):
+    player = play()
+    state = sixteen(player)
+    assert not state.test_me and not state.hands[0].hidden
+    state = player.do(AnswerMove(Action.HIT))
+    assert state.hands[0].guess is None and state.score == (0, 0)
+
+
+def test_the_menu_turns_test_me_on_and_off_and_it_is_remembered(play, home):
+    player = play()
+    assert player.do(AppCommand.TEST_ME).test_me
+    sixteen(player)
+    assert player.settled().hands[0].hidden
+    player.files_written()
+    assert load(paths.config_file()).ui.test_me
+    state = player.do(AppCommand.TEST_ME)
+    assert not state.test_me and not state.hands[0].hidden
+
+
+def test_a_hand_whose_best_move_i_have_seen_is_not_asked_about(play, home):
+    player = play()
+    sixteen(player)
+    state = player.do(AppCommand.TEST_ME)
+    assert state.test_me and not state.hands[0].hidden
+    assert not player.do(AddCard(5, Zone.OTHER)).hands[0].hidden  # still the same hand
+    state = player.do(ReportAction(Action.STAND), AddCard(4, Zone.PLAYER))
+    assert state.score == (0, 0), "that was a move and no answer"
+    player.do(Undo(), Undo(), ReportAction(Action.HIT))
+    state = player.do(AddCard(2, Zone.PLAYER))
+    assert state.hands[0].hidden, "this is a new question"
+    assert player.do(AnswerMove(Action.STAND)).score[1] == 1
+
+
+def test_nor_after_a_short_look_at_it(play):
+    player = play(TESTING)
+    sixteen(player)
+    assert player.settled().hands[0].hidden
+    player.do(AppCommand.TEST_ME)
+    assert not player.do(AppCommand.TEST_ME).hands[0].hidden
+
+
+def test_what_was_in_view_when_i_turned_test_me_on_is_taken_as_done(play, home):
+    """The best move has been on show, so a move that the cards do not show is taken to be that one."""
+    eleven_against_6 = AddCard(6), AddCard(6), AddCard(5)
+    player = play()
+    player.do(*eleven_against_6)
+    player.do(AppCommand.TEST_ME)
+    player.do(AddCard(5, Zone.OTHER))  # the maths starts anew
+    player.do(AddCard(10, Zone.PLAYER), AddCard(10, Zone.DEALER), AddCard(8, Zone.DEALER), StartNewRound())
+    player.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double"]
+
+
+# -- the session report ------------------------------------------------------------------------------
+
+#: 16 against a 6, which was hit, and the 20 then won: a mistake all the same.
+A_LUCKY_MISTAKE = (
+    AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.HIT), AddCard(4), ReportAction(Action.STAND),
+    AddCard(10, Zone.DEALER), AddCard(10, Zone.DEALER), StartNewRound(),
+)  # fmt: skip
+
+
+def report(player) -> ReportState:
+    """What the report window shows."""
+    player.settled()
+    return player.coach.report.state
+
+
+def sessions_on_file(player) -> list[dict]:
+    player.files_written()
+    return [json.loads(file.read_text()) for file in sorted(paths.sessions_dir().glob("*"))]
+
+
+def test_every_round_is_known_by_its_bet_its_odds_and_its_mistakes(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    (played,) = player.coach.money.played
+    fresh = engine.next_round_edge(full_shoe(8), Rules())
+    evs = engine.advise(HandQuery((10, 6), 6, without(10, 6, 6)), Rules()).evs
+    assert (played.shoe, played.number, played.stake, played.net) == (1, 1, 10.0, 10.0)
+    assert (played.edge, played.variance) == (fresh.edge, fresh.variance)
+    assert (played.moves, played.mistakes) == (2, 1)
+    assert played.ev_lost == pytest.approx(evs[Action.STAND] - evs[Action.HIT])
+
+
+def test_the_odds_of_a_round_are_those_its_bet_was_made_by(watching):
+    before = rich_shoe(watching)
+    watching.sees(
+        *(seen(3000 + n, "10", Zone.OTHER) for n in range(20)),
+        *(seen(4000, "10"), seen(4001, "9"), seen(4002, "10", Zone.DEALER), seen(4003, "8", Zone.DEALER)),
+    )
+    (played,) = watching.coach.money.played
+    assert before.edge.edge > 0.01
+    assert (played.stake, played.edge) == (before.stake, before.edge.edge)
+
+
+def test_a_table_cleared_and_dealt_at_once_has_the_odds_from_before_the_deal(watching):
+    rich_shoe(watching)
+    mine = (seen(3000, "10"), seen(3001, "9"), seen(3002, "10", Zone.DEALER), seen(3003, "8", Zone.DEALER))
+    between = watching.sees(*mine)
+    again = (seen(4001, "10"), seen(4002, "9"), seen(4003, "10", Zone.DEALER), seen(4004, "8", Zone.DEALER))
+    watching.sees(NewRound(4000.0), *again)
+    assert watching.coach.money.played[-1].edge == between.edge.edge
+
+
+def test_what_i_said_when_tested_is_not_what_i_played(play):
+    """The answer was wrong, and then the panel told. What the money follows is what was done at the table."""
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(6), AddCard(6), AnswerMove(Action.HIT))
+    assert not state.hands[0].guess.right
+    state = player.do(AddCard(10, Zone.DEALER), AddCard(10, Zone.DEALER), StartNewRound())
+    assert state.decisions_logged == 1 and state.ev_lost > 0.1  # for the log it is a mistake
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.ev_lost) == (1, 0, 0.0)
+
+
+def test_a_round_that_turns_out_otherwise_changes_its_mistakes_too(play):
+    player = play()
+    player.do(AddCard(6), AddCard(6), AddCard(5))  # 11 against a 6, and the panel says to double
+    player.do(AddCard(9), AddCard(10, Zone.DEALER), AddCard(7, Zone.DEALER), StartNewRound())
+    assert [(r.moves, r.mistakes, r.net) for r in player.coach.money.played] == [(1, 0, 20.0)]
+    player.do(SayMove(1, 0, Action.HIT))
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.net) == (2, 1, 10.0) and played.ev_lost > 0.25
+
+
+def test_the_report_opens_and_follows_the_game(play):
+    player = play()
+    assert player.coach.report is None
+    player.coach.pad.hide()
+    player.coach.panel.move(490, 10)  # there is room for the report on the left
+    player.do(*A_WIN, AppCommand.REPORT)
+    window = player.coach.report
+    assert window.isVisible() and not window.frameGeometry().intersects(player.coach.panel.frameGeometry())
+    first = report(player)
+    assert (first.session.counted, first.session.result) == (1, 10.0)
+    assert first.everything == first.session and first.earlier == ()
+    assert first.started == pytest.approx(time.time(), abs=60)
+    player.do(StartNewRound(), *A_WIN)
+    assert report(player).session.result == 20.0
+
+
+def test_a_report_that_was_closed_is_up_to_date_when_it_is_opened_again(play):
+    player = play()
+    player.do(*A_WIN, AppCommand.REPORT)
+    window = player.coach.report
+    window.move(50, 60)
+    window.close()
+    player.do(StartNewRound(), *A_WIN)
+    shown = []
+    window.render = lambda state, render=window.render: (shown.append(window.isVisible()), render(state))
+    player.do(AppCommand.REPORT)
+    assert player.coach.report is window and window.isVisible() and (window.x(), window.y()) == (50, 60)
+    assert report(player).session.result == 20.0
+    assert shown[0] is False  # so what was there before does not flash up
+
+
+def test_nothing_is_drawn_anew_while_nothing_changes(play):
+    player = play()
+    player.do(*A_WIN, StartNewRound(), AppCommand.REPORT)
+    player.files_written()
+    player.settled()
+    drawn = []
+    player.coach.report.render = drawn.append
+    player.do(AddCard(5, Zone.OTHER))
+    assert drawn == []
+
+
+def test_the_sessions_before_are_found_again(play):
+    player = play()
+    player.do(*A_WIN)
+    player.coach.close()
+    again = play()
+    again.do(*A_WIN, StartNewRound(), *A_WIN, AppCommand.REPORT)
+    again.qtbot.waitUntil(lambda: bool(report(again).earlier), timeout=5000)
+    state = report(again)
+    ((started, before),) = state.earlier
+    assert before.result == 10.0 and started < state.started
+    assert (state.session.counted, state.everything.counted, state.everything.result) == (2, 3, 30.0)
+    assert len(sessions_on_file(again)) == 2
+
+
+def test_a_round_taken_back_is_taken_out_of_the_file_too(play):
+    player = play()
+    assert sessions_on_file(player) == []  # nothing has been played
+    player.do(*A_WIN)
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert row[:4] == [1, 1, 10.0, 10.0]
+    player.do(Undo())
+    assert [session["rounds"] for session in sessions_on_file(player)] == [[]]
+
+
+def test_the_bet_named_afterwards_is_on_file_at_once(play):
+    player = play(ask_amount=told(40.0))
+    player.do(*A_WIN)
+    player.do(AppCommand.CHANGE_BET)
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert row[2:4] == [40.0, 40.0]
+
+
+def test_without_a_log_nothing_is_known_of_mistakes(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.unjudged, session.result) == (0, 2, 10.0)
+
+
+def test_moves_that_were_not_logged_are_counted_apart(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.apply(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (2, 1, 2)
+    player.coach.apply(AppConfig())
+    player.do(*A_LUCKY_MISTAKE)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (4, 2, 2)
+
+
+def test_where_there_was_nothing_to_decide_no_move_is_missing(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(AddCard(10), AddCard(6), AddCard(1), StartNewRound(), AppCommand.REPORT)
+    session = report(player).session
+    assert session.counted == 1 and (session.moves, session.unjudged) == (0, 0)
+
+
+def test_moves_that_the_maths_could_not_judge_are_counted_apart(play):
+    player = play()
+    price = player.coach.brain.cost_of_moves
+    player.coach.brain.cost_of_moves = lambda query: (
+        Refusal("no answer") if len(query.cards) == 2 else price(query)
+    )
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (1, 0, 1)
+
+
+def test_a_hit_that_the_log_takes_for_a_double_is_not_missing(play):
+    """One card on 11 against a 6, typed in so fast that no move was advised."""
+    player = play()
+    player.do(
+        AddCard(6), AddCard(6), AddCard(5), AddCard(9), SetTarget(Zone.DEALER), AddCard(10), AddCard(10)
+    )
+    player.do(StartNewRound(), AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (1, 0, 0)
+
+
+def test_a_move_that_could_not_be_judged_before_the_app_was_closed(play):
+    """The maths is not ready any more when the last round ends."""
+    player = play()
+    player.coach.brain.cost_of_moves = lambda query: None
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    ((row,),) = (json.loads(file.read_text())["rounds"] for file in paths.sessions_dir().iterdir())
+    assert PlayedRound(*row).moves == 0 and PlayedRound(*row).unjudged == 2
+
+
+def test_rounds_that_cannot_be_written_down_are_mentioned(play, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(coach_module.Diary, "write", full)
+    player = play()
+    player.do(*A_WIN)
+    player.files_written()
+    player.qtbot.waitUntil(lambda: "could not be saved" in player.states[-1].status, timeout=3000)
+    assert player.states[-1].level is Level.WARN
+
+
+def test_the_game_goes_on_without_a_folder_for_the_rounds(play, home):
+    (home / "sessions").write_text("a file of somebody else")
+    player = play()
+    state = player.do(*A_WIN)
+    assert state.balance == 10_010
+    player.files_written()
+    player.qtbot.waitUntil(lambda: "could not be saved" in player.states[-1].status, timeout=3000)
+    player.do(AppCommand.REPORT)
+    assert report(player).session.counted == 1
+
+
+def test_the_report_on_the_table_is_mentioned_like_the_panel(play):
+    region = Rect(0, 0, 400, 300)
+    player = play(AppConfig(vision=VisionConfig(calibration=replace(TABLE, region=region))), Mode.SCREEN)
+    player.coach.panel.move(900, 40)
+    assert player.settled().status == ""
+    player.do(AppCommand.REPORT)
+    player.coach.report.move(20, 20)
+    state = player.settled()
+    assert state.level is Level.WARN and "covers part of the table" in state.status
+    player.coach.report.close()
+    player.qtbot.waitUntil(lambda: player.settled().status == "", timeout=3000)
+
+
+def test_the_report_goes_when_the_app_does(play):
+    player = play()
+    player.do(AppCommand.REPORT)
+    player.coach.close()
+    assert not player.coach.report.isVisible()
+
+
+# -- the review of the mistakes ----------------------------------------------------------------------
+
+
+def review(player) -> ReviewState:
+    """What the review shows once the log has answered."""
+    player.settled()
+    player.files_written()
+    player.settled()
+    return player.coach.review.state
+
+
+def test_the_review_opens_and_follows_the_game(play):
+    player = play()
+    assert player.coach.review is None
+    player.coach.pad.hide()
+    player.coach.panel.move(490, 10)  # there is room for the review on the left
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    window = player.coach.review
+    assert window.isVisible() and not window.frameGeometry().intersects(player.coach.panel.frameGeometry())
+    first = review(player)
+    assert first.everything == first.session and first.logging and not first.unreadable
+    assert (first.session.decisions, first.session.best) == (2, 1)
+    (habit,), (hand,) = first.session.habits, first.session.worst
+    assert (habit.hand, habit.dealer_up, habit.chosen, habit.best, habit.times) == (
+        "hard 16", 6, Action.HIT, Action.STAND, 1,
+    )  # fmt: skip
+    assert hand.cards == (10, 6) and hand.ev_loss == habit.ev_lost == player.states[-1].ev_lost
+    player.do(*A_LUCKY_MISTAKE)
+    (habit,) = review(player).session.habits
+    assert habit.times == 2
+
+
+def test_the_log_is_only_read_while_somebody_looks_and_only_when_it_has_changed(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    asked, ask = [], player.coach._decisions.review
+    player.coach._decisions.review = lambda *a, **k: (asked.append(k), ask(*a, **k))[1]
+    player.do(AddCard(5, Zone.OTHER))
+    player.files_written()
+    assert asked == []
+    player.do(AppCommand.REVIEW)
+    assert review(player).session.decisions == 2 and len(asked) == 2
+    player.do(AddCard(5, Zone.OTHER))
+    player.files_written()
+    assert len(asked) == 2
+    player.coach.review.close()
+    player.do(StartNewRound(), *A_LUCKY_MISTAKE)
+    player.files_written()
+    assert len(asked) == 2
+    player.do(AppCommand.REVIEW)
+    assert review(player).session.decisions == 4 and len(asked) == 4
+
+
+def test_mistakes_of_the_sessions_before_are_in_the_review_too(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    again = play()
+    again.do(AppCommand.REVIEW)
+    state = review(again)
+    assert state.session.decisions == 0 and state.session.habits == ()
+    assert state.everything.decisions == 2 and len(state.everything.habits) == 1
+
+
+def test_a_misread_round_is_taken_out_of_everything_that_is_known_of_mistakes(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (hand,) = review(player).session.worst
+    state = player.do(ForgetDecisions(hand.t, hand.shoe, hand.round))
+    assert (state.decisions_logged, state.ev_lost) == (0, 0.0)
+    after = review(player)
+    assert after.everything.decisions == after.session.decisions == 0
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.ev_lost, played.net) == (0, 0, 0.0, 10.0)
+    assert played.unjudged == 2  # a mistake in it would count as luck
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert PlayedRound(*row) == played
+    player.do(ForgetDecisions(hand.t, hand.shoe, hand.round))  # once more changes nothing
+    assert player.states[-1].decisions_logged == 0
+
+
+def test_it_goes_also_when_it_was_put_right_while_the_review_showed_it(play):
+    """The log has it under another time by now."""
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    third = player.states[-1].past[0].hands[0][2]
+    player.do(CorrectCard(third.card_id, "3"))
+    assert review(player).everything.decisions == 2
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).everything.decisions == 0
+    assert player.coach.money.played[0].unjudged == 2
+
+
+def test_or_when_it_has_become_a_round_of_the_next_shoe(play):
+    player = play(AppConfig(rules=Rules(decks=1, penetration=1.0)))
+    player.do(SetTarget(Zone.OTHER), *[AddCard(5)] * 4, StartNewRound())
+    player.do(AddCard(10), AddCard(5), AddCard(6), AddCard(4), StartNewRound(), AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    assert (shown.shoe, shown.round) == (1, 2)
+    player.do(AnswerShuffle(True))
+    assert [(hand.shoe, hand.round) for hand in review(player).session.worst] == [(2, 1)]
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).everything.decisions == 0
+
+
+def test_but_not_a_round_that_was_entered_in_its_place(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    player.do(*[Undo()] * len(A_LUCKY_MISTAKE), *A_LUCKY_MISTAKE)
+    (again,) = review(player).session.worst
+    assert (again.shoe, again.round) == (shown.shoe, shown.round) and again.t != shown.t
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).session.worst == (again,)
+
+
+def test_a_misread_round_of_an_earlier_session_goes_alone(play):
+    """Shoes and rounds are counted from every start of the app, so this session has a round of the same number."""
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    again = play()
+    again.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    state = review(again)
+    (old,) = (hand for hand in state.everything.worst if hand.t != state.session.worst[0].t)
+    assert (old.shoe, old.round) == (state.session.worst[0].shoe, state.session.worst[0].round)
+    shown = again.do(ForgetDecisions(old.t, old.shoe, old.round))
+    assert shown.decisions_logged == 2
+    after = review(again)
+    assert after.session == state.session and after.everything == state.session
+    assert again.coach.money.played[0].mistakes == 1
+
+
+def test_the_window_itself_says_what_was_misread(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    review(player)
+    window = player.coach.review
+    window.mistakes.habits[0].retry.click()
+    window.practice.answer(Action.STAND)
+    window.practice.say_misread()
+    window.practice.say_misread()
+    assert review(player).everything.decisions == 0
+
+
+def test_without_a_log_the_review_says_so(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    state = review(player)
+    assert not state.logging and state.everything.decisions == 0
+    player.coach.apply(AppConfig())
+    assert review(player).logging
+
+
+def test_a_log_that_cannot_be_read_is_mentioned_once(play):
+    def damaged(*_, **__):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    player = play()
+    read, player.coach._decisions.review = player.coach._decisions.review, damaged
+    player.do(AppCommand.REVIEW)
+    assert review(player).unreadable
+    assert player.states[-1].status == "The log could not be read: disk I/O error"
+    player.coach._notice = None
+    review(player)
+    assert player.states[-1].status == ""  # it is not tried over and over
+    player.coach._decisions.review = read
+    player.do(AppCommand.REVIEW)
+    assert not review(player).unreadable
+
+
+def test_the_review_goes_when_the_app_does(play):
+    player = play()
+    player.do(AppCommand.REVIEW)
+    player.coach.close()
+    assert not player.coach.review.isVisible()

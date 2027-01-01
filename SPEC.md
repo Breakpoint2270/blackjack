@@ -66,6 +66,26 @@ so in the final report; the integrator changes it.
   shuffle was missed: ask the user.
 * Undo removes the last thing that happened, whatever its source, with all that followed from it. If that was the
   answer to a question, the question is there again.
+* `ReportAction` says what I did with a hand, and the last one about the same cards counts. The cards beat it: one more
+  card, or two hands, show that it was not so, and at the end of the round so does a hit without a card or a split with
+  fewer than four. Only a typed card does not beat a stand, as it may have been missed before. `AnswerIsDone`, for a right
+  answer in test me, goes for the cards of that answer only. If one of them gets another value before the next card of
+  mine or the dealer's, and before I speak of another hand, it is as if it had not been said.
+* If the dealer looks for a blackjack and has one, no card can have come. So the word stays in the log, and one bet is
+  lost, also after a late surrender; after an early one it is half a bet. For a hand of which nothing was said there is a
+  `Draft` that was not `made`. It is no decision, and goes into the log only with an answer given in test me.
+* A decision (`Draft`) is kept with the numbers of its cards, and by these it finds its hand. The number of a hand changes
+  when one to the left of it is split again.
+
+### Money and the report (integrator)
+
+* `app/money.py` works out from the cards what every round came to, and lists the rounds as `PlayedRound`s: bet, result,
+  edge and variance at the deal, and what the moves gave up.
+* `reckoning.reckon(rounds, since=None) -> Report` adds them up: the result, what was to be expected, and the standard
+  deviation after every round. Rounds without a known end are left out and counted, and so are moves that were not
+  logged (`PlayedRound.unjudged`).
+* `app/diary.py` keeps the rounds of every session in a file of its own and reads the earlier ones. Files are only
+  touched on the thread for files.
 
 ## 4. Engine (A)
 
@@ -283,6 +303,8 @@ Public API of `blackjack_coach.ui`:
 ```python
 SidePanel(QWidget):   render(state: PanelState); command = Signal(object); painted = Signal(int, float); moved = Signal(int, int)
 ManualPad(QWidget):   render(state: PanelState); command = Signal(object); moved = Signal(int, int)
+ReportWindow(QWidget): render(state: ReportState)                            # was it skill or luck?
+ReviewWindow(QWidget): render(state: ReviewState); command = Signal(object)  # the costliest mistakes, and a practice
 calibrate(parent=None) -> Calibration | None      # full-screen region selector, returns when done or cancelled
 SettingsDialog(config: AppConfig, parent=None).result_config() -> AppConfig | None
 GlobalHotkeys(command_sink).start() / .stop()     # optional, needs pynput, listens only
@@ -312,6 +334,20 @@ apply_theme(app: QApplication)
 * **Hotkeys while pad or panel has the keyboard:** `A`/`1` ace, `2`-`9`, `0`/`T`/`J`/`Q`/`K` ten; `P`/`D`/`O` target;
   `U` or `Backspace` undo; `N` or `Enter` new round; `S` shuffle; `F1` hit, `F2` stand, `F3` double, `F4` split, `F5`
   surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.
+* **Test me** (`AppCommand.TEST_ME`, kept in the settings): a hand with `hidden` set shows "Your move?" and a key for
+  every legal move in the place of the values; `AnswerMove` says what the user would do. `HandView.guess` then holds the
+  answer against the best move, and `PanelState.score` counts first answers. The first `ReportAction` about a hand is an
+  answer, too. Only the best move, or one that is as good, counts as done with it. `Undo` takes the last answer back
+  before anything that happened earlier. Within the time of a double click after an answer, no `AnswerMove` or
+  `ReportAction` counts.
+* **Split hands:** the small move beside each hand is a key (`PickHand`) that goes to that hand, unless it is over. In test
+  me it is a **?** as long as the hand has not been answered. `NextHand` goes to finished hands as well.
+* **Report:** opened from the menu. `ReportState` holds this session, the earlier ones and all of them together as
+  `Report`s. Which of them, and whether chart or table, is the window's own affair.
+* **Review:** opened from the menu. `ReviewState` holds a `Review` of this session and one of everything that is logged:
+  how many moves were best, what was given up, the five costliest habits and the five costliest moves. The practice asks
+  these hands again and is the window's own affair, too. Its only command is `ForgetDecisions`, for a round whose cards
+  were read wrong. A new state does not disturb a practice that is going on.
 * **Region selector:** each monitor is shown as a frozen screenshot taken with `mss`, the user drags the table,
   then the dealer area, then their own area (sensible boxes are pre-drawn, Enter accepts). Coordinates come
   from image pixels scaled to the monitor's `mss` size, so display scaling cannot shift them.
@@ -327,7 +363,9 @@ Public API of `blackjack_coach.learning`:
 ```python
 CorrectionStore(folder): .add(patch, label, predicted, confidence, kind) ; .load() -> (patches, labels) ; len()
 retrain(corrections: Path, models: Path, *, seed=0) -> RetrainReport       # runs in a worker process
-DecisionLog(path): .record(DecisionRecord) ; .summary() -> DecisionSummary ; .worst(n) ; .export_csv(path) ; .close()
+DecisionLog(path): .record(DecisionRecord) ; .forget(t, shoe, round) ; .summary() -> DecisionSummary ; .worst(n) ; .leaks(n)
+                   .review(n=5, *, mine=False) -> Review     # mine: only what was recorded through this object
+                   .export_csv(path) ; .close()
 train_challenger(rules, folder, *, shoes, seed, workers) -> Path
 evaluate_challenger(folder, rules, *, shoes, seed, workers) -> GateReport   # writes the verdict next to the model
 load_advisor(folder, rules) -> StrategyEngine | None     # the challenger, only if its gate passed for these rules

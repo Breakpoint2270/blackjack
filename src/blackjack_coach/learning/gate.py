@@ -29,10 +29,9 @@ from typing import Any
 
 import numpy as np
 
-from ..interfaces import Action, HandQuery, Rules, StrategyEngine, legal_actions
+from ..interfaces import Action, HandQuery, Rules, StrategyEngine, describe_hand, legal_actions
 from ..verify.montecarlo import McEstimate, Policy, estimate_ev
 from . import parallel
-from .decision_log import describe_hand
 from .maths_engine import MathsEngine
 from .situations import GATE_SEEDS, play_shoe
 from .strategy_model import Challenger, StrategyModel

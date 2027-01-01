@@ -153,9 +153,112 @@ The reviewer has not seen the repairs since. They were tested like this:
 the table was not seen empty in between, the two are taken for one round. The small fault that is left is of this kind as
 well. It has only been seen with a deck of two ranks.
 
+## Version 1.4.0: test me, the review and the report
+
+A reviewer that had written none of it tried to break the three new parts. It found two critical faults, five important
+ones and seven small ones. All are fixed, each with a test that failed without it. What you would have seen:
+
+**Critical**
+
+* An answer in **Test me** given with **I did** or a hotkey was booked as the move as well. Whoever answered wrong and then
+  played the better move had a wrong balance, and could be told "No more moves on this hand" in the middle of it.
+* A hand that you did not answer was booked as if you had played the best move, which the app had never shown: a hit as a
+  double, a stand as a surrender.
+
+**Important**
+
+* After **Yes, shuffled** the same hand was asked about again, and the first answer was lost.
+* After **Split** the panel never said whether that had been right.
+* At tables that deal both split cards at once it asked about the hand that is played second, and the other one could not
+  be reached.
+* Mistakes made while the log was off counted as luck in the report, without a word about it.
+* In manual mode a right "Stand" on the panel was an answer only, so the dealer's next card went into your hand.
+
+**Small points**
+
+* A pair that could not be split any more was not asked about.
+* **Take it out of the log** did nothing if the round had been put right while the window showed one of its hands.
+* The practice said "you doubled" of a move that you had only named.
+* "This session" in the review went by the clock, and took in the moves of a second copy of the app.
+* A damaged session file with an impossible time, or with brackets nested without end, kept the report from opening.
+* With a very long history the panel stood still for up to a second when the report was opened for the first time.
+* A hand whose best move was in view already was asked about when **Test me** was switched on, and counted.
+
+The reviewer found nothing wrong in these: 240 comparisons of hands with different best moves (nothing on the screen gives
+the move away before the answer), 2,800 rounds against separate books (bet, result, edge, mistakes and their cost), 3,600
+random clicks in all windows, 400 practice games, 15 kinds of damaged files, a killed app and two copies at once.
+
+Repeating its tests with the repaired version showed one more, which is fixed, too: **Undo** after a wrong answer took the
+last card away and left the answer.
+
+### The second look
+
+Then the same reviewer went over the repairs. The fourteen faults were gone, but it found nine others, some of them made
+by the repairs. They are fixed in the same way, each with a test that failed before.
+
+**Critical**
+
+* A right answer stayed booked as your move when one of its cards turned out to be another one. So the app could ask about
+  9 against a 6, be told that the 6 is a 10, and still count a double.
+
+**Important**
+
+* After a right answer, **I did** with another move was ignored. A hand that you had said you gave up could not be opened
+  again.
+* A click on the small move of a finished split hand sent the next typed card there.
+
+**Small points**
+
+* A hit and a stand that the log takes for one double counted as a move that was not logged, and the report gave no verdict.
+* If something covered the table for a moment before you answered, the log did not get the answer.
+* Another player's card that came while the app was still working out the best move made a wrong answer count as done.
+* "Hit" or "Split" said, and then not done: the log and the report believed the word.
+* When the left hand was split again after the right one had been played, a card on one hand changed the log of another.
+* The second half of a double click on the pad counted as "this is what I did".
+
+Three older faults of the same kind came to light on the way: a double on the right hand counted as a single bet after such
+a second split (also in 1.3.0), insurance that was said twice was logged twice, and a double that nobody spoke of was read
+differently on the first split hand.
+
+I then found two more myself, both about an answer given just before the dealer shows a blackjack. "I give up" was booked
+as half a bet although the whole one is lost, and after the repairs above "Hit" counted as a stand or a surrender. And a
+wrong answer was missing in the review.
+
+### The third look
+
+The same reviewer went over these repairs as well. It found nothing serious: the nine faults were gone. It played about
+8,500 rounds against its own books of the money, the log, the report and the count, with every kind of noise it could think
+of. Six came out differently: one because of the third fault below, and five for reasons that are left as they are (see the
+end of this section). About 2,000 steps taken back with **Undo** left everything as it had been before. It found three
+small faults and an old one. All four are fixed, each with a test that failed without it:
+
+* You said "Split", doubled the pair instead, and then pressed "I doubled": nothing happened.
+* A right answer could be taken back although the game had gone on, if the next card had been typed in before it was seen.
+* In manual mode a card that you typed in did not count against "I doubled" or "I gave up", so a hand could end as a double
+  with four cards.
+* If the table was chosen again in the middle of a split round, and both hands had the same card, cards could change hands
+  (also in 1.3.0).
+
+The repairs follow what the reviewer had tried out itself. It has not looked at them again. With them, 1,920 new rounds of
+the same kind came out without a difference. Of split rounds like the last one, 22 of 120 had ended with a card in the
+wrong hand; now it was none of 96.
+
+These rare things are left as they are:
+
+* In manual mode, whether an unsaid stand on a split hand was a mistake is judged by the number of hands at the end of the
+  round.
+* "Split" that was said and not done stays in the log if the hand ends with four or more cards.
+* If **Test me** is switched off and on between an answer and the next card, a double that was not spoken of counts as a
+  hit. **Last round** has the key that puts it right.
+* A question "Same card?" that nobody answers keeps the first version of a covered round in the log.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are
 confused, or judge the look of the panel.
+
+The five below are the rows of the table under [The later rounds](#the-later-rounds): rare faults in reading cards that
+cover each other or move, and hands that a table draws smaller. Nothing critical is open in what came with 1.2.0, 1.3.0 and
+1.4.0.
 
 Open critical bugs: 5

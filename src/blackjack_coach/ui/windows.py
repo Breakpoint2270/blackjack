@@ -72,20 +72,28 @@ class ToolWindow(QWidget):
         self.move(self._free_corner(QGuiApplication.primaryScreen().availableGeometry()))
 
     def _free_corner(self, area: QRect) -> QPoint:
-        """The right-hand corners first, then further left, avoiding our own other windows."""
+        """The right-hand corners first, then further left: the first that covers none of our other windows, or else
+        the one that covers the least. Those that are not shown have a place, too, but it matters less."""
         taken = [
-            w.geometry()
+            (w.geometry(), w.isVisible())
             for w in QApplication.topLevelWidgets()
             if isinstance(w, ToolWindow) and w is not self
         ]
+        left, top = area.left() + MARGIN, area.top() + MARGIN
         right, bottom = area.right() + 1 - self.width() - MARGIN, area.bottom() + 1 - self.height() - MARGIN
-        corners = [QPoint(right, area.top() + MARGIN), QPoint(right, bottom)]
-        corners += [QPoint(t.left() - self.width() - MARGIN, bottom) for t in taken]
-        for corner in corners:
-            spot = QRect(corner, self.size())
-            if area.contains(spot) and not any(spot.intersects(t) for t in taken):
-                return corner
-        return corners[0]
+        corners = [QPoint(right, top), QPoint(right, bottom)]
+        corners += [QPoint(place.left() - self.width() - MARGIN, bottom) for place, _ in taken]
+        corners += [QPoint(left, top), QPoint(left, bottom)]
+
+        def covers(corner: QPoint) -> list[int]:
+            spot, found = QRect(corner, self.size()), [0, 0]
+            for place, shown in taken:
+                shared = spot.intersected(place)
+                found[0 if shown else 1] += shared.width() * shared.height() if shared.isValid() else 0
+            return found
+
+        fitting = [corner for corner in corners if area.contains(QRect(corner, self.size()))]
+        return min(fitting or corners[:1], key=covers)
 
     def moveEvent(self, event: QMoveEvent) -> None:
         super().moveEvent(event)

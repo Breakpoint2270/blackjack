@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..interfaces import Action, DecisionRecord, hand_total
+from ..interfaces import NOTHING, Action, DecisionRecord, Habit, Review, describe_hand
 
 log = logging.getLogger(__name__)
 
@@ -44,9 +44,6 @@ BUSY_S = 1.0
 RETRY_S = 1.0
 #: How long closing the log keeps trying to write before it uses a file of its own.
 CLOSE_PATIENCE_S = 3.0
-
-#: EV differences below this are rounding, not mistakes.
-_NOTHING = 1e-9
 
 _SCHEMA = """
 CREATE TABLE decisions (
@@ -76,7 +73,10 @@ _COLUMNS = (
     "ev_loss", "chosen_from", "true_count", "from_split", "hands_in_play", "advice_source", "rules",
 )  # fmt: skip
 _INSERT = f"INSERT INTO decisions ({', '.join(_COLUMNS)}) VALUES ({', '.join(':' + c for c in _COLUMNS)})"
-_DELETE = "DELETE FROM decisions WHERE t = :t AND shoe = :shoe AND round = :round"
+_ROUND = "WHERE t = :t AND shoe = :shoe AND round = :round"
+
+#: All decisions, or those with the numbers in this JSON list.
+_AMONG = "(:ids IS NULL OR id IN (SELECT value FROM json_each(:ids)))"
 
 type _Row = dict[str, Any]
 
@@ -111,24 +111,13 @@ class DecisionSummary(Tally):
     inferred: Tally = field(default_factory=Tally)
 
 
-@dataclass(frozen=True, slots=True)
-class Leak:
-    """One kind of mistake and what it has cost so far."""
-
-    hand: str
-    dealer_up: int
-    chosen: Action
-    best: Action
-    times: int
-    ev_lost: float
-
-
-def summarise(db: sqlite3.Connection) -> DecisionSummary:
+def summarise(db: sqlite3.Connection, ids: str | None = None) -> DecisionSummary:
     groups = {
         chosen_from: Tally(decisions, best, ev_lost)
         for chosen_from, decisions, best, ev_lost in db.execute(
-            "SELECT chosen_from, COUNT(*), SUM(ev_loss <= ?), SUM(ev_loss) FROM decisions GROUP BY 1",
-            (_NOTHING,),
+            f"SELECT chosen_from, COUNT(*), SUM(ev_loss <= :nothing), SUM(ev_loss) FROM decisions WHERE {_AMONG}"
+            " GROUP BY 1",
+            {"nothing": NOTHING, "ids": ids},
         )
     }
     both = groups.values()
@@ -141,23 +130,46 @@ def summarise(db: sqlite3.Connection) -> DecisionSummary:
     )
 
 
-def worst(db: sqlite3.Connection, n: int) -> list[DecisionRecord]:
+def worst(db: sqlite3.Connection, n: int, ids: str | None = None) -> list[DecisionRecord]:
     """The ``n`` most expensive single decisions."""
     found = db.execute(
-        f"SELECT {', '.join(_COLUMNS)} FROM decisions WHERE ev_loss > ? ORDER BY ev_loss DESC, id LIMIT ?",
-        (_NOTHING, n),
+        f"SELECT {', '.join(_COLUMNS)} FROM decisions WHERE ev_loss > :nothing AND {_AMONG}"
+        " ORDER BY ev_loss DESC, id LIMIT :n",
+        {"nothing": NOTHING, "ids": ids, "n": n},
     )
     return [_to_record(dict(zip(_COLUMNS, row, strict=True))) for row in found]
 
 
-def leaks(db: sqlite3.Connection, n: int) -> list[Leak]:
+def leaks(db: sqlite3.Connection, n: int, ids: str | None = None) -> list[Habit]:
     """The ``n`` situations that have cost most in total: habits, not single slips."""
     found = db.execute(
-        "SELECT situation, dealer_up, chosen, best, COUNT(*), SUM(ev_loss) AS total FROM decisions"
-        " WHERE ev_loss > ? GROUP BY 1, 2, 3, 4 ORDER BY total DESC, 1, 2 LIMIT ?",
-        (_NOTHING, n),
+        # With a single MAX in the query, SQLite takes the plain columns from the row that has the maximum.
+        f"SELECT COUNT(*), SUM(ev_loss) AS total, MAX(ev_loss), {', '.join(_COLUMNS)} FROM decisions"
+        f" WHERE ev_loss > :nothing AND {_AMONG} GROUP BY situation, dealer_up, chosen, best"
+        " ORDER BY total DESC, situation, dealer_up LIMIT :n",
+        {"nothing": NOTHING, "ids": ids, "n": n},
     )
-    return [Leak(hand, up, Action(chosen), Action(best), k, ev) for hand, up, chosen, best, k, ev in found]
+    habits = []
+    for times, ev_lost, _, *row in found:
+        known = dict(zip(_COLUMNS, row, strict=True))
+        example = _to_record(known)
+        habits.append(
+            Habit(
+                known["situation"], example.dealer_up, example.chosen, example.best, times, ev_lost, example
+            )
+        )
+    return habits
+
+
+def review(db: sqlite3.Connection, n: int, ids: str | None = None) -> Review:
+    summary = summarise(db, ids)
+    return Review(
+        decisions=summary.decisions,
+        best=summary.best,
+        ev_lost=summary.ev_lost,
+        habits=tuple(leaks(db, n, ids)),
+        worst=tuple(worst(db, n, ids)),
+    )
 
 
 def write_csv(db: sqlite3.Connection, path: Path) -> None:
@@ -185,7 +197,7 @@ def write_csv(db: sqlite3.Connection, path: Path) -> None:
 class DecisionLog:
     """Record decisions from any thread without ever waiting; ask for the results when needed.
 
-    The questions (``summary``, ``worst``, ``leaks``, ``export_csv``) are answered after everything recorded
+    The questions (``summary``, ``worst``, ``leaks``, ``review``, ``export_csv``) are answered after everything recorded
     before them has been written, so they do wait for the disk: do not ask from the window's thread.
     """
 
@@ -196,6 +208,7 @@ class DecisionLog:
         self._inbox: queue.SimpleQueue[_Row | _Forget | _Question | _Close] = queue.SimpleQueue()
         self._closed = False
         self._gate = threading.Lock()  # nothing may enter the inbox after the _Close
+        self._file = _LogFile(self.path)  # opened and used by the log's own thread alone
         # A daemon, so that forgetting to close the log cannot keep the app from quitting.
         self._thread = threading.Thread(target=self._work, name="decision-log", daemon=True)
         self._thread.start()
@@ -216,8 +229,13 @@ class DecisionLog:
     def worst(self, n: int = 10) -> list[DecisionRecord]:
         return self._ask(lambda db: worst(db, n))
 
-    def leaks(self, n: int = 10) -> list[Leak]:
+    def leaks(self, n: int = 10) -> list[Habit]:
         return self._ask(lambda db: leaks(db, n))
+
+    def review(self, n: int = 5, *, mine: bool = False) -> Review:
+        """The totals, and the ``n`` costliest habits and single decisions. ``mine``: only of what was recorded here,
+        not before or by another copy of the app."""
+        return self._ask(lambda db: review(db, n, json.dumps(sorted(self._file.mine)) if mine else None))
 
     def export_csv(self, path: Path) -> None:
         self._ask(lambda db: write_csv(db, path))
@@ -244,7 +262,7 @@ class DecisionLog:
     # .. from here on: the log's own thread ..
 
     def _work(self) -> None:
-        file = _LogFile(self.path)
+        file = self._file
         unsaved: list[_Row] = []
         gone: list[_Forget] = []  # still to be taken out of the file
         in_trouble = False
@@ -349,14 +367,25 @@ class _LogFile:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        #: The numbers of the rows that were saved through this object and are still there.
+        self.mine: set[int] = set()
         self._db: sqlite3.Connection | None = None
 
     def save(self, rows: list[_Row]) -> None:
         """Write all rows or none."""
-        self.run(lambda db: db.executemany(_INSERT, rows), writing=True)
+        self.mine |= self.run(lambda db: {db.execute(_INSERT, row).lastrowid for row in rows}, writing=True)
 
     def delete(self, gone: list[_Forget]) -> None:
-        self.run(lambda db: db.executemany(_DELETE, [asdict(f) for f in gone]), writing=True)
+        """SQLite gives the numbers of rows that are gone to new ones, which may be another program's."""
+
+        def take_out(db: sqlite3.Connection) -> set[int]:
+            numbers: set[int] = set()
+            for round_ in map(asdict, gone):
+                numbers.update(n for (n,) in db.execute(f"SELECT id FROM decisions {_ROUND}", round_))
+                db.execute(f"DELETE FROM decisions {_ROUND}", round_)
+            return numbers
+
+        self.mine -= self.run(take_out, writing=True)
 
     def run[T](self, work: Callable[[sqlite3.Connection], T], *, writing: bool = False) -> T:
         try:
@@ -409,6 +438,7 @@ class _LogFile:
     def _set_aside(self) -> Path:
         """Rename the file, together with the journal that belongs to it."""
         self.close()
+        self.mine.clear()
         aside = _free_name(self.path, "damaged")
         for ending in ("-wal", "-shm", ""):
             old = self.path.with_name(self.path.name + ending)
@@ -434,14 +464,6 @@ def _free_name(path: Path, why: str) -> Path:
 
 
 # -- Decisions as rows --
-
-
-def describe_hand(cards: tuple[int, ...]) -> str:
-    """What a player would call this hand: "hard 16", "soft 18", "pair of 8s"."""
-    if len(cards) == 2 and cards[0] == cards[1]:
-        return "pair of " + {1: "aces", 10: "tens"}.get(cards[0], f"{cards[0]}s")
-    total, soft = hand_total(cards)
-    return f"{'soft' if soft else 'hard'} {total}"
 
 
 def _to_row(d: DecisionRecord) -> _Row:

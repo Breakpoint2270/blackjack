@@ -7,7 +7,9 @@ import pytest
 from blackjack_coach.interfaces import (
     Action,
     BetAdvice,
+    CardView,
     EdgeEstimate,
+    Guess,
     LastRound,
     Level,
     Mode,
@@ -139,6 +141,19 @@ class TestCall:
         two = hand("8", first_id=2, status="waiting", from_split=True)
         state = PanelState(mode=Mode.MANUAL, hands=(one, two), active_hand=1, dealer=cards("7", first_id=90))
         assert call(state).detail == "Enter a card for the right hand"
+
+    @pytest.mark.parametrize(
+        ("guess", "detail"),
+        [
+            (Guess(Action.SPLIT, Action.SPLIT, 0.0), "Good split. Enter a card for the left hand"),
+            (Guess(Action.SPLIT, Action.HIT, 0.0), "Good split. Enter a card for the left hand"),
+            (Guess(Action.SPLIT, Action.STAND, 0.506), "You said split. Stand is 0.506 better."),
+        ],
+    )
+    def test_until_then_it_says_whether_the_split_was_right(self, guess, detail):
+        hands = tuple(hand("8", first_id=n, status="waiting", from_split=True, guess=guess) for n in (1, 2))
+        state = PanelState(mode=Mode.MANUAL, test_me=True, hands=hands, dealer=cards("7", first_id=90))
+        assert (call(state).word, call(state).detail) == ("Dealing", detail)
 
     def test_more_than_two_split_hands_are_numbered_from_the_left(self):
         hands = tuple(hand("8", first_id=n, status="waiting", from_split=True) for n in (1, 2, 3))
@@ -363,3 +378,57 @@ class TestShuffleNow:
         got = call(state)
         assert (got.word, got.tone) == ("Shuffle", Tone.ACT)
         assert got.detail == "Count −1.4 and you are alone. Start a new shoe, then press Shuffle."
+
+
+class TestTestMe:
+    """The best move is held back until the user has said what they would do."""
+
+    def held_back(self, **hand):
+        ready = sixteen_against_ten(test_me=True)
+        return replace(ready, hands=(replace(ready.hands[0], hidden=True, **hand),))
+
+    def answered(self, chosen, cost, **hand):
+        ready = sixteen_against_ten(test_me=True)
+        return replace(ready, hands=(replace(ready.hands[0], guess=Guess(chosen, Action.HIT, cost), **hand),))
+
+    def test_the_call_asks_and_gives_nothing_away(self):
+        asked = call(self.held_back())
+        assert (asked.word, asked.detail, asked.tone) == ("Your move?", "16 against 10", Tone.ACT)
+        assert asked.action is None and asked.ev_text == ""
+
+    def test_a_card_that_needs_a_look_is_still_pointed_out(self):
+        state = self.held_back(cards=(CardView(1, "10"), CardView(2, "6", unsure=True)))
+        assert call(state).detail == "16 against 10, check the marked card"
+
+    def test_while_the_maths_works_out_a_new_hand_it_says_so(self):
+        assert call(self.held_back(advice=None, pending=True)).word == "Thinking"
+
+    def test_what_was_said_is_kept_from_the_memory_of_earlier_advice(self):
+        """Another player's card sends the engine back to work. The best move must not show in the meantime."""
+        memory = AdviceMemory()
+        state = self.held_back()
+        memory.update(state)
+        refreshed = self.held_back(advice=None, pending=True)
+        memory.update(refreshed)
+        assert call_for(refreshed, memory).word == "Your move?"
+
+    @pytest.mark.parametrize(
+        ("chosen", "cost", "text"),
+        [
+            (Action.HIT, 0.0, "You said hit. That is best."),
+            (Action.DOUBLE, 0.536, "You said double. Hit is 0.536 better."),
+            (Action.STAND, 0.0004, "You said stand. Hit is under 0.001 better."),
+            (Action.STAND, 0.0, "You said stand. Hit is no better."),  # two moves that are exactly as good
+        ],
+    )
+    def test_the_call_says_how_the_answer_was(self, chosen, cost, text):
+        playing = call(self.answered(chosen, cost))
+        assert (playing.word, playing.detail, playing.tone) == ("Hit", text, Tone.MOVE)
+        done = call(self.answered(chosen, cost, status="done", advice=None))  # I said that I did it
+        assert (done.word, done.detail) == ("Done", text)
+
+    def test_the_score_stands_where_the_log_is_counted(self):
+        state = PanelState(test_me=True, score=(7, 9), decisions_logged=12, ev_lost=0.5)
+        assert decisions_text(state) == "Test me: 7 of 9 right"
+        assert decisions_text(replace(state, score=(0, 0))) == "Test me: say what you would do"
+        assert "12 decisions" in decisions_text(replace(state, test_me=False))

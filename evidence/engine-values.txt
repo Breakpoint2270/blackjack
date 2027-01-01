@@ -1,5 +1,5 @@
 $ python -m blackjack_coach.verify.ev_check
-commit 9239a02, started 2027-01-01 02:41:48 UTC
+commit eb550ba, started 2027-01-01 11:38:01 UTC
  1. 10 6 against 10  [your table; 413 cards unseen, true count -0.1]
       stand     engine -0.54083   simulated -0.54075   95% interval -0.54158 .. -0.53993   inside
       hit       engine -0.53597   simulated -0.53578   95% interval -0.53657 .. -0.53499   inside
@@ -187,5 +187,5 @@ commit 9239a02, started 2027-01-01 02:41:48 UTC
   hands with every value inside its 95% interval: 35 (at least 20 wanted)
   values outside: 7 of 140; about 7.0 are expected from a perfect engine, and 7 or more happen with a chance of 55%
   furthest from the simulation: 2.76 standard errors; up to 3.57 is chance
-PASS  (22 s)
-exit code 0, finished 2027-01-01 02:42:11 UTC
+PASS  (21 s)
+exit code 0, finished 2027-01-01 11:38:22 UTC

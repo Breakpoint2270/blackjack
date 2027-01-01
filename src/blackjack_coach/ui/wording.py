@@ -18,6 +18,8 @@ from ..interfaces import (
     Action,
     Advice,
     BetAdvice,
+    DecisionRecord,
+    Guess,
     HandView,
     Level,
     Mode,
@@ -37,6 +39,15 @@ MOVE_NAMES: dict[Action, str] = {
     Action.SPLIT: "Split",
     Action.SURRENDER: "Surrender",
     Action.INSURANCE: "Insurance",
+}
+
+#: What a move is called once it has been made.
+DONE: dict[Action, str] = {
+    Action.HIT: "hit",
+    Action.STAND: "stood",
+    Action.DOUBLE: "doubled",
+    Action.SPLIT: "split",
+    Action.SURRENDER: "surrendered",
 }
 
 
@@ -79,7 +90,7 @@ class Option:
     loss_text: str
 
 
-def options(advice: Advice) -> tuple[Option, ...]:
+def options(advice: Advice | DecisionRecord) -> tuple[Option, ...]:
     """All legal moves, best first."""
     top = advice.evs[advice.best]
     ranked = sorted(advice.evs.items(), key=lambda item: (item[0] is not advice.best, -item[1]))
@@ -112,6 +123,14 @@ def why_line(advice: Advice | None, true_count: float) -> str:
         return ""
     reason = f"Count {signed(true_count, 1)}" if abs(true_count) >= _COUNT_SPEAKS else "These cards"
     return f"Basic strategy: {MOVE_NAMES[advice.basic].lower()}. {reason}: {MOVE_NAMES[advice.best].lower()}."
+
+
+def guess_line(guess: Guess) -> str:
+    """Test me: what the user said, and whether that was right."""
+    said, best = f"You said {MOVE_NAMES[guess.chosen].lower()}.", MOVE_NAMES[guess.best]
+    if guess.chosen is guess.best:
+        return f"{said} That is best."
+    return f"{said} {best} is {'no' if guess.right else _margin(guess.cost)} better."
 
 
 def insurance_line(advice: Advice | None) -> InsuranceLine | None:
@@ -225,9 +244,11 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
         case "bust":
             return Call("Bust", f"{hand.total} is over 21")
         case "done":
-            return Call("Done", "No more moves on this hand")
+            return Call("Done", guess_line(hand.guess) if hand.guess else "No more moves on this hand")
+        case "waiting" if hand.guess and not hand.guess.right:
+            return Call("Dealing", guess_line(hand.guess))
         case "waiting":
-            return Call("Dealing", _missing_card(number, state))
+            return Call("Dealing", f"{'Good split. ' if hand.guess else ''}{_missing_card(number, state)}")
     situation = _situation_text(hand, state)
     if len(state.hands) > 1:
         named = _hand_named(number, len(state.hands))
@@ -239,6 +260,10 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
         return Call("No advice", "The maths engine did not answer")
     if any(card.unsure for card in (*hand.cards, *state.dealer[:1])):
         situation += ", check the marked card"
+    elif hand.guess is not None:
+        situation = guess_line(hand.guess)
+    if hand.hidden:
+        return Call("Your move?", situation, Tone.ACT)
     ev_text = signed(advice.evs[advice.best], 3)
     return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale)
 
@@ -283,11 +308,17 @@ def _missing_card(number: int | None, state: PanelState) -> str:
 
 
 def _situation_text(hand: HandView, state: PanelState) -> str:
-    total = f"Soft {hand.total}" if hand.soft else str(hand.total)
-    if not state.dealer:
-        return total
-    up = LABEL_TO_VALUE[state.dealer[0].label]
-    return f"{total} against {'an ace' if up == 1 else up}"
+    return situation(hand.total, hand.soft, LABEL_TO_VALUE[state.dealer[0].label] if state.dealer else None)
+
+
+def situation(total: int, soft: bool, up: int | None) -> str:
+    """A hand, and the dealer's card if there is one yet: "Soft 18 against an ace"."""
+    mine = f"Soft {total}" if soft else str(total)
+    return mine if up is None else f"{mine} against {dealers(up)}"
+
+
+def dealers(up: int) -> str:
+    return "an ace" if up == 1 else str(up)
 
 
 # -- Everything else --
@@ -390,6 +421,9 @@ def last_text(state: PanelState) -> str:
 
 
 def decisions_text(state: PanelState) -> str:
+    if state.test_me:
+        right, answers = state.score
+        return f"Test me: {right:,} of {answers:,} right" if answers else "Test me: say what you would do"
     n = state.decisions_logged
     if n == 0:
         return "No decisions logged yet"

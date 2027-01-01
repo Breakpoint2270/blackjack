@@ -46,6 +46,8 @@ class UiConfig:
     auto_target: bool = True
     #: Hotkeys that also work while the simulator has the keyboard (needs the "hotkeys" extra).
     global_hotkeys: bool = False
+    #: Hold the best move back until the user has said what they would do.
+    test_me: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_mode", Mode(self.start_mode))

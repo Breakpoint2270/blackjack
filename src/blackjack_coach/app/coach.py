@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from math import ceil
+from math import ceil, inf
 from pathlib import Path
 from typing import Any
 
@@ -27,32 +27,58 @@ from .. import config as settings
 from .. import engine, paths
 from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import (
+    LABEL_TO_VALUE,
+    NOTHING,
+    Action,
     Advice,
+    AnswerMove,
     AnswerShuffle,
     AppCommand,
     BetAdvice,
     BettingConfig,
     Calibration,
     CardQuestion,
+    CardSeen,
     CorrectCard,
     EdgeEstimate,
+    ForgetDecisions,
     HandQuery,
+    HandView,
     Level,
     Mode,
     NewRound,
     PanelState,
+    PlayedRound,
     Rect,
+    Report,
+    ReportAction,
+    ReportState,
+    ReviewState,
     Shuffle,
     ShuffleSeen,
     TableEvent,
+    Undo,
     UserCommand,
+    Zone,
 )
-from ..ui import GlobalHotkeys, ManualPad, SettingsDialog, SidePanel, calibrate
+from ..reckoning import reckon
+from ..ui import (
+    GlobalHotkeys,
+    ManualPad,
+    ReportWindow,
+    ReviewWindow,
+    SettingsDialog,
+    SidePanel,
+    calibrate,
+)
+from ..ui.windows import ToolWindow
 from ..vision.rows import look_at
 from .brain import Brain
+from .diary import Diary, give_way
 from .eyes import Eyes, Sighting
 from .money import Bankroll
-from .session import Draft, GameSession, price_decisions
+from .quiz import Question, Quiz, question
+from .session import AnswerIsDone, Draft, GameSession, price_decisions
 from .workers import Refusal, Worker
 
 log = logging.getLogger(__name__)
@@ -116,6 +142,21 @@ def saved_order() -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class _Written:
+    """What the log holds of a round."""
+
+    t: float  # the time that it was recorded with
+    moves: int
+    ev_lost: float
+    drafts: tuple[Draft, ...]
+
+    @property
+    def cards(self) -> frozenset[int]:
+        """Mine, see ``Draft.numbers``."""
+        return frozenset(n for d in self.drafts for n in d.numbers)
+
+
+@dataclass(frozen=True, slots=True)
 class Retrain:
     """Train the card recogniser with the user's corrections. Takes about a minute."""
 
@@ -133,9 +174,12 @@ class Coach(QObject):
 
     #: Every state of the panel, right after it has been handed to the windows.
     shown = Signal(object)
-    #: From the thread that writes files: a sentence about what went wrong, and that everything is written.
+    #: From the thread for files: a sentence about what went wrong, that everything is written, the sessions before
+    #: this one, each with what came of it, together with what came of them all, and what the log says of the mistakes.
     _file_trouble = Signal(str)
     _files_written = Signal()
+    _diary_read = Signal(object, object)
+    _log_read = Signal(object)
 
     def __init__(
         self,
@@ -155,6 +199,8 @@ class Coach(QObject):
         self.brain = brain or Brain(paths.models_dir(), self)
         self.eyes = eyes or Eyes(self)
         self.panel, self.pad = SidePanel(), ManualPad()
+        self.report: ReportWindow | None = None  # until somebody wants to see it
+        self.review: ReviewWindow | None = None  # the same
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
         self._ask_amount = ask_amount
@@ -166,6 +212,13 @@ class Coach(QObject):
         self._corrections: Any = None  # only touched on that thread
         self._decisions: Any = None
         self._teacher: Worker | None = None
+        self._started = time.time()
+        self._diary = Diary(paths.sessions_dir(), self._started)  # only used on that thread, too
+        self._noted: tuple[PlayedRound, ...] = ()  # the rounds as last written there
+        self._earlier: tuple[tuple[tuple[float, Report], ...], Report] = (), Report()
+        self._reported: object = None  # what the report shows
+        self._log_changes = 0  # so many times something was written there, or taken out
+        self._reviewed: object = None  # how the log was when it was last read for the review
 
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
@@ -177,11 +230,20 @@ class Coach(QObject):
         ] = {}  # places that our windows have just left, and until when that is so
         self._notice: tuple[Level, str, float] | None = None  # until when
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
+        self.quiz = Quiz()
+        #: Test me: the last answer, as long as it is not known whether it was right.
+        self._word: tuple[Question, HandQuery, Action] | None = None
+        #: For Undo, each answer with the last thing that had happened by then. That may be the move it stands for.
+        self._answered: dict[Question, tuple[object, bool]] = {}
+        self._answered_at = -inf  # the last one, if the user has done nothing else since
+        #: The hands whose best move the user has seen on the panel. Test me does not ask about them any more.
+        self._on_show: set[Question] = set()
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
-        #: What is on file for each round, to be taken out again if the round turns out otherwise: the time it was
-        #: recorded with, how many decisions, and what they cost.
-        self._written: dict[tuple[int, int], tuple[float, int, float]] = {}
+        #: What is on file for each round, to be taken out again if the round turns out otherwise.
+        self._written: dict[tuple[int, int], _Written] = {}
+        #: The cards of each round that was taken out, by the time and the numbers it was on file with.
+        self._replaced: dict[tuple[float, int, int], frozenset[int]] = {}
         self._edge: EdgeEstimate | None = None
         self._version = 0
         self._due = self._in_dialog = self._closed = False
@@ -201,6 +263,8 @@ class Coach(QObject):
         self.hotkeys.failed.connect(self._warn)
         self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
+        self._diary_read.connect(self._know_earlier, Qt.ConnectionType.QueuedConnection)
+        self._log_read.connect(self._show_review, Qt.ConnectionType.QueuedConnection)
         self._fading = QTimer(self, singleShot=True)
         self._fading.timeout.connect(self._cover_windows)
         self._clock = QTimer(self, interval=500)
@@ -241,7 +305,7 @@ class Coach(QObject):
         QApplication.instance().removeEventFilter(self)
         self._clock.stop()
         self._fading.stop()
-        for window in (self.panel, self.pad):
+        for window in self._windows:
             window.hide()
         self.hotkeys.stop()
         self.eyes.stop(wait=1.0)
@@ -251,6 +315,10 @@ class Coach(QObject):
         self._files.shutdown()
         if self._decisions is not None:
             self._decisions.close()
+
+    @property
+    def _windows(self) -> list[ToolWindow]:
+        return [window for window in (self.panel, self.pad, self.report, self.review) if window is not None]
 
     # .. what the user does ..
 
@@ -262,12 +330,27 @@ class Coach(QObject):
         """Everything the panel, the pad and the hotkeys say."""
         if self._closed:
             return
-        if self.session.starts_a_round(command):
-            self._offer_the_next_bet()  # as before "New round": the bet goes with what is known before this card
         match command:
             case AppCommand():
                 self._app_command(command)
                 return
+            case ForgetDecisions(t=t, shoe=shoe, round=number):
+                self._forget_decisions(t, shoe, number)
+                return
+            case AnswerMove() | ReportAction() if self._is_double_click():
+                return
+            case AnswerMove(action=action):
+                self._is_answer(action)
+                return
+            case ReportAction(action=action) if self._is_answer(action):
+                return
+        self._answered_at = -inf
+        if isinstance(command, Undo) and self._took_back_an_answer():
+            return
+        self._take_my_word()
+        if self.session.starts_a_round(command):
+            self._offer_the_next_bet()  # as before "New round": the bet goes with what is known before this card
+        match command:
             case CorrectCard(card_id=card_id, label=label):
                 self._keep_correction(card_id, label)
             case Shuffle():
@@ -293,6 +376,12 @@ class Coach(QObject):
                 self.pad.setVisible(not self.pad.isVisible())
             case AppCommand.MODE_MANUAL:
                 self._type_cards()
+            case AppCommand.TEST_ME:
+                self._remember(test_me=not self.config.ui.test_me)
+            case AppCommand.REVIEW:
+                self._open_review()
+            case AppCommand.REPORT:
+                self._open_report()
             case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
                 self._pause(False)
             case AppCommand.MODE_SCREEN if self.config.vision.calibration is not None:
@@ -308,7 +397,7 @@ class Coach(QObject):
             case AppCommand.CORRECT_BALANCE:
                 if (amount := self._ask("What is your balance now?", self.money.balance)) is not None:
                     self.money.correct(amount)
-                    self._keep_balance()
+                    self._keep_money()
             case AppCommand.CHANGE_BET:
                 question = (
                     "What did you bet on the round on the table?"
@@ -318,8 +407,82 @@ class Coach(QObject):
                 asked = self.money.about()  # the game goes on while the question is open
                 if (amount := self._ask(question, self.money.stake)) is not None:
                     self.money.say(amount, asked)
-                    self._keep_balance()
+                    self._keep_money()
         self.refresh_soon()
+
+    # .. test me ..
+
+    def _is_double_click(self) -> bool:
+        """Its first half was an answer. The second one is none to the question that comes next, and does not say that
+        I have done what I had just said."""
+        return time.monotonic() - self._answered_at < QApplication.doubleClickInterval() / 1000
+
+    def _is_answer(self, action: Action) -> bool:
+        """The first thing that the user says about a hand is what they would do, on whichever key they say it."""
+        hand = self.session.active_hand
+        query = self.session.queries().get(hand)
+        if query is None or not self.config.ui.test_me:
+            return False
+        asked = self._question(hand, query.cards)
+        if asked in self._on_show or not self.quiz.answer(asked, query, action, self.config.rules):
+            return False
+        self._word = asked, query, action
+        self._answered[asked] = self.session.last_thing, False
+        self._answered_at = time.monotonic()
+        self._log_this_round_anew()
+        self._weigh_my_word()
+        self._something_happened()
+        return True
+
+    def _took_back_an_answer(self) -> bool:
+        """Undo takes back what the user has said last, if nothing has happened since. Without this it would take a
+        card away that lies on the table."""
+        last = self.session.last_thing
+        said = [(asked, moved) for asked, (after, moved) in self._answered.items() if after is last]
+        if not said or not self.config.ui.test_me:
+            return False
+        asked, moved = said[-1]
+        if self.quiz.guess(asked) is not None:
+            self._on_show.add(asked)
+        del self._answered[asked]
+        self.quiz.take_back(asked)
+        self._log_this_round_anew()
+        self._word = None
+        if moved:
+            self.session.handle(Undo())
+        self._something_happened()
+        return True
+
+    def _weigh_my_word(self) -> None:
+        """An answer that names the best move says what is done now, too. After any other one the panel shows a better
+        move, and that is what will be played: if it is not, the user can say so."""
+        if self._word is None:
+            return
+        asked, query, _ = self._word
+        if self.brain.about_hand(query) is None:
+            return  # it takes a moment
+        self.quiz.judge(self._advice)
+        guess = self.quiz.guess(asked)
+        if guess is None or guess.right:  # None: the maths has no answer, so nobody will name a better move
+            self._take_my_word()
+        self._word = None
+
+    def _take_my_word(self) -> None:
+        """What the user has said is what they did. That goes for an answer, too, if the game went on before the maths
+        could name a better move."""
+        if self._word is None:
+            return
+        asked, _, action = self._word
+        self._word = None
+        hand = self.session.active_hand
+        now = self.session.queries().get(hand)
+        if now is not None and self._question(hand, now.cards) == asked:
+            self.session.handle(AnswerIsDone(action))
+            self._answered[asked] = self.session.last_thing, True
+            self._something_happened()
+
+    def _question(self, hand: int, cards: Iterable[int]) -> Question:
+        return question(self.session.numbers_of_hand(hand), cards, self.session.dealer_up or 0)
 
     def _type_cards(self) -> None:
         self.eyes.stop()
@@ -396,7 +559,7 @@ class Coach(QObject):
         self.apply(for_blackjacktrainer(self.config))
         if (amount := self._ask("What is your balance at the table?", self.money.balance)) is not None:
             self.money.correct(amount)
-            self._keep_balance()
+            self._keep_money()
         if self._closed:
             return
         self.notice("Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender.")
@@ -424,7 +587,7 @@ class Coach(QObject):
             self._edge = None
             self._count_money()  # the round on the table is settled by these rules
         self.session.auto_target = new.ui.auto_target
-        for window in (self.panel, self.pad):
+        for window in self._windows:
             window.setWindowOpacity(new.ui.opacity)
         if new.ui.global_hotkeys != old.ui.global_hotkeys:
             (self.hotkeys.start if new.ui.global_hotkeys else self.hotkeys.stop)()
@@ -438,6 +601,8 @@ class Coach(QObject):
     def _saw(self, sighting: Sighting) -> None:
         if self.session.manual:
             return
+        if any(_goes_on(event) for event in sighting.events):
+            self._take_my_word()
         self._doubted_shuffle |= any(_doubtful(event) for event in sighting.events)
         if sighting.first_look:
             if not sighting.cards:
@@ -469,7 +634,9 @@ class Coach(QObject):
 
     def _news(self) -> None:
         """The brain knows something new."""
+        self._weigh_my_word()
         self._log_decisions()
+        self._keep_money()
         self.refresh_soon()
 
     def _tick(self) -> None:
@@ -496,7 +663,7 @@ class Coach(QObject):
         if patch is None:
             return
         kind = "asked" if asked else "fixed"
-        self._write(
+        self._with_files(
             "The correction could not be saved",
             lambda: self._store().add(patch, label or "junk", predicted, min(1.0, confidence), kind),
         )
@@ -528,38 +695,96 @@ class Coach(QObject):
         self.notice(report.reason, Level.WARN if isinstance(report, Refusal) else Level.OK)
 
     def _log_decisions(self) -> None:
-        """Write down every finished round for which the engine has worked out what the moves were worth."""
+        """Write down every finished round for which the engine has worked out what the moves were worth.
+
+        Where the user was tested, the log gets what they said. The money follows what they did.
+        """
         self._drafts += self.session.collect_decisions()
         for shoe, number, drafts in self.session.take_rewrites():
             self._unwrite(shoe, number)
+            self.money.judge(shoe, number)
             self._drafts += [(shoe, d) for d in drafts]
-        if not self.config.learning.log_decisions:
-            self._drafts.clear()
         waiting = []
         for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
-            drafts = [(s, d) for s, d in self._drafts if (s, d.round) == (shoe, number)]
-            answers = {d.query: self.brain.cost_of_moves(d.query) for _, d in drafts}
-            if None in answers.values():
-                waiting += drafts
+            known = [d for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            drafts = [d for d in known if d.made]
+            self.money.judge(shoe, number, unjudged=len(drafts))
+            if not self.config.learning.log_decisions:
                 continue
-            known = [d for _, d in drafts if isinstance(answers[d.query], Advice)]
-            records = price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time())
+            said = [d for d in map(self.quiz.as_said, known) if d.made]
+            answers = {d.query: self.brain.cost_of_moves(d.query) for d in (*drafts, *said)}
+            if None in answers.values():
+                waiting += [(shoe, d) for d in known]
+                continue
+            done, records = (
+                price_decisions(
+                    [d for d in which if isinstance(answers[d.query], Advice)],
+                    answers.get,
+                    self.config.rules,
+                    shoe=shoe,
+                    now=time.time(),
+                )
+                for which in (drafts, said)
+            )
+            costs = [record.ev_loss for record in done]
+            self.money.judge(
+                shoe,
+                number,
+                moves=len(costs),
+                mistakes=sum(c > NOTHING for c in costs),
+                ev_lost=sum(costs),
+                # A hit and a stand may be one move, a double.
+                unjudged=sum(not isinstance(answers[d.query], Advice) for d in drafts),
+            )
             for record in records:
                 self._decisions.record(record)
                 self._logged += 1
                 self._lost += record.ev_loss
             if records:
-                self._written[shoe, number] = records[0].t, len(records), sum(r.ev_loss for r in records)
+                self._log_changes += 1
+                lost = sum(r.ev_loss for r in records)
+                self._written[shoe, number] = _Written(records[0].t, len(records), lost, tuple(known))
         self._drafts = waiting
 
+    def _log_this_round_anew(self) -> None:
+        """If it had seemed to be over, it is in the log already, by what I had said until then."""
+        key = shoe, number = self.session.shoe, self.session.round
+        if written := self._written.get(key):
+            self._unwrite(shoe, number)
+            self._drafts += [(shoe, d) for d in written.drafts]
+
     def _unwrite(self, shoe: int, number: int) -> None:
-        """A round has turned out otherwise: what is known of it so far is to be replaced."""
+        """What the log knows of this round so far is wrong."""
         self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
         if written := self._written.pop((shoe, number), None):
-            t, count, lost = written
+            self._replaced[written.t, shoe, number] = written.cards
+            self._decisions.forget(written.t, shoe, number)
+            self._log_changes += 1
+            self._logged -= written.moves
+            self._lost = max(0.0, self._lost - written.ev_lost)
+
+    def _forget_decisions(self, t: float, shoe: int, number: int) -> None:
+        """The cards of this round were read wrong, says the review. It may be one of an earlier session: shoes and
+        rounds are counted anew in each, but no two rounds were recorded at the same time."""
+        written, cards = self._written.get((shoe, number)), self._replaced.get((t, shoe, number))
+        if written is not None and written.t == t:
+            self._take_out(shoe, number)
+        elif (
+            cards is not None
+        ):  # it was put right since the review has shown it, and may have other numbers now
+            known = [(key, other.cards) for key, other in self._written.items()]
+            known += [((s, d.round), frozenset(d.numbers)) for s, d in self._drafts]
+            for key in {key for key, others in known if cards & others}:
+                self._take_out(*key)
+        elif self._decisions is not None:
             self._decisions.forget(t, shoe, number)
-            self._logged -= count
-            self._lost = max(0.0, self._lost - lost)
+            self._log_changes += 1
+        self.refresh_soon()
+
+    def _take_out(self, shoe: int, number: int) -> None:
+        self._unwrite(shoe, number)
+        self.money.forget(shoe, number)
+        self._keep_money()
 
     @property
     def _unwritten(self) -> tuple[int, float]:
@@ -579,9 +804,9 @@ class Coach(QObject):
 
     def _save_settings(self) -> None:
         config = self.config
-        self._write("The settings could not be saved", lambda: settings.save(config))
+        self._with_files("The settings could not be saved", lambda: settings.save(config))
 
-    def _write(self, complaint: str, job: Callable[[], None]) -> None:
+    def _with_files(self, complaint: str, job: Callable[[], None]) -> None:
         def attempt() -> None:
             try:
                 job()
@@ -616,9 +841,79 @@ class Coach(QObject):
         self._covering = chosen is not None and any(
             _share_covered(zone, chosen.region, on_screen(window)) > _COVERS
             for zone in (chosen.dealer_zone, chosen.player_zone)
-            for window in (self.panel, self.pad)
+            for window in self._windows
             if window.isVisible()
         )
+
+    # .. the session report ..
+
+    def _open_report(self) -> None:
+        if self.report is None:
+            self.report = self._place(ReportWindow())
+            self._with_files("The earlier sessions could not be read", self._read_diary)
+        self._fill_report()
+        self.report.show()
+        self.report.raise_()
+
+    def _place[T: ToolWindow](self, window: T) -> T:
+        """A window that is opened for the first time."""
+        window.setWindowOpacity(self.config.ui.opacity)
+        window.place(None)
+        return window
+
+    def _fill_report(self) -> None:
+        what = played, _ = self.money.played, self._earlier
+        if what != self._reported:
+            self._reported = what
+            earlier, of_them = self._earlier
+            everything = reckon(played, since=of_them)
+            self.report.render(ReportState(reckon(played), self._started, earlier, everything))
+
+    def _read_diary(self) -> None:
+        """On the thread for files: a long diary takes a moment."""
+        sessions, of_them = [], Report()
+        for session in self._diary.earlier():
+            give_way()
+            sessions.append((session.started, reckon(session.rounds)))
+            of_them = reckon(session.rounds, since=of_them)
+        self._diary_read.emit(tuple(sessions), of_them)
+
+    def _know_earlier(self, sessions: tuple[tuple[float, Report], ...], of_them: Report) -> None:
+        self._earlier = sessions, of_them
+        self.refresh_soon()
+
+    # .. the review of the mistakes ..
+
+    def _open_review(self) -> None:
+        if self.review is None:
+            self.review = self._place(ReviewWindow())
+            self.review.command.connect(self.handle)
+        self._reviewed = None
+        self.review.show()
+        self.review.raise_()
+
+    def _read_log(self) -> None:
+        """Ask the log for the mistakes, if it holds something else than last time. It may take a moment."""
+        logging = self.config.learning.log_decisions
+        now = self._log_changes, logging
+        if now == self._reviewed:
+            return
+        self._reviewed = now
+        decisions = self._decisions
+
+        def read() -> None:
+            try:
+                session, everything = decisions.review(mine=True), decisions.review()
+            except Exception:
+                self._log_read.emit(ReviewState(logging=logging, unreadable=True))
+                raise
+            self._log_read.emit(ReviewState(session, everything, logging))
+
+        self._with_files("The log could not be read", read)
+
+    def _show_review(self, state: ReviewState) -> None:
+        if self.review is not None and not self._closed:
+            self.review.render(state)
 
     # .. showing ..
 
@@ -633,15 +928,21 @@ class Coach(QObject):
         self.money.round_is(session.numbers_on_table)
         forgotten = session.take_forgotten()
         self.money.follow(session.my_rounds(), self.config.rules, forgotten=forgotten)
-        self._keep_balance()
+        self._keep_money()
 
-    def _keep_balance(self) -> None:
+    def _keep_money(self) -> None:
+        """On file are the balance, for the next start, and the rounds it comes from, for the report."""
         money, bankroll = self.money, self.config.betting.bankroll
         kept = {"balance": money.balance, "bankroll": bankroll, "last": money.counted}
         text = json.dumps(kept | {"right_first": self.session.right_first})
         if text != self._kept:
             self._kept = text
-            self._write("The balance could not be saved", lambda: _replace_file(paths.bankroll_file(), text))
+            self._with_files(
+                "The balance could not be saved", lambda: paths.replace_file(paths.bankroll_file(), text)
+            )
+        if (played := money.played) != self._noted:
+            self._noted = played
+            self._with_files("The rounds could not be saved", lambda: self._diary.write(played))
 
     def refresh_soon(self) -> None:
         """Once, after everything that is happening right now."""
@@ -656,6 +957,10 @@ class Coach(QObject):
         state = self._state()
         self.panel.render(state)
         self.pad.render(state)
+        if self.report is not None and self.report.isVisible():
+            self._fill_report()
+        if self.review is not None and self.review.isVisible():
+            self._read_log()
         self.shown.emit(state)
 
     def _state(self) -> PanelState:
@@ -665,7 +970,18 @@ class Coach(QObject):
         queries = session.queries()
         for query in sorted(queries, key=lambda n: n != mine):  # the hand being played comes first
             brain.about_hand(queries[query])
-        hands = session.hand_views(self._advice, lambda query: brain.about_hand(query) is None)
+        asked = {n: self._question(n, query.cards) for n, query in queries.items()}
+        tested = {n: q for n, q in asked.items() if self.config.ui.test_me and q not in self._on_show}
+        hands = session.hand_views(
+            self._advice,
+            lambda query: brain.about_hand(query) is None,
+            {n: self.quiz.said(q) for n, q in tested.items()},
+        )
+        if self.config.ui.test_me:
+            self.quiz.judge(self._advice)
+            hands = tuple(self._ask_first(hands))
+        else:
+            self._on_show = {q for n, q in asked.items() if hands[n].advice or q in self._on_show}
         edge, edge_pending, bet = self._next_round()
         questions = session.questions()
         self._status = level, status = self._find_status()
@@ -703,7 +1019,23 @@ class Coach(QObject):
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,
+            test_me=self.config.ui.test_me,
+            score=self.quiz.score,
         )
+
+    def _ask_first(self, hands: Sequence[HandView]) -> Iterator[HandView]:
+        """Hold the advice back until the user has said what they would do."""
+        questions = [
+            self._question(n, [LABEL_TO_VALUE[c.label] for c in hand.cards]) for n, hand in enumerate(hands)
+        ]
+        halves = frozenset().union(*(asked.cards for asked in questions if len(asked.cards) == 1))
+        for asked, hand in zip(questions, hands, strict=True):
+            if hand.status == "waiting":
+                yield replace(hand, guess=self.quiz.split(asked, halves))
+            else:
+                known = asked in self._on_show or self.quiz.said(asked) is not None
+                hidden = hand.status == "playing" and not known
+                yield replace(hand, hidden=hidden, guess=self.quiz.guess(asked))
 
     def _should_shuffle(self) -> bool:
         """Alone at a shoe that has turned against the player, between two rounds."""
@@ -727,7 +1059,7 @@ class Coach(QObject):
             self._edge = answer if isinstance(answer, EdgeEstimate) else None
         bet = self._bet()
         if bet is not None and not self.session.cards_on_table:  # a bet is put down before the first card
-            self.money.offer(bet.stake)
+            self.money.offer(bet.stake, self._edge)
         return self._edge, answer is None, bet
 
     def _bet(self) -> BetAdvice | None:
@@ -745,7 +1077,7 @@ class Coach(QObject):
         if isinstance(answer, EdgeEstimate):
             self._edge = answer
         if (bet := self._bet()) is not None:
-            self.money.offer(bet.stake)
+            self.money.offer(bet.stake, self._edge)
 
     def _next_card(self) -> tuple[float, ...]:
         """The exact chance of every value, given all that is known."""
@@ -774,7 +1106,7 @@ class Coach(QObject):
             what = "A decision" if waiting == 1 else f"{waiting} decisions"
             return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
-            return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
+            return Level.WARN, "One of my windows covers part of the table. Please move it aside."
         if doubt := self.session.rules_doubt():
             return Level.WARN, doubt
         if self._teacher is not None:
@@ -782,13 +1114,6 @@ class Coach(QObject):
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
             return Level.OK, "No cards for a while. If the table has moved, choose it again in the menu."
         return Level.OK, ""
-
-
-def _replace_file(path: Path, text: str) -> None:
-    """All of it or nothing, also when the computer goes off in the middle."""
-    fresh = path.with_suffix(".new")
-    fresh.write_text(text, encoding="utf-8")
-    fresh.replace(path)
 
 
 def on_screen(window: QWidget) -> Rect:
@@ -805,6 +1130,13 @@ def _share_covered(zone: tuple[float, float, float, float], region: Rect, place:
     top, bottom = region.y + zone[1] * region.h, region.y + zone[3] * region.h
     wide, high = min(right, place.right) - max(left, place.x), min(bottom, place.bottom) - max(top, place.y)
     return max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top))
+
+
+def _goes_on(event: TableEvent) -> bool:
+    """Something that comes after my move, whichever it was. A neighbour may have been dealt his card before it."""
+    return isinstance(event, NewRound | ShuffleSeen) or (
+        isinstance(event, CardSeen) and event.zone is not Zone.OTHER
+    )
 
 
 def _doubtful(event: TableEvent) -> bool:

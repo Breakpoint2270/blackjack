@@ -1,5 +1,5 @@
 $ python -m blackjack_coach.engine.simulate counting --paths 10000 --rounds-per-path 10000 --seed 20261225
-commit 9239a02, started 2027-01-01 02:42:24 UTC
+commit eb550ba, started 2027-01-01 11:38:35 UTC
 Counting: Hi-Lo with index plays, bets by the same formula as in the app
 
 Rules    8 decks, dealer stands on soft 17, blackjack pays 1.5 to 1, no double after split, no
@@ -55,5 +55,5 @@ By true count before the deal (column "every round"; results in bets)
    >= +6     0.08%        100.85        +2.88%    +2.10% to +3.67%    +2.85%
 The engine column is what the bets are based on. It was worked out before the run, not from it.
 
-Time     17.1 s, 17.6 million rounds per second
-exit code 0, finished 2027-01-01 02:42:45 UTC
+Time     16.9 s, 17.8 million rounds per second
+exit code 0, finished 2027-01-01 11:38:55 UTC

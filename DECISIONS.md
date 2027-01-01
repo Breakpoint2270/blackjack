@@ -88,7 +88,21 @@ cards, because near zero the difference comes from which cards are left, not fro
   where Stand was advised. A table that has laid a double card on its side would do so again. Failing all that, the app
   takes the move it advised, as it does for insurance: you follow it as a rule, and taking the other one would leave
   the balance and the log wrong more often. A surrender or double taken this way is named above the last result, and
-  **Last round** has a key for the other reading, which rewrites the balance and the log.
+  **Last round** has a key for the other reading, which rewrites the balance and the log. Advice that the panel has not
+  shown, in test me, cannot have been followed. Then the plain move counts, a hit or a stand.
+* **Cards beat words.** If you say that you stood, doubled or gave up, and the screen then finds one more card on that
+  hand, the move you named was not made. The hand goes on, and the log has what the cards show. It is the same the other
+  way round: no hit or double without a card, if the dealer has played, and no split with fewer than four cards in the
+  end. With four or more the word stays, because then the split itself may have gone unseen. A card that you type in may
+  be one that was missed before you stood, so after "I stood" it joins the hand and the word stays. After a double or a
+  surrender no card can have been missed, so there it beats the word like one on the screen.
+* **A blackjack that the dealer finds by looking leaves no time for a move.** What you had said a moment before is then
+  what you decided, not what you did: no other move is read into the missing card. The round costs one bet, also after "I
+  give up" where the surrender is late. The log and the review keep your word, and so they do with any answer in test
+  me. An early surrender comes before he looks, so it is in time and costs half a bet. Where the dealer does not look,
+  there was time for every move, and the cards and words count as usual.
+* **What you say last about the same cards counts.** That puts a wrong key right, also when the hand was over by it: after
+  "I gave up" comes "I stood". The exception is a double whose card lies on its side, because that is no matter of words.
 * **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,
   the screen reports the round as over, for it cannot know better. When the cards turn up again in their places, it says
   that the round goes on, and they have the numbers that they had before. Cards that it has counted a second time by then,
@@ -303,7 +317,8 @@ cards, because near zero the difference comes from which cards are left, not fro
   had been beside another queen for some time could be taken for it, and one of the two was lost.
 * **The order of split hands is learned, not set.** The hand that gets its second card while another still waits for one
   is played first. There is no setting that the user could get wrong. Until the first split at a table the app assumes
-  the usual order, left to right.
+  the usual order, left to right. Hands that are filled within a second of each other were dealt at once. Then nothing
+  has been played yet, and the first one in that order comes first.
 * **Two split hands are called Left and Right.** "Hand 1" read as "the hand I play first", which at a table that plays
   from the right is the other one.
 
@@ -325,6 +340,72 @@ cards, because near zero the difference comes from which cards are left, not fro
   ruined. Betting by winning and losing streaks without counting lost 0.15 per round, and 616 of the 10,000 were
   ruined. The result of one hand says nothing about the next one, so streaks are not used.
 * **No setting to switch the balance off.** Correct it to the number you like, or change the bankroll in the settings.
+
+## Playing better
+
+* **Test me hides everything that gives the answer away:** the best move, the values, insurance and the bust chance. The
+  chance of each card next stays, because you could work that out yourself from the cards on the table.
+* **An answer is not a move.** What you say first about a hand is what you would do, whichever key you say it with. If it
+  is the best move, you will hardly do anything else, so it counts as done, too. If it is not, the panel has just named
+  a better one. Taking your answer for the move then booked doubles and surrenders that never happened. So the app waits
+  for the cards, or for you to say it once more. Where the maths has no answer, or the next card comes before it is
+  ready, nobody has named a better move, and your word counts at once. Another player's card is no such sign.
+* **A right answer counts as done for the cards it was about, and for no others.** When one of them turns out to be another
+  card before the game has gone on, the hand is open again and the app asks again. The game has gone on as soon as you or
+  the dealer get one more card, or you have said something about another of your hands. What you say with **I did** is
+  different: you know what you have done, whatever the cards are called.
+* **A double click is one click.** In test me the first click on a key is the answer, and a second one would say that you
+  have done it, or answer the question about the next split hand. So nothing that is said about a move counts within the
+  time of a double click after an answer. Your system sets that time, about half a second.
+* **An answer belongs to the cards it was given for.** A new card is a new question, and the same cards are not asked
+  about twice, also when the round gets another number because a shuffle was missed. It is judged by the cards that were
+  out when you gave it, so a card that somebody gets afterwards does not make it wrong. If something had covered the table
+  and the round is in the log already, it is logged anew with the answer.
+* **What you have seen is not asked.** That goes for a hand whose best move was on the panel before test me was switched
+  on, also if it was switched off for a moment only.
+* **Undo takes an answer back,** and leaves the cards alone. It does not count then, but the hand is not asked about
+  again if the best move has been shown.
+* **The log keeps what you said, the money follows what was done.** After the panel has shown the best move, playing it
+  says nothing about what you know. The balance and the mistakes in the session report go by the table, though: a bad
+  answer costs nothing if the right move is played.
+* **The review shows all sessions first.** One session has hardly enough moves for a habit. It asks the log only while
+  its window is open, and only when something was written there, on the thread that works with files.
+* **Habits are grouped by hand, dealer's card, your move and the best one.** Standing on 16 against a 10 where the count
+  said hit, and hitting it where the count said stand, are two different mistakes.
+* **The practice asks for real hands from the log,** with the values from then. Nothing is worked out anew, so the
+  answer is the same as on the day, also after an update or under other rules. What you answer is not logged: a move
+  that the window has just explained to you is no decision at the table. What was wrong comes again at the end, and only
+  first answers count for the score.
+* **A round that was read wrong can be taken out of the log for good,** with all its moves, since none of them was made
+  with the cards that the log names. It takes two clicks. For a round of the present session, the report forgets its
+  mistakes, too, also if the round was put right in the meantime and stands in the log with other moves or another
+  number. The reports of earlier sessions keep theirs: their files are not rewritten.
+* **The report takes a result apart into three:** what the bets were worth when they were made, what the moves gave up,
+  and the rest, which is luck. The worth of a bet is the edge of the next round that the panel showed at the deal. The
+  round that begins before the maths is ready takes the edge of its neighbour.
+* **The range of normal luck is 1.96 standard deviations either way,** from the variance of each round and the bet on it.
+  In made-up sessions (4,000 each of 5, 20 and 60 rounds, 1,500 of 200) between 93% and 97% of the results ended
+  inside, with equal bets and with very different ones. For one or two rounds it is only a rough guide.
+* **"Rounds before skill weighs as much as luck"** is what card counters call N0: the variance divided by the square of
+  the average. From 20 rounds on the report names it, rounded to two figures, because an estimate has no more to offer.
+* **Rounds with an unknown end are left out and counted.** They are not left out by chance: that you bust always shows,
+  while other ends may not, so what is left looks worse than it was. If more than a tenth of the rounds is missing, the
+  report gives no verdict on luck.
+* **Moves that were not logged are counted, too.** While the log is off nobody knows what a move gave up, so a mistake
+  ends up among the luck. The report says how many such moves there are. If they are more than a tenth, it gives neither
+  a verdict on luck nor an outlook.
+* **The bet is taken as suggested unless you name another one,** and the report says so below the chart.
+* **Correcting the balance by hand is not part of the report.** It is neither a bet nor luck.
+* **A session is one start of the app.** Each has a small file of its own in the folder `sessions`, written anew after
+  every round, so that a crash or a damaged file costs one session at the most. The report reads the others when it is
+  first opened, in small steps, so that the panel does not stand still: 200 sessions of 100 rounds take a second. A file
+  that makes no sense is passed over with a line in `app.log`.
+* **"This session" in the review is what this copy of the app has logged,** known by the lines it has written and not by
+  the time. So neither a clock that is set back nor a second copy of the app changes it.
+* **The chart has no colours,** because a colour on the panel always means a move. The result is a bright line, what was
+  to be expected a dashed one (the worth of the bets less the mistakes), the range of luck a shaded area.
+* **New windows open where they cover the least of the others:** the right-hand corners first, then further left. Their
+  places are not kept for the next start, since they are opened now and then.
 
 ## Technology
 

@@ -13,17 +13,23 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton
 
+from blackjack_coach import engine
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
+    AnswerMove,
     AppCommand,
     BetAdvice,
     CorrectCard,
     EdgeEstimate,
+    Guess,
+    HandQuery,
     LastRound,
     Level,
     Mode,
     PanelState,
+    PickHand,
+    Rules,
     ShuffleQuestion,
 )
 from blackjack_coach.ui.panel import SidePanel
@@ -59,6 +65,13 @@ IMPORTANT = {
     "waiting-manual": ["Dealing", "Enter the dealer's card"],
     "waiting-screen": ["Dealing", "Waiting for the dealer's card"],
     "thinking": ["Thinking", "18 against 10"],
+    "test-me": ["Your move?", "16 against 10", "Tap what you would do", "Test me: 7 of 9 right"],
+    "test-me-answered": [
+        "Stand",
+        "You said hit. Stand is 0.006 better.",
+        "EV −0.555",
+        "Test me: 7 of 10 right",
+    ],
     "stand": ["Stand", "EV −0.555", "16 against 10", "−0.561", "−1.123", "62.0%", "22.3%", "maths engine"],
     "double": ["Double", "EV +0.737", "11 against 6", "+0.368", "−0.136", "0.0%", "43.2%"],
     "soft-hit": ["Hit", "Soft 18 against 9", "Soft 18"],
@@ -300,6 +313,21 @@ class TestHeader:
         )
         assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
 
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            lambda: engine.next_round_edge((9, 0, 0, 0, 0, 0, 0, 0, 0, 2), Rules()),
+            lambda: engine.advise(HandQuery((10, 6), 1, (0,) * 9 + (20,)), Rules()),
+        ],
+        ids=["hardly a card left", "a certain blackjack"],
+    )
+    def test_says_in_full_why_the_maths_has_no_answer(self, panel, qapp, ask):
+        with pytest.raises(ValueError) as refusal:
+            ask()
+        panel.render(PanelState(level=Level.WARN, status=str(refusal.value)))
+        qapp.processEvents()
+        assert overflow(panel) == []
+
     def test_menu_offers_every_command_of_the_app(self, panel):
         actions = [a for a in panel.header.menu.actions() if not a.isSeparator()]
         for action in actions:
@@ -307,6 +335,9 @@ class TestHeader:
         assert panel.got == [
             AppCommand.MODE_SCREEN,
             AppCommand.MODE_MANUAL,
+            AppCommand.TEST_ME,
+            AppCommand.REVIEW,
+            AppCommand.REPORT,
             AppCommand.CALIBRATE,
             AppCommand.RETRAIN,
             AppCommand.SETTINGS,
@@ -510,6 +541,36 @@ def test_the_four_split_hands_show_their_own_advice(panel, samples):
     assert lit == [False, True, False, False], "only the hand being played has the bar at its left"
 
 
+def test_a_split_hand_is_picked_by_the_move_beside_it(panel, samples, qtbot):
+    panel.render(samples["four-hands"])
+    tag = key(panel, "Hand 3: Hit")
+    assert tag.toolTip() == "Go to this hand"
+    with qtbot.waitSignal(panel.command, timeout=1000) as said:
+        tag.click()
+    assert said.args == [PickHand(2)]
+
+
+@pytest.mark.parametrize("status", ["done", "bust", "21"])
+def test_a_split_hand_that_is_over_cannot_be_picked(panel, samples, qtbot, status):
+    """There is nothing to see there, and the next card that is typed would go to it."""
+    state = samples["four-hands"]
+    over = replace(state.hands[0], status=status, advice=None)
+    panel.render(replace(state, hands=(over, *state.hands[1:])))
+    tag = panel.table.mine[0].tag
+    assert not tag.isEnabled() and tag.toolTip() == ""
+    with qtbot.assertNotEmitted(panel.command):
+        tag.click()
+    panel.render(state)
+    assert tag.isEnabled()
+
+
+def test_a_split_hand_that_i_have_not_answered_yet_says_so(panel, samples):
+    state = samples["four-hands"]
+    asked = tuple(replace(hand, hidden=True) for hand in state.hands)
+    panel.render(replace(state, test_me=True, hands=asked))
+    assert key(panel, "Hand 3: your move?").text() == "?"
+
+
 class TestWhyTheMoveIsNotTheBooks:
     def state(self, basic, true_count=3.0):
         ready = sixteen_against_ten()
@@ -538,3 +599,84 @@ class TestWhyTheMoveIsNotTheBooks:
         qapp.processEvents()
         assert overflow(panel, may_be_cut=(panel.footer.status,)) == []
         assert any(t.endswith(": hit.") for t in texts(panel))
+
+
+class TestTestMe:
+    """The best move is held back until the user has said what they would do."""
+
+    FIVE = {
+        Action.SURRENDER: -0.5,
+        Action.SPLIT: -0.508,
+        Action.HIT: -0.549,
+        Action.STAND: -0.562,
+        Action.DOUBLE: -1.124,
+    }
+
+    def held_back(self, **more):
+        ready = sixteen_against_ten(test_me=True)
+        return replace(ready, hands=(replace(ready.hands[0], hidden=True, **more),))
+
+    def eights(self):
+        answer = advice(("8", "8"), "10", self.FIVE, insurance=0.05)
+        view = hand("8", "8", advice=answer, hidden=True)
+        return PanelState(test_me=True, hands=(view,), dealer=cards("K", first_id=90))
+
+    def moves(self, panel):
+        return {k.text(): k.geometry() for k in panel.options.keys if not k.isHidden()}
+
+    def test_the_moves_are_keys_and_no_number_gives_the_answer_away(self, panel):
+        panel.render(self.held_back())
+        assert list(self.moves(panel)) == ["Hit", "Stand", "Double"]  # not by what they are worth
+        assert all(row.isHidden() for row in panel.options.rows)
+        shown = texts(panel)
+        assert "Your move?" in shown and "Tap what you would do" in shown
+        assert not any("0.5" in text or "61.6" in text or "23.0" in text for text in shown)
+        assert overflow(panel) == []
+
+    def test_every_move_has_its_own_place(self, panel):
+        panel.render(self.eights())
+        five = self.moves(panel)
+        assert list(five) == ["Hit", "Stand", "Double", "Split", "Surrender"]
+        assert panel.insurance.isHidden()  # to take it or not is said afterwards, too
+        assert overflow(panel) == [] and hard_to_read(panel) == []
+        height = panel.options.height()
+        panel.render(replace(self.eights(), hands=(replace(self.eights().hands[0], hidden=False),)))
+        assert panel.options.height() == height and not panel.insurance.isHidden()
+        panel.render(self.held_back())
+        three = self.moves(panel)
+        assert all(three[move] == five[move] for move in three)
+
+    def test_a_tap_is_an_answer(self, panel):
+        panel.render(self.held_back())
+        QTest.mouseClick(key(panel, "I would stand"), LEFT_BUTTON)
+        assert panel.got == [AnswerMove(Action.STAND)]
+
+    def test_after_the_answer_the_numbers_are_back_with_what_was_said(self, panel):
+        guess = Guess(Action.DOUBLE, Action.HIT, 0.536)
+        ready = sixteen_against_ten(test_me=True, score=(0, 1))
+        panel.render(replace(ready, hands=(replace(ready.hands[0], guess=guess),)))
+        assert self.moves(panel) == {}
+        shown = texts(panel)
+        assert "Hit" in shown and "You said double. Hit is 0.536 better." in shown
+        assert "Test me: 0 of 1 right" in shown
+        assert overflow(panel) == []
+
+    def test_what_was_shown_before_does_not_show_while_the_maths_is_busy(self, panel):
+        panel.render(self.held_back())
+        panel.render(self.held_back(advice=None, pending=True))  # another player's card
+        assert list(self.moves(panel)) == ["Hit", "Stand", "Double"]
+        assert not any("0.5" in text for text in texts(panel))
+
+    def test_a_split_hand_that_is_not_answered_shows_no_move(self, panel):
+        ready = sixteen_against_ten(test_me=True)
+        other = replace(ready.hands[0], hidden=True, from_split=True)
+        panel.render(replace(ready, hands=(replace(ready.hands[0], from_split=True), other)))
+        assert key(panel, "Left: Hit").text() == "Hit"
+        assert key(panel, "Right: your move?").text() == "?"
+
+    def test_the_menu_shows_whether_it_is_on(self, panel):
+        item = next(a for a in panel.header.menu.actions() if a.text() == "Test me")
+        panel.render(PanelState(test_me=True))
+        assert item.isCheckable() and item.isChecked()
+        panel.render(PanelState())
+        assert not item.isChecked()

@@ -9,7 +9,7 @@ import pytest
 
 from blackjack_coach.interfaces import Action, HandQuery, Rules, full_shoe
 from blackjack_coach.verify import end_to_end
-from blackjack_coach.verify.judge import Painted, in_any_order, judge, moments, read_log
+from blackjack_coach.verify.judge import Files, Painted, in_any_order, judge, moments, read_files
 from blackjack_coach.vision.mock import game as g
 
 
@@ -26,13 +26,13 @@ def session(qapp_cls, tmp_path_factory):
         end_to_end.rest(0.3)
         witness.stop()
         coach.close()
-        log = read_log(home / "decisions.sqlite")
+        files = read_files(home)
     assert typist.slips > 0
-    return typist.facts, witness.painted, log, coach.config
+    return typist.facts, witness.painted, files, coach.config
 
 
-def failed(facts: Sequence[dict], painted: Sequence[Painted], log: Sequence[dict], config) -> set[str]:
-    checks = judge(moments(facts, config.rules.decks), painted, log, config, typed=True)
+def failed(facts: Sequence[dict], painted: Sequence[Painted], files: Files, config) -> set[str]:
+    checks = judge(moments(facts, config.rules.decks), painted, files, config, typed=True)
     for check in checks:
         print(check)
     return {c.name for c in checks if not c.passed}
@@ -62,10 +62,10 @@ class TestItWouldNotice:
         assert failed(facts, other, *rest) == {"balance"}
 
     def test_a_round_for_which_no_bet_was_shown(self, session):
-        facts, painted, log, config = session
+        facts, painted, files, config = session
         full = full_shoe(config.rules.decks)
         hasty = [p for p in painted if p.state.bet is None or p.unseen != full]
-        assert "balance" in failed(facts, hasty, log, config)
+        assert "balance" in failed(facts, hasty, files, config)
 
     def test_a_balance_that_changed_after_the_last_round(self, session):
         facts, painted, *rest = session
@@ -75,7 +75,7 @@ class TestItWouldNotice:
 
     def test_a_double_that_lay_on_its_side_and_was_counted_once(self, session):
         """On the screen a double that stands like any card may be taken for a hit, one on its side may not."""
-        facts, painted, log, config = session
+        facts, painted, files, config = session
         won = [f["units"] for f in facts if f["type"] == "round_end"]
         n = nth(facts, "round_end", next(n for n, units in enumerate(won) if abs(units[0]) == 1))
         units, doubled = facts[n]["units"], facts[n]["doubled"]
@@ -84,7 +84,7 @@ class TestItWouldNotice:
             told = twice | {"turned": [sideways, *[False] * len(units[1:])]}
             happened = moments([*facts[:n], told, *facts[n + 1 :]], config.rules.decks)
             (balance,) = (
-                c for c in judge(happened, painted, log, config, typed=False) if c.name == "balance"
+                c for c in judge(happened, painted, files, config, typed=False) if c.name == "balance"
             )
             assert balance.passed is not sideways, balance
 
@@ -147,7 +147,8 @@ class TestItWouldNotice:
 
     @pytest.mark.parametrize("wrong", ["missing", "another move", "another price"])
     def test_a_decision_log_with_mistakes(self, session, wrong):
-        facts, painted, log, config = session
+        facts, painted, files, config = session
+        log = files.decisions
         n = next(n for n, row in enumerate(log) if row["situation"] != "insurance")
         row = log[n]
         other = "stand" if row["chosen"] != "stand" else "hit"
@@ -156,18 +157,54 @@ class TestItWouldNotice:
             "another move": [row | {"chosen": other}],
             "another price": [row | {"ev_loss": row["ev_loss"] + 0.001}],
         }[wrong]
-        assert failed(facts, painted, [*log[:n], *instead, *log[n + 1 :]], config) == {"decision log"}
+        changed = replace(files, decisions=[*log[:n], *instead, *log[n + 1 :]])
+        assert "decision log" in failed(facts, painted, changed, config)
+
+    @pytest.mark.parametrize(
+        "wrong",
+        [
+            lambda r: [],
+            lambda r: [r, replace(r, number=99)],
+            lambda r: [replace(r, net=r.net + 5.0)],
+            lambda r: [replace(r, net=None)],
+            lambda r: [replace(r, stake=r.stake + 5.0, net=r.net * (1 + 5.0 / r.stake))],
+            lambda r: [replace(r, edge=r.edge + 0.0001)],
+            lambda r: [replace(r, edge=None, variance=None)],
+            lambda r: [replace(r, moves=r.moves + 1)],
+            lambda r: [replace(r, mistakes=r.mistakes + 1)],
+            lambda r: [replace(r, ev_lost=r.ev_lost + 0.001)],
+        ],
+        ids=[
+            "missing",
+            "one too many",
+            "net",
+            "no net",
+            "bet",
+            "odds",
+            "no odds",
+            "moves",
+            "mistakes",
+            "cost",
+        ],
+    )
+    def test_a_session_report_with_mistakes(self, session, wrong):
+        facts, painted, files, config = session
+        first, *others = files.rounds
+        assert failed(facts, painted, replace(files, rounds=[*wrong(first), *others]), config) == {"report"}
 
 
 def test_moves_that_look_the_same_on_the_screen_are_told_apart_only_there(session):
     """A double and a hit look alike on the screen, but not on the pad."""
-    facts, painted, log, config = session
+    facts, painted, files, config = session
     n = nth(facts, "decision", 0)
     hit = next(i for i, f in enumerate(facts) if f["type"] == "decision" and f["action"] is Action.HIT)
     changed = [*facts[:hit], facts[hit] | {"action": Action.DOUBLE}, *facts[hit + 1 :]]
     assert n <= hit
     happened = moments(changed, config.rules.decks)
-    typed, seen = (judge(happened, painted, log, config, typed=typed)[-1] for typed in (True, False))
+    typed, seen = (
+        next(c for c in judge(happened, painted, files, config, typed=typed) if c.name == "decision log")
+        for typed in (True, False)
+    )
     assert not typed.passed and seen.passed and "1 could be a hit or a double" in seen.says
 
 

@@ -841,11 +841,11 @@ class Coach(QObject):
         if now == self._reviewed:
             return
         self._reviewed = now
-        decisions, started = self._decisions, self._started
+        decisions = self._decisions
 
         def read() -> None:
             try:
-                session, everything = decisions.review(since=started), decisions.review()
+                session, everything = decisions.review(mine=True), decisions.review()
             except Exception:
                 self._log_read.emit(ReviewState(logging=logging, unreadable=True))
                 raise

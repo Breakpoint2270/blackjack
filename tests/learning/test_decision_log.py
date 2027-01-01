@@ -193,13 +193,31 @@ class TestReview:
         got = log.review(n=3)
         assert (len(got.habits), len(got.worst), got.decisions) == (3, 3, 7)
 
-    def test_only_what_was_decided_since(self, log):
-        log.record(costing(0.30, t=100.0, cards=(10, 2)))
-        log.record(costing(0.06, t=200.0))
-        log.record(decision(t=300.0, chosen=H))
-        got = log.review(since=200.0)
-        assert (got.decisions, got.best, got.ev_lost) == (2, 1, pytest.approx(0.06))
-        assert [k.hand for k in got.habits] == ["hard 16"] and [d.t for d in got.worst] == [200.0]
+    def test_only_what_was_recorded_here(self, log, path):
+        """Not by the clock, which can be set back, and a second copy of the app writes into the same file."""
+        with closing(DecisionLog(path)) as other:
+            other.record(costing(0.30, t=100.0, cards=(10, 2)))
+            assert other.review(mine=True).decisions == 1
+            log.record(costing(0.06, t=200.0))
+            other.record(costing(0.40, t=300.0, cards=(10, 3)))
+            assert other.review(mine=True).decisions == 2
+            log.record(decision(t=50.0, chosen=H))
+            got = log.review(mine=True)
+            assert (got.decisions, got.best, got.ev_lost) == (2, 1, pytest.approx(0.06))
+            assert [k.hand for k in got.habits] == ["hard 16"] and [d.t for d in got.worst] == [200.0]
+            assert log.review().decisions == 4
+
+    def test_what_was_taken_out_is_not_mixed_up_with_what_takes_its_place(self, log, path):
+        with closing(DecisionLog(path)) as other:
+            for one, another in ((log, other), (other, log)):
+                one.record(costing(0.06, t=200.0))
+                one.forget(200.0, 2, 17)
+                assert one.review() == Review()
+                another.record(costing(0.30, t=100.0))
+                assert another.review(mine=True).decisions == 1
+                assert one.review(mine=True) == Review()
+                another.forget(100.0, 2, 17)
+                assert another.review() == Review()
 
     def test_nothing_on_file(self, log):
         assert log.review() == Review()
@@ -510,6 +528,19 @@ class TestDamage:
         with open(path, "r+b") as f:
             f.seek(start)
             f.write(data)
+
+    def test_nothing_recorded_before_the_damage_counts_as_recorded_here(self, path):
+        log = DecisionLog(path)
+        for n in range(3):
+            log.record(decision(t=float(n)))
+        assert log.review(mine=True).decisions == 3
+        with pytest.raises(sqlite3.ProgrammingError):
+            log._ask(lambda db: db.close())  # it lets go of the file
+        for old in path.parent.glob("decisions.sqlite*"):
+            old.write_text("garbage")
+        log.record(decision())
+        assert log.review(mine=True).decisions == log.review().decisions == 1
+        log.close()
 
     @pytest.mark.parametrize("damage", ["garbage", "header", "middle", "half"])
     def test_a_damaged_file_is_set_aside_and_a_new_one_started(self, path, damage, caplog):

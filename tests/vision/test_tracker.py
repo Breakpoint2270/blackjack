@@ -642,6 +642,14 @@ def test_no_card_is_changed_while_nobody_knows_why_the_total_before_did_not_fit(
     assert other.label == "Q"
 
 
+def test_a_total_that_fits_counts_whatever_the_one_before_was():
+    table = Table()
+    table.show("10p@500,400 9d@500,100", pictures=12)
+    assert says(table, "14", "10") == []
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    assert [e.label for e in says(table, "16", "10", "6")] == ["6"]  # no longer in doubt
+
+
 def test_a_pair_is_a_pair_whatever_one_of_its_cards_reads_as():
     table = Table()
     table.show("6p@500,400? Qp@520,400 9d@500,100", pictures=12)

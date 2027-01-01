@@ -187,6 +187,42 @@ def test_a_card_that_was_missed_before_is_still_the_one_that_is_missing():
     assert question.fix == CorrectCard(3, "7") or question.fix == AddCard(7, Zone.PLAYER, hand=0)
 
 
+@pytest.mark.parametrize(
+    ("before", "makes"),
+    [
+        ((TWO, HandTotal((1, 3), "9"), AddCard(5)), 16),  # I have added it
+        ((HandTotal((1,), "7"), TWO, HandTotal((1, 3), "4")), 11),  # there was none, as the next total says
+    ],
+)
+def test_once_a_missed_card_is_there_the_next_fault_is_another_one(before, makes):
+    """A 2 and a 2. Then a 7 comes that reads as another 2."""
+    third = seen(4, "2", candidates=(("2", 0.97), ("7", 0.03)))
+    s = play(screen(), seen(1, "2"), DEALERS, *before, third, HandTotal((1, 3, 4), str(makes)))
+    [question] = asked(s)
+    assert question.fix == CorrectCard(4, "7")
+
+
+def test_a_card_has_only_made_a_total_if_that_did_fit():
+    two = seen(3, "2", candidates=(("2", 0.97), ("7", 0.03)))
+    [question] = asked(play(screen(), MINE, DEALERS, two, HandTotal((1, 3), "17")))
+    assert question.fix == CorrectCard(3, "7")
+
+
+def test_a_card_that_reads_as_something_else_by_now_has_not_made_the_total_before():
+    """The 2 made 12 with the 10. Since then it reads as a 7, and a 5 has come."""
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"))
+    play(s, CardRelabelled(3, "7"), seen(4, "5"))
+    [question] = asked(play(s, HandTotal((1, 3, 4), "17")))
+    assert question.fix == CorrectCard(3, "2")
+
+
+def test_a_card_that_i_have_added_by_mistake_is_found_by_the_next_total():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), AddCard(5))
+    mistake = s.hand_views(lambda _: None)[0].cards[-1]
+    [question] = asked(play(s, seen(4, "3"), HandTotal((1, 3, 4), "15")))
+    assert question.fix == CorrectCard(mistake.card_id, None)
+
+
 def test_a_card_that_is_none_does_not_count():
     s = play(screen(), *DEAL, seen(4, "5"), CorrectCard(4, None), HandTotal((1, 3, 4), "12"))
     assert asked(s) == []

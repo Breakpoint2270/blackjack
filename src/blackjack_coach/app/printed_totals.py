@@ -51,7 +51,7 @@ class _Said:
     total: HandTotal
     #: The cards that the user had typed in by then. Others, which came later, may not be in it.
     typed: frozenset[int]
-    #: An earlier total of this hand has told that this card was missed.
+    #: An earlier total of this hand has told that this card was missed, and the user has not added any since then.
     missed: str | None = None
 
 
@@ -65,10 +65,12 @@ class PrintedTotals:
         """The table prints this beside a hand now. ``hands``: those that lie there."""
         if said.cards:
             before = self._said.pop(said.cards[0], None)
-            typed = frozenset(c.view.card_id for hand in hands for c in hand.cards if c.view.typed)
-            now = _Said(said, typed, before.missed if before is not None else None)
+            now = _Said(said, frozenset(c.view.card_id for hand in hands for c in hand.cards if c.view.typed))
             for hand in hands:
                 if any(c.view.card_id == said.cards[0] for c in hand.cards):
+                    added = {c.view.card_id for c in hand.cards if c.view.typed}
+                    if before is not None and added <= before.typed:
+                        now = replace(now, missed=before.missed)
                     question = self._compare(hand, now)
                     fix = question.fix if question is not None else None
                     now = replace(now, missed=value_label(fix.value) if isinstance(fix, AddCard) else None)

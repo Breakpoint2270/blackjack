@@ -118,3 +118,8 @@ def test_the_monitors_are_not_looked_up_for_every_black_picture(screens, monkeyp
             grabber.grab(Rect(100, 100, 600, 400))
             now[0] += 1 / 15
     assert len(made) == 1 + 2, "4 seconds, looked up every 2"
+
+
+def test_all_screens_are_known_one_by_one(screens):
+    with ScreenGrabber() as grabber:
+        assert grabber.screens() == [Rect(0, 0, 1920, 1080), Rect(-1280, 200, 1280, 720)]

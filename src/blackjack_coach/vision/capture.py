@@ -28,6 +28,10 @@ class ScreenGrabber:
         self._screen = mss.MSS()
         self._looked = 0.0
 
+    def screens(self) -> list[Rect]:
+        """Each monitor, as they were when this was created."""
+        return [Rect(m["left"], m["top"], m["width"], m["height"]) for m in self._screen.monitors[1:]]
+
     def grab(self, region: Rect) -> np.ndarray:
         """The region as it looks now. Parts that lie outside the screen are black.
 

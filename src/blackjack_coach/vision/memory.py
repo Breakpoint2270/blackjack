@@ -78,6 +78,34 @@ _EVERY = 1.0
 
 
 @dataclass(frozen=True, slots=True, eq=False)
+class TableLook:
+    """What a table looks like without cards. Kept in a file, it tells on another day which table it is."""
+
+    picture: np.ndarray  # BGR
+    #: Not known is what a card or one of our own windows has always covered.
+    known: np.ndarray
+
+    def as_png(self) -> bytes:
+        """What is not known is transparent."""
+        known = self.known.astype(np.uint8) * 255
+        ok, content = cv2.imencode(".png", np.dstack([self.picture, known]))
+        if not ok:
+            raise ValueError("The picture of the table could not be written")
+        return content.tobytes()
+
+    @classmethod
+    def from_png(cls, content: bytes) -> TableLook | None:
+        """None if that is not such a picture."""
+        try:
+            picture = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_UNCHANGED)
+        except cv2.error:
+            return None
+        if picture is None or picture.dtype != np.uint8 or picture.ndim != 3 or picture.shape[2] != 4:
+            return None
+        return cls(picture[:, :, :3].copy(), picture[:, :, 3] > 0)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
 class _Details:
     """The fine details of a picture: where they are, how bright, and in which part of the table."""
 
@@ -215,8 +243,11 @@ class TableMemory:
     ``covered`` are always the places in the picture where our own windows are.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, look: TableLook | None = None) -> None:
+        """Is it known from another day what the table looks like?"""
         self.forget()
+        if look is not None:
+            self._print = _Print.of(look.picture, look.known)
 
     def forget(self) -> None:
         """What was seen until now is not the table. The next picture to ``remember`` shows it."""
@@ -231,6 +262,13 @@ class TableMemory:
         self._least = _IN_PLACE
         #: There was only a little print, it is gone now, and it is nowhere else.
         self._little_is_gone = False
+
+    @property
+    def look(self) -> TableLook | None:
+        """What the table looks like, as far as it is known. None if there is too little print on it to tell it by. For
+        any thread."""
+        known = self._print
+        return None if known is None or not known.enough else TableLook(known.table, known.known)
 
     @property
     def dark(self) -> bool:

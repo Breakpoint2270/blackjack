@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from blackjack_coach.interfaces import Rect
-from blackjack_coach.vision.memory import TableMemory
+from blackjack_coach.vision.memory import TableLook, TableMemory
 from blackjack_coach.vision.mock.play import mock_scene
 
 WIDTH, HEIGHT = 1100, 720
@@ -449,3 +449,39 @@ def test_a_tiny_region_is_no_problem():
     memory.in_place(wide[:60, :60])
     memory.find(wide, (60, 60))
     assert not memory.laid_over(wide[60:120, 60:120])(Rect(70, 70, 5, 5))
+
+
+def test_what_the_table_looks_like_is_known_to_the_next_memory(moment):
+    """So that the app knows its table again on another day, wherever that is by then."""
+    assert TableMemory().look is None
+    look = memory_of(moment).look
+    assert look is not None and look.picture.shape == moment.picture.shape
+    assert not look.known[moment.cards[0].y + 5, moment.cards[0].x + 5], "nobody knows what is under a card"
+    memory = TableMemory(look)
+    assert memory.in_place(moment.picture)
+    assert not memory.in_place(region(desk(None)))
+    assert memory.find(desk(moment.picture, 90, -60), WAS) == (WAS[0] + 90, WAS[1] - 60)
+
+
+def test_a_look_says_nothing_if_hardly_anything_is_printed_on_the_table():
+    memory = TableMemory()
+    memory.remember(np.full((HEIGHT, WIDTH, 3), FELT, np.uint8), 0.0)
+    assert memory.look is None
+
+
+def test_a_look_can_be_kept_in_a_file(moment):
+    look = memory_of(moment).look
+    again = TableLook.from_png(look.as_png())
+    assert np.array_equal(again.known, look.known)
+    assert np.array_equal(again.picture[look.known], look.picture[look.known])
+
+
+@pytest.mark.parametrize("damaged", [b"", b"no picture", None])
+def test_a_damaged_file_says_nothing(moment, damaged):
+    content = memory_of(moment).look.as_png()[:900] if damaged is None else damaged
+    assert TableLook.from_png(content) is None
+
+
+def test_a_picture_without_the_known_part_is_no_look(moment):
+    ok, plain = cv2.imencode(".png", moment.picture)
+    assert ok and TableLook.from_png(plain.tobytes()) is None

@@ -630,7 +630,7 @@ class Coach(QObject):
     def _count_money(self) -> None:
         """Before the panel is shown again, so that the next bet is sized from what is left."""
         session = self.session
-        self.money.round_is((session.shoe, session.round), begun=session.cards_on_table)
+        self.money.round_is(session.numbers_on_table)
         forgotten = session.take_forgotten()
         self.money.follow(session.my_rounds(), self.config.rules, forgotten=forgotten)
         self._keep_balance()

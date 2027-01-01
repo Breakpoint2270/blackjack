@@ -140,7 +140,7 @@ class Asked:
 
 
 class Bankroll:
-    """Feed it the bet that is suggested before a round is dealt (``offer``), which round is on the table
+    """Feed it the bet that is suggested before a round is dealt (``offer``), what cards are on the table
     (``round_is``), and the rounds that the game knows (``follow``).
 
     ``counted``: the round that was counted last before the app was closed. It may still lie on the table when the
@@ -166,7 +166,7 @@ class Bankroll:
         self._now = itertools.count()
         self._named_before: set[int] = set()  # and those of a round that had not begun when they did
         self._offer = 0.0  # suggested for the round on the table, or else for the next one; 0 to sit out
-        self._offers: dict[tuple[int, int], float] = {}  # for each round that has begun
+        self._offers: dict[int, float] = {}  # for each round that has begun, by the id of its first card
         self._said: float | None = None  # what the user says the next round's bet is
         #: Bet and cards of a round that is gone, and whether the user had named the bet.
         self._taken_back: tuple[float, Cards, bool] | None = None
@@ -213,17 +213,16 @@ class Bankroll:
         """The panel suggests this bet for the next round. 0: sit it out."""
         self._offer = stake
 
-    def round_is(self, number: tuple[int, int], *, begun: bool) -> None:
-        """This round, by shoe and number, is on the table, or comes next.
+    def round_is(self, ids: Sequence[int]) -> None:
+        """The round on the table has these cards, whoever got them: all the ids that they have had, in the order of the
+        deal. None: the next round has not begun.
 
-        I bet before the first card is dealt, whoever gets it. So what was suggested then holds for the round, also if it
-        seemed to be over for a while because something covered the table.
+        I bet before the first card is dealt. So what was suggested then holds for the round, also if it seemed to be
+        over for a while because something covered the table.
         """
-        self._offers = {
-            n: stake for n, stake in self._offers.items() if n < number or (begun and n == number)
-        }
-        if begun:
-            self._offer = self._offers.setdefault(number, self._offer)
+        if ids:
+            first = next((i for i in self._offers if i in ids), ids[0])
+            self._offer = self._offers.setdefault(first, self._offer)
 
     def about(self) -> Asked:
         """What a question about the bet is about right now."""

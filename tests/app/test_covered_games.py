@@ -1,7 +1,7 @@
 """Random games over which windows pass, and the same games without a window.
 
-Whatever a window hides, for however long, and whatever I click, bet and undo in between: once everything is in sight
-again, the panel, the log and the balance show what they would have shown without it.
+Whatever a window hides, for however long, and whatever I click, bet and undo in between, and also if I choose the
+table again: once everything is in sight, the panel, the log and the balance show what they would have shown without it.
 """
 
 import random
@@ -10,8 +10,10 @@ from dataclasses import replace
 
 import pytest
 
+from blackjack_coach.app.eyes import _MORE_PICTURES, _Looker
 from blackjack_coach.app.money import Bankroll
 from blackjack_coach.app.session import GameSession
+from blackjack_coach.config import VisionConfig
 from blackjack_coach.interfaces import (
     LABEL_TO_VALUE,
     Action,
@@ -31,11 +33,27 @@ from blackjack_coach.interfaces import (
     Zone,
 )
 
-from ..vision.test_tracker import Rect, under
+from ..vision.test_tracker import Rect, Table, under
 from .test_covered_table import LATE, Watched
 
 RANKS = tuple(LABEL_TO_VALUE)
 EVERYTHING = Rect(-100, -100, 3000, 3000)
+
+
+class Watcher:
+    """Hands the hand-written pictures to the tracker, in place of the recognition."""
+
+    def __init__(self, table: Table) -> None:
+        self.table = table
+        self.last_observation = self
+
+    def process(self, cards: str, t: float, covered: object) -> list:
+        self.cards = cards.split()
+        return self.table.show(cards)
+
+    @property
+    def known_cards(self) -> object:
+        return self.table.tracker.known
 
 
 class Player(Watched):
@@ -45,11 +63,33 @@ class Player(Watched):
         super().__init__()
         self.session = GameSession(rules, manual=False)
         self.purse = Bankroll(1000, min_bet=10)
+        self.choose_the_table()
+
+    def choose_the_table(self) -> None:
+        """The watching begins, perhaps anew."""
+        now, self.table = self.table.t, Table()
+        self.table.t = now
+        self.looker = _Looker(Watcher(self.table), VisionConfig().confirm_frames + _MORE_PICTURES)
+
+    def show(self, cards: str, pictures: int = 8) -> None:
+        for _ in range(pictures):
+            sighting = self.looker.look(cards, self.table.t + self.table.every, ())
+            if sighting is None:
+                continue
+            self.events += sighting.events
+            if sighting.first_look:
+                if not sighting.cards:
+                    self.purse.table_was_empty()
+                self.session.first_look(sighting.events)
+            else:
+                for event in sighting.events:
+                    self.session.handle(event)
+            self.look_at_the_panel()
 
     def look_at_the_panel(self) -> None:
         super().look_at_the_panel()
         s = self.session
-        self.purse.round_is((s.shoe, s.round), begun=s.cards_on_table)
+        self.purse.round_is(s.numbers_on_table)
         self.purse.follow(s.my_rounds(), s.rules, forgotten=s.take_forgotten())
         if not s.cards_on_table:
             self.purse.offer(10 + 5 * max(0, s.running_count))
@@ -60,6 +100,8 @@ class Player(Watched):
 
     def known(self) -> dict:
         purse = self.purse
+        numbers = [i for played in self.session.my_rounds() for i in played.ids]
+        assert len(numbers) == len(set(numbers)), "two rounds share a card"
         return {**super().known(), "money in hand": (round(purse.balance, 6), purse.stake, purse.last)}
 
     def written(self) -> dict:
@@ -180,6 +222,9 @@ class Evening:
                 self._compare(log=not table)
                 while self.dice.random() < 0.25:
                     self._do_something()
+                if self.dice.random() < 0.05:
+                    self._both(Player.choose_the_table, "I choose the table again")
+                    self._both(lambda who, table=table: who.show(table, 20), "and there it is")
                 if "d@" in table and table.count("p@") > 1 and self.dice.random() < 0.35:
                     self._windows(table)  # before that the deal goes on by itself
         for _ in range(40):

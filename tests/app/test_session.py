@@ -2292,6 +2292,31 @@ class TestEveryRoundHasNumbersOfItsOwn:
             play(s, Undo())
 
 
+class TestTheNumbersOnTheTable:
+    """The purse knows a round by them, also if I have no card in it yet."""
+
+    TABLE = (seen(1, "10", Zone.OTHER), seen(2, "9"), seen(3, "6", Zone.DEALER))
+
+    def test_they_are_in_the_order_of_the_deal(self):
+        assert play(screen(), *self.TABLE).numbers_on_table == (1, 2, 3)
+
+    def test_there_are_none_between_rounds(self):
+        assert play(screen(), *self.TABLE, NewRound(5.0)).numbers_on_table == ()
+
+    def test_a_card_keeps_those_that_it_has_had(self):
+        s = over_and_back(play(screen(), *self.TABLE), *self.TABLE, way=BIT_BY_BIT)
+        assert s.numbers_on_table == (1, 101, 2, 102, 3, 103)
+        s.first_look(self.TABLE)
+        assert s.numbers_on_table[0] == 1 and {2, 3} < set(s.numbers_on_table)
+
+    def test_what_is_no_card_has_none(self):
+        assert play(screen(), *self.TABLE, CorrectCard(1, None)).numbers_on_table == (2, 3)
+
+    def test_another_shoe_changes_nothing(self):
+        s = play(screen(), *self.TABLE, ShuffleSeen(4.0, needs_confirmation=True), AnswerShuffle(True))
+        assert s.shoe == 2 and s.numbers_on_table == (1, 2, 3)
+
+
 class TestWhatIsSaidOfACardThatIsCountedTwice:
     TABLE = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6", joins=1))
     TWICE = ((11, 1), (13, 3), (12, 2))

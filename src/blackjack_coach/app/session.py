@@ -1409,6 +1409,12 @@ class GameSession:
         return bool(self._state.on_the_table())
 
     @property
+    def numbers_on_table(self) -> tuple[int, ...]:
+        """All the ids that the cards of this round have had, in the order of the deal. The money knows it by them."""
+        here = set(self._state.on_the_table())
+        return tuple(i for n, c in self._state.cards.items() if n in here for i in _numbers(c.event))
+
+    @property
     def _table_in_use(self) -> bool:
         return self.cards_on_table
 

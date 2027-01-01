@@ -1043,6 +1043,19 @@ def test_the_bet_stays_the_one_before_the_deal_if_a_window_covers_the_cards_of_t
     assert watching.sees(seen(9000, "10")).stake == shown
 
 
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_also_if_i_say_under_the_window_that_the_shoe_was_shuffled(watching, way):
+    """By that the round gets another number."""
+    shown = rich_shoe(watching).stake
+    others = [seen(2000, "10", Zone.OTHER), seen(2001, "A", Zone.OTHER)]
+    watching.sees(*others, ShuffleSeen(2002.0, needs_confirmation=True, reason="x"))
+    covers, *goes_away = a_window_passes(*others, way=way)
+    watching.sees(covers)
+    assert watching.do(AnswerShuffle(True)).stake != shown
+    assert watching.sees(*goes_away).stake == shown
+    assert watching.sees(seen(9000, "10")).stake == shown
+
+
 def test_a_table_cleared_and_dealt_at_once_gets_the_bet_that_was_shown_before_it(watching):
     """Some tables take the old cards away only as they deal the new ones."""
     old = rich_shoe(watching).stake

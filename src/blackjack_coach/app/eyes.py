@@ -14,6 +14,10 @@ they did before, so nobody else has to know. When the table is out of sight, bec
 covered, the pictures say nothing about it. The one who knows the table does not get them, and goes on where it
 stopped when the table is back. In the meantime somebody else looks at them. If they show another table, with
 cards of mine and the dealer's, that is the table from then on.
+
+A table that is out of sight is also looked for on all screens, and in other sizes. If it is found, because the
+browser shows it larger now or its window has been opened elsewhere, watching begins anew there. What the table looks
+like can be known from another day. Then nothing else is taken for it at the start.
 """
 
 from __future__ import annotations
@@ -45,7 +49,8 @@ from ..interfaces import (
     Zone,
 )
 from ..vision import NotOnScreen, ScreenGrabber, TableWatcher, load_rank_model
-from ..vision.memory import TableMemory
+from ..vision.finder import TableFinder
+from ..vision.memory import TableLook, TableMemory
 from ..vision.rows import misplaced
 
 log = logging.getLogger(__name__)
@@ -61,6 +66,9 @@ _ROUND = 3
 #: The table is looked for so long, in seconds. If it is not found by then, it is out of sight, and is looked for once
 #: in so many seconds. So long it takes at most until the wider picture for a search is there.
 _LONGEST_SEARCH, _BETWEEN_SEARCHES, _LONGEST_WAIT = 0.6, 1.0, 0.5
+#: All screens are searched when it gets out of sight, and then again after so many seconds, the last time over and over.
+#: It takes about half a second, in which nothing else is looked at.
+_WAITS = (2.0, 3.0, 5.0, 8.0, 10.0)
 #: Seconds until the next try when no picture can be taken.
 _RETRY = 2.0
 #: So many of the last pictures in which something happened are kept, and together no more than so many bytes.
@@ -78,6 +86,8 @@ _WRONG_BOXES = (
 
 
 class Camera(Protocol):
+    def screens(self) -> Sequence[Rect]: ...
+
     def grab(self, region: Rect) -> np.ndarray: ...
 
 
@@ -180,15 +190,28 @@ class Eyes(QObject):
         when watching has ended."""
         return self._album.shots
 
-    def start(self, calibration: Calibration, vision: VisionConfig, *, just_chosen: bool = False) -> None:
+    @property
+    def look(self) -> TableLook | None:
+        """What the table looks like without cards. None if that is not certain, or if it can hardly be told by that."""
+        return None if self._watch is None else self._watch.look
+
+    def start(
+        self,
+        calibration: Calibration,
+        vision: VisionConfig,
+        *,
+        just_chosen: bool = False,
+        look: TableLook | None = None,
+    ) -> None:
         """Watch this region from now on. What was known about the table is forgotten.
 
         Has the user ``just_chosen`` it? Then it is the table that is seen there now. Otherwise it may be something
-        else, for example because the simulator has not been started yet.
+        else, for example because the simulator has not been started yet. That can be told if its ``look`` is known
+        from another day. It is of no use if the table had another size then.
         """
         self.stop()
         self._watch = _Watch(
-            calibration, vision, just_chosen, self._camera, self._watcher, self._said.emit, self._album
+            calibration, vision, just_chosen, self._camera, self._watcher, self._said.emit, self._album, look
         )
         self._watch.covered = self._covered
         self._watch.begin()
@@ -266,13 +289,19 @@ class _Watch:
         watcher: WatcherMaker,
         say: Callable[[_Watch, str, Any], None],
         album: _Album | None = None,
+        look: TableLook | None = None,
     ) -> None:
         #: Our own windows. Replaced as a whole, so both threads may read it at any time.
         self.covered: tuple[Rect, ...] = ()
         self._calibration, self._vision, self._just_chosen = calibration, vision, just_chosen
+        #: From another day, or from the picture in which the table has just been found.
+        self._look, self._just_found = look, False
+        self._table: _MovingTable | None = None
+        self._off_screen = False  # no picture can be taken of its place
         #: Where the table is now. Also replaced as a whole, by the thread that recognises.
         self._region = calibration.region
         self._look_around = threading.Event()  # the next picture should show more than that
+        self._look_everywhere = threading.Event()  # or all there is
         self._camera, self._watcher = camera, watcher
         self._say_to = say
         self._album = album or _Album()
@@ -337,21 +366,34 @@ class _Watch:
                         if self._paused.is_set():
                             due = time.monotonic() + 0.05
                             continue
-                        t, covered, region = time.monotonic(), self.covered, self._region
-                        if self._look_around.is_set():
-                            self._look_around.clear()
-                            region = _around(region)
-                        self._pictures.put(_Taken(camera.grab(region), region, t, covered))
-                        self._trouble("camera", "")
+                        self._pictures.put(self._picture(camera))
                         # If that took too long, go on from here instead of trying to catch up.
                         due = max(due + period, time.monotonic() + 0.005)
             except NotOnScreen as problem:
                 self._trouble("camera", str(problem))
+                self._off_screen = True
+                self._look_everywhere.set()  # the table may have moved to a screen that is left
                 self._over.wait(_RETRY)
             except Exception as problem:  # each system fails in its own way, and it may be over in a moment
                 log.warning("No picture of the screen: %r", problem)
                 self._trouble("camera", f"The screen cannot be captured ({_first_line(problem)}).")
                 self._over.wait(_RETRY)
+
+    def _picture(self, camera: Camera) -> _Taken:
+        t, covered = time.monotonic(), self.covered
+        if self._look_everywhere.is_set():
+            self._look_everywhere.clear()
+            if screens := tuple(camera.screens()):
+                region = _all_of(screens)
+                return _Taken(camera.grab(region), region, t, covered, screens)
+        region = self._region
+        if self._look_around.is_set():
+            self._look_around.clear()
+            region = _around(region)
+        taken = _Taken(camera.grab(region), region, t, covered)
+        self._off_screen = False
+        self._trouble("camera", "")
+        return taken
 
     # .. the second thread ..
 
@@ -369,9 +411,16 @@ class _Watch:
         looker = self._new_looker()
         for complaint in looker.watcher.complaints:
             self._say("note", complaint)
+        look = self._look
+        if look is not None and look.known.shape != (self._region.h, self._region.w):
+            look = None
+        if look is not None:
+            looker.watcher.table = TableMemory(look)
         #: Looks at what can be seen while the table cannot.
         stranger: _Looker | None = None
-        table = _MovingTable(self, looker.watcher.table, self._just_chosen)
+        table = self._table = _MovingTable(
+            self, looker.watcher.table, self._just_chosen, known=look is not None, just_found=self._just_found
+        )
         cards = -1
         boxes = _BoxCheck()
         while not self._over.is_set():
@@ -381,6 +430,9 @@ class _Watch:
                 for one in filter(None, (looker, None if known_table else stranger)):
                     order(one.watcher)
             taken = table.follow(taken) if taken is not None else None
+            if table.elsewhere is not None:
+                self._go_to(table.elsewhere)
+                return  # and begin anew there
             if taken is None:
                 continue
             covered = taken.covered_parts(self.covered)
@@ -442,8 +494,21 @@ class _Watch:
 
     # .. a table that moves ..
 
+    @property
+    def look(self) -> TableLook | None:
+        """What the table looks like, once that is certain. For any thread."""
+        table = self._table
+        return None if table is None else table.look
+
+    @property
+    def off_screen(self) -> bool:
+        return self._off_screen
+
     def look_around(self) -> None:
         self._look_around.set()
+
+    def look_everywhere(self) -> None:
+        self._look_everywhere.set()
 
     @property
     def region(self) -> Rect:
@@ -458,6 +523,19 @@ class _Watch:
         self._region = region
         self._say("moved", region)
 
+    def _go_to(self, there: _Taken) -> None:
+        """The table was found in this picture, perhaps in another size. How it looks without cards has yet to be
+        learned there. But if it has gone on moving in the meantime, this is how it can be told."""
+        log.info("The table was found at %s, it was at %s", there.region, self._region)
+        known = np.ones(there.picture.shape[:2], bool)
+        for place in there.covered_parts(()):
+            known[place.y : place.bottom, place.x : place.right] = False
+        self._look, self._just_found = TableLook(there.picture.copy(), known), True
+        self._calibration = replace(self._calibration, region=there.region)
+        if there.region != self._region:
+            self.move_to(there.region)
+        self.out_of_sight(False)
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Taken:
@@ -467,6 +545,17 @@ class _Taken:
     region: Rect
     t: float
     covered: tuple[Rect, ...]  # by our own windows at that moment
+    screens: tuple[Rect, ...] = ()  # if it shows all of them
+
+    def part(self, region: Rect) -> _Taken:
+        """Only this part of it. What lies outside of it is black."""
+        x, y = region.x - self.region.x, region.y - self.region.y
+        left, top = max(0, x), max(0, y)
+        picture = self.picture[top : max(top, y + region.h), left : max(left, x + region.w)]
+        if picture.shape[:2] != (region.h, region.w):
+            inside, picture = picture, np.zeros((region.h, region.w, 3), np.uint8)
+            picture[top - y :, left - x :][: inside.shape[0], : inside.shape[1]] = inside
+        return replace(self, picture=picture, region=region, screens=())
 
     def covered_parts(self, now: Sequence[Rect]) -> list[Rect]:
         """The parts of the picture where our own windows are, or are by now."""
@@ -600,23 +689,47 @@ class _BoxCheck:
 class _MovingTable:
     """Lets the pictures through that show the table at its place. Otherwise it looks where the table is."""
 
-    def __init__(self, watch: _Watch, memory: TableMemory, just_chosen: bool) -> None:
+    def __init__(
+        self,
+        watch: _Watch,
+        memory: TableMemory,
+        just_chosen: bool,
+        *,
+        known: bool = False,
+        just_found: bool = False,
+    ) -> None:
+        """Is it ``known`` what the table looks like? Then the ``memory`` says so, either from another day or from a
+        picture with cards on it, in which the table has been ``just_found``."""
         self._watch, self._memory = watch, memory
         #: The table is out of sight. The pictures show something else.
         self.lost = False
         #: This is the table for certain, because its cards were seen. Until then, something else may lie there, such as
         #: a window that is about to be dragged aside. So it is not followed to another place, unless the user has just
         #: chosen it.
-        self._certain, self._chosen = False, just_chosen
+        self._certain, self._chosen = known, just_chosen
+        #: It has not been seen yet since then.
+        self._unseen, self._just_found = known, just_found
         #: Since when the table is not at its place, when to search again, when that was in vain the last time, and
         #: when a wider picture was asked for that is not there yet.
         self._missing: float | None = None
         self._next_search, self._searched = 0.0, 0.0
         self._asked: float | None = None
+        #: The same for the search on all screens, and how often in a row that was in vain.
+        self._next_tour, self._toured, self._vain = 0.0, 0.0, 0
+        self._finder: TableFinder | None = None
+        #: It was found there. So this one is of no more use.
+        self.elsewhere: _Taken | None = None
+
+    @property
+    def look(self) -> TableLook | None:
+        """What the table looks like, once that is certain."""
+        return self._memory.look if self._certain and not (self._unseen and self._just_found) else None
 
     def follow(self, taken: _Taken) -> _Taken | None:
         """The picture, if it is of use."""
         here = self._watch.region
+        if taken.screens:
+            return self._search_everywhere(taken, here)
         covered = taken.covered_parts(self._watch.covered)
         if taken.region == _around(here):
             return self._search(taken, here, covered)
@@ -627,6 +740,7 @@ class _MovingTable:
             return None
         if self._memory.in_place(taken.picture, covered):
             self._is_found()
+            self._is_seen()
             return taken
         self._missing = taken.t if self._missing is None else self._missing
         late = taken.t - self._missing > _LONGEST_SEARCH
@@ -638,8 +752,12 @@ class _MovingTable:
         if late and not self.lost:
             log.info("The table is out of sight")
             self.lost = True
+            self._next_tour, self._vain = taken.t, 0
             self._watch.out_of_sight(True)
-        if not self.lost or (taken.t >= self._next_search and not waiting):
+        if self.lost and taken.t >= self._next_tour and not waiting and self._known_by_its_print():
+            self._asked, self._next_tour = taken.t, taken.t + _WAITS[0]
+            self._watch.look_everywhere()
+        elif not self.lost or (taken.t >= self._next_search and not waiting):
             self._asked, self._next_search = taken.t, taken.t + _BETWEEN_SEARCHES
             self._watch.look_around()
         return taken if self.lost else None
@@ -653,6 +771,11 @@ class _MovingTable:
         if place is None:
             self._searched = taken.t
             return None
+        return self._go_on_at(place, taken, here)
+
+    def _go_on_at(self, place: tuple[int, int], taken: _Taken, here: Rect) -> _Taken | None:
+        """That is where it is in this wider picture, and nothing else has changed."""
+        self._is_seen()
         x, y = place
         there = Rect(taken.region.x + x, taken.region.y + y, here.w, here.h)
         if there != here:
@@ -662,10 +785,43 @@ class _MovingTable:
             return None
         return replace(taken, picture=taken.picture[y : y + here.h, x : x + here.w].copy(), region=there)
 
+    def _search_everywhere(self, taken: _Taken, here: Rect) -> _Taken | None:
+        """On all screens, and also in other sizes."""
+        self._asked = None
+        if not (self.lost or self._watch.off_screen):
+            return None  # it is back by now
+        if not ((self._certain or self._chosen) and self._known_by_its_print()):
+            return None
+        assert self._finder is not None
+        for screen in map(taken.part, taken.screens):
+            place = self._finder.find(screen.picture, screen.covered_parts(self._watch.covered))
+            if place is not None:
+                there = Rect(screen.region.x + place.x, screen.region.y + place.y, place.w, place.h)
+                if (there.w, there.h) == (here.w, here.h):
+                    wider = taken.part(_around(there))
+                    exactly = self._memory.find(wider.picture, None, wider.covered_parts(self._watch.covered))
+                    if exactly is not None:
+                        return self._go_on_at(exactly, wider, here)
+                self.elsewhere = taken.part(there)
+                return None
+        self._toured = taken.t
+        self._next_tour = taken.t + _WAITS[min(self._vain, len(_WAITS) - 1)]
+        self._vain += 1
+        return None
+
+    def _known_by_its_print(self) -> bool:
+        """Can it be found in another size?"""
+        if self._finder is None and (look := self._memory.look) is not None:
+            self._finder = TableFinder(look)
+        return self._finder is not None and self._finder.can_be_found
+
     def is_nowhere_else(self, since: float) -> bool:
         """Has the table been searched for in vain since then? If not, that is done now."""
         self._next_search = min(self._next_search, since)
-        return self._searched > since
+        if not self._known_by_its_print():
+            return self._searched > since
+        self._next_tour = min(self._next_tour, since)
+        return min(self._searched, self._toured) > since
 
     def is_another(self, memory: TableMemory) -> None:
         """What is seen now is the table from now on, and this is how it looks."""
@@ -678,8 +834,15 @@ class _MovingTable:
             self._memory.forget()  # what was learned before may be the look of something else
         self._certain = True
 
+    def _is_seen(self) -> None:
+        """For the first time? Then this is how it looks today. It is not darkened for a moment, and what lies on it may
+        be cards."""
+        if self._unseen and (self._just_found or self._memory.dark):
+            self._memory.forget()
+        self._unseen = False
+
     def _is_found(self) -> None:
-        self._missing = self._asked = None
+        self._missing = self._asked = self._finder = None
         if self.lost:
             self.lost = False
             self._watch.out_of_sight(False)
@@ -700,6 +863,11 @@ def _partly_there(known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, 
 
 def _around(region: Rect) -> Rect:
     return Rect(region.x - region.w, region.y - region.h, 3 * region.w, 3 * region.h)
+
+
+def _all_of(screens: Iterable[Rect]) -> Rect:
+    left, top = min(s.x for s in screens), min(s.y for s in screens)
+    return Rect(left, top, max(s.right for s in screens) - left, max(s.bottom for s in screens) - top)
 
 
 def _first_line(problem: Exception) -> str:

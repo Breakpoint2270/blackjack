@@ -2,6 +2,7 @@
 
 import threading
 import time
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -24,7 +25,9 @@ from blackjack_coach.interfaces import (
     ShuffleSeen,
     Zone,
 )
-from blackjack_coach.vision.memory import TableMemory
+from blackjack_coach.vision import NotOnScreen
+from blackjack_coach.vision.finder import TableFinder
+from blackjack_coach.vision.memory import TableLook, TableMemory
 
 REGION = Rect(100, 50, 40, 30)
 CALIBRATION = Calibration(REGION, (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
@@ -62,6 +65,9 @@ class Table:
 
     def __exit__(self, *_) -> None:
         self.opened -= 1
+
+    def screens(self) -> list[Rect]:
+        raise AssertionError("the table is where it was")
 
     def grab(self, region: Rect) -> np.ndarray:
         assert region == REGION
@@ -332,16 +338,25 @@ def test_cards_that_come_to_an_empty_table_are_a_first_look_again(qtbot, eyes, t
 
 
 class Desk:
-    """A screen with the window of a table on it."""
+    """Two screens, and the window of a table on one of them."""
 
-    SIZE = Rect(0, 0, 1000, 700)
+    SIZE = Rect(0, 0, 3000, 700)
     WINDOW = Rect(0, 0, 420, 300)
 
     def __init__(self) -> None:
+        self.monitors = [Rect(0, 0, 1000, 700), Rect(1000, 0, 2000, 700)]
+        #: How often all of them were asked for.
+        self.tours = 0
         #: Where the rank of each card is, by its id.
         self.places = {n: Rect(60 * n, 200, 12, 20) for n in range(1, 6)}
         self.place: tuple[int, int] | None = (60, 50)
+        #: How many times as large as usual it is drawn.
+        self.times = 1.0
         self.window = self.drawn(1)
+        #: Where whole cards are seen on the window.
+        self.faces: list[Rect] = []
+        #: Something else that lies over the screen, and where.
+        self.over: tuple[np.ndarray, int, int] | None = None
         self.cards = [CardSeen(1, "7", Zone.PLAYER, 0.0), CardSeen(2, "9", Zone.DEALER, 0.0)]
         self.watchers: list[Watcher] = []
 
@@ -360,12 +375,22 @@ class Desk:
         for x in range(0, self.SIZE.w, 40):
             cv2.line(screen, (x, 0), (x, self.SIZE.h), (150, 120, 20), 1)
         if self.place is not None:
-            x, y = self.place
-            screen[y : y + self.WINDOW.h, x : x + self.WINDOW.w] = self.window
+            (x, y), window = self.place, self.as_shown()
+            screen[y : y + window.shape[0], x : x + window.shape[1]] = window
+        if self.over is not None:
+            window, x, y = self.over
+            screen[y : y + window.shape[0], x : x + window.shape[1]] = window
         return screen
 
+    def as_shown(self) -> np.ndarray:
+        if self.times == 1:
+            return self.window
+        way = cv2.INTER_AREA if self.times < 1 else cv2.INTER_CUBIC
+        return cv2.resize(self.window, None, fx=self.times, fy=self.times, interpolation=way)
+
     def region(self) -> Rect:
-        return Rect(*self.place, self.WINDOW.w, self.WINDOW.h)
+        height, width = self.as_shown().shape[:2]
+        return Rect(*self.place, width, height)
 
     def __enter__(self):
         return self
@@ -373,13 +398,29 @@ class Desk:
     def __exit__(self, *_) -> None:
         pass
 
+    def screens(self) -> list[Rect]:
+        self.tours += 1
+        return self.monitors
+
     def grab(self, region: Rect) -> np.ndarray:
+        if not any(m.x < region.right and region.x < m.right for m in self.monitors):
+            raise NotOnScreen("It is on no screen.")
         picture = np.zeros((region.h, region.w, 3), np.uint8)
         left, top = max(0, region.x), max(0, region.y)
         right, bottom = min(self.SIZE.w, region.right), min(self.SIZE.h, region.bottom)
         part = self.screen()[top:bottom, left:right]
         picture[top - region.y : bottom - region.y, left - region.x : right - region.x] = part
         return picture
+
+    def shows_cards(self, picture: np.ndarray) -> bool:
+        """Is this all of the table, or of what lies over the screen?"""
+        height, width = self.as_shown().shape[:2]
+        same = abs(picture.shape[0] - height) <= 2 and abs(picture.shape[1] - width) <= 2
+        if self.place is not None and same:
+            shown = cv2.resize(self.as_shown(), picture.shape[1::-1])
+            if cv2.absdiff(shown, picture).mean() <= (0 if self.times == 1 else 12):
+                return True
+        return self.over is not None and np.array_equal(picture, self.over[0])
 
     def watcher(self, *_) -> "Watcher":
         self.watchers.append(Watcher(self))
@@ -402,9 +443,9 @@ class Watcher:
 
     def process(self, picture: np.ndarray, t: float, covered: list[Rect]) -> list:
         self.shown.append(picture.copy())
-        self.table.remember(picture, t, [], covered)
+        self.table.remember(picture, t, self.desk.faces, covered)
         new = []
-        if np.array_equal(picture, self.desk.window):
+        if self.desk.shows_cards(picture):
             new = [card for card in self.desk.cards if card not in self.reported]
             self.reported += new
             self.known_cards += [(card.label, self.desk.places[card.card_id]) for card in new]
@@ -422,11 +463,13 @@ def looking(qtbot, desk, monkeypatch):
     """Eyes that watch the window, and have had their first look."""
     monkeypatch.setattr(eyes_module, "FIRST_LOOK", 0.15)
     monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 0.3)
+    monkeypatch.setattr(eyes_module, "_WAITS", (0.3,))
     eyes = Eyes(camera=lambda: desk, watcher=desk.watcher)
     eyes.heard, eyes.moves, eyes.troubles = [], [], []
     eyes.saw.connect(eyes.heard.append)
     eyes.moved.connect(eyes.moves.append)
     eyes.trouble.connect(eyes.troubles.append)
+    eyes.slow_down = lambda find: monkeypatch.setattr(TableFinder, "find", find)
     eyes.start(Calibration(desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone), VISION)
     qtbot.waitUntil(lambda: bool(eyes.heard), timeout=3000)
     yield eyes
@@ -575,19 +618,20 @@ def begin(qtbot, desk, monkeypatch):
     """Starts eyes that watch the place where the table is by then."""
     monkeypatch.setattr(eyes_module, "FIRST_LOOK", 0.15)
     monkeypatch.setattr(eyes_module, "_BETWEEN_SEARCHES", 0.3)
+    monkeypatch.setattr(eyes_module, "_WAITS", (0.3,))
     all_eyes = []
 
-    def start(**how) -> Eyes:
+    def start(region: Rect | None = None, *, wait: bool = True, **how) -> Eyes:
         eyes = Eyes(camera=lambda: desk, watcher=desk.watcher)
         all_eyes.append(eyes)
         eyes.heard, eyes.moves, eyes.troubles = [], [], []
         eyes.saw.connect(eyes.heard.append)
         eyes.moved.connect(eyes.moves.append)
         eyes.trouble.connect(eyes.troubles.append)
-        eyes.start(
-            Calibration(desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone), VISION, **how
-        )
-        qtbot.waitUntil(lambda: bool(eyes.heard), timeout=3000)
+        calibration = Calibration(region or desk.region(), CALIBRATION.dealer_zone, CALIBRATION.player_zone)
+        eyes.start(calibration, VISION, **how)
+        if wait:
+            qtbot.waitUntil(lambda: bool(eyes.heard), timeout=8000)
         return eyes
 
     yield start
@@ -888,3 +932,208 @@ class TestTheLastPictures:
         qtbot.wait(200)
         table = desk.drawn(1)
         assert all((shot.picture[0, 0] == table[0, 0]).all() for shot in looking.shots)
+
+
+# -- Anywhere on the screens, and in any size --
+
+
+def near(found: Rect, place: Rect, off: int = 2) -> bool:
+    return all(abs(getattr(found, side) - getattr(place, side)) <= off for side in ("x", "y", "w", "h"))
+
+
+@pytest.mark.parametrize(("times", "at"), [(1.3, (60, 50)), (1.3, (300, 200)), (0.8, (500, 30))])
+def test_a_table_at_another_zoom_is_found_and_looked_at_afresh(qtbot, looking, desk, times, at):
+    desk.times, desk.place = times, at
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=8000)
+    assert near(looking.moves[-1], desk.region()) and len(looking.moves) == 1
+    assert looking.heard[1] == Sighting(tuple(desk.cards), first_look=True)
+    assert looking.troubles == [OUT_OF_SIGHT, ""]
+    third = CardSeen(3, "5", Zone.PLAYER, 0.0)
+    desk.cards.append(third)
+    qtbot.waitUntil(lambda: len(looking.heard) == 3, timeout=3000)
+    assert looking.heard[2] == Sighting((third,))
+
+
+def test_what_lies_on_a_table_when_it_is_found_is_no_part_of_it(qtbot, looking, desk):
+    """Cards may lie there, and who searches does not know that."""
+    desk.faces = [Rect(200, 150, 60, 90)]
+    desk.times = 1.3
+    qtbot.waitUntil(lambda: looking.look is not None and looking.look.known.shape[0] > 350, timeout=8000)
+    assert not looking.look.known[160:230, 210:250].any() and looking.look.known[:100].all()
+
+
+def test_a_table_at_another_zoom_is_followed_from_then_on(qtbot, looking, desk):
+    desk.times = 1.3
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=8000)
+    desk.place = (200, 150)
+    qtbot.waitUntil(lambda: len(looking.moves) == 2, timeout=3000)
+    assert near(looking.moves[-1], desk.region()) and len(looking.heard) == 2
+
+
+def test_a_table_on_another_screen_is_found(qtbot, looking, desk):
+    """The search around the old place does not reach that far. Nothing else has changed, so the game goes on where it
+    stopped."""
+    desk.place = (2400, 300)
+    qtbot.waitUntil(lambda: looking.moves == [desk.region()], timeout=8000)
+    third = CardSeen(3, "5", Zone.PLAYER, 0.0)
+    desk.cards.append(third)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=3000)
+    assert looking.heard[1] == Sighting((third,)) and len(desk.watchers) <= 2
+
+
+def test_a_table_whose_screen_was_unplugged_is_found_on_the_other_one(qtbot, looking, desk, monkeypatch):
+    monkeypatch.setattr(eyes_module, "_RETRY", 0.05)
+    desk.place = (2400, 300)
+    qtbot.waitUntil(lambda: looking.moves == [desk.region()], timeout=8000)
+    desk.place, desk.monitors = (500, 100), desk.monitors[:1]
+    qtbot.waitUntil(lambda: looking.moves[-1] == desk.region(), timeout=8000)
+    qtbot.waitUntil(lambda: looking.troubles[-2:] == ["It is on no screen.", ""], timeout=3000)
+    assert len(looking.heard) == 1
+
+
+def test_a_table_that_goes_on_growing_during_the_search_is_found_in_its_last_size(qtbot, looking, desk):
+    """The user zooms step by step, and a search takes half a second."""
+    search = TableFinder.find
+
+    def slowly(finder: TableFinder, *about) -> Rect | None:
+        found = search(finder, *about)
+        desk.times = min(1.6, desk.times + 0.2)
+        return found
+
+    looking.slow_down(slowly)
+    desk.times = 1.2
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=12000)
+    assert desk.times == 1.6 and near(looking.moves[-1], desk.region(), 3)
+    assert looking.heard[1] == Sighting(tuple(desk.cards), first_look=True)
+
+
+def test_the_table_is_looked_for_everywhere_before_another_takes_its_place(qtbot, looking, desk, monkeypatch):
+    """Another table lies at the old place, with cards on it. Mine is back, only smaller and somewhere else."""
+    monkeypatch.setattr(eyes_module, "_WAITS", (30.0,))
+    desk.place = None
+    qtbot.waitUntil(lambda: desk.tours == 1, timeout=5000)
+    qtbot.wait(500)
+    desk.over = Desk.drawn(2, BLUE), 60, 50
+    desk.times, desk.place = 0.8, (600, 300)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=8000)
+    assert looking.moves and near(looking.moves[-1], desk.region())
+
+
+def test_a_picture_of_all_screens_that_comes_too_late_is_of_no_use(desk):
+    """The table was back before it was taken."""
+    moves = []
+    watch = SimpleNamespace(region=desk.region(), covered=(), off_screen=False, move_to=moves.append)
+    look = TableLook(desk.window, np.ones(desk.window.shape[:2], bool))
+    table = eyes_module._MovingTable(watch, TableMemory(look), False, known=True)
+    desk.place = (2100, 200)
+    taken = eyes_module._Taken(desk.screen(), Desk.SIZE, 1.0, (), tuple(desk.monitors))
+    assert table.follow(taken) is None and moves == []
+    watch.off_screen = True
+    assert np.array_equal(table.follow(taken).picture, desk.window) and moves == [desk.region()]
+
+
+def test_a_part_of_a_picture_may_reach_beyond_its_edge():
+    whole = np.arange(1, 61, dtype=np.uint8).reshape(4, 5, 3)
+    taken = eyes_module._Taken(whole, Rect(100, 50, 5, 4), 1.0, ())
+    part = taken.part(Rect(98, 49, 4, 3))
+    assert part.region == Rect(98, 49, 4, 3) and part.picture.shape == (3, 4, 3)
+    assert not part.picture[0].any() and not part.picture[:, :2].any()
+    assert np.array_equal(part.picture[1:, 2:], whole[:2, :2])
+    assert np.array_equal(taken.part(Rect(103, 52, 9, 9)).picture[:2, :2], whole[2:, 3:])
+
+
+def test_our_own_picture_of_the_table_is_not_taken_for_it(qtbot, looking, desk):
+    """Such as in the window about the last mistakes."""
+    picture = desk.window.copy()
+    desk.place = None
+    looking.cover([Rect(520, 300, 420, 300)])
+    desk.over = picture, 520, 300
+    qtbot.waitUntil(lambda: desk.tours >= 3, timeout=8000)
+    assert looking.moves == [] and looking.troubles == [OUT_OF_SIGHT]
+
+
+def test_it_is_searched_less_and_less_often(qtbot, looking, desk, monkeypatch):
+    """That keeps a core of the computer busy, and the simulator may be closed for hours."""
+    monkeypatch.setattr(eyes_module, "_WAITS", (0.2, 0.4, 30.0))
+    desk.place = None
+    qtbot.waitUntil(lambda: desk.tours == 3, timeout=8000)
+    qtbot.wait(1500)
+    assert desk.tours == 3
+    desk.place = (60, 50)
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT, ""], timeout=3000)
+    desk.place = None
+    qtbot.waitUntil(lambda: desk.tours == 4, timeout=3000)  # now it is worth a try again
+
+
+def test_nothing_is_searched_during_a_pause(qtbot, looking, desk):
+    desk.place = None
+    qtbot.waitUntil(lambda: desk.tours >= 1, timeout=5000)
+    looking.pause(True)
+    qtbot.wait(300)
+    tours = desk.tours
+    qtbot.wait(900)
+    assert desk.tours == tours
+
+
+# -- A table that is known from another day --
+
+
+@pytest.fixture
+def look(desk) -> TableLook:
+    return TableLook(desk.window.copy(), np.ones(desk.window.shape[:2], bool))
+
+
+def test_what_the_table_looks_like_is_told_once_it_is_certain(qtbot, desk, begin):
+    cards, desk.cards = desk.cards, []
+    eyes = begin()
+    assert eyes.look is None, "it may be something else that lies there"
+    desk.cards = cards
+    qtbot.waitUntil(lambda: eyes.look is not None, timeout=3000)
+    assert np.array_equal(eyes.look.picture, desk.window) and eyes.look.known.all()
+    eyes.stop()
+    assert eyes.look is None
+
+
+@pytest.mark.parametrize(("times", "at"), [(1.0, (60, 50)), (1.0, (300, 200)), (1.25, (2300, 100))])
+def test_a_table_known_from_another_day_is_found(qtbot, desk, begin, look, times, at):
+    """The app starts, and something else lies where the table was."""
+    place, desk.place, desk.times = desk.place, at, times
+    region = Rect(*place, Desk.WINDOW.w, Desk.WINDOW.h)
+    eyes = begin(region, look=look)
+    assert eyes.heard == [Sighting(tuple(desk.cards), first_look=True)]
+    if at != place:
+        assert near(eyes.moves[-1], desk.region())
+
+
+def test_nothing_is_learned_from_what_lies_at_the_place_of_a_known_table(qtbot, desk, begin, look):
+    """Until now whatever lay there was taken for the table until cards were seen."""
+    desk.over, desk.place = (Desk.drawn(2, BLUE), 60, 50), None
+    cards, desk.cards = desk.cards, []
+    eyes = begin(Rect(60, 50, Desk.WINDOW.w, Desk.WINDOW.h), look=look, wait=False)
+    qtbot.waitUntil(lambda: eyes.troubles == [OUT_OF_SIGHT], timeout=3000)
+    assert eyes.heard == [] and np.array_equal(eyes.look.picture, look.picture)
+    desk.over, desk.place, desk.cards = None, (60, 50), cards
+    qtbot.waitUntil(lambda: eyes.heard == [Sighting(tuple(cards), first_look=True)], timeout=5000)
+    assert eyes.troubles == [OUT_OF_SIGHT, ""] and eyes.moves == []
+
+
+def test_a_known_table_with_a_new_look_is_looked_at_afresh_when_cards_lie_there(qtbot, desk, begin, look):
+    desk.window = Desk.drawn(2, BLUE)
+    eyes = begin(desk.region(), look=look)
+    assert eyes.heard == [Sighting(tuple(desk.cards), first_look=True)]
+    assert np.array_equal(eyes.look.picture, desk.window)
+
+
+def test_a_look_in_another_size_is_of_no_use(qtbot, desk, begin, look):
+    small = TableLook(look.picture[:200, :300], look.known[:200, :300])
+    eyes = begin(desk.region(), look=small)
+    assert eyes.troubles == [] and len(eyes.heard) == 1
+
+
+def test_a_table_that_is_darker_than_on_the_other_day_is_learned_anew(qtbot, desk, begin, look):
+    """Else it would pass for a table that is darkened for a message, for as long as the app runs."""
+    desk.window = (desk.window * 0.6).astype(np.uint8)
+    eyes = begin(desk.region(), look=look)
+    memory = desk.watchers[0].table
+    assert not memory.dark and eyes.troubles == []
+    qtbot.waitUntil(lambda: np.array_equal(eyes.look.picture, desk.window), timeout=3000)

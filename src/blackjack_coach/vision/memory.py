@@ -418,9 +418,10 @@ class TableMemory:
     # .. elsewhere ..
 
     def find(
-        self, picture: np.ndarray, was: tuple[int, int], covered: Iterable[Rect] = ()
+        self, picture: np.ndarray, was: tuple[int, int] | None, covered: Iterable[Rect] = ()
     ) -> tuple[int, int] | None:
-        """Where the upper left corner of the table is in this wider picture. Before, it ``was`` there."""
+        """Where the upper left corner of the table is in this wider picture. Before, it ``was`` there, or somewhere
+        else if that is None."""
         known = self._print
         if known is None:
             return None
@@ -428,6 +429,8 @@ class TableMemory:
         for place in self._search(known, grey, hidden):
             if self._is_there(known, picture, grey, hidden, place, was):
                 return place
+        if was is None:
+            return None
         (x, y), (high, wide) = was, known.table.shape[:2]
         here = np.s_[y : y + high, x : x + wide]
         return was if self._is_changed(known, picture[here], grey[here], hidden[here]) else None
@@ -478,7 +481,7 @@ class TableMemory:
         grey: np.ndarray,
         hidden: np.ndarray,
         place: tuple[int, int],
-        was: tuple[int, int],
+        was: tuple[int, int] | None,
     ) -> bool:
         """Does this place show the whole table, and the old one nothing of it?"""
 
@@ -498,9 +501,10 @@ class TableMemory:
         )
         if not (by_print or by_all or by_little or by_detail):
             return False
-        left_parts, _, left_cards = count(was)
-        if place != was and (left_parts + left_cards > _LEFT * (parts + cards) or left_cards > max(1, cards)):
-            return False
+        if was is not None and was != place:
+            left_parts, _, left_cards = count(was)
+            if left_parts + left_cards > _LEFT * (parts + cards) or left_cards > max(1, cards):
+                return False
         # Finally the colours. A part of the table may lie beyond the edge of the picture.
         (x, y), (high, wide) = place, known.table.shape[:2]
         left, top = max(0, x), max(0, y)

@@ -463,6 +463,16 @@ def test_what_the_table_looks_like_is_known_to_the_next_memory(moment):
     assert memory.find(desk(moment.picture, 90, -60), WAS) == (WAS[0] + 90, WAS[1] - 60)
 
 
+def test_a_table_is_found_where_nobody_knows_its_old_place(moment):
+    """On another screen, which the picture is of."""
+    memory = memory_of(moment)
+    x, y = WAS[0] + 90, WAS[1] - 60
+    assert memory.find(desk(moment.picture, 90, -60), None) == (x, y)
+    assert memory.find(desk(None), None) is None and not memory.dark
+    dark = desk((moment.picture * 0.5).astype(np.uint8), 90, -60)
+    assert memory.find(dark, None) is None and not memory.dark, "that is only told at its place"
+
+
 def test_a_look_says_nothing_if_hardly_anything_is_printed_on_the_table():
     memory = TableMemory()
     memory.remember(np.full((HEIGHT, WIDTH, 3), FELT, np.uint8), 0.0)

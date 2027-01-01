@@ -562,6 +562,13 @@ class ReportAction:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerMove:
+    """Test me: what the user would do with the active hand, said before they have seen the best move."""
+
+    action: Action
+
+
+@dataclass(frozen=True, slots=True)
 class SayMove:
     """The user says what they did in a round that is over, where its cards leave two moves open."""
 
@@ -606,6 +613,7 @@ class AppCommand(StrEnum):
     SHOW_PAD = "show_pad"
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
+    TEST_ME = "test_me"  # hold the best move back until the user has said theirs, or stop that
     RETRAIN = "retrain"
     CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
     CHANGE_BET = "change_bet"  # ask what was put on the round
@@ -622,6 +630,7 @@ type UserCommand = (
     | StartNewRound
     | Shuffle
     | ReportAction
+    | AnswerMove
     | SayMove
     | CorrectCard
     | AnswerShuffle
@@ -679,6 +688,21 @@ class RoundView:
 
 
 @dataclass(frozen=True, slots=True)
+class Guess:
+    """Test me: what the user would have done with a hand, next to the best move."""
+
+    chosen: Action
+    best: Action
+    #: EV given up against the best move, in bets.
+    cost: float
+
+    @property
+    def right(self) -> bool:
+        """Also with another move than ``best``, if that is exactly as good."""
+        return self.cost < 1e-9
+
+
+@dataclass(frozen=True, slots=True)
 class HandView:
     cards: tuple[CardView, ...]
     total: int
@@ -689,6 +713,10 @@ class HandView:
     advice: Advice | None = None
     #: True while the engine is still working on the current cards.
     pending: bool = False
+    #: Test me: the user has not said yet what they would do, so nothing may show what is best.
+    hidden: bool = False
+    #: Test me: what they have said about these cards.
+    guess: Guess | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -781,6 +809,10 @@ class PanelState:
     #: What the user is taken to have on the present round, or will put on the next one. 0: nothing.
     stake: float = 0.0
     last_round: LastRound | None = None
+    #: The best move is held back until the user has said theirs.
+    test_me: bool = False
+    #: Test me: how many answers were right, and how many there were, since the app was started.
+    score: tuple[int, int] = (0, 0)
 
 
 # --------------------------------------------------------------------------------------------------

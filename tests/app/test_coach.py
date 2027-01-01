@@ -24,6 +24,7 @@ from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiC
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
+    AnswerMove,
     AnswerRound,
     AnswerSameCard,
     AnswerShuffle,
@@ -33,6 +34,7 @@ from blackjack_coach.interfaces import (
     CardSeen,
     CorrectCard,
     CountCard,
+    Guess,
     HandQuery,
     LastRound,
     Level,
@@ -1276,3 +1278,137 @@ def test_a_correction_of_the_last_round_moves_the_money(play):
     mine = state.past[0].hands[0][0]
     state = player.do(CorrectCard(mine.card_id, "5"))
     assert state.balance == 9_990
+
+
+# -- test me ------------------------------------------------------------------------------------------
+
+
+TESTING = AppConfig(ui=UiConfig(test_me=True))
+
+
+def sixteen(player) -> PanelState:
+    """16 against a 10: hitting is a shade better than standing, and doubling is much worse."""
+    return player.do(AddCard(10), AddCard(10), AddCard(6))
+
+
+def test_the_best_move_is_held_back_until_i_have_said_mine(play):
+    player = play(TESTING)
+    state = sixteen(player)
+    (hand,) = state.hands
+    assert state.test_me and hand.hidden and hand.guess is None and hand.advice is not None
+    best = hand.advice.best
+    state = player.do(AnswerMove(best))
+    (hand,) = state.hands
+    assert not hand.hidden and hand.guess == Guess(best, best, 0.0) and hand.guess.right
+    assert state.score == (1, 1)
+
+
+def test_a_wrong_answer_says_what_it_would_have_cost(play):
+    player = play(TESTING)
+    evs = sixteen(player).hands[0].advice.evs
+    state = player.do(AnswerMove(Action.DOUBLE))
+    guess = state.hands[0].guess
+    assert guess.chosen is Action.DOUBLE and guess.best is Action.HIT and not guess.right
+    assert guess.cost == pytest.approx(max(evs.values()) - evs[Action.DOUBLE])
+    assert state.score == (0, 1)
+
+
+def test_only_the_first_answer_counts(play):
+    player = play(TESTING)
+    best = sixteen(player).hands[0].advice.best
+    state = player.do(AnswerMove(Action.DOUBLE), AnswerMove(best))
+    assert state.hands[0].guess.chosen is Action.DOUBLE and state.score == (0, 1)
+
+
+def test_a_move_that_the_hand_does_not_have_is_no_answer(play):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.SPLIT), AnswerMove(Action.INSURANCE))
+    assert state.hands[0].hidden and state.score == (0, 0)
+
+
+def test_where_there_is_nothing_to_decide_nothing_is_asked(play):
+    player = play(TESTING)
+    state = player.do(
+        AddCard(10), AddCard(1), AddCard(1), AnswerMove(Action.STAND)
+    )  # a blackjack against an ace
+    assert state.hands[0].status == "blackjack" and not state.hands[0].hidden and state.score == (0, 0)
+
+
+def test_an_answer_that_comes_before_the_maths_is_ready_is_kept(play):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(10))
+    state = player.do(AddCard(6), AnswerMove(Action.HIT))  # in the same breath
+    assert not state.hands[0].hidden and state.hands[0].guess.right and state.score == (1, 1)
+
+
+def test_what_i_say_i_did_is_my_answer_too(play):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(ReportAction(Action.STAND))
+    (hand,) = state.hands
+    assert hand.status == "done" and hand.guess.chosen is Action.STAND and not hand.guess.right
+    assert state.score == (0, 1)
+
+
+def test_a_new_card_is_a_new_question_and_the_same_cards_are_not(play):
+    player = play(TESTING)
+    sixteen(player)
+    player.do(AnswerMove(Action.HIT))
+    state = player.do(AddCard(2))
+    assert state.hands[0].hidden and state.hands[0].guess is None and state.score == (1, 1)
+    state = player.do(Undo())
+    assert not state.hands[0].hidden and state.hands[0].guess.chosen is Action.HIT
+    state = player.do(AddCard(3, Zone.OTHER))  # somebody else's changes the shoe, not the question
+    assert not state.hands[0].hidden and state.score == (1, 1)
+
+
+def test_every_split_hand_is_a_question_of_its_own(play):
+    rules = Rules(double_after_split=True)
+    player = play(replace(TESTING, rules=rules))
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(
+        ReportAction(Action.SPLIT), AddCard(3), AnswerMove(Action.DOUBLE), NextHand(), AddCard(3)
+    )
+    assert [c.label for c in state.hands[0].cards] == [c.label for c in state.hands[1].cards] == ["8", "3"]
+    assert [h.hidden for h in state.hands] == [False, True]
+    assert state.score == (2, 2)
+
+
+def test_my_answer_is_what_is_logged_and_the_money_follows_the_cards(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.DOUBLE), AddCard(9, Zone.DEALER), StartNewRound())
+    assert state.last_round.net == -state.last_round.stake  # 16 stood and lost; nothing was doubled
+    assert state.decisions_logged == 1 and state.ev_lost > 0.4
+    player.coach.close()
+    (row,) = decisions(home)
+    assert (row["chosen"], row["chosen_from"]) == ("double", "reported")
+
+
+def test_my_answer_is_judged_by_the_cards_that_were_out_when_i_gave_it(play, home):
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(AnswerMove(Action.STAND), *(AddCard(5, Zone.OTHER) for _ in range(6)))
+    cost = state.hands[0].guess.cost
+    state = player.do(AddCard(9, Zone.DEALER), StartNewRound())
+    assert state.ev_lost == pytest.approx(cost) and cost > 0
+
+
+def test_without_test_me_nothing_is_held_back(play):
+    player = play()
+    state = sixteen(player)
+    assert not state.test_me and not state.hands[0].hidden
+    state = player.do(AnswerMove(Action.HIT))
+    assert state.hands[0].guess is None and state.score == (0, 0)
+
+
+def test_the_menu_turns_test_me_on_and_off_and_it_is_remembered(play, home):
+    player = play()
+    sixteen(player)
+    state = player.do(AppCommand.TEST_ME)
+    assert state.test_me and state.hands[0].hidden
+    player.files_written()
+    assert load(paths.config_file()).ui.test_me
+    state = player.do(AppCommand.TEST_ME)
+    assert not state.test_me and not state.hands[0].hidden

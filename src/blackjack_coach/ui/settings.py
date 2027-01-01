@@ -175,6 +175,11 @@ APP: tuple[Field, ...] = (
         note="Your card, the dealer's, your second; after the dealer's last card, a new round.",
     ),
     Switch(
+        "ui.test_me",
+        "Test me: ask for my move before showing the best one",
+        note="The log then keeps what you said, not what you did after seeing the answer.",
+    ),
+    Switch(
         "ui.global_hotkeys",
         "Hotkeys also work while the simulator has the keyboard",
         note=hotkey_note(sys.platform),

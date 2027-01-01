@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from math import ceil
@@ -27,7 +27,10 @@ from .. import config as settings
 from .. import engine, paths
 from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import (
+    LABEL_TO_VALUE,
+    Action,
     Advice,
+    AnswerMove,
     AnswerShuffle,
     AppCommand,
     BetAdvice,
@@ -37,11 +40,13 @@ from ..interfaces import (
     CorrectCard,
     EdgeEstimate,
     HandQuery,
+    HandView,
     Level,
     Mode,
     NewRound,
     PanelState,
     Rect,
+    ReportAction,
     Shuffle,
     ShuffleSeen,
     TableEvent,
@@ -52,6 +57,7 @@ from ..vision.rows import look_at
 from .brain import Brain
 from .eyes import Eyes, Sighting
 from .money import Bankroll
+from .quiz import Question, Quiz, question
 from .session import Draft, GameSession, price_decisions
 from .workers import Refusal, Worker
 
@@ -177,6 +183,7 @@ class Coach(QObject):
         ] = {}  # places that our windows have just left, and until when that is so
         self._notice: tuple[Level, str, float] | None = None  # until when
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
+        self.quiz = Quiz()
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
         #: What is on file for each round, to be taken out again if the round turns out otherwise: the time it was
@@ -268,6 +275,12 @@ class Coach(QObject):
             case AppCommand():
                 self._app_command(command)
                 return
+            case AnswerMove(action=action):
+                self._take_answer(action)
+                self.refresh_soon()
+                return
+            case ReportAction(action=action):
+                self._take_answer(action)
             case CorrectCard(card_id=card_id, label=label):
                 self._keep_correction(card_id, label)
             case Shuffle():
@@ -293,6 +306,8 @@ class Coach(QObject):
                 self.pad.setVisible(not self.pad.isVisible())
             case AppCommand.MODE_MANUAL:
                 self._type_cards()
+            case AppCommand.TEST_ME:
+                self._remember(test_me=not self.config.ui.test_me)
             case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
                 self._pause(False)
             case AppCommand.MODE_SCREEN if self.config.vision.calibration is not None:
@@ -320,6 +335,18 @@ class Coach(QObject):
                     self.money.say(amount, asked)
                     self._keep_balance()
         self.refresh_soon()
+
+    def _take_answer(self, action: Action) -> None:
+        """Test me: what the user would do with the hand being played."""
+        hand = self.session.active_hand
+        query = self.session.queries().get(hand)
+        if self.config.ui.test_me and query is not None:
+            asked = self._question(hand, query.cards, query.from_split)
+            self.quiz.answer(asked, query, action, self.config.rules)
+
+    def _question(self, hand: int, cards: Sequence[int], from_split: bool) -> Question:
+        session = self.session
+        return question(session.shoe, session.round, hand, cards, session.dealer_up or 0, from_split)
 
     def _type_cards(self) -> None:
         self.eyes.stop()
@@ -529,10 +556,10 @@ class Coach(QObject):
 
     def _log_decisions(self) -> None:
         """Write down every finished round for which the engine has worked out what the moves were worth."""
-        self._drafts += self.session.collect_decisions()
+        self._drafts += [(shoe, self.quiz.as_said(shoe, d)) for shoe, d in self.session.collect_decisions()]
         for shoe, number, drafts in self.session.take_rewrites():
             self._unwrite(shoe, number)
-            self._drafts += [(shoe, d) for d in drafts]
+            self._drafts += [(shoe, self.quiz.as_said(shoe, d)) for d in drafts]
         if not self.config.learning.log_decisions:
             self._drafts.clear()
         waiting = []
@@ -666,6 +693,9 @@ class Coach(QObject):
         for query in sorted(queries, key=lambda n: n != mine):  # the hand being played comes first
             brain.about_hand(queries[query])
         hands = session.hand_views(self._advice, lambda query: brain.about_hand(query) is None)
+        if self.config.ui.test_me:
+            self.quiz.judge(self._advice)
+            hands = tuple(self._ask_first(n, hand) for n, hand in enumerate(hands))
         edge, edge_pending, bet = self._next_round()
         questions = session.questions()
         self._status = level, status = self._find_status()
@@ -703,7 +733,15 @@ class Coach(QObject):
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,
+            test_me=self.config.ui.test_me,
+            score=self.quiz.score,
         )
+
+    def _ask_first(self, number: int, hand: HandView) -> HandView:
+        """Hold the advice back until the user has said what they would do."""
+        asked = self._question(number, [LABEL_TO_VALUE[c.label] for c in hand.cards], hand.from_split)
+        hidden = hand.status == "playing" and not self.quiz.is_answered(asked)
+        return replace(hand, hidden=hidden, guess=self.quiz.guess(asked))
 
     def _should_shuffle(self) -> bool:
         """Alone at a shoe that has turned against the player, between two rounds."""

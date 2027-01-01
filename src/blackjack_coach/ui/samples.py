@@ -27,6 +27,7 @@ from ..interfaces import (
     Counts,
     DealerOdds,
     EdgeEstimate,
+    Guess,
     HandQuery,
     HandView,
     LastRound,
@@ -268,6 +269,10 @@ def panel_samples() -> dict[str, PanelState]:
 
     decision = _Table(RICH, dealer="K").hand("10 6", answer="sixteen").state(**screen, **sixteen)
     decision = replace(decision, past=_finished_rounds())
+    sixteen_v_ten = decision.hands[0]
+    testing = replace(decision, hands=(replace(sixteen_v_ten, hidden=True),), test_me=True, score=(7, 9))
+    answer = Guess(Action.HIT, Action.STAND, 0.0057)
+    answered = replace(testing, hands=(replace(sixteen_v_ten, guess=answer),), score=(7, 10))
     four = (
         _Table(RICH, dealer="7")
         .hand("8 K", answer="four_first", split=True)
@@ -291,6 +296,8 @@ def panel_samples() -> dict[str, PanelState]:
         .hand("10 6 2")
         .state(**screen, edge=0.006073, stake=20, kelly=46.9),
         "stand": decision,
+        "test-me": testing,
+        "test-me-answered": answered,
         "double": _Table(RICH, dealer="6")
         .hand("6 5", answer="eleven")
         .state(**screen, edge=0.009746, stake=35, kelly=74.9),

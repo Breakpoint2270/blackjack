@@ -18,6 +18,7 @@ from ..interfaces import (
     VALUE_LABELS,
     Action,
     Advice,
+    AnswerMove,
     AppCommand,
     CardView,
     HandView,
@@ -105,6 +106,10 @@ class Header(QWidget):
             modes.addAction(action)
             self._mode_actions[mode] = action
         menu.addSeparator()
+        self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
+        self.test_me.setCheckable(True)
+        self.test_me.setToolTip("Say what you would do before the panel shows the best move")
+        menu.addSeparator()
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
         self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)
         self._add(menu, "Settings", AppCommand.SETTINGS)
@@ -128,6 +133,7 @@ class Header(QWidget):
         self.screen_mode.setChecked(state.mode is Mode.SCREEN)
         self.manual_mode.setChecked(state.mode is Mode.MANUAL)
         self._mode_actions[state.mode].setChecked(True)
+        self.test_me.setChecked(state.test_me)
         # There is nothing to pause while cards are entered by hand.
         self.pause.setVisible(state.paused or state.mode is Mode.SCREEN)
         if state.paused:
@@ -236,13 +242,18 @@ class OptionRow(QWidget):
 
 
 class OptionList(QWidget):
-    """Why: every option with its EV, best first."""
+    """Why: every option with its EV, best first. Or, while the best move is held back, a key for every option."""
 
     _TOP = 28
     #: Room for this many is always kept, so that nothing below moves from hand to hand.
     USUAL = 4
 
     _CAPTION = "Average result of each option, in bets"
+    _QUESTION = "Tap what you would do"
+    #: Every move has its own place, whether the others can be played or not.
+    _MOVES = (Action.HIT, Action.STAND, Action.DOUBLE, Action.SPLIT, Action.SURRENDER)
+
+    command = Signal(object)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -256,28 +267,50 @@ class OptionList(QWidget):
         self.rows = [OptionRow(self) for _ in range(5)]
         for n, row in enumerate(self.rows):
             row.setGeometry(0, self._TOP + n * OptionRow.HEIGHT, RIGHT_EDGE + LEFT_EDGE, OptionRow.HEIGHT)
+        self.keys = []
+        for n, move in enumerate(self._MOVES):
+            name = MOVE_NAMES[move]
+            key = Key(self, name, size=14, name=f"I would {name.lower()}")
+            key.set_tick(theme.MOVE_COLORS[move])
+            key.setGeometry(LEFT_EDGE + n % 2 * 138, self._TOP + n // 2 * 26, 134, 24)
+            key.clicked.connect(lambda _=False, move=move: self.command.emit(AnswerMove(move)))
+            self.keys.append(key)
         self.count = 0
 
     def height_needed(self) -> int:
         return self._TOP + max(self.USUAL, self.count) * OptionRow.HEIGHT + 5
 
     def show_advice(
-        self, advice: Advice | None, *, pending: bool, stale: bool, source: str, guidance: str, why: str = ""
+        self,
+        advice: Advice | None,
+        *,
+        pending: bool,
+        stale: bool,
+        source: str,
+        guidance: str,
+        why: str = "",
+        ask: bool = False,
     ) -> None:
         """While the engine is ``pending`` the caption stays, so that only the numbers come and go.
 
         ``why`` takes the caption's place where the best move is not basic strategy, so that nothing moves.
+        ``ask``: do not show the advice, but ask for the user's move.
         """
         found = options(advice) if advice is not None else ()
         self.count = len(found)
+        asked = ask and advice is not None
+        for move, key in zip(self._MOVES, self.keys, strict=True):
+            key.setVisible(asked and move in advice.evs)
+        if asked:
+            found, why = (), self._QUESTION
         for row, option in zip(self.rows, found, strict=False):
             row.show_option(option.action, option.loss, option.loss_text, option.ev_text, stale=stale)
         for n, row in enumerate(self.rows):
             row.setVisible(n < len(found))
         self.guidance.setText(guidance)
         self.guidance.setVisible(bool(guidance))
-        self.caption.setVisible(bool(found) or pending)
-        why = why if found else ""
+        self.caption.setVisible(bool(found) or pending or asked)
+        why = why if found or asked else ""
         self.caption.setText(why or self._CAPTION)
         self.caption.set_ink(theme.CHALK if why else theme.DUST)
         self.caption.put(LEFT_EDGE, 20, WIDTH if why else 200)
@@ -623,6 +656,8 @@ def _total_text(cards: Sequence[CardView]) -> str:
 
 
 def _tag(hand: HandView, state: PanelState, memory: AdviceMemory) -> tuple[str, Action | None]:
+    if hand.hidden:
+        return "?", None
     if hand.status == "playing":
         advice, _ = memory.advice(hand, state)
         return (MOVE_NAMES[advice.best], advice.best) if advice else ("...", None)

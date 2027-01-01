@@ -106,32 +106,52 @@ that setting at that moment has most likely just seen him draw. **New round** en
 The reviewer compared the values and edges with early and late surrender with an exact solver on small shoes and found
 no error in them. Random sequences of commands (over 100,000 games) ended in no crash.
 
-### Windows over the table
+### Windows over the table, and tables that are cleared in other ways
 
 Most of these faults had one cause: after a window had covered the table, its cards were counted anew, and the app had to
 work out which was which. Every repair left another gap. So it was built differently: a card now keeps one number for as
-long as the table is watched, and the card reader says when a round goes on. The reviewer has not seen this last change.
-It was tested with random games that are played twice, once with windows passing over the table and once without, while
-cards are corrected, moves and bets named and steps undone. The panel, the log and the balance have to be the same after
-every step. Of the last 6,000 such games two differed. In one the older of two bets that had been named for a round held
-after many steps back, which is fixed. In the other I had taken back all of my cards before the window came, and the bet
-that was taken for granted was the one suggested meanwhile. Forty of these games run with all tests. The version before
-differed in 33 of these 40.
+long as the table is watched, and the card reader says when a round goes on.
 
-Without windows nothing was to change, and that was compared as well: 1,500 random games go step by step as before, but
-for ten in which a repair of this version shows, and 750 whole shoes are read exactly as by version 1.2.0.
+A fourth review went over nothing but that, with 4,100 games at tables that behave in all kinds of ways. It found two
+critical faults, three important ones and four small ones. All but one small one are fixed, each with a test that failed
+without it. Three of them were in version 1.2.0 as well, and the games showed more that were. This is what you could have
+seen there:
 
-They also showed faults that were there before, in version 1.2.0 as well, and are fixed:
+* Your cards and the dealer's were cleared while those of other players lay there a little longer: the first card of the
+  next deal was lost or counted twice, or the old round came back for a moment.
+* A table that takes the cards away one by one: the last card of a hand, or the other players' cards, counted again.
+* One of two split hands was bust and had been taken away, and the other one had the same ranks: its next card was not
+  counted.
+* A window over one of two split hands, or going from one to the other, made the cards of one count twice.
+* A new card with the rank of an old one was taken for it, and the cards of the round counted twice. That happened 3
+  times in 15,000 rounds without any window.
+* **Yes, shuffled** was pressed after the round was over: the cards of that round were missing from the new count.
+* A window covered the table before you had a card: the bet of the round became the one suggested for the next.
 
-* When my cards and the dealer's were cleared while those of other players lay there a little longer, the first card of
-  the next deal could be lost or counted twice, and the old round could come back for a moment.
-* A window over one of two split hands, or going from one to the other, could make the cards of one count twice.
+The reviewer has not seen the repairs since. They were tested like this:
+
+| What was played | Result |
+|---|---|
+| The reviewer's 4,100 games again, where anything may cover the table while it is cleared | the count is wrong in 76; in 1.2.0 it was 448 |
+| Of these, the 2,434 with all 13 ranks; the others use decks of 2, 3 or 6 ranks to provoke mix-ups | wrong in 23; in 1.2.0 it was 212 |
+| 940 new random games, each played with and without windows: the panel, the log and the balance have to be the same after every step, also after corrections, undone steps and a shuffle | no difference |
+| 3,480 new random games at tables that are cleared at once, hand by hand or card by card: every card has to count once, in its own round and hand | none wrong |
+| 2,800 whole shoes without windows (15,000 rounds), many with hitches or few pictures a second | read as in 1.2.0, but for 4 shoes in which that counted cards twice. In 9 others a card or a round is still wrong, all of them at 4 or 7 pictures a second, or with hitches and no animation |
+| 750 shoes without telling suits apart | read exactly as in 1.2.0 |
+| 1,500 random games without any window, step by step against the version before | the same but for 18, in which a repair shows |
+
+120 random games like these run with all tests.
 
 **What can still go wrong** when something covers the table for more than a second:
 
 * A pair that is split under it: its cards count twice, as a round of their own.
 * If nothing but one card of another player lies there, it counts twice.
-* If part of the cards had been cleared away before, and the others come to light one after the other, those count twice.
+* If part of the cards are taken away under it, and the others come to light one after the other, those count twice. In
+  all of the 23 games above the cards were cleared in parts while something lay over them.
+
+**And without a window:** if a new deal brings the same ranks and the same suits to the same places as the last round, and
+the table was not seen empty in between, the two are taken for one round. The small fault that is left is of this kind as
+well. It has only been seen with a deck of two ranks.
 
 ## Not covered by the review
 

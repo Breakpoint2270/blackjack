@@ -107,6 +107,12 @@ cards, because near zero the difference comes from which cards are left, not fro
   change it. Only when a card turns out not to lie there at all does it go, whatever it was called.
 * **Undo** takes back the last thing that happened, seen or typed, and reaches back through three shoes. "Yes, shuffled"
   and what it did to the round are one step.
+* **The new shoe begins with the round that gave it away.** When more cards turn up than the shoe can still hold, the app
+  asks whether it was shuffled. A yes puts the round in which that happened into the new shoe, also if the answer comes
+  after it, so its cards stay counted.
+* **Questions and answers outlast a window over the table.** "Is it still the same round?" comes back with the cards, and
+  the answer counts as if nothing had covered them. A card that you name meanwhile is compared with those that you typed
+  once the round goes on. Decisions of a round that turns out to be none do not stay in the log.
 * **Looking at the table again in the same round.** Each card on the table is compared with the ones known: the same
   value in the same place first, then what was corrected, then the same value elsewhere. From how many fit, and from
   what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
@@ -155,7 +161,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 
 * **The bet written down is the one on the panel at the deal**, not the one suggested after other players' cards
   have come. A table that takes the old cards away as it deals the new ones is never seen empty, so the bet is also
-  taken at the moment the app sees that the old round is over.
+  taken at the moment the app sees that the old round is over. If something covers the table before your first card, the
+  bet of that moment still holds when the round goes on. The balance knows the round on the table by its cards, not by
+  its number, which changes when you say that the shoe was shuffled.
 * **The balance is worked out from the cards**, so it is only as right as they are. A round whose result the cards
   do not show is left out and marked unclear, never guessed.
 * **A bet that you typed stays with its round**, also when a card of it is taken back and entered again, or the
@@ -247,6 +255,15 @@ cards, because near zero the difference comes from which cards are left, not fro
   compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card
   after the dealer has drawn, and a hand grows only at its end. If nothing at all tells the two deals apart, the last
   round seems to go on until somebody gets another card, and up to four cards can be missing from the count.
+* **Equal ranks are looked at together.** When a hand moves, one 8 can be taken for the other. That does not matter for
+  the count, but then a card seems to have changed its suit. So the app does not ask that of a single card. It asks
+  whether the suits of all known cards of the rank go with as many places as seem to be theirs. Three rules that each
+  looked at one card were replaced by this one: each of them took a few deals for another one, or missed one.
+* **Tables are cleared in different ways:** everything at once, hand by hand, or card by card, with what is left of a hand
+  laid out anew each time. What is left is not the next deal: since the picture before, one card has gone, and the others
+  are the same ones in the same order. A new deal takes the place of all cards at once. Another player's card that stays
+  longer than mine and the dealer's belongs to the old round, wherever it moves. When a new card is dealt beside it, it
+  was a new one as well, for an old hand gets no more cards.
 * **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.

@@ -9,10 +9,14 @@ that hold at any table:
 * A hand only grows. When it is moved to make room, its cards keep their order, and they never move apart. The
   exception is a pair that is split.
 * Cards leave the table by whole hands. A single card that disappears is covered by something and will be back.
+  Only when a round is over do some tables take the cards away one by one. They lay out anew what is left of a hand, but
+  that are the same cards in the same order, and only one is gone since the last picture.
 * A round is over when the dealer's cards and mine are gone.
 * Some tables show the other players' cards smaller than mine, where mine could be, too. That a table does so is
   only known once both sizes lie in my box at the same time. A table that makes a long hand smaller never does.
-* Two cards of the same rank need not be told apart, because the count is the same either way.
+* Two cards of the same rank need not be told apart, because the count is the same either way. So their suits only tell
+  something if those of all known cards of a rank do not go with as many places as seem to be theirs. Then some of these
+  are other cards.
 
 This is pure logic. It gets ``FrameObservation``s and knows nothing about pixels, except that it may ask
 whether something of a hidden card can still be seen at its place.

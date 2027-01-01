@@ -197,13 +197,14 @@ have fewer than 11.
 
 **Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
-dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself, and
-tables without any animation, where a hand is laid out anew from one picture to the next.
+dropped frames, a mid-round redraw, tables cleared hand by hand or card by card, a misread that later corrects
+itself, and tables without any animation, where a hand is laid out anew from one picture to the next.
 `NewRound` when the table clears or is replaced by a fresh deal, and `RoundGoesOn` if its cards turn up again after all. A
 card keeps its number for as long as the table is watched, also when it changes its seat: then it is taken back and
 reported again under the same number. Pure logic, testable without pixels. When a new deal
 brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
-names of suits, only whether two of them can be the same).
+names of suits, only whether two of them can be the same). Cards of equal rank may have been taken for one another, so
+they are judged together: do the suits of the known ones go with as many places as seem to be theirs?
 
 **When the table cannot be seen.** The simulator's window can be moved, dragged or minimised, and other windows can
 lie over it. What is seen at the chosen place then is not the table, so nothing may be concluded from it. Before a

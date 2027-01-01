@@ -649,6 +649,7 @@ class AppCommand(StrEnum):
     CHANGE_BET = "change_bet"  # ask what was put on the round
     REVIEW = "review"  # open the review of the mistakes
     REPORT = "report"  # open the session report
+    PROBLEM = "problem"  # something went wrong: pack all that is known about it into one file
     QUIT = "quit"
 
 

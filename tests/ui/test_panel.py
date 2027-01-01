@@ -344,6 +344,7 @@ class TestHeader:
             AppCommand.TRAINER_RULES,
             AppCommand.CORRECT_BALANCE,
             AppCommand.CHANGE_BET,
+            AppCommand.PROBLEM,
             AppCommand.QUIT,
         ]
         assert all(a.text() for a in actions)

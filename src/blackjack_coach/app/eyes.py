@@ -22,6 +22,7 @@ import logging
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
@@ -62,6 +63,8 @@ _ROUND = 3
 _LONGEST_SEARCH, _BETWEEN_SEARCHES, _LONGEST_WAIT = 0.6, 1.0, 0.5
 #: Seconds until the next try when no picture can be taken.
 _RETRY = 2.0
+#: So many of the last pictures in which something happened are kept, and together no more than so many bytes.
+_KEPT, _KEPT_BYTES = 14, 64_000_000
 #: Our own windows are painted over in this colour before anybody looks at the picture.
 _COVER = (64, 64, 64)
 _FAILED = "Card recognition failed. Details are in the log file."
@@ -95,6 +98,49 @@ class Sighting:
         return [event for event in self.events if isinstance(event, CardSeen)]
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class Snapshot:
+    """A picture of the table, and what was read in it."""
+
+    t: float  # time.monotonic()
+    region: Rect  # of the screen
+    picture: np.ndarray  # our own windows are painted over
+    cards: tuple[DetectedCard, ...] = ()
+    events: tuple[TableEvent, ...] = ()  # what it brought
+    failed: bool = False  # it could not be read
+
+
+class _Album:
+    """The last pictures in which something has happened, and the newest one. For any thread.
+
+    They are only looked at if the user says that something was read wrong.
+    """
+
+    def __init__(self) -> None:
+        self._using = threading.Lock()
+        self._kept: deque[Snapshot] = deque()
+        self._newest: Snapshot | None = None
+
+    def add(self, shot: Snapshot) -> None:
+        with self._using:
+            again = shot.failed and self._newest is not None and self._newest.failed
+            self._newest = shot
+            if not shot.events and (again or not shot.failed):
+                return
+            self._kept.append(shot)
+            while len(self._kept) > 1 and (
+                len(self._kept) > _KEPT or sum(s.picture.nbytes for s in self._kept) > _KEPT_BYTES
+            ):
+                self._kept.popleft()
+
+    @property
+    def shots(self) -> tuple[Snapshot, ...]:
+        """The oldest first."""
+        with self._using:
+            kept, newest = tuple(self._kept), self._newest
+        return kept if newest is None or newest in kept else (*kept, newest)
+
+
 class Eyes(QObject):
     """``start`` it with a calibration; everything it notices comes as a signal on the window's thread."""
 
@@ -119,6 +165,7 @@ class Eyes(QObject):
         super().__init__(parent)
         self._camera, self._watcher = camera, watcher
         self._watch: _Watch | None = None
+        self._album = _Album()
         self._covered: tuple[Rect, ...] = ()
         self._noted: set[str] = set()
         self._said.connect(self._pass_on, Qt.ConnectionType.QueuedConnection)
@@ -127,6 +174,12 @@ class Eyes(QObject):
     def open(self) -> bool:
         return self._watch is not None
 
+    @property
+    def shots(self) -> tuple[Snapshot, ...]:
+        """The last pictures in which something happened, the oldest first, and then the newest one. They are still there
+        when watching has ended."""
+        return self._album.shots
+
     def start(self, calibration: Calibration, vision: VisionConfig, *, just_chosen: bool = False) -> None:
         """Watch this region from now on. What was known about the table is forgotten.
 
@@ -134,7 +187,9 @@ class Eyes(QObject):
         else, for example because the simulator has not been started yet.
         """
         self.stop()
-        self._watch = _Watch(calibration, vision, just_chosen, self._camera, self._watcher, self._said.emit)
+        self._watch = _Watch(
+            calibration, vision, just_chosen, self._camera, self._watcher, self._said.emit, self._album
+        )
         self._watch.covered = self._covered
         self._watch.begin()
 
@@ -205,6 +260,7 @@ class _Watch:
         camera: CameraMaker,
         watcher: WatcherMaker,
         say: Callable[[_Watch, str, Any], None],
+        album: _Album | None = None,
     ) -> None:
         #: Our own windows. Replaced as a whole, so both threads may read it at any time.
         self.covered: tuple[Rect, ...] = ()
@@ -214,6 +270,7 @@ class _Watch:
         self._look_around = threading.Event()  # the next picture should show more than that
         self._camera, self._watcher = camera, watcher
         self._say_to = say
+        self._album = album or _Album()
         self._over, self._paused = threading.Event(), threading.Event()
         self._pictures = _Newest()
         self._orders: queue.SimpleQueue[Callable[[TableWatcher], None]] = queue.SimpleQueue()
@@ -331,9 +388,15 @@ class _Watch:
             except Exception:  # one bad picture must not end the watching
                 log.exception("Recognition failed")
                 self._trouble("recognition", _FAILED)
+                self._album.add(Snapshot(taken.t, taken.region, taken.picture, failed=True))
                 continue
             self._trouble("recognition", "")
+            observation = (stranger or looker).watcher.last_observation
+            shot = Snapshot(
+                taken.t, taken.region, taken.picture, () if observation is None else observation.cards
+            )
             if stranger is not None:
+                self._album.add(shot)  # of something else, so it is only kept as long as it is the newest
                 if sighting is None or not (sighting.first_look and sighting.cards):
                     self._doubtful_shuffles(sighting)
                     continue
@@ -344,6 +407,7 @@ class _Watch:
                 looker, stranger = stranger, None
                 table.is_another(looker.watcher.table)
                 boxes = _BoxCheck()
+            self._album.add(replace(shot, events=tuple(looker.events)))
             if looker.is_at_a_table:
                 table.is_certain()
             if looker.in_view != cards:
@@ -351,10 +415,9 @@ class _Watch:
                 self._say("in_view", cards)
             if sighting is not None:
                 self._say("saw", sighting)
-            seen = looker.watcher.last_observation
-            if seen is not None:
+            if observation is not None:
                 width = taken.picture.shape[1]
-                said = boxes.says(seen.cards, width, looker.has_had_mine, taken.t)
+                said = boxes.says(observation.cards, width, looker.has_had_mine, taken.t)
                 if said is not None:
                     self._trouble("boxes", said)
 
@@ -418,6 +481,8 @@ class _Looker:
         """Is it uncertain whether this is the table? Then there have to be cards of mine and of the dealer, and
         ``may_be_it`` is asked about them, and told since when they have been there."""
         self.watcher = watcher
+        #: What the latest picture brought.
+        self.events: list[TableEvent] = []
         #: The first look takes so many pictures.
         self._enough = pictures
         self._may_be_it = may_be_it
@@ -454,7 +519,7 @@ class _Looker:
         return 0 if seen is None else len(seen.cards)
 
     def look(self, picture: np.ndarray, t: float, covered: Sequence[Rect]) -> Sighting | None:
-        events = self.watcher.process(picture, t, covered)
+        self.events = events = self.watcher.process(picture, t, covered)
         zones = {e.zone for e in events if isinstance(e, CardSeen)}
         back = any(isinstance(e, RoundGoesOn) for e in events)  # cards that were only covered
         cards = bool(zones) or back

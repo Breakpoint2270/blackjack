@@ -123,6 +123,7 @@ class Header(QWidget):
         self._add(menu, "Correct the balance", AppCommand.CORRECT_BALANCE)
         self._add(menu, "I bet something else", AppCommand.CHANGE_BET)
         menu.addSeparator()
+        self._add(menu, "Report a problem", AppCommand.PROBLEM)
         self._add(menu, "Quit", AppCommand.QUIT)
         return menu
 

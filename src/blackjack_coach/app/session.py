@@ -66,6 +66,7 @@ from ..interfaces import (
 )
 from . import rules_check, same_round
 from .money import MyRound, Played
+from .story import Story
 
 #: Ask about a missed shuffle once this much more of the shoe than expected has been dealt.
 PENETRATION_MARGIN = 0.25
@@ -75,6 +76,8 @@ _ALONE_AFTER = 3
 QUESTION_LIFETIME = 2
 #: Undo reaches back through the present shoe and so many before it. What is older is forgotten.
 SHOES_TO_UNDO = 2
+#: So many letters of an entry of the journal are shown to somebody who reads it. One may hold all that came before it.
+_JOURNAL_LINE = 1000
 #: After a split the second cards of both hands are dealt within this time, in seconds, or else one by one.
 DEALT_AT_ONCE = 1.0
 
@@ -1298,8 +1301,11 @@ class GameSession:
     def __init__(
         self, rules: Rules, *, manual: bool, auto_target: bool = True, right_first: bool = False
     ) -> None:
+        self.story = Story()  # all that was put in
+        how = {"rules": rules, "manual": manual, "auto_target": auto_target, "right_first": right_first}
+        self.story.tell("begins", how)
         self.rules = rules
-        self.auto_target = auto_target
+        self._auto_target = auto_target
         self._journal: list[_Entry] = []
         self._manual_at_first = manual  # when the journal begins
         self._rules_at_first = rules  # likewise
@@ -1339,6 +1345,7 @@ class GameSession:
     # .. input ..
 
     def handle(self, item: TableEvent | UserCommand) -> None:
+        self.story.tell("handle", item)
         self._do(self._numbered(item))
 
     def _numbered[T](self, item: T) -> T:
@@ -1556,6 +1563,7 @@ class GameSession:
 
     def set_manual(self, manual: bool) -> None:
         """Cards are typed in from now on, or watched. What is known stays known."""
+        self.story.tell("set_manual", manual)
         if manual != self.manual:
             self._remember(_Mode(manual))
             self._add(_Mode(manual))
@@ -1565,6 +1573,7 @@ class GameSession:
         """The same cards, at a table with other rules. The rounds that are over were played by the rules of their
         time, and are read as before.
         """
+        self.story.tell("set_rules", rules)
         self.rules = rules
         self._hold_the_rules()
         self._asking = replace(self._asking, counted=None)
@@ -1588,6 +1597,16 @@ class GameSession:
     @property
     def manual(self) -> bool:
         return self._state.manual
+
+    @property
+    def auto_target(self) -> bool:
+        """Does the next typed card go where the deal has got to?"""
+        return self._auto_target
+
+    @auto_target.setter
+    def auto_target(self, value: bool) -> None:
+        self.story.tell("auto_target", value)
+        self._auto_target = value
 
     @property
     def right_first(self) -> bool:
@@ -1764,6 +1783,8 @@ class GameSession:
         is still the same round, what the screen shows takes the place of what was known. The user is asked if that
         is not certain, and until then the likelier of the two counts.
         """
+        events = tuple(events)
+        self.story.tell("first_look", events)
         self._forget_look()
         self._journal = [e for e in self._journal if not isinstance(e, _Unanswered)]
         self._first_id = self._last_id
@@ -2214,6 +2235,11 @@ class GameSession:
     @property
     def active_hand(self) -> int:
         return min(self._state.active, max(0, len(self._state.hands) - 1))
+
+    @property
+    def journal(self) -> tuple[str, ...]:
+        """What it has made of the ``story``, for somebody who looks for a mistake. Undo takes the last entry back."""
+        return tuple(repr(entry)[:_JOURNAL_LINE] for entry in self._journal)
 
     @property
     def last_thing(self) -> object | None:

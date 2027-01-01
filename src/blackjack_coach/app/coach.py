@@ -20,7 +20,7 @@ from math import ceil, inf
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
 from .. import config as settings
@@ -73,6 +73,7 @@ from ..ui import (
 )
 from ..ui.windows import ToolWindow
 from ..vision.rows import look_at
+from . import problem
 from .brain import Brain
 from .diary import Diary, give_way
 from .eyes import Eyes, Sighting
@@ -91,6 +92,11 @@ _LONG_EMPTY = 120.0
 _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 #: Covering this share of the dealer's or the player's area is worth a warning.
 _COVERS = 0.05
+
+_WHAT_WAS_WRONG = """What was wrong? A few words are enough, such as: the 3 was read as a 5.
+
+The last pictures of the table, what was read in them, what the panel showed and the log
+then go into one file {}. The app sends it nowhere."""
 
 _GEOMETRY = {QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide}
 #: So many seconds after one of our windows has been moved or closed, a picture may still show it at its old place.
@@ -114,6 +120,12 @@ def ask_yes(parent: QWidget, question: str) -> bool:
     box = QMessageBox(QMessageBox.Icon.Question, "Blackjack Coach", question, buttons, parent)
     box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     return box.exec() == QMessageBox.StandardButton.Yes
+
+
+def ask_text(parent: QWidget, question: str) -> str | None:
+    """Some lines of text, which may be empty. None if the question was closed."""
+    text, answered = QInputDialog.getMultiLineText(parent, "Blackjack Coach", question)
+    return text if answered else None
 
 
 def saved_money(betting: BettingConfig) -> Bankroll:
@@ -175,11 +187,13 @@ class Coach(QObject):
     #: Every state of the panel, right after it has been handed to the windows.
     shown = Signal(object)
     #: From the thread for files: a sentence about what went wrong, that everything is written, the sessions before
-    #: this one, each with what came of it, together with what came of them all, and what the log says of the mistakes.
+    #: this one, each with what came of it, together with what came of them all, what the log says of the mistakes, and
+    #: where the file about a problem is.
     _file_trouble = Signal(str)
     _files_written = Signal()
     _diary_read = Signal(object, object)
     _log_read = Signal(object)
+    _problem_saved = Signal(object)
 
     def __init__(
         self,
@@ -190,6 +204,7 @@ class Coach(QObject):
         choose_table: Callable[[QWidget], Any] = choose_table,
         ask_amount: Callable[[QWidget, str, float], float | None] = ask_amount,
         ask_yes: Callable[[QWidget, str], bool] = ask_yes,
+        ask_text: Callable[[QWidget, str], str | None] = ask_text,
     ) -> None:
         super().__init__()
         self.config = config
@@ -205,6 +220,7 @@ class Coach(QObject):
         self._choose_table = choose_table
         self._ask_amount = ask_amount
         self._ask_yes = ask_yes
+        self._ask_text = ask_text
         self.money = saved_money(config.betting)
         self._kept: str | None = None  # the money as last written
 
@@ -248,6 +264,7 @@ class Coach(QObject):
         self._version = 0
         self._due = self._in_dialog = self._closed = False
         self._status: tuple[Level, str] = (Level.OK, "")
+        self._state_shown = PanelState()
 
         for window in (self.panel, self.pad):
             window.command.connect(self.handle)
@@ -265,6 +282,7 @@ class Coach(QObject):
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
         self._diary_read.connect(self._know_earlier, Qt.ConnectionType.QueuedConnection)
         self._log_read.connect(self._show_review, Qt.ConnectionType.QueuedConnection)
+        self._problem_saved.connect(self._say_where_it_is, Qt.ConnectionType.QueuedConnection)
         self._fading = QTimer(self, singleShot=True)
         self._fading.timeout.connect(self._cover_windows)
         self._clock = QTimer(self, interval=500)
@@ -382,6 +400,8 @@ class Coach(QObject):
                 self._open_review()
             case AppCommand.REPORT:
                 self._open_report()
+            case AppCommand.PROBLEM:
+                self._report_a_problem()
             case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
                 self._pause(False)
             case AppCommand.MODE_SCREEN if self.config.vision.calibration is not None:
@@ -915,6 +935,40 @@ class Coach(QObject):
         if self.review is not None and not self._closed:
             self.review.render(state)
 
+    # .. something went wrong ..
+
+    def _report_a_problem(self) -> None:
+        """Pack all that is known about it into one file. How things stand now is what counts: the game goes on while the
+        user thinks about what to write.
+        """
+        evidence = problem.Evidence(
+            taken=time.time(),
+            clock=time.monotonic(),
+            config=self.config,
+            state=self._state_shown,
+            panel=_as_png(self.panel),
+            shots=self.eyes.shots,
+            story=self.session.story.told,
+            journal=self.session.journal,
+            screens=(*_screens(), *(f"{type(w).__name__} at {on_screen(w)}" for w in self._windows)),
+        )
+        where = "on your desktop" if paths.desktop() else f"in {problem.place()}"
+        self._in_dialog = True
+        try:
+            note = self._ask_text(self.panel, _WHAT_WAS_WRONG.format(where))
+        finally:
+            self._in_dialog = False
+        if note is not None and not self._closed:
+            self._with_files(
+                "The problem could not be saved",
+                lambda: self._problem_saved.emit(problem.save(evidence, note)),
+            )
+
+    def _say_where_it_is(self, file: Path) -> None:
+        self.notice(
+            f"Saved on your desktop: {file.name}" if file.parent == paths.desktop() else f"Saved: {file}"
+        )
+
     # .. showing ..
 
     def _something_happened(self) -> None:
@@ -954,7 +1008,7 @@ class Coach(QObject):
         self._due = False
         if self._closed:
             return
-        state = self._state()
+        self._state_shown = state = self._state()
         self.panel.render(state)
         self.pad.render(state)
         if self.report is not None and self.report.isVisible():
@@ -1123,6 +1177,21 @@ def on_screen(window: QWidget) -> Rect:
     left = origin.x() + (frame.x() - origin.x()) * ratio
     top = origin.y() + (frame.y() - origin.y()) * ratio
     return Rect(int(left), int(top), ceil(frame.width() * ratio) + 1, ceil(frame.height() * ratio) + 1)
+
+
+def _as_png(window: QWidget) -> bytes:
+    """What it looks like."""
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    window.grab().save(buffer, "PNG")
+    return buffer.data().data()
+
+
+def _screens() -> Iterator[str]:
+    for n, screen in enumerate(QApplication.screens(), 1):
+        place, times = screen.geometry(), screen.devicePixelRatio()
+        size = f"{place.width()} x {place.height()} at {place.x()}, {place.y()}"
+        yield f"Screen {n}: {size}, everything {times:g} times as large"
 
 
 def _share_covered(zone: tuple[float, float, float, float], region: Rect, place: Rect) -> float:

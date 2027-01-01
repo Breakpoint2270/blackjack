@@ -8,18 +8,20 @@ import inspect
 import json
 import sqlite3
 import time
+import zipfile
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPlainTextEdit, QWidget
 
 from blackjack_coach import engine, paths
 from blackjack_coach.app import brain as brain_module
 from blackjack_coach.app import coach as coach_module
 from blackjack_coach.app.coach import Coach, Retrain, on_screen
-from blackjack_coach.app.eyes import Sighting
+from blackjack_coach.app.eyes import Sighting, Snapshot
 from blackjack_coach.app.workers import Refusal
 from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiConfig, VisionConfig, load
 from blackjack_coach.interfaces import (
@@ -120,6 +122,7 @@ class ToldEyes(QObject):
     def __init__(self):
         super().__init__()
         self.told, self.places = [], []
+        self.shots = ()
 
     def start(self, calibration, vision, *, just_chosen=False):
         self.told.append(("start", calibration, just_chosen))
@@ -198,6 +201,7 @@ def play(qtbot, home, monkeypatch):
         # A question nobody answers would wait for ever: unless a test says otherwise, it is closed unanswered.
         more.setdefault("ask_amount", lambda *_: None)
         more.setdefault("ask_yes", lambda *_: False)
+        more.setdefault("ask_text", lambda *_: None)
         coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table, **more)
         coaches.append(coach)
         player = Player(qtbot, coach)
@@ -2499,3 +2503,137 @@ def test_the_review_goes_when_the_app_does(play):
     player.do(AppCommand.REVIEW)
     player.coach.close()
     assert not player.coach.review.isVisible()
+
+
+# -- something went wrong ----------------------------------------------------------------------------
+
+
+def reported(player) -> dict[str, bytes]:
+    """What is in the one file about a problem."""
+    player.files_written()
+    (path,) = paths.problems_dir().iterdir()
+    with zipfile.ZipFile(path) as file:
+        return {name: file.read(name) for name in file.namelist()}
+
+
+def test_a_problem_goes_into_one_file_with_all_that_is_known(play):
+    asked = []
+    player = play(ask_text=lambda parent, question: asked.append(question) or "the 7 was a 2")
+    player.do(AddCard(10), AddCard(7), AddCard(6))
+    player.do(AppCommand.PROBLEM)
+    files = reported(player)
+    assert "the 7 was a 2" in files["problem.txt"].decode()
+    panel = json.loads(files["panel.json"])
+    assert panel["cards_seen"] == 3 and panel["hands"][0]["advice"]["best"] == "hit"
+    told = [json.loads(line) for line in files["story.jsonl"].decode().splitlines()]
+    assert [entry["what"]["value"] for entry in told if entry["how"] == "handle"] == [10, 7, 6]
+    assert len(files["journal.txt"].decode().splitlines()) == 3
+    (question,) = asked
+    assert "What was wrong?" in question and str(paths.problems_dir()) in question
+
+
+def test_the_pictures_of_the_table_are_in_it(watching):
+    watching.coach._ask_text = lambda *_: "no card was seen"
+    picture = np.random.default_rng(0).integers(0, 255, (50, 70, 3), np.uint8)
+    watching.eyes.shots = (Snapshot(time.monotonic(), TABLE.region, picture),)
+    watching.do(AppCommand.PROBLEM)
+    files = reported(watching)
+    assert np.array_equal(cv2.imdecode(np.frombuffer(files["table-01.png"], np.uint8), 1), picture)
+
+
+def test_the_panel_is_in_it_as_it_looked(play):
+    player = play(ask_text=lambda *_: "")
+    player.do(AddCard(10), AppCommand.PROBLEM)
+    shown = cv2.imdecode(np.frombuffer(reported(player)["panel.png"], np.uint8), 1)
+    size = player.coach.panel.size() * player.coach.panel.devicePixelRatio()
+    assert shown.shape[:2] == (size.height(), size.width()) and shown.std() > 5
+
+
+def test_it_says_which_screens_there_are_and_where_the_windows_lie(play):
+    player = play(ask_text=lambda *_: "")
+    player.do(AppCommand.PROBLEM)
+    text = reported(player)["problem.txt"].decode()
+    screen = QApplication.primaryScreen().geometry()
+    assert f"Screen 1: {screen.width()} x {screen.height()}" in text
+    assert "SidePanel at" in text and "ManualPad at" in text
+
+
+def test_what_counts_is_how_things_stood_when_the_user_said_it(watching):
+    """They may think for a while about what to write, and the game goes on."""
+
+    def slowly(*_):
+        watching.eyes.shots = ()
+        watching.eyes.saw.emit(Sighting((seen(2, "9"),), False))
+        watching.coach._refresh()
+        return "hm"
+
+    watching.coach._ask_text = slowly
+    watching.sees(seen(1, "5"))
+    watching.eyes.shots = (Snapshot(time.monotonic(), TABLE.region, np.zeros((5, 5, 3), np.uint8)),)
+    assert watching.do(AppCommand.PROBLEM).cards_seen == 2
+    files = reported(watching)
+    assert json.loads(files["panel.json"])["cards_seen"] == 1 and "table-01.png" in files
+
+
+def test_the_panel_says_where_the_file_is(play, qtbot):
+    player = play(ask_text=lambda *_: "")
+    player.do(AppCommand.PROBLEM)
+    player.files_written()
+    (path,) = paths.problems_dir().iterdir()
+    QApplication.processEvents()
+    assert player.settled().status == f"Saved: {path}" and player.states[-1].level is Level.OK
+
+
+def test_the_panel_says_that_the_file_is_on_the_desktop(play, tmp_path, monkeypatch):
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    monkeypatch.setattr(paths, "desktop", lambda: desktop)
+    asked = []
+    player = play(ask_text=lambda parent, question: asked.append(question) or "")
+    player.do(AppCommand.PROBLEM)
+    player.files_written()
+    (path,) = desktop.iterdir()
+    QApplication.processEvents()
+    assert player.settled().status == f"Saved on your desktop: {path.name}"
+    assert "on your desktop" in asked[0]
+
+
+def test_whoever_closes_the_question_reports_nothing(play):
+    player = play()
+    before = player.states[-1].status
+    player.do(AppCommand.PROBLEM)
+    player.files_written()
+    assert not [*paths.problems_dir().iterdir()] and player.settled().status == before
+
+
+def test_a_report_that_cannot_be_written_is_mentioned(play, monkeypatch):
+    def full(*_):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(coach_module.problem, "save", full)
+    player = play(ask_text=lambda *_: "")
+    player.do(AppCommand.PROBLEM)
+    player.files_written()
+    QApplication.processEvents()
+    assert player.settled().status == "The problem could not be saved: no space left"
+
+
+def test_the_app_may_be_closed_while_it_asks_what_was_wrong(play):
+    player = play(ask_text=lambda *_: player.coach.close() or "late")
+    player.coach.handle(AppCommand.PROBLEM)
+    assert not [*paths.problems_dir().iterdir()]
+
+
+@pytest.mark.parametrize("sends", [True, False])
+def test_the_user_says_in_words_what_was_wrong(qtbot, sends):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+
+    def answer():
+        box = QApplication.activeModalWidget()
+        box.findChild(QPlainTextEdit).setPlainText("the 3\nwas read as a 5")
+        box.accept() if sends else box.reject()
+
+    QTimer.singleShot(50, answer)
+    said = coach_module.ask_text(parent, "What was wrong?")
+    assert said == ("the 3\nwas read as a 5" if sends else None)

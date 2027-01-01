@@ -64,6 +64,24 @@ def sessions_dir() -> Path:
     return home() / "sessions"
 
 
+def problems_dir() -> Path:
+    """Files about something that went wrong, for the user to hand on, if they have no ``desktop``."""
+    return _folder("problems")
+
+
+def desktop() -> Path | None:
+    """For what the user is to hand on: there they see it. None if there is no such folder, or if the app is to keep
+    everything in a folder of its own.
+    """
+    if os.environ.get("BLACKJACK_COACH_HOME"):
+        return None
+    try:
+        place = platformdirs.user_desktop_path()
+        return place if place.is_dir() else None
+    except OSError:
+        return None
+
+
 def replace_file(path: Path, text: str) -> None:
     """All of it or nothing, also when the computer goes off in the middle."""
     fresh = path.with_suffix(".new")

@@ -64,6 +64,7 @@ FORBIDDEN_CALLS = {
         "mouseClick",
     ),
     *("fake_input", "sendEvent", "postEvent", "system", "popen", "startfile", "execv", "spawnv"),
+    *("openUrl", "startDetached", "QProcess"),
 }
 #: From pynput, only what listens. Its ``Controller`` is what could press keys.
 LISTENING = {"Listener", "Key", "KeyCode"}

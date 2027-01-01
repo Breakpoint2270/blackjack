@@ -772,3 +772,107 @@ def test_a_table_out_of_sight_matters_more_than_its_boxes(qtbot, looking, desk, 
     qtbot.waitUntil(lambda: looking.troubles == [WRONG_BOXES], timeout=3000)
     desk.place = None
     qtbot.waitUntil(lambda: looking.troubles[-1] == OUT_OF_SIGHT, timeout=5000)
+
+
+class TestTheLastPictures:
+    """They are kept to find out what went wrong, if the user says that something did."""
+
+    def numbers(self, eyes: Eyes) -> list[int]:
+        return [int(shot.picture[0, -1, 0]) for shot in eyes.shots]
+
+    def test_there_are_none_before_the_first(self, eyes):
+        assert eyes.shots == ()
+
+    def test_those_in_which_something_happened_and_the_newest_one(self, qtbot, eyes, table):
+        happened = []
+
+        def twice(number, *_):
+            if len(table.looked) not in (3, 5):
+                return []
+            happened.append(number)
+            return [seen(number)]
+
+        table.happens = twice
+        table.cards = 2
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 8, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert self.numbers(eyes) == [*happened, table.looked[-1][0]]
+        first, second, newest = eyes.shots
+        assert [s.events for s in eyes.shots] == [(seen(happened[0]),), (seen(happened[1]),), ()]
+        assert first.region == REGION and len(first.cards) == 2
+        assert first.t < second.t < newest.t <= time.monotonic()
+
+    def test_the_newest_one_counts_once_if_something_happened_in_it(self, qtbot, eyes, table):
+        table.happens = lambda number, *_: [seen(number)]
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 3, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert self.numbers(eyes) == [number for number, *_ in table.looked]
+
+    def test_so_many_and_no_more(self, qtbot, eyes, table, monkeypatch):
+        monkeypatch.setattr(eyes_module, "_KEPT", 4)
+        table.happens = lambda number, *_: [seen(number)]
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 7, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert self.numbers(eyes) == [number for number, *_ in table.looked[-4:]]
+
+    def test_large_ones_are_fewer(self, qtbot, eyes, table, monkeypatch):
+        monkeypatch.setattr(eyes_module, "_KEPT_BYTES", int(2.5 * REGION.w * REGION.h * 3))
+        table.happens = lambda number, *_: [seen(number)]
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 5, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert self.numbers(eyes) == [number for number, *_ in table.looked[-2:]]
+
+    def test_one_that_is_larger_than_all_of_them_may_be_is_kept_all_the_same(
+        self, qtbot, eyes, table, monkeypatch
+    ):
+        monkeypatch.setattr(eyes_module, "_KEPT_BYTES", 10)
+        table.happens = lambda number, *_: [seen(number)]
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 2, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert self.numbers(eyes) == [table.looked[-1][0]]
+
+    def test_the_first_one_of_those_that_cannot_be_read(self, qtbot, eyes, table):
+        """The next ones look the same, and would push out what led to it."""
+
+        def fails(number, *_):
+            if len(table.looked) < 3:
+                return [seen(number)]
+            if len(table.looked) < 20:
+                raise ValueError("cannot be read")
+            return []
+
+        table.happens = fails
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 10, timeout=3000)
+        eyes.stop(wait=2.0)
+        looked = [number for number, *_ in table.looked]
+        assert self.numbers(eyes) == [*looked[:3], looked[-1]]
+        assert [shot.failed for shot in eyes.shots] == [False, False, True, True]
+
+    def test_our_own_windows_are_not_on_them(self, qtbot, eyes, table):
+        table.happens = lambda number, *_: [seen(number)]
+        eyes.cover([Rect(REGION.x, REGION.y, 10, 8)])
+        eyes.start(CALIBRATION, VISION)
+        qtbot.waitUntil(lambda: len(table.looked) > 1, timeout=3000)
+        eyes.stop(wait=2.0)
+        assert all((shot.picture[:8, :10] == eyes_module._COVER).all() for shot in eyes.shots)
+
+    def test_what_lies_over_the_table_is_only_kept_while_it_is_the_newest(self, qtbot, looking, desk):
+        """It may be another window with something private on it."""
+        qtbot.waitUntil(lambda: bool(looking.shots) and bool(looking.shots[0].events), timeout=3000)
+        desk.place = None
+        qtbot.waitUntil(lambda: looking.troubles[-1:] == [eyes_module._OUT_OF_SIGHT], timeout=5000)
+        other = desk.drawn(2)
+        desk.window, desk.place = other, (60, 50)
+        qtbot.wait(300)
+        assert all(shot.events for shot in looking.shots[:-1])
+        desk.window, desk.place = desk.drawn(1), (60, 50)
+        qtbot.waitUntil(lambda: looking.troubles[-1:] == [""], timeout=5000)
+        qtbot.wait(200)
+        table = desk.drawn(1)
+        assert all((shot.picture[0, 0] == table[0, 0]).all() for shot in looking.shots)

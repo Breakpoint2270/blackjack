@@ -1,17 +1,17 @@
 $ python -m blackjack_coach.verify.end_to_end --mode screen --theme random --seats 1
-commit 5477df2, started 2026-12-27 22:11:38 UTC
+commit 70995ee, started 2027-01-01 06:02:35 UTC
 Screen mode, seed 4000000, 1 shoe(s), 1 other players, random table, speed 1
   cards           PASS  25 rounds, 209 cards: 0 missing, 0 too many or wrong, counts right
   shuffles        PASS  1 of the shoe, 1 noticed
   advice          PASS  43 of 43 decisions had exactly the right numbers
-  time to advice  PASS  median 0.22 s, 95% within 0.40 s, longest 0.47 s (limit 1 s)
-  balance         PASS  25 of 25 rounds, ending at 9990.00; in 2 a double was not seen
-  next bet        PASS  right after 24 of 24 rounds, median 0.33 s, 95% within 0.40 s, longest 0.48 s after the last card
+  time to advice  PASS  median 0.24 s, 95% within 0.43 s, longest 0.46 s (limit 1 s)
+  balance         PASS  25 of 25 rounds, ending at 10010.00
+  next bet        PASS  right after 24 of 24 rounds, median 0.33 s, 95% within 0.40 s, longest 0.43 s after the last card
   decision log    PASS  43 of 43 moves on file, 0.009 bets given up in all
-  window          PASS  never busy for longer than 105 ms (limit 250 ms)
+  window          PASS  never busy for longer than 57 ms (limit 250 ms)
   hands off       PASS  the table received 0 clicks and keys
   questions       PASS  the app asked 0 times and got 0 answers
   played for 285 seconds
 
 PASS
-exit code 0, finished 2026-12-27 22:16:24 UTC
+exit code 0, finished 2027-01-01 06:07:20 UTC

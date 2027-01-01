@@ -194,6 +194,52 @@ def test_the_bet_of_a_round_is_the_one_suggested_when_it_began() -> None:
     assert money.stake == 40.0
 
 
+def test_the_bet_of_a_round_holds_when_it_goes_on_after_a_window() -> None:
+    """The others have got cards, and I have not. Then something covers the table, which seems to be empty."""
+    money = money_with(offer=100.0)
+    money.round_is((1, 4), begun=True)
+    money.round_is((1, 5), begun=False)
+    money.offer(15.0)  # for what seems to be the next round
+    assert money.stake == 15.0
+
+    money.round_is((1, 4), begun=True)
+    assert money.stake == 100.0
+    money.follow([dealing()], S17)
+    assert money.stake == 100.0
+
+
+def test_a_part_of_a_round_that_seemed_to_be_the_next_one_leaves_no_bet_behind() -> None:
+    money = money_with(offer=100.0)
+    money.round_is((1, 4), begun=True)
+    money.offer(15.0)
+    money.round_is((1, 5), begun=True)  # the first of its cards that come to light again
+    assert money.stake == 15.0
+    money.round_is((1, 4), begun=True)
+
+    money.offer(40.0)
+    money.round_is((1, 5), begun=True)
+    assert money.stake == 40.0
+
+
+def test_a_round_that_begins_anew_gets_the_newest_bet() -> None:
+    """Its first card was none, and has been taken back."""
+    money = money_with(offer=100.0)
+    money.round_is((1, 4), begun=True)
+    money.round_is((1, 4), begun=False)
+    money.offer(40.0)
+    money.round_is((1, 4), begun=True)
+    assert money.stake == 40.0
+
+
+def test_the_bet_stays_when_a_round_turns_out_to_be_the_first_of_a_new_shoe() -> None:
+    money = money_with(offer=100.0)
+    money.round_is((1, 9), begun=True)
+    money.round_is((2, 1), begun=True)
+    assert money.stake == 100.0
+    money.round_is((1, 9), begun=True)
+    assert money.stake == 100.0
+
+
 def test_a_round_that_was_played_although_it_should_not_have_been_counts_as_the_minimum() -> None:
     money = money_with(offer=0.0)
     assert money.stake == 0.0

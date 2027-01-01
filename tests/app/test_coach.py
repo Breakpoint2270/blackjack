@@ -1031,6 +1031,18 @@ def test_the_bet_written_down_is_the_one_shown_before_the_deal(watching):
     assert watching.sees(*cards).last_round.stake == shown
 
 
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_the_bet_stays_the_one_before_the_deal_if_a_window_covers_the_cards_of_the_others(watching, way):
+    """I have no card yet when that happens. The cards of the others have made the count worse since the deal began."""
+    shown = rich_shoe(watching).stake
+    others = [seen(2000 + n, label, Zone.OTHER) for n, label in enumerate(["10"] * 30 + ["A"] * 8)]
+    assert watching.sees(*others).stake == shown
+    for event in a_window_passes(*others, way=way):
+        state = watching.sees(event)
+    assert state.stake == shown and state.bet.stake != shown
+    assert watching.sees(seen(9000, "10")).stake == shown
+
+
 def test_a_table_cleared_and_dealt_at_once_gets_the_bet_that_was_shown_before_it(watching):
     """Some tables take the old cards away only as they deal the new ones."""
     old = rich_shoe(watching).stake

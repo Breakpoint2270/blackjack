@@ -45,6 +45,7 @@ class Player(Watched):
     def look_at_the_panel(self) -> None:
         super().look_at_the_panel()
         s = self.session
+        self.purse.round_is((s.shoe, s.round), begun=s.cards_on_table)
         self.purse.follow(s.my_rounds(), s.rules, forgotten=s.take_forgotten())
         if not s.cards_on_table:
             self.purse.offer(10 + 5 * max(0, s.running_count))
@@ -55,9 +56,7 @@ class Player(Watched):
 
     def known(self) -> dict:
         purse = self.purse
-        # If I have taken back all of my cards, the round is not mine, and the next bet is not due yet.
-        stake = purse.stake if purse.on_a_round or not self.session.cards_on_table else None
-        return {**super().known(), "money in hand": (round(purse.balance, 6), stake, purse.last)}
+        return {**super().known(), "money in hand": (round(purse.balance, 6), purse.stake, purse.last)}
 
     def written(self) -> dict:
         """The log. A round without a decision may be in it or not."""

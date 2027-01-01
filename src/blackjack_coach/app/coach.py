@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from math import ceil
+from math import ceil, inf
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from ..interfaces import (
     BettingConfig,
     Calibration,
     CardQuestion,
+    CardSeen,
     CorrectCard,
     EdgeEstimate,
     ForgetDecisions,
@@ -58,6 +59,7 @@ from ..interfaces import (
     TableEvent,
     Undo,
     UserCommand,
+    Zone,
 )
 from ..reckoning import reckon
 from ..ui import (
@@ -146,7 +148,12 @@ class _Written:
     t: float  # the time that it was recorded with
     moves: int
     ev_lost: float
-    cards: frozenset[int]  # mine, see ``Draft.numbers``
+    drafts: tuple[Draft, ...]
+
+    @property
+    def cards(self) -> frozenset[int]:
+        """Mine, see ``Draft.numbers``."""
+        return frozenset(n for d in self.drafts for n in d.numbers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +235,7 @@ class Coach(QObject):
         self._word: tuple[Question, HandQuery, Action] | None = None
         #: For Undo, each answer with the last thing that had happened by then. That may be the move it stands for.
         self._answered: dict[Question, tuple[object, bool]] = {}
+        self._answered_at = -inf  # the last one, if the user has done nothing else since
         #: The hands whose best move the user has seen on the panel. Test me does not ask about them any more.
         self._on_show: set[Question] = set()
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
@@ -329,13 +337,16 @@ class Coach(QObject):
             case ForgetDecisions(t=t, shoe=shoe, round=number):
                 self._forget_decisions(t, shoe, number)
                 return
+            case AnswerMove() | ReportAction() if self._is_double_click():
+                return
             case AnswerMove(action=action):
                 self._is_answer(action)
                 return
             case ReportAction(action=action) if self._is_answer(action):
                 return
-            case Undo() if self._took_back_an_answer():
-                return
+        self._answered_at = -inf
+        if isinstance(command, Undo) and self._took_back_an_answer():
+            return
         self._take_my_word()
         if self.session.starts_a_round(command):
             self._offer_the_next_bet()  # as before "New round": the bet goes with what is known before this card
@@ -401,6 +412,11 @@ class Coach(QObject):
 
     # .. test me ..
 
+    def _is_double_click(self) -> bool:
+        """Its first half was an answer. The second one is none to the question that comes next, and does not say that
+        I have done what I had just said."""
+        return time.monotonic() - self._answered_at < QApplication.doubleClickInterval() / 1000
+
     def _is_answer(self, action: Action) -> bool:
         """The first thing that the user says about a hand is what they would do, on whichever key they say it."""
         hand = self.session.active_hand
@@ -412,8 +428,10 @@ class Coach(QObject):
             return False
         self._word = asked, query, action
         self._answered[asked] = self.session.last_thing, False
+        self._answered_at = time.monotonic()
+        self._log_this_round_anew()
         self._weigh_my_word()
-        self.refresh_soon()
+        self._something_happened()
         return True
 
     def _took_back_an_answer(self) -> bool:
@@ -428,6 +446,7 @@ class Coach(QObject):
             self._on_show.add(asked)
         del self._answered[asked]
         self.quiz.take_back(asked)
+        self._log_this_round_anew()
         self._word = None
         if moved:
             self.session.handle(Undo())
@@ -453,10 +472,11 @@ class Coach(QObject):
         could name a better move."""
         if self._word is None:
             return
-        asked, query, action = self._word
+        asked, _, action = self._word
         self._word = None
         hand = self.session.active_hand
-        if self.session.queries().get(hand) == query:
+        now = self.session.queries().get(hand)
+        if now is not None and self._question(hand, now.cards) == asked:
             self.session.handle(AnswerIsDone(action))
             self._answered[asked] = self.session.last_thing, True
             self._something_happened()
@@ -581,7 +601,8 @@ class Coach(QObject):
     def _saw(self, sighting: Sighting) -> None:
         if self.session.manual:
             return
-        self._take_my_word()
+        if any(_goes_on(event) for event in sighting.events):
+            self._take_my_word()
         self._doubted_shuffle |= any(_doubtful(event) for event in sighting.events)
         if sighting.first_look:
             if not sighting.cards:
@@ -711,7 +732,8 @@ class Coach(QObject):
                 moves=len(costs),
                 mistakes=sum(c > NOTHING for c in costs),
                 ev_lost=sum(costs),
-                unjudged=len(drafts) - len(costs),
+                # A hit and a stand may be one move, a double.
+                unjudged=sum(not isinstance(answers[d.query], Advice) for d in drafts),
             )
             for record in records:
                 self._decisions.record(record)
@@ -719,9 +741,16 @@ class Coach(QObject):
                 self._lost += record.ev_loss
             if records:
                 self._log_changes += 1
-                lost, cards = sum(r.ev_loss for r in records), frozenset(n for d in drafts for n in d.numbers)
-                self._written[shoe, number] = _Written(records[0].t, len(records), lost, cards)
+                lost = sum(r.ev_loss for r in records)
+                self._written[shoe, number] = _Written(records[0].t, len(records), lost, tuple(drafts))
         self._drafts = waiting
+
+    def _log_this_round_anew(self) -> None:
+        """If it had seemed to be over, it is in the log already, by what I had said until then."""
+        key = shoe, number = self.session.shoe, self.session.round
+        if written := self._written.get(key):
+            self._unwrite(shoe, number)
+            self._drafts += [(shoe, d) for d in written.drafts]
 
     def _unwrite(self, shoe: int, number: int) -> None:
         """What the log knows of this round so far is wrong."""
@@ -1100,6 +1129,13 @@ def _share_covered(zone: tuple[float, float, float, float], region: Rect, place:
     top, bottom = region.y + zone[1] * region.h, region.y + zone[3] * region.h
     wide, high = min(right, place.right) - max(left, place.x), min(bottom, place.bottom) - max(top, place.y)
     return max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top))
+
+
+def _goes_on(event: TableEvent) -> bool:
+    """Something that comes after my move, whichever it was. A neighbour may have been dealt his card before it."""
+    return isinstance(event, NewRound | ShuffleSeen) or (
+        isinstance(event, CardSeen) and event.zone is not Zone.OTHER
+    )
 
 
 def _doubtful(event: TableEvent) -> bool:

@@ -53,6 +53,7 @@ from blackjack_coach.interfaces import (
     ReportAction,
     ReportState,
     ReviewState,
+    RoundGoesOn,
     RoundQuestion,
     Rules,
     SameCardQuestion,
@@ -189,6 +190,8 @@ def play(qtbot, home, monkeypatch):
     monkeypatch.setattr(brain_module, "Worker", SameThread)
     monkeypatch.setattr(coach_module, "Worker", SameThread)
     monkeypatch.setattr(SameThread, "instead", {})
+    patience = QApplication.doubleClickInterval()
+    QApplication.setDoubleClickInterval(0)  # a test says one thing after the other faster than anybody clicks
     coaches = []
 
     def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
@@ -206,6 +209,7 @@ def play(qtbot, home, monkeypatch):
     yield start
     for coach in coaches:
         coach.close()
+    QApplication.setDoubleClickInterval(patience)
 
 
 @pytest.fixture
@@ -1520,6 +1524,99 @@ def test_after_a_right_answer_i_may_say_that_i_did_something_else(tested, home):
     assert [row["chosen"] for row in decisions(home)] == ["double", "stand"], "the log has what I said"
 
 
+def soon(player, *events) -> None:
+    """These are seen in the same breath as what comes next: the maths is not ready in between."""
+    player.eyes.saw.emit(Sighting(tuple(events), False))
+
+
+def test_a_neighbours_card_says_nothing_about_my_move(tested):
+    """I am wrong, and nobody has named the better move yet when that card comes."""
+    tested.sees(seen(1, "5"), seen(2, "10", Zone.DEALER))
+    soon(tested, seen(3, "4"))
+    tested.coach.handle(AnswerMove(Action.DOUBLE))
+    soon(tested, seen(20, "7", Zone.OTHER))
+    (hand,) = tested.settled().hands
+    assert hand.status == "playing" and hand.guess.best is Action.HIT
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == "playing" and hand.hidden  # a hit, as the panel has advised, and a new question
+
+
+def test_if_i_was_right_my_move_is_done_all_the_same(tested):
+    tested.sees(seen(1, "10"), seen(2, "6", Zone.DEALER))
+    soon(tested, seen(3, "3"))
+    tested.coach.handle(AnswerMove(Action.STAND))
+    soon(tested, seen(20, "7", Zone.OTHER))
+    (hand,) = tested.settled().hands
+    assert hand.status == "done" and hand.guess.right
+
+
+def test_my_own_card_shows_that_i_have_played(tested):
+    """As before: nobody has named a better move by then, so it is the card of the double."""
+    tested.sees(seen(1, "5"), seen(2, "10", Zone.DEALER))
+    soon(tested, seen(3, "4"))
+    tested.coach.handle(AnswerMove(Action.DOUBLE))
+    soon(tested, seen(4, "9"))
+    assert tested.settled().hands[0].status == "done"
+
+
+A_LONG_TIME = 60_000  # for a double click, in milliseconds
+
+
+@pytest.mark.parametrize(("within", "then"), [(A_LONG_TIME, "playing"), (0, "done")])
+def test_a_double_click_is_one_answer(tested, within, then):
+    """Its second half does not say that I have done what I had just said. A click that comes later does."""
+    deal(tested, ("5", "4"), "10")
+    QApplication.setDoubleClickInterval(within)
+    tested.do(ReportAction(Action.DOUBLE), ReportAction(Action.DOUBLE))
+    (hand,) = tested.sees(seen(4, "9")).hands
+    assert hand.status == then
+
+
+@pytest.mark.parametrize("again", [Action.STAND, Action.HIT])
+def test_nor_does_it_answer_the_next_question(tested, again):
+    """Which may have another key in that place."""
+    eights_split_against_6(tested)
+    tested.do(PickHand(0))  # so the last answer was another click
+    QApplication.setDoubleClickInterval(A_LONG_TIME)
+    state = tested.do(AnswerMove(Action.STAND), AnswerMove(again))
+    assert state.score == (2, 2) and [hand.hidden for hand in state.hands] == [False, True]
+    QApplication.setDoubleClickInterval(0)
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (3, 3)
+
+
+def test_a_card_that_i_type_after_my_answer_is_no_double_click(play):
+    player = play(TESTING)
+    sixteen(player)
+    QApplication.setDoubleClickInterval(A_LONG_TIME)
+    state = player.do(AnswerMove(Action.HIT), AddCard(2), AnswerMove(Action.STAND))
+    assert state.score == (2, 2)
+
+
+def cover(player, *cards) -> None:
+    """Something covers the table for a moment, and the round seems to be over."""
+    player.sees(NewRound(9.0))
+    player.sees(RoundGoesOn(cards))
+
+
+def test_an_answer_is_in_the_log_also_when_the_round_had_seemed_to_be_over(tested, home):
+    deal(tested, ("10", "9"), "10")
+    cover(tested, 1, 2, 3)
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (0, 1)
+    tested.sees(seen(4, "K", Zone.DEALER), NewRound(15.0))
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double"]
+
+
+def test_and_one_that_was_taken_back_is_not(tested, home):
+    deal(tested, ("10", "9"), "10")
+    tested.do(AnswerMove(Action.DOUBLE))
+    cover(tested, 1, 2, 3)
+    assert tested.do(Undo()).score == (0, 0)
+    tested.sees(seen(4, "K", Zone.DEALER), NewRound(15.0))
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["stand"]
+
+
 @pytest.fixture(params=["by me", "by the screen"])
 def put_right(request):
     """A card turns out to be another one than it was read as: I say so, or the screen does."""
@@ -2109,6 +2206,17 @@ def test_moves_that_the_maths_could_not_judge_are_counted_apart(play):
     player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
     session = report(player).session
     assert (session.moves, session.mistakes, session.unjudged) == (1, 0, 1)
+
+
+def test_a_hit_that_the_log_takes_for_a_double_is_not_missing(play):
+    """One card on 11 against a 6, typed in so fast that no move was advised."""
+    player = play()
+    player.do(
+        AddCard(6), AddCard(6), AddCard(5), AddCard(9), SetTarget(Zone.DEALER), AddCard(10), AddCard(10)
+    )
+    player.do(StartNewRound(), AppCommand.REPORT)
+    session = report(player).session
+    assert (session.moves, session.mistakes, session.unjudged) == (1, 0, 0)
 
 
 def test_a_move_that_could_not_be_judged_before_the_app_was_closed(play):

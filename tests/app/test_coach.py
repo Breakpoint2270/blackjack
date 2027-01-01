@@ -1506,6 +1506,20 @@ def test_a_double_that_i_have_said_is_over_with_its_card(tested):
     assert hand.status == "done" and not hand.hidden
 
 
+def test_after_a_right_answer_i_may_say_that_i_did_something_else(tested, home):
+    """11 against a 6 is to be doubled, and I have said so. But then I only hit."""
+    deal(tested, ("6", "5"), "6")
+    assert tested.do(AnswerMove(Action.DOUBLE)).hands[0].guess.right
+    tested.do(ReportAction(Action.HIT))
+    assert tested.sees(seen(4, "9")).hands[0].status == "playing"
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "9", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == state.last_round.stake and state.score == (1, 1)
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (2, 1)
+    tested.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double", "stand"], "the log has what I said"
+
+
 @pytest.fixture(params=["by me", "by the screen"])
 def put_right(request):
     """A card turns out to be another one than it was read as: I say so, or the screen does."""

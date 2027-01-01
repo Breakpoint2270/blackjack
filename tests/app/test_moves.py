@@ -283,6 +283,117 @@ class TestACardBeatsMyWord:
         assert sorted(s.queries()) == [0, 1]
 
 
+def did(*moves):
+    return [ReportAction(move) for move in moves]
+
+
+class TestASecondWord:
+    """What I say last about the same cards is what I did. The first word was a slip, or I have changed my mind."""
+
+    @pytest.mark.parametrize("first", [Action.SURRENDER, Action.HIT, Action.DOUBLE, Action.STAND])
+    def test_i_stood_after_all(self, first):
+        s = play(sixteen(), *did(first, Action.STAND))
+        assert s.target is Zone.DEALER
+        play(s, 6, 10, StartNewRound())
+        assert hands(s) == (Played((10, 6)),) and settled(s) == 10
+        assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.STAND, "reported")]
+
+    @pytest.mark.parametrize("first", [Action.SURRENDER, Action.STAND, Action.DOUBLE])
+    def test_i_hit_after_all(self, first):
+        s = play(sixteen(), *did(first, Action.HIT))
+        assert s.target is Zone.PLAYER
+        play(s, 2, ReportAction(Action.STAND), 7, StartNewRound())
+        assert hands(s) == (Played((10, 6, 2)),) and settled(s) == 10
+        assert [(r.cards, r.chosen) for r in priced(s)] == [
+            ((10, 6), Action.HIT),
+            ((10, 6, 2), Action.STAND),
+        ]
+
+    @pytest.mark.parametrize("first", [Action.SURRENDER, Action.STAND, Action.HIT])
+    def test_i_doubled_after_all(self, first):
+        s = play(manual(LATE), 6, dealer(6), 5, *did(first, Action.DOUBLE), 9)
+        assert s.target is Zone.DEALER
+        play(s, 10, 7, StartNewRound())
+        assert hands(s) == (Played((6, 5, 9), doubled=True),)
+        assert [(r.cards, r.chosen, r.chosen_from) for r in priced(s)] == [
+            ((6, 5), Action.DOUBLE, "reported")
+        ]
+
+    @pytest.mark.parametrize("first", [Action.HIT, Action.STAND, Action.DOUBLE])
+    def test_i_gave_up_after_all(self, first):
+        s = play(sixteen(), *did(first, Action.SURRENDER), StartNewRound())
+        assert hands(s) == (Played((10, 6), surrendered=True),)
+        assert [r.chosen for r in priced(s)] == [Action.SURRENDER]
+
+    def test_i_split_after_all(self):
+        s = play(manual(), 8, dealer(6), 8, *did(Action.HIT, Action.SPLIT), 3)
+        assert [h.cards for h in hands(s)] == [(8, 3), (8,)]
+        play(s, StartNewRound())
+        assert [r.chosen for r in priced(s)][:1] == [Action.SPLIT]
+
+    def test_also_on_the_screen(self):
+        s = play(screen(LATE), seen(1, "6"), seen(2, "6", Zone.DEALER), seen(3, "5"))
+        play(s, *did(Action.DOUBLE, Action.HIT), seen(4, "9"))
+        assert s.hand_views(lambda q: None)[0].status == "playing"
+        play(s, seen(5, "10", Zone.DEALER), seen(6, "7", Zone.DEALER), NewRound(9.0))
+        assert hands(s) == (Played((6, 5, 9)),)
+
+    def test_it_was_a_hit_says_the_card_that_had_been_taken_for_the_one_of_a_double(self):
+        s = play(eleven(Action.DOUBLE), ReportAction(Action.DOUBLE), 2)
+        assert s.target is Zone.DEALER
+        play(s, ReportAction(Action.HIT))
+        assert s.target is Zone.PLAYER and len(s.queries()) == 1
+        play(s, 7, StartNewRound())
+        assert hands(s) == (Played((6, 5, 2, 7)),)
+        assert [(r.cards, r.chosen) for r in priced(s)] == [
+            ((6, 5), Action.HIT),
+            ((6, 5, 2), Action.HIT),
+            ((6, 5, 2, 7), Action.STAND),
+        ]
+
+    def test_not_if_that_card_lies_on_its_side(self):
+        s = play(screen(LATE), seen(1, "6"), seen(2, "6", Zone.DEALER), seen(3, "5"))
+        play(s, seen(4, "9", turned=True), ReportAction(Action.HIT))
+        assert hands(s) == (Played((6, 5, 9), doubled=True),)
+
+    def test_to_stand_on_a_doubled_hand_says_nothing_new(self):
+        s = play(eleven(Action.DOUBLE), ReportAction(Action.DOUBLE), 2, ReportAction(Action.STAND))
+        assert hands(s) == (Played((6, 5, 2), doubled=True),) and s.target is Zone.DEALER
+
+    def test_a_move_that_the_hand_does_not_have_changes_nothing(self):
+        s = play(sixteen(), *did(Action.SURRENDER, Action.SPLIT), StartNewRound())
+        assert hands(s) == (Played((10, 6), surrendered=True),)
+
+    def test_the_same_word_twice_is_one_move(self):
+        s = play(sixteen(), *did(Action.STAND, Action.STAND), 7, StartNewRound())
+        assert [r.chosen for r in priced(s)] == [Action.STAND]
+
+    def test_undo_brings_the_first_word_back(self):
+        s = play(eleven(Action.HIT), *did(Action.DOUBLE, Action.HIT), Undo(), 9)
+        assert hands(s) == (Played((6, 5, 9), doubled=True),)
+
+    def test_only_the_hand_that_was_spoken_about_changes(self):
+        s = play(manual(DAS_LATE), 8, dealer(6), 8, ReportAction(Action.SPLIT))
+        play(s, 10, ReportAction(Action.STAND), 3)  # 18 and 11
+        play(s, *did(Action.DOUBLE, Action.HIT), 2, StartNewRound())
+        assert hands(s) == (Played((8, 10), from_split=True), Played((8, 3, 2), from_split=True))
+        assert [(r.cards, r.chosen) for r in priced(s)] == [
+            ((8, 8), Action.SPLIT),
+            ((8, 10), Action.STAND),
+            ((8, 3), Action.HIT),
+            ((8, 3, 2), Action.STAND),
+        ]
+
+    def test_the_last_split_hand_can_be_opened_again(self):
+        s = play(manual(DAS_LATE), 8, dealer(6), 8, ReportAction(Action.SPLIT))
+        play(s, 10, ReportAction(Action.STAND), 5, *did(Action.STAND, Action.HIT), 7)
+        assert [h.cards for h in hands(s)] == [(8, 10), (8, 5, 7)]
+
+    def test_after_the_dealer_has_turned_over(self):
+        s = play(sixteen(), *did(Action.SURRENDER), dealer(6), *did(Action.STAND), dealer(10))
+        assert hands(s) == (Played((10, 6)),)
+
+
 class TestTheBestMoveWasKeptFromMe:
     """Test me. What I have not been shown says nothing about what I did."""
 

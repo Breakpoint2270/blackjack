@@ -945,32 +945,25 @@ class _Replay:
         return Action.SPLIT in legal_actions(then, self.rules)
 
     def _report(self, action: Action, was: tuple[int, ...] = ()) -> None:
+        """I say what I did with the hand. What I say last about the same cards is what counts."""
         if not self.hands:
             return
         self.active = min(self.active, len(self.hands) - 1)
         hand = self.hands[self.active]
-        if action is Action.DOUBLE and self._doubled_already(hand):
+        if action is Action.INSURANCE:
+            self._insure(hand)
+            return
+        if action is hand.reported:
+            return  # nothing new
+        if (action is Action.DOUBLE and self._doubled_already(hand)) or (
+            action is Action.HIT and self._only_hit(hand)
+        ):
             return
         query = self.query(hand)
-        if action is Action.INSURANCE:
-            if query is not None and query.dealer_up == 1 and len(hand.cards) == 2 and not hand.from_split:
-                self.insured = True
-                numbers = self.first_numbers(hand)
-                self.drafts.append(
-                    Draft(
-                        self.round,
-                        self.active,
-                        query,
-                        Action.INSURANCE,
-                        True,
-                        insurance=True,
-                        numbers=numbers,
-                    )
-                )
-            return
+        still_there = hand if hand.reported is None else replace(hand, closed=False)
         fits = (
             query is not None
-            and self.status(hand) == "playing"
+            and self.status(still_there) == "playing"
             and action in legal_actions(query, self.rules)
         )
         if not (fits or (action is Action.SPLIT and self.manual and self._could_split(hand, was))):
@@ -981,6 +974,7 @@ class _Replay:
                 hand.reported = action  # likewise
             return
         if fits:
+            self._unsay(hand)
             self._decide(hand, action, reported=True)
         hand.reported = action
         hand.surrendered = action is Action.SURRENDER
@@ -992,6 +986,45 @@ class _Replay:
             here = self.hands.index(hand)
             self.hands[here : here + 1] = [_Hand([first], from_split=True), _Hand(second, from_split=True)]
             self.active = here + 1 if self.right_first else here
+
+    def _insure(self, hand: _Hand) -> None:
+        query = self.query(hand)
+        if query is None or query.dealer_up != 1 or len(hand.cards) != 2 or hand.from_split:
+            return
+        self.insured = True
+        numbers = self.first_numbers(hand)
+        insured = Draft(
+            self.round, self.active, query, Action.INSURANCE, True, insurance=True, numbers=numbers
+        )
+        self.drafts.append(insured)
+
+    def _unsay(self, hand: _Hand) -> None:
+        """What was said about these cards before was not so."""
+        if hand.reported is None:
+            return
+        number = self.hands.index(hand)
+        self.drafts = [
+            d
+            for d in self.drafts
+            if not (d.reported and d.hand == number and len(d.query.cards) == len(hand.cards)) or d.insurance
+        ]
+        hand.reported, hand.closed, hand.surrendered = None, False, False
+
+    def _only_hit(self, hand: _Hand) -> bool:
+        """By my word the hand was doubled, and now that its card is there I say that it was a hit."""
+        if not hand.doubled or len(hand.cards) != 3 or self.dealer_playing:
+            return False
+        if self.cards[hand.cards[2]].event.turned:
+            return False
+        number = self.hands.index(hand)
+        self.drafts = [
+            replace(d, chosen=Action.HIT, reported=True)
+            if d.hand == number and d.chosen is Action.DOUBLE and not d.insurance
+            else d
+            for d in self.drafts
+        ]
+        hand.doubled = hand.closed = False
+        return True
 
     def _showdown_on_two_cards(self, hand: _Hand) -> bool:
         """The dealer has turned over, and my hand is one that I could have given up before he did."""

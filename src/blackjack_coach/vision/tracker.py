@@ -446,6 +446,7 @@ class Tracker:
             if not (r in ready or r.missed or _is_in(r.latest, explained.doubted.values()))
         ]
         new = [r for r in new if r.appeared <= min(unsettled, default=math.inf)]
+        new += self._new_after_all(new)
         counted = False
         for reading in self._in_turn(new):
             doubted = next((c for c, d in explained.doubted.items() if d is reading.latest), None)
@@ -1251,6 +1252,31 @@ class Tracker:
             count[zone] += 1
             turns[reading] = (reading.appeared, (0 if first else 2) + dealers, reading.latest.box.x)
         return sorted(new, key=lambda r: turns[r])
+
+    def _new_after_all(self, new: list[_Reading]) -> list[_Reading]:
+        """The cards of other players that seemed to be old ones until now, when another one is dealt beside them.
+
+        An old hand gets no more cards. So where the cards that lay beside the old one have gone, this is a new hand,
+        and its first card has the same rank as the one that lay there.
+        """
+        old = [c for h in self._leftovers for c in h.cards]
+        found = []
+        for hand in list(self._leftovers):
+            for card in [c for c in hand.cards if not c.hidden]:
+                beside = [
+                    r for r in new if r.latest.zone is card.zone and self._lies_on(r.latest.box, card.box)
+                ]
+                mates = next((h.cards for h in self._last_round if card in h.cards), [])
+                lost = len(mates) > 1 and _nearest(card, mates).hidden
+                if beside and lost and not any(self._lies_beside(card, c) for c in old if not c.hidden):
+                    found.append(_Reading.of(card.latest, min(r.appeared for r in beside), self._confirm))
+                    hand.cards.remove(card)
+        self._leftovers = [h for h in self._leftovers if h.cards]
+        self._readings += found
+        return found
+
+    def _lies_beside(self, card: _Card, other: _Card) -> bool:
+        return self._lies_on(card.box, other.box) or self._lies_on(other.box, card.box)
 
     def _is_dealt_on_top(self, reading: _Reading, card: _Card, picture: Sequence[DetectedCard]) -> bool:
         """Is what is read at the place of a card that cannot be seen another card, which has been laid on it?"""
@@ -2094,6 +2120,8 @@ class Tracker:
             When all cards go at once, and one of them seems to be back, it is a new one."""
             beside = _nearest(card, hand.cards)
             by_itself = card.there_since <= beside.seen_at and abs(beside.seen_at - end) > _TOGETHER
+            if alike is not None and alike(card.first, card.latest) is False:
+                return False
             return card not in gone and (beside not in gone or by_itself)
 
         # The first cards of the next deal may have been counted as some of the last round.
@@ -2173,7 +2201,9 @@ class Tracker:
         end = max(c.seen_at for c in [c for c in old if c.zone is not Zone.OTHER] or old)
         last = [c for c in old if abs(c.seen_at - end) <= _TOGETHER]
         back = [c for c in last if c in explained.seen]
-        alone = len(last) == 1 and last[0].zone is Zone.DEALER and len(seen.cards) == 1
+        stayed = [c.latest for h in self._leftovers for c in h.cards if not c.hidden]
+        others = [d for d in seen.cards if not _is_in(d, stayed)]
+        alone = len(last) == 1 and last[0].zone is Zone.DEALER and len(others) == 1
         # A card or two may have been dealt behind the cover. More of them are a new deal that has some of the same
         # ranks at the same places. So is a single one where another card is missing, or if one that seems to be back
         # has got another suit.

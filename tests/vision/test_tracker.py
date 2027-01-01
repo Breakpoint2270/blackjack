@@ -1616,6 +1616,25 @@ def test_a_lone_upcard_that_is_covered_for_a_moment_does_not_end_the_round():
     assert table.seconds(1.0, "9d@500,100") == []
 
 
+@pytest.mark.parametrize("others", ["", "9o@900,300 9o@920,300", "9o@900,300 9o@920,300 4o@100,300"])
+def test_the_dealers_only_card_comes_to_light_again_after_my_hand_was_cleared(others):
+    """It is still the last round, whatever other players have on the table. So it is not the next upcard."""
+    table = Table()
+    table.show(f"{others} 10p@480,400 6p@520,400 8p@560,400 Kd@500,80", pictures=10)
+    table.show(f"{others} Kd@500,80", pictures=12)
+    assert rounds(table.seconds(2, others)) == 1
+    [back] = table.show(f"{others} Kd@500,80", pictures=20)
+    assert isinstance(back, RoundGoesOn) and back.twice == ()
+    table.show("", pictures=20)
+    table.show("7o@900,300", pictures=10)
+    table.show("7o@900,300 10p@480,400", pictures=10)
+    table.show("7o@900,300 10p@480,400 4d@500,80", pictures=10)
+    after = table.events[table.events.index(back) :]
+    assert labels(after) == ["7", "10", "4"]
+    assert rounds(after) == 1
+    assert not [e for e in after if isinstance(e, CardRetracted)]
+
+
 def test_my_cards_that_are_covered_at_the_top_stay_mine():
     """A badge or a chip over the upper part of some of my cards cuts their ranks short, as short as the ranks of
     other players' small cards. It is still my cards that lie there, and they are counted once.
@@ -1823,6 +1842,41 @@ def test_a_card_dealt_where_an_old_one_of_another_player_still_lay_a_moment_ago(
     table.seconds(3.0, "7o@100,300 8o@120,300")
     assert labels(table.show("Ko@100,300", pictures=5)) == ["K"]
     assert labels(table.show("Ko@100,300 10p@500,400", pictures=5)) == ["10"]
+
+
+def test_a_card_that_seemed_to_be_an_old_one_of_another_player_gets_company():
+    """The first card of a new hand can have the same rank as the old one that lay there. An old hand gets no more
+    cards, so the next one tells."""
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300", pictures=5)
+    table.seconds(3.0, "7o@100,300 8o@120,300")
+    assert rounds(table.events) == 1
+    assert labels(table.show("7o@100,300", pictures=10)) == []
+    assert labels(table.show("7o@100,300 10p@500,400", pictures=10)) == ["10"]
+    events = table.show("7o@100,300 Ko@120,300 10p@500,400", pictures=10)
+    assert labels(events) == ["7", "K"]
+    assert events[1].joins == events[0].card_id
+
+
+def test_an_old_card_of_another_player_that_stays_while_others_get_new_ones():
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300 4o@250,300", pictures=5)
+    table.seconds(3.0, "7o@100,300 8o@120,300 4o@250,300")
+    dealt = table.show("7o@100,300 8o@120,300 4o@250,300 2o@400,300", pictures=10)
+    dealt += table.show("7o@100,300 8o@120,300 4o@250,300 2o@400,300 10p@500,400", pictures=10)
+    assert labels(dealt) == ["2", "10"]
+
+
+@pytest.mark.parametrize(("old", "new", "counted"), [("7s", "7h", ["7"]), ("7s", "7s", []), ("7", "7", [])])
+def test_another_suit_shows_that_it_is_not_the_old_card_of_another_player(old, new, counted):
+    """Mine and the dealer's have been gone for a moment when the next deal takes the place of the last old cards."""
+    table = Table()
+    others = f"{old}o@100,300 8co@120,300"
+    table.show(f"{ROUND} {others}", pictures=8)
+    table.show(others, pictures=10)
+    events = table.seconds(3, f"{new}o@100,300")
+    assert labels(events) == counted
+    assert rounds(events) == 1
 
 
 # --------------------------------------------------------------------------------------------------

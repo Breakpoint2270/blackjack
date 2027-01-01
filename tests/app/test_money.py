@@ -380,6 +380,21 @@ def test_a_bet_named_for_cards_that_were_counted_a_second_time_is_that_of_their_
     assert money.balance == 1100.0
 
 
+def test_a_round_that_went_on_leaves_no_bet_behind_even_if_none_of_its_cards_count() -> None:
+    """I had taken back a 10 that the screen had found. Then a window covered the table, and the 10 was the first card
+    to come to light: it looked like a new round."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    over = MyRound((1, 2), one(10, 6), (10,))
+    money.offer(20)
+    money.follow([over, MyRound((9,), one(10), (), open=True)], S17)
+    money.follow([MyRound((1, 2), one(10, 6), (10,), open=True)], S17)  # it was the old one
+    money.follow([over], S17)
+    money.offer(25)
+    money.follow([over, MyRound((11,), one(10), (), open=True)], S17)
+    assert money.stake == 25
+
+
 def test_the_bet_of_a_round_that_was_never_mine_is_not_carried_to_another_one() -> None:
     money = money_with()
     money.follow([won(1)], S17)

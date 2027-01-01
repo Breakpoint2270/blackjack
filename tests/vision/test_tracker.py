@@ -1777,6 +1777,34 @@ def test_a_split_hand_that_goes_together_with_cards_of_others_has_not_moved(othe
     assert rounds(table.events) == 0
 
 
+@pytest.mark.parametrize("between", ["", "7o@900,300 8o@920,300"])
+@pytest.mark.parametrize("left", ["3p@560,400", "3p@560,400 9d@500,100 7o@900,300 8o@920,300"])
+@pytest.mark.parametrize(
+    "hand",
+    [
+        "3p@200,400 Kp@240,400",
+        "3p@200,400 6p@240,400 4p@280,400",
+        "3p@200,400 6p@240,400 4p@280,400 Kp@320,400",
+    ],
+)
+def test_a_split_hand_that_comes_to_light_card_by_card_is_not_the_other_one(hand, left, between):
+    """A window lay over it, and then over the other one. What turns up first is an equal card."""
+    around = "9d@500,100 7o@900,300 8o@920,300"
+    table, cards = Table(), hand.split()
+    for mine in ("3p@460,400", "3p@460,400 3p@500,400", "3p@200,400 3p@560,400"):
+        table.show(f"{mine} {around}", pictures=8)
+    for n in range(2, len(cards) + 1):
+        table.show(f"{' '.join(cards[:n])} 3p@560,400 {around}", pictures=8)
+    dealt = [*count(table.events)]
+    table.show(left, pictures=60)
+    table.show(between, pictures=5)
+    for n in range(1, len(cards) + 1):
+        table.show(f"{' '.join(cards[:n])} {between}", pictures=10)
+    table.show(f"{hand} 3p@560,400 {around}", pictures=30)
+    assert count(table.events) == dealt
+    assert rounds(table.events) == 0
+
+
 def test_a_card_that_covers_all_of_one_split_hand_belongs_to_that_hand():
     """Three and four hands stand so close that a new card can hide every other rank of its hand."""
     table = split_table()

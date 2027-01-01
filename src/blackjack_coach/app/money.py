@@ -270,6 +270,8 @@ class Bankroll:
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
         """A wrong card was taken back, or the user has entered the round anew."""
         ids = {i for played in known for i in played.ids}
+        present = {i for played in known if played.open for i in played.ids}
+        goes_on = any(not played.open and present.intersection(played.ids) for played in self._rounds)
         for played in self._rounds:
             if not ids.isdisjoint(played.ids):
                 continue
@@ -277,7 +279,7 @@ class Bankroll:
             if named and played.open:
                 if self._said is None:
                     self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
-            else:
+            elif not goes_on:  # else it was a part of the round before, which is not over after all
                 self._taken_back = self._stake(played), _cards_of(played), named
 
     def _take_stake(self, played: MyRound) -> None:

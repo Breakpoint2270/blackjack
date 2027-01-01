@@ -849,11 +849,18 @@ class Tracker:
         # A hand of which a card lies where it lay has gone nowhere.
         gone_from_its_place = len(missing) == len(hand.cards)
         mine = hand.zone is Zone.PLAYER and gone_from_its_place
-        over = [h for h in self._my_hands() if mine and self._was_over(h, hand)]
-        takes_a_place = bool(over)
+        over = [h for h in hands if mine and h.zone is hand.zone and self._was_over(h, hand)]
+        back = [h for h in over if self._is_back(h, hand, out)]
+        for other in back:
+            there = self._in_place(other, out.rest)
+            out.seen |= there
+            _take(out.rest, there.values())
+        if back:
+            found, shift = self._best_move(hand, missing, [d for d in free if _is_in(d, out.rest)])
+        takes_a_place = bool(over) and not back
         if takes_a_place and len(found) < len(hand.cards):
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
-            if len(whole) == len(hand.cards) and not any(self._is_back(h, hand, out) for h in over):
+            if len(whole) == len(hand.cards):
                 found, shift = whole, way
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
@@ -868,13 +875,16 @@ class Tracker:
         """Was it only covered, and is the other one covered now?
 
         What lies at its place might be the other one, which has moved there. That one may have got its second card on
-        the way, but none after that, for I have to ask for it.
+        the way, but none after that, for I have to ask for it. But if cards of the dealer or of other players went
+        together with either of the two, and are still gone, something lies over them.
         """
         there, others = len(self._in_place(hand, out.rest)), len(other.cards)
         if there < others:
             return False
-        rest = [c for c in self._cards() if c.zone is not Zone.PLAYER]
-        gone_too = any(not c.hidden and c not in out.seen for c in rest)
+        rest = [c for c in self._cards() if c.zone is not Zone.PLAYER and c not in out.seen]
+        gone_too = any(
+            abs(c.seen_at - max(c.seen_at for c in h.cards)) <= _TOGETHER for h in (hand, other) for c in rest
+        )
         if gone_too or all(c.under for c in other.cards):
             return True
         return there > max(2, others) or (there == len(hand.cards) and others > 1)

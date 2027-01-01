@@ -17,19 +17,21 @@ SIZE = (1000, 640)
 ALL_OF_IT = Rect(0, 0, *SCREEN)
 
 
-def table(theme: str, t: float, times: float = 1.0) -> tuple[np.ndarray, list[Rect]]:
+def table(
+    theme: str, t: float, times: float = 1.0, *, seed: int = 5, seats: int = 1
+) -> tuple[np.ndarray, list[Rect]]:
     """A practice table at this moment of its game, and where its cards lie."""
-    look = themed_look(theme, seed=5, seats=1)
-    scene = mock_scene(5, seats=1, size=SIZE, rounds=3, look=look, decision_delay=2.5, times=times)
+    look = themed_look(theme, seed=seed, seats=seats)
+    scene = mock_scene(seed, seats=seats, size=SIZE, rounds=3, look=look, decision_delay=2.5, times=times)
     for k in range(int(5 * t) + 1):
         scene.timeline.advance(k / 5)
     scene.timeline.advance(t)
     return scene.frame(t).copy(), [Rect(*map(round, card.face)) for card in scene.cards_at(t)]
 
 
-def look_of(theme: str) -> TableLook:
+def look_of(theme: str, **which: int) -> TableLook:
     memory = TableMemory()
-    picture, cards = table(theme, 20.0)
+    picture, cards = table(theme, 20.0, **which)
     memory.remember(picture, 20.0, cards)
     assert memory.look is not None
     return memory.look
@@ -73,6 +75,49 @@ def test_the_table_is_found_at_any_zoom(theme, finder, times):
     assert off(finder.find(shown), place) <= 4
 
 
+def as_it_is(picture: np.ndarray) -> TableFinder:
+    """All that is known of the table is this picture, with whatever lies on it. So it is after a change of the zoom."""
+    return TableFinder(TableLook(picture, np.ones(picture.shape[:2], bool)))
+
+
+@pytest.mark.parametrize("times", [0.8, 1.0, 1.25])
+@pytest.mark.parametrize("since", [12.0, 16.0, 20.0])
+def test_a_table_is_found_with_a_message_over_its_words_and_other_cards(theme, since, times):
+    now, _ = table(theme, 9.0, times)
+    high, wide = now.shape[:2]
+    cv2.rectangle(now, (wide // 5, high // 3), (4 * wide // 5, high // 2), (25, 25, 25), -1)
+    cv2.putText(now, "DEALER WINS", (wide // 3, int(0.44 * high)), 0, 1.4 * times, (240, 240, 240), 3)
+    shown, place = screen(now, 300, 40)
+    assert off(as_it_is(table(theme, since)[0]).find(shown), place) <= 4
+
+
+@pytest.mark.parametrize(
+    "seed, t, before, after",
+    [
+        (121, 7.43, 0.8, 0.9),
+        (149, 24.01, 0.9, 0.8),
+        (158, 21.16, 0.9, 0.8),
+        (183, 2.5, 0.8, 1.0),
+    ],
+)
+def test_hands_that_grow_out_of_step_do_not_turn_the_table(seed, t, before, after):
+    """The gaps between the cards of a hand do not grow with them everywhere. A table that is turned by one degree then
+    fits more of what was known than one that is not."""
+
+    def at(times: float) -> np.ndarray:
+        seats = random.Random(f"moved window {seed}").randrange(3)
+        scene = mock_scene(
+            seed, seats=seats, size=SIZE, rounds=3, animated=seed % 3 != 1, decision_delay=2.5, times=times
+        )
+        for k in range(int(5 * t)):
+            scene.timeline.advance(k / 5)
+        scene.timeline.advance(t)
+        return scene.frame(t).copy()
+
+    shown, place = screen(at(after), 200, 60)
+    assert off(as_it_is(at(before)).find(shown), place) <= 4
+
+
 @pytest.mark.parametrize("at", [(0, 0), (913, 437), (-180, 300), (1200, 600)])
 def test_a_table_of_the_same_size_is_found_with_that_size(theme, finder, at):
     """Also if a part of it lies beyond the edge of the screen."""
@@ -105,6 +150,15 @@ def test_half_of_a_table_is_not_enough(theme, finder):
     shown, _ = screen(picture, 400, 100)
     shown[100 : 100 + 420, 400:1400] = 230
     assert finder.find(shown) is None
+
+
+def test_the_back_of_the_dealers_card_is_not_the_table():
+    """It has more edges than all the print together, and may lie where four parts of the table meet. It moves aside
+    when the next card comes."""
+    known = TableFinder(look_of("web", seed=3, seats=0))
+    shown, place = screen(table("web", 13.0, 2.0, seed=3, seats=0)[0], -79, -138)
+    found = known.find(shown)
+    assert found is None or off(found, place) <= 8
 
 
 def test_a_table_without_print_cannot_be_found():

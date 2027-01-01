@@ -546,7 +546,14 @@ class _Replay:
         numbers = [_numbers(self.cards[i].event) for i in ids]
         known_by = (*(first for first, *_ in numbers), *(i for _, *others in numbers for i in others))
         return MyRound(
-            known_by, hands, self.values(self.dealer), self.insured, open, late.issuperset(ids), assumed
+            known_by,
+            hands,
+            self.values(self.dealer),
+            self.insured,
+            open,
+            late.issuperset(ids),
+            assumed,
+            number=self.round,
         )
 
     def twins_in_doubt(self) -> dict[int, _Card]:
@@ -1869,8 +1876,11 @@ class GameSession:
     def _rounds_of_old_shoes(self, journal: Sequence[_Entry]) -> list[MyRound]:
         """The rounds in which I had cards, of every shoe that ends in ``journal``."""
         ends = (n for n, e in enumerate(journal) if isinstance(e, _Shuffled))
-        rounds = (r for n in ends for r in self._ended(journal[:n]).rounds())
-        return [replace(r, open=False) for r in rounds]
+        return [
+            replace(r, open=False, shoe=shoe)
+            for shoe, n in enumerate(ends, start=1 + self._forgotten_shoes)
+            for r in self._ended(journal[:n]).rounds()
+        ]
 
     def _ended(self, journal: Sequence[_Entry]) -> _Replay:
         """The state after these entries with the round on the table over, which is how a shuffle leaves it."""
@@ -2112,7 +2122,7 @@ class GameSession:
         if rounds and rounds[-1].open and self._state.over():
             # What it comes to is known, and so is what its moves are taken to have been: the money says so at once.
             rounds[-1] = replace(self._ended(self._journal).rounds()[-1], open=True)
-        return (*self._rounds_of_old_shoes(self._journal), *rounds)
+        return (*self._rounds_of_old_shoes(self._journal), *(replace(r, shoe=self.shoe) for r in rounds))
 
     def take_forgotten(self) -> tuple[MyRound, ...]:
         """Rounds that have dropped out of ``my_rounds`` for good, each handed out once."""

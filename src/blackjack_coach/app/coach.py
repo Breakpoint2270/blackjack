@@ -28,6 +28,7 @@ from .. import engine, paths
 from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import (
     LABEL_TO_VALUE,
+    NOTHING,
     Action,
     Advice,
     AnswerMove,
@@ -45,16 +46,21 @@ from ..interfaces import (
     Mode,
     NewRound,
     PanelState,
+    PlayedRound,
     Rect,
+    Report,
     ReportAction,
+    ReportState,
     Shuffle,
     ShuffleSeen,
     TableEvent,
     UserCommand,
 )
-from ..ui import GlobalHotkeys, ManualPad, SettingsDialog, SidePanel, calibrate
+from ..reckoning import reckon
+from ..ui import GlobalHotkeys, ManualPad, ReportWindow, SettingsDialog, SidePanel, calibrate
 from ..vision.rows import look_at
 from .brain import Brain
+from .diary import Diary
 from .eyes import Eyes, Sighting
 from .money import Bankroll
 from .quiz import Question, Quiz, question
@@ -139,9 +145,11 @@ class Coach(QObject):
 
     #: Every state of the panel, right after it has been handed to the windows.
     shown = Signal(object)
-    #: From the thread that writes files: a sentence about what went wrong, and that everything is written.
+    #: From the thread for files: a sentence about what went wrong, that everything is written, and the sessions before
+    #: this one, each with what came of it, together with what came of them all.
     _file_trouble = Signal(str)
     _files_written = Signal()
+    _diary_read = Signal(object, object)
 
     def __init__(
         self,
@@ -161,6 +169,7 @@ class Coach(QObject):
         self.brain = brain or Brain(paths.models_dir(), self)
         self.eyes = eyes or Eyes(self)
         self.panel, self.pad = SidePanel(), ManualPad()
+        self.report: ReportWindow | None = None  # until somebody wants to see it
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
         self._ask_amount = ask_amount
@@ -172,6 +181,11 @@ class Coach(QObject):
         self._corrections: Any = None  # only touched on that thread
         self._decisions: Any = None
         self._teacher: Worker | None = None
+        self._started = time.time()
+        self._diary = Diary(paths.sessions_dir(), self._started)  # only used on that thread, too
+        self._noted: tuple[PlayedRound, ...] = ()  # the rounds as last written there
+        self._earlier: tuple[tuple[tuple[float, Report], ...], Report] = (), Report()
+        self._reported: object = None  # what the report shows
 
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
@@ -208,6 +222,7 @@ class Coach(QObject):
         self.hotkeys.failed.connect(self._warn)
         self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
+        self._diary_read.connect(self._know_earlier, Qt.ConnectionType.QueuedConnection)
         self._fading = QTimer(self, singleShot=True)
         self._fading.timeout.connect(self._cover_windows)
         self._clock = QTimer(self, interval=500)
@@ -248,7 +263,7 @@ class Coach(QObject):
         QApplication.instance().removeEventFilter(self)
         self._clock.stop()
         self._fading.stop()
-        for window in (self.panel, self.pad):
+        for window in self._windows:
             window.hide()
         self.hotkeys.stop()
         self.eyes.stop(wait=1.0)
@@ -258,6 +273,10 @@ class Coach(QObject):
         self._files.shutdown()
         if self._decisions is not None:
             self._decisions.close()
+
+    @property
+    def _windows(self) -> list[SidePanel | ManualPad | ReportWindow]:
+        return [window for window in (self.panel, self.pad, self.report) if window is not None]
 
     # .. what the user does ..
 
@@ -308,6 +327,8 @@ class Coach(QObject):
                 self._type_cards()
             case AppCommand.TEST_ME:
                 self._remember(test_me=not self.config.ui.test_me)
+            case AppCommand.REPORT:
+                self._open_report()
             case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
                 self._pause(False)
             case AppCommand.MODE_SCREEN if self.config.vision.calibration is not None:
@@ -323,7 +344,7 @@ class Coach(QObject):
             case AppCommand.CORRECT_BALANCE:
                 if (amount := self._ask("What is your balance now?", self.money.balance)) is not None:
                     self.money.correct(amount)
-                    self._keep_balance()
+                    self._keep_money()
             case AppCommand.CHANGE_BET:
                 question = (
                     "What did you bet on the round on the table?"
@@ -333,7 +354,7 @@ class Coach(QObject):
                 asked = self.money.about()  # the game goes on while the question is open
                 if (amount := self._ask(question, self.money.stake)) is not None:
                     self.money.say(amount, asked)
-                    self._keep_balance()
+                    self._keep_money()
         self.refresh_soon()
 
     def _take_answer(self, action: Action) -> None:
@@ -423,7 +444,7 @@ class Coach(QObject):
         self.apply(for_blackjacktrainer(self.config))
         if (amount := self._ask("What is your balance at the table?", self.money.balance)) is not None:
             self.money.correct(amount)
-            self._keep_balance()
+            self._keep_money()
         if self._closed:
             return
         self.notice("Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender.")
@@ -451,7 +472,7 @@ class Coach(QObject):
             self._edge = None
             self._count_money()  # the round on the table is settled by these rules
         self.session.auto_target = new.ui.auto_target
-        for window in (self.panel, self.pad):
+        for window in self._windows:
             window.setWindowOpacity(new.ui.opacity)
         if new.ui.global_hotkeys != old.ui.global_hotkeys:
             (self.hotkeys.start if new.ui.global_hotkeys else self.hotkeys.stop)()
@@ -497,6 +518,7 @@ class Coach(QObject):
     def _news(self) -> None:
         """The brain knows something new."""
         self._log_decisions()
+        self._keep_money()
         self.refresh_soon()
 
     def _tick(self) -> None:
@@ -523,7 +545,7 @@ class Coach(QObject):
         if patch is None:
             return
         kind = "asked" if asked else "fixed"
-        self._write(
+        self._with_files(
             "The correction could not be saved",
             lambda: self._store().add(patch, label or "junk", predicted, min(1.0, confidence), kind),
         )
@@ -555,22 +577,38 @@ class Coach(QObject):
         self.notice(report.reason, Level.WARN if isinstance(report, Refusal) else Level.OK)
 
     def _log_decisions(self) -> None:
-        """Write down every finished round for which the engine has worked out what the moves were worth."""
-        self._drafts += [(shoe, self.quiz.as_said(shoe, d)) for shoe, d in self.session.collect_decisions()]
+        """Write down every finished round for which the engine has worked out what the moves were worth.
+
+        Where the user was tested, the log gets what they said. The money follows what they did.
+        """
+        self._drafts += self.session.collect_decisions()
         for shoe, number, drafts in self.session.take_rewrites():
             self._unwrite(shoe, number)
-            self._drafts += [(shoe, self.quiz.as_said(shoe, d)) for d in drafts]
+            self._drafts += [(shoe, d) for d in drafts]
         if not self.config.learning.log_decisions:
             self._drafts.clear()
         waiting = []
         for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
-            drafts = [(s, d) for s, d in self._drafts if (s, d.round) == (shoe, number)]
-            answers = {d.query: self.brain.cost_of_moves(d.query) for _, d in drafts}
+            drafts = [d for s, d in self._drafts if (s, d.round) == (shoe, number)]
+            said = [self.quiz.as_said(shoe, d) for d in drafts]
+            answers = {d.query: self.brain.cost_of_moves(d.query) for d in (*drafts, *said)}
             if None in answers.values():
-                waiting += drafts
+                waiting += [(shoe, d) for d in drafts]
                 continue
-            known = [d for _, d in drafts if isinstance(answers[d.query], Advice)]
-            records = price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time())
+            done, records = (
+                price_decisions(
+                    [d for d in which if isinstance(answers[d.query], Advice)],
+                    answers.get,
+                    self.config.rules,
+                    shoe=shoe,
+                    now=time.time(),
+                )
+                for which in (drafts, said)
+            )
+            costs = [record.ev_loss for record in done]
+            self.money.judge(
+                shoe, number, moves=len(costs), mistakes=sum(c > NOTHING for c in costs), ev_lost=sum(costs)
+            )
             for record in records:
                 self._decisions.record(record)
                 self._logged += 1
@@ -582,6 +620,7 @@ class Coach(QObject):
     def _unwrite(self, shoe: int, number: int) -> None:
         """A round has turned out otherwise: what is known of it so far is to be replaced."""
         self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
+        self.money.judge(shoe, number, moves=0, mistakes=0, ev_lost=0.0)
         if written := self._written.pop((shoe, number), None):
             t, count, lost = written
             self._decisions.forget(t, shoe, number)
@@ -606,9 +645,9 @@ class Coach(QObject):
 
     def _save_settings(self) -> None:
         config = self.config
-        self._write("The settings could not be saved", lambda: settings.save(config))
+        self._with_files("The settings could not be saved", lambda: settings.save(config))
 
-    def _write(self, complaint: str, job: Callable[[], None]) -> None:
+    def _with_files(self, complaint: str, job: Callable[[], None]) -> None:
         def attempt() -> None:
             try:
                 job()
@@ -643,9 +682,42 @@ class Coach(QObject):
         self._covering = chosen is not None and any(
             _share_covered(zone, chosen.region, on_screen(window)) > _COVERS
             for zone in (chosen.dealer_zone, chosen.player_zone)
-            for window in (self.panel, self.pad)
+            for window in self._windows
             if window.isVisible()
         )
+
+    # .. the session report ..
+
+    def _open_report(self) -> None:
+        if self.report is None:
+            self.report = ReportWindow()
+            self.report.setWindowOpacity(self.config.ui.opacity)
+            self.report.place(None)
+            self._with_files("The earlier sessions could not be read", self._read_diary)
+        self._fill_report()
+        self.report.show()
+        self.report.raise_()
+
+    def _fill_report(self) -> None:
+        played, judged = self.money.played, self.config.learning.log_decisions
+        what = played, self._earlier, judged
+        if what != self._reported:
+            self._reported = what
+            earlier, of_them = self._earlier
+            everything = reckon(played, since=of_them)
+            self.report.render(ReportState(reckon(played), self._started, earlier, everything, judged))
+
+    def _read_diary(self) -> None:
+        """On the thread for files: a long diary takes a moment."""
+        sessions, of_them = [], Report()
+        for session in self._diary.earlier():
+            sessions.append((session.started, reckon(session.rounds)))
+            of_them = reckon(session.rounds, since=of_them)
+        self._diary_read.emit(tuple(sessions), of_them)
+
+    def _know_earlier(self, sessions: tuple[tuple[float, Report], ...], of_them: Report) -> None:
+        self._earlier = sessions, of_them
+        self.refresh_soon()
 
     # .. showing ..
 
@@ -660,15 +732,21 @@ class Coach(QObject):
         self.money.round_is(session.numbers_on_table)
         forgotten = session.take_forgotten()
         self.money.follow(session.my_rounds(), self.config.rules, forgotten=forgotten)
-        self._keep_balance()
+        self._keep_money()
 
-    def _keep_balance(self) -> None:
+    def _keep_money(self) -> None:
+        """On file are the balance, for the next start, and the rounds it comes from, for the report."""
         money, bankroll = self.money, self.config.betting.bankroll
         kept = {"balance": money.balance, "bankroll": bankroll, "last": money.counted}
         text = json.dumps(kept | {"right_first": self.session.right_first})
         if text != self._kept:
             self._kept = text
-            self._write("The balance could not be saved", lambda: _replace_file(paths.bankroll_file(), text))
+            self._with_files(
+                "The balance could not be saved", lambda: paths.replace_file(paths.bankroll_file(), text)
+            )
+        if (played := money.played) != self._noted:
+            self._noted = played
+            self._with_files("The rounds could not be saved", lambda: self._diary.write(played))
 
     def refresh_soon(self) -> None:
         """Once, after everything that is happening right now."""
@@ -683,6 +761,8 @@ class Coach(QObject):
         state = self._state()
         self.panel.render(state)
         self.pad.render(state)
+        if self.report is not None and self.report.isVisible():
+            self._fill_report()
         self.shown.emit(state)
 
     def _state(self) -> PanelState:
@@ -765,7 +845,7 @@ class Coach(QObject):
             self._edge = answer if isinstance(answer, EdgeEstimate) else None
         bet = self._bet()
         if bet is not None and not self.session.cards_on_table:  # a bet is put down before the first card
-            self.money.offer(bet.stake)
+            self.money.offer(bet.stake, self._edge)
         return self._edge, answer is None, bet
 
     def _bet(self) -> BetAdvice | None:
@@ -783,7 +863,7 @@ class Coach(QObject):
         if isinstance(answer, EdgeEstimate):
             self._edge = answer
         if (bet := self._bet()) is not None:
-            self.money.offer(bet.stake)
+            self.money.offer(bet.stake, self._edge)
 
     def _next_card(self) -> tuple[float, ...]:
         """The exact chance of every value, given all that is known."""
@@ -812,7 +892,7 @@ class Coach(QObject):
             what = "A decision" if waiting == 1 else f"{waiting} decisions"
             return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
-            return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
+            return Level.WARN, "One of my windows covers part of the table. Please move it aside."
         if doubt := self.session.rules_doubt():
             return Level.WARN, doubt
         if self._teacher is not None:
@@ -820,13 +900,6 @@ class Coach(QObject):
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
             return Level.OK, "No cards for a while. If the table has moved, choose it again in the menu."
         return Level.OK, ""
-
-
-def _replace_file(path: Path, text: str) -> None:
-    """All of it or nothing, also when the computer goes off in the middle."""
-    fresh = path.with_suffix(".new")
-    fresh.write_text(text, encoding="utf-8")
-    fresh.replace(path)
 
 
 def on_screen(window: QWidget) -> Rect:

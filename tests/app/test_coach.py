@@ -7,6 +7,7 @@ questions are answered on this thread, so that a test does not have to wait for 
 import inspect
 import json
 import sqlite3
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -45,6 +46,7 @@ from blackjack_coach.interfaces import (
     PanelState,
     Rect,
     ReportAction,
+    ReportState,
     RoundQuestion,
     Rules,
     SameCardQuestion,
@@ -1412,3 +1414,189 @@ def test_the_menu_turns_test_me_on_and_off_and_it_is_remembered(play, home):
     assert load(paths.config_file()).ui.test_me
     state = player.do(AppCommand.TEST_ME)
     assert not state.test_me and not state.hands[0].hidden
+
+
+# -- the session report ------------------------------------------------------------------------------
+
+#: 16 against a 6, which was hit, and the 20 then won: a mistake all the same.
+A_LUCKY_MISTAKE = (
+    AddCard(10), AddCard(6), AddCard(6), ReportAction(Action.HIT), AddCard(4), ReportAction(Action.STAND),
+    AddCard(10, Zone.DEALER), AddCard(10, Zone.DEALER), StartNewRound(),
+)  # fmt: skip
+
+
+def report(player) -> ReportState:
+    """What the report window shows."""
+    player.settled()
+    return player.coach.report.state
+
+
+def sessions_on_file(player) -> list[dict]:
+    player.files_written()
+    return [json.loads(file.read_text()) for file in sorted(paths.sessions_dir().iterdir())]
+
+
+def test_every_round_is_known_by_its_bet_its_odds_and_its_mistakes(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    (played,) = player.coach.money.played
+    fresh = engine.next_round_edge(full_shoe(8), Rules())
+    evs = engine.advise(HandQuery((10, 6), 6, without(10, 6, 6)), Rules()).evs
+    assert (played.shoe, played.number, played.stake, played.net) == (1, 1, 10.0, 10.0)
+    assert (played.edge, played.variance) == (fresh.edge, fresh.variance)
+    assert (played.moves, played.mistakes) == (2, 1)
+    assert played.ev_lost == pytest.approx(evs[Action.STAND] - evs[Action.HIT])
+
+
+def test_the_odds_of_a_round_are_those_its_bet_was_made_by(watching):
+    before = rich_shoe(watching)
+    watching.sees(
+        *(seen(3000 + n, "10", Zone.OTHER) for n in range(20)),
+        *(seen(4000, "10"), seen(4001, "9"), seen(4002, "10", Zone.DEALER), seen(4003, "8", Zone.DEALER)),
+    )
+    (played,) = watching.coach.money.played
+    assert before.edge.edge > 0.01
+    assert (played.stake, played.edge) == (before.stake, before.edge.edge)
+
+
+def test_a_table_cleared_and_dealt_at_once_has_the_odds_from_before_the_deal(watching):
+    rich_shoe(watching)
+    mine = (seen(3000, "10"), seen(3001, "9"), seen(3002, "10", Zone.DEALER), seen(3003, "8", Zone.DEALER))
+    between = watching.sees(*mine)
+    again = (seen(4001, "10"), seen(4002, "9"), seen(4003, "10", Zone.DEALER), seen(4004, "8", Zone.DEALER))
+    watching.sees(NewRound(4000.0), *again)
+    assert watching.coach.money.played[-1].edge == between.edge.edge
+
+
+def test_what_i_said_when_tested_is_not_what_i_played(play):
+    """The answer was wrong, and then the panel told. What the money follows is what was done at the table."""
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(6), AddCard(6), AnswerMove(Action.HIT))
+    assert not state.hands[0].guess.right
+    state = player.do(AddCard(10, Zone.DEALER), AddCard(10, Zone.DEALER), StartNewRound())
+    assert state.decisions_logged == 1 and state.ev_lost > 0.1  # for the log it is a mistake
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.ev_lost) == (1, 0, 0.0)
+
+
+def test_a_round_that_turns_out_otherwise_changes_its_mistakes_too(play):
+    player = play()
+    player.do(AddCard(6), AddCard(6), AddCard(5))  # 11 against a 6, and the panel says to double
+    player.do(AddCard(9), AddCard(10, Zone.DEALER), AddCard(7, Zone.DEALER), StartNewRound())
+    assert [(r.moves, r.mistakes, r.net) for r in player.coach.money.played] == [(1, 0, 20.0)]
+    player.do(SayMove(1, 0, Action.HIT))
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.net) == (2, 1, 10.0) and played.ev_lost > 0.25
+
+
+def test_the_report_opens_and_follows_the_game(play):
+    player = play()
+    assert player.coach.report is None
+    player.coach.pad.hide()
+    player.coach.panel.move(490, 10)  # there is room for the report on the left
+    player.do(*A_WIN, AppCommand.REPORT)
+    window = player.coach.report
+    assert window.isVisible() and not window.frameGeometry().intersects(player.coach.panel.frameGeometry())
+    first = report(player)
+    assert (first.session.counted, first.session.result, first.judged) == (1, 10.0, True)
+    assert first.everything == first.session and first.earlier == ()
+    assert first.started == pytest.approx(time.time(), abs=60)
+    player.do(StartNewRound(), *A_WIN)
+    assert report(player).session.result == 20.0
+
+
+def test_a_report_that_was_closed_is_up_to_date_when_it_is_opened_again(play):
+    player = play()
+    player.do(*A_WIN, AppCommand.REPORT)
+    window = player.coach.report
+    window.move(50, 60)
+    window.close()
+    player.do(StartNewRound(), *A_WIN)
+    shown = []
+    window.render = lambda state, render=window.render: (shown.append(window.isVisible()), render(state))
+    player.do(AppCommand.REPORT)
+    assert player.coach.report is window and window.isVisible() and (window.x(), window.y()) == (50, 60)
+    assert report(player).session.result == 20.0
+    assert shown[0] is False  # so what was there before does not flash up
+
+
+def test_nothing_is_drawn_anew_while_nothing_changes(play):
+    player = play()
+    player.do(*A_WIN, StartNewRound(), AppCommand.REPORT)
+    player.files_written()
+    player.settled()
+    drawn = []
+    player.coach.report.render = drawn.append
+    player.do(AddCard(5, Zone.OTHER))
+    assert drawn == []
+
+
+def test_the_sessions_before_are_found_again(play):
+    player = play()
+    player.do(*A_WIN)
+    player.coach.close()
+    again = play()
+    again.do(*A_WIN, StartNewRound(), *A_WIN, AppCommand.REPORT)
+    again.qtbot.waitUntil(lambda: bool(report(again).earlier), timeout=5000)
+    state = report(again)
+    ((started, before),) = state.earlier
+    assert before.result == 10.0 and started < state.started
+    assert (state.session.counted, state.everything.counted, state.everything.result) == (2, 3, 30.0)
+    assert len(sessions_on_file(again)) == 2
+
+
+def test_a_round_taken_back_is_taken_out_of_the_file_too(play):
+    player = play()
+    assert sessions_on_file(player) == []  # nothing has been played
+    player.do(*A_WIN)
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert row[:4] == [1, 1, 10.0, 10.0]
+    player.do(Undo())
+    assert [session["rounds"] for session in sessions_on_file(player)] == [[]]
+
+
+def test_the_bet_named_afterwards_is_on_file_at_once(play):
+    player = play(ask_amount=told(40.0))
+    player.do(*A_WIN)
+    player.do(AppCommand.CHANGE_BET)
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert row[2:4] == [40.0, 40.0]
+
+
+def test_without_a_log_nothing_is_known_of_mistakes(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REPORT)
+    state = report(player)
+    assert not state.judged and state.session.moves == 0 and state.session.result == 10.0
+
+
+def test_rounds_that_cannot_be_written_down_are_mentioned(play, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(coach_module.Diary, "write", full)
+    player = play()
+    player.do(*A_WIN)
+    player.files_written()
+    player.qtbot.waitUntil(lambda: "could not be saved" in player.states[-1].status, timeout=3000)
+    assert player.states[-1].level is Level.WARN
+
+
+def test_the_report_on_the_table_is_mentioned_like_the_panel(play):
+    region = Rect(0, 0, 400, 300)
+    player = play(AppConfig(vision=VisionConfig(calibration=replace(TABLE, region=region))), Mode.SCREEN)
+    player.coach.panel.move(900, 40)
+    assert player.settled().status == ""
+    player.do(AppCommand.REPORT)
+    player.coach.report.move(20, 20)
+    state = player.settled()
+    assert state.level is Level.WARN and "covers part of the table" in state.status
+    player.coach.report.close()
+    player.qtbot.waitUntil(lambda: player.settled().status == "", timeout=3000)
+
+
+def test_the_report_goes_when_the_app_does(play):
+    player = play()
+    player.do(AppCommand.REPORT)
+    player.coach.close()
+    assert not player.coach.report.isVisible()

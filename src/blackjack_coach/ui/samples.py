@@ -1,15 +1,16 @@
-"""Example states: one for everything the panel and the pad can look like.
+"""Example states: one for everything the panel, the pad and the report can look like.
 
 They serve the preview pictures (``python -m blackjack_coach.ui.preview``) and the tests, so a state that is
 drawn in the README is also a state that is tested.
 
 The numbers are not invented. Every state belongs to one of three shoes, counts and next-card odds are
 worked out from it here, and the EVs, bust chances and edges are what the maths engine answered for exactly
-these cards.
+these cards. The rounds in the reports are drawn by lot, with the chances of real ones.
 """
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
@@ -34,6 +35,8 @@ from ..interfaces import (
     Level,
     Mode,
     PanelState,
+    PlayedRound,
+    ReportState,
     RoundQuestion,
     RoundView,
     SameCardQuestion,
@@ -45,6 +48,7 @@ from ..interfaces import (
     running_count,
     true_count,
 )
+from ..reckoning import reckon
 from . import theme
 
 DECKS = 8
@@ -365,3 +369,56 @@ def panel_samples() -> dict[str, PanelState]:
         status=LONG_WARNING,
     )
     return states
+
+
+# -- The session report --
+
+_MORNING = 1_798_790_400.0
+_DAY = 86_400.0
+
+
+def _rounds(
+    seed: int, number: int, *, bets: tuple[float, ...] = (10.0,), unseen: float = 0.0, moves: int = 1
+) -> list[PlayedRound]:
+    """As they come at a real table: 43 of 100 are won and 48 lost, some at double the bet or paid 3 to 2."""
+    lot, played = random.Random(seed), []
+    for n in range(number):
+        (units,) = lot.choices((-2.0, -1.0, 0.0, 1.0, 1.5, 2.0), (4.2, 43.9, 8.6, 33.3, 4.5, 5.5))
+        edge = lot.gauss(-0.005, 0.006)
+        bet = lot.choice(bets) if edge > 0 else bets[0]
+        wrong = moves and lot.random() < 0.07
+        net = None if lot.random() < unseen else units * bet
+        lost = lot.choice((0.008, 0.02, 0.055, 0.16)) if wrong else 0.0
+        played.append(PlayedRound(1 + n // 40, 1 + n % 40, bet, net, edge, 1.31, moves, int(wrong), lost))
+    return played
+
+
+def report_samples() -> dict[str, ReportState]:
+    """Name -> state, for every kind of thing the report can look like."""
+
+    def state(rounds: list[PlayedRound], *earlier: list[PlayedRound], judged: bool = True) -> ReportState:
+        everything, sessions = reckon([]), []
+        for n, session in enumerate(earlier):
+            sessions.append((_MORNING + n * _DAY, reckon(session)))
+            everything = reckon(session, everything)
+        today = _MORNING + len(earlier) * _DAY + 3600
+        return ReportState(reckon(rounds), today, tuple(sessions), reckon(rounds, everything), judged)
+
+    spread = (25.0, 50.0, 75.0)
+    return {
+        "empty": state([]),
+        "first-round": state([PlayedRound(1, 1, 10.0, 15.0, -0.0061, 1.31, 1, 0, 0.0)]),
+        "normal": state(
+            _rounds(4, 62, bets=(10.0, *spread), unseen=0.04),
+            *(_rounds(n, 90, bets=spread) for n in range(5)),
+        ),
+        "rare-luck": state(
+            _rounds(4, 24) + [PlayedRound(2, n, 10.0, 15.0, 0.004, 1.31) for n in range(1, 13)]
+        ),
+        "left-out": state(_rounds(8, 40, unseen=0.4)),
+        "not-logged": state(_rounds(11, 30, moves=0), judged=False),
+        "long": state(
+            _rounds(1, 400, bets=(25.0, 100.0, 400.0)),
+            *(_rounds(20 + n, 500, bets=(25.0, 100.0, 400.0)) for n in range(40)),
+        ),
+    }

@@ -1376,14 +1376,29 @@ class TestMyRounds:
     def test_a_shuffle_that_was_missed_keeps_both_rounds(self):
         s = play(manual(), 10, 10, 9, StartNewRound(), 10, 10, 8)
         before = s.my_rounds()
+        assert [(r.shoe, r.number) for r in before] == [(1, 1), (1, 2)]
         play(s, ShuffleSeen(0.0, needs_confirmation=True), AnswerShuffle(True))
         assert s.shoe == 2
-        assert s.my_rounds() == before
+        first, second = before
+        assert s.my_rounds() == (first, replace(second, shoe=2, number=1))
 
     def test_taking_back_the_new_round_opens_it_again(self):
         s = play(manual(), 10, 10, 9, StartNewRound(), Undo())
         (now,) = s.my_rounds()
         assert now.open
+
+    def test_a_round_says_which_one_it_is(self):
+        s = play(manual(), 10, 10, 9, StartNewRound(), 10, 9, 8, Shuffle(), 10, 10, 7)
+        assert [(r.shoe, r.number) for r in s.my_rounds()] == [(1, 1), (1, 2), (2, 1)]
+
+    def test_rounds_and_decisions_go_by_the_same_numbers(self):
+        s = play(manual(), 10, 10, 6, StartNewRound(), 10, 9, 6, Shuffle(), 10, 10, 5)
+        for cards in ((10, 9, 5), (10, 8, 5), (10, 7, 5)):
+            play(s, Shuffle(), *cards)
+        play(s, StartNewRound())
+        mine = [(r.shoe, r.number) for r in (*s.take_forgotten(), *s.my_rounds())]
+        assert mine == [(1, 1), (1, 2), (2, 1), (3, 1), (4, 1), (5, 1)]
+        assert [(shoe, d.round) for shoe, d in s.collect_decisions()] == mine
 
     def test_rounds_of_shoes_that_are_forgotten_are_handed_over_once(self):
         s = play(manual(), 10, 10, 9, Shuffle(), 10, 10, 8, Shuffle(), 10, 10, 7)

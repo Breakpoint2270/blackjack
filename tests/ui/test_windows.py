@@ -77,3 +77,26 @@ class TestPlace:
         window.place(None)
         other.place(None)
         assert not other.geometry().intersects(window.geometry())
+
+    def test_where_there_is_no_free_corner_it_covers_as_little_as_it_can(self, window, shown):
+        area = window.screen().availableGeometry()
+        for title in ("One", "Two"):  # side by side, from the right
+            tall = ToolWindow(title)
+            tall.setFixedSize(300, area.height() - 40)
+            window.move(0, 0)
+            shown(tall).place(None)
+        window.place(None)
+        assert area.contains(window.geometry()) and window.x() < area.left() + 20
+
+    def test_it_would_rather_cover_the_place_of_a_window_that_is_not_shown(self, window, shown):
+        area = window.screen().availableGeometry()
+        hidden, tall = ToolWindow("Hidden"), ToolWindow("Shown")
+        for one, left in (
+            (hidden, area.left()),
+            (tall, area.center().x()),
+        ):  # together they take up all there is
+            one.setFixedSize(area.width() // 2, area.height())
+            shown(one).move(left, area.top())
+        hidden.hide()
+        window.place(None)
+        assert not window.geometry().intersects(tall.geometry())

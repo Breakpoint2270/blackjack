@@ -43,6 +43,14 @@ MOVE_COLORS: dict[Action, str] = {
     Action.SURRENDER: "#C9BFC7",
 }
 
+#: The style of a scroll bar, for the style sheet of a window that scrolls.
+SCROLL_BAR = f"""
+QScrollBar:vertical {{ background: {RAIL}; width: 10px; margin: 0; border: none; }}
+QScrollBar::handle:vertical {{ background: {SEAM}; border-radius: 4px; min-height: 30px; margin: 1px; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+"""
+
 FAMILY = "Barlow Semi Condensed"
 #: Only for the case that the bundled files cannot be loaded: other narrow faces.
 FALLBACKS = ["Bahnschrift SemiCondensed", "Arial Narrow", "DejaVu Sans Condensed"]

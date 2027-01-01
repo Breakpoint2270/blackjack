@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..interfaces import Action, DecisionRecord, hand_total
+from ..interfaces import NOTHING, Action, DecisionRecord, hand_total
 
 log = logging.getLogger(__name__)
 
@@ -44,9 +44,6 @@ BUSY_S = 1.0
 RETRY_S = 1.0
 #: How long closing the log keeps trying to write before it uses a file of its own.
 CLOSE_PATIENCE_S = 3.0
-
-#: EV differences below this are rounding, not mistakes.
-_NOTHING = 1e-9
 
 _SCHEMA = """
 CREATE TABLE decisions (
@@ -128,7 +125,7 @@ def summarise(db: sqlite3.Connection) -> DecisionSummary:
         chosen_from: Tally(decisions, best, ev_lost)
         for chosen_from, decisions, best, ev_lost in db.execute(
             "SELECT chosen_from, COUNT(*), SUM(ev_loss <= ?), SUM(ev_loss) FROM decisions GROUP BY 1",
-            (_NOTHING,),
+            (NOTHING,),
         )
     }
     both = groups.values()
@@ -145,7 +142,7 @@ def worst(db: sqlite3.Connection, n: int) -> list[DecisionRecord]:
     """The ``n`` most expensive single decisions."""
     found = db.execute(
         f"SELECT {', '.join(_COLUMNS)} FROM decisions WHERE ev_loss > ? ORDER BY ev_loss DESC, id LIMIT ?",
-        (_NOTHING, n),
+        (NOTHING, n),
     )
     return [_to_record(dict(zip(_COLUMNS, row, strict=True))) for row in found]
 
@@ -155,7 +152,7 @@ def leaks(db: sqlite3.Connection, n: int) -> list[Leak]:
     found = db.execute(
         "SELECT situation, dealer_up, chosen, best, COUNT(*), SUM(ev_loss) AS total FROM decisions"
         " WHERE ev_loss > ? GROUP BY 1, 2, 3, 4 ORDER BY total DESC, 1, 2 LIMIT ?",
-        (_NOTHING, n),
+        (NOTHING, n),
     )
     return [Leak(hand, up, Action(chosen), Action(best), k, ev) for hand, up, chosen, best, k, ev in found]
 

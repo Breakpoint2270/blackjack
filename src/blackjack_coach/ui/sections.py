@@ -109,6 +109,7 @@ class Header(QWidget):
         self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
         self.test_me.setCheckable(True)
         self.test_me.setToolTip("Say what you would do before the panel shows the best move")
+        self._add(menu, "Session report", AppCommand.REPORT)
         menu.addSeparator()
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
         self._add(menu, "Retrain card recognition", AppCommand.RETRAIN)

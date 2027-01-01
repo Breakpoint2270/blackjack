@@ -23,7 +23,8 @@ from ..interfaces import CardView, Rules, SurrenderRule, Zone
 from .pad import ManualPad
 from .panel import SidePanel
 from .region import MonitorShot, RegionSelector
-from .samples import panel_samples, table_picture
+from .report import ReportWindow
+from .samples import panel_samples, report_samples, table_picture
 from .settings import TABS, SettingsDialog
 from .theme import apply_theme
 
@@ -32,6 +33,7 @@ def pictures() -> Iterator[tuple[str, QPixmap]]:
     """(name, picture) one after the other. Nothing is ever shown on a screen."""
     yield from _panel()
     yield from _pad()
+    yield from _report()
     yield from _selector()
     yield from _settings()
 
@@ -72,6 +74,23 @@ def _pad() -> Iterator[tuple[str, QPixmap]]:
     pad.set_rules(Rules(surrender=SurrenderRule.LATE))
     pad.render(samples["five-options"])
     yield "pad-surrender", pad.grab()
+
+
+def _report() -> Iterator[tuple[str, QPixmap]]:
+    report = ReportWindow()
+    samples = report_samples()
+    for name, state in samples.items():
+        report.render(state)
+        yield f"report-{name}", report.grab()
+    report.render(samples["normal"])
+    report.chart.point_at(40)
+    yield "report-read", report.grab()
+    report.look(table=True)
+    yield "report-table", report.grab()
+    report.look(whole=True)
+    yield "report-table-of-sessions", report.grab()
+    report.look(table=False)
+    yield "report-all-sessions", report.grab()
 
 
 def _selector() -> Iterator[tuple[str, QPixmap]]:

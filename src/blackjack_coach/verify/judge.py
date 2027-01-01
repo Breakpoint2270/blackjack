@@ -21,18 +21,22 @@ from PySide6.QtCore import QObject, Qt, QTimer
 
 from .. import engine
 from ..app.coach import Coach
+from ..app.diary import Diary
 from ..config import AppConfig
 from ..interfaces import (
     LABEL_TO_VALUE,
+    NOTHING,
     Action,
     Counts,
     HandQuery,
     PanelState,
+    PlayedRound,
     Zone,
     full_shoe,
     running_count,
     value_label,
 )
+from ..reckoning import reckon
 
 #: Advice must be on the panel so many seconds after the card can be seen on the table.
 ADVICE_LIMIT = 1.0
@@ -180,10 +184,24 @@ class Check:
         return "\n".join([first, *(f"{'':24}{note}" for note in shown)])
 
 
+@dataclass(frozen=True, slots=True)
+class Files:
+    """What the app has written down."""
+
+    decisions: Sequence[Mapping[str, Any]]
+    rounds: Sequence[PlayedRound]  # of all sessions
+
+
+def read_files(home: Path) -> Files:
+    """``home``: the folder of an app that has been closed."""
+    log = home / "decisions.sqlite"
+    sessions = Diary(home / "sessions", 0.0).earlier()
+    return Files(_read_log(log) if log.exists() else [], [r for s in sessions for r in s.rounds])
+
+
 def judge(
-    happened: Sequence[Moment], painted: Sequence[Painted], log: Sequence[Mapping[str, Any]], config: AppConfig,
-    *, typed: bool,
-) -> list[Check]:  # fmt: skip
+    happened: Sequence[Moment], painted: Sequence[Painted], files: Files, config: AppConfig, *, typed: bool
+) -> list[Check]:
     """``typed``: the cards were typed in, so all tens look alike and every move was reported."""
     return [
         _cards(happened, painted, config, typed),
@@ -191,7 +209,8 @@ def judge(
         *_advice(happened, painted, config),
         _balance(happened, painted, config, typed),
         _next_bet(happened, painted, config),
-        _decisions(happened, log, config, typed),
+        _decisions(happened, files.decisions, config, typed),
+        _report(happened, files, config, typed),
     ]
 
 
@@ -309,12 +328,7 @@ def _balance(happened: Sequence[Moment], painted: Sequence[Painted], config: App
             suggested = before.bet.stake or config.betting.min_bet  # dealt in although sitting out
             if shown.stake != suggested:
                 notes.append(f"{what}: {shown.stake:g} was taken as the bet, not {suggested:g}")
-        # On the screen a double that stands like any card may look like a hit. Then the app counts that hand once.
-        choices = [
-            (u, u / 2) if double and not (typed or turned) else (u,)
-            for u, double, turned in zip(m.units, m.doubled, m.turned, strict=True)
-        ]
-        allowed = [balance + shown.stake * sum(chosen) for chosen in product(*choices)]
+        allowed = [balance + shown.stake * sum(units) for units in _may_have_won(m, typed)]
         matching = [n for n, right in enumerate(allowed) if abs(shown.balance - right) < 0.005]
         if not matching:
             notes.append(f"{what}: the balance is {shown.balance:.2f}, not {allowed[0]:.2f}")
@@ -402,7 +416,71 @@ def _decisions(
     return Check("decision log", bool(made) and not notes, says, notes)
 
 
-def read_log(path: Path) -> list[dict[str, Any]]:
+def _report(happened: Sequence[Moment], files: Files, config: AppConfig, typed: bool) -> Check:
+    """What the session report is made of: for every round the engine's odds for the cards that were left before it, the
+    bet that goes with them, what the table paid, and what the moves gave up, which is what the log says."""
+    given_up: dict[tuple[int, int], list[float]] = {}
+    for row in files.decisions:
+        given_up.setdefault((row["shoe"], row["round"]), []).append(row["ev_loss"])
+    on_file = {(r.shoe, r.number): r for r in files.rounds}
+    notes, rounds, unseen = [], 0, tuple(full_shoe(config.rules.decks))
+    balance = config.betting.bankroll
+    for m in happened:
+        if m.kind == "shuffle":
+            unseen = m.unseen
+        if m.kind != "cleared":
+            continue
+        rounds += 1
+        what, before, unseen = f"shoe {m.shoe}, round {m.round}", unseen, m.unseen
+        played = on_file.pop((m.shoe, m.round), None)
+        if played is None:
+            notes.append(f"{what} is not on file")
+            continue
+        odds = engine.next_round_edge(before, config.rules)
+        if (played.edge, played.variance) != (odds.edge, odds.variance):
+            notes.append(f"{what}: {played.edge} is on file as the edge, not {odds.edge}")
+        betting = replace(config.betting, bankroll=max(0.0, balance))
+        bet = engine.suggest_bet(odds, betting).stake or betting.min_bet  # dealt in although sitting out
+        if played.stake != bet:
+            notes.append(f"{what}: {played.stake:g} is on file as the bet, not {bet:g}")
+        paid = [played.stake * sum(units) for units in _may_have_won(m, typed)]
+        if played.net is None or not any(abs(played.net - net) < 0.005 for net in paid):
+            notes.append(f"{what}: {played.net} is on file as the result, not {paid[0]:.2f}")
+        balance += played.net or 0.0
+        costs = given_up.get((m.shoe, m.round), [])
+        mistakes = sum(cost > NOTHING for cost in costs)
+        if (played.moves, played.mistakes) != (len(costs), mistakes) or abs(
+            played.ev_lost - sum(costs)
+        ) > 1e-9:
+            notes.append(
+                f"{what}: {played.mistakes} mistakes in {played.moves} moves are on file for {played.ev_lost:.4f} bets, "
+                f"not {mistakes} in {len(costs)} for {sum(costs):.4f}"
+            )
+    if happened and happened[-1].kind in (
+        "card",
+        "decision",
+    ):  # the last round may be over, but still lie there
+        on_file.pop((happened[-1].shoe, happened[-1].round), None)
+    notes += [f"shoe {shoe}, round {number}: there was no such round" for shoe, number in on_file]
+    report = reckon(files.rounds)
+    says = (
+        f"{rounds} rounds, {report.result:+.2f}: {report.worth:+.2f} expected from the bets, {-report.lost:+.2f} from "
+        f"mistakes, {report.luck:+.2f} luck"
+    )
+    return Check("report", bool(rounds) and not notes, says, notes)
+
+
+def _may_have_won(end: Moment, typed: bool) -> list[tuple[float, ...]]:
+    """What my hands won, in bets. On the screen a double that stands like any card may look like a hit. Then the app
+    counts that hand once. What really happened comes first."""
+    choices = [
+        (u, u / 2) if double and not (typed or turned) else (u,)
+        for u, double, turned in zip(end.units, end.doubled, end.turned, strict=True)
+    ]
+    return list(product(*choices))
+
+
+def _read_log(path: Path) -> list[dict[str, Any]]:
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     try:

@@ -57,3 +57,15 @@ def log_file() -> Path:
 def numba_cache_dir() -> Path:
     """Compiled maths, so that only the very first start is slow."""
     return _folder("compiled")
+
+
+def sessions_dir() -> Path:
+    """The rounds of every session, for the report."""
+    return _folder("sessions")
+
+
+def replace_file(path: Path, text: str) -> None:
+    """All of it or nothing, also when the computer goes off in the middle."""
+    fresh = path.with_suffix(".new")
+    fresh.write_text(text, encoding="utf-8")
+    fresh.replace(path)

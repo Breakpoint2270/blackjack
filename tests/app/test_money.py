@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
 from blackjack_coach.app.money import Bankroll, LastRound, MyRound, Played, result
-from blackjack_coach.interfaces import Rules
+from blackjack_coach.interfaces import EdgeEstimate, PlayedRound, Rules
 from blackjack_coach.vision.mock import game as mock
 
 S17 = Rules()
@@ -642,3 +643,112 @@ def test_and_so_does_a_bet_that_was_named() -> None:
     money.follow([filled_in(10, 10, ids=(-6, -7))], S17)
 
     assert money.balance == 1100.0 and money.stake == 25.0
+
+
+# -- What the session report needs to know --
+
+GOOD, BAD = EdgeEstimate(0.01, 1.2, "exact"), EdgeEstimate(-0.02, 1.3, "exact")
+
+
+def test_every_round_is_listed_with_its_bet_and_with_what_that_was_worth_before_the_deal() -> None:
+    money = Bankroll(1000.0, min_bet=10.0)
+    money.offer(25.0, GOOD)
+    money.follow([dealing()], S17)
+    assert money.played == ()  # it is not over
+
+    money.offer(40.0, BAD)  # for the round after this one
+    money.follow([replace(lost(), shoe=2, number=7)], S17)
+    assert money.played == (PlayedRound(2, 7, 25.0, -25.0, 0.01, 1.2),)
+
+
+def test_a_round_counts_in_the_list_from_when_it_counts_in_the_balance() -> None:
+    money = money_with()
+    money.follow([MyRound((1, 2), one(10, 9), (10, 7), open=True)], S17)
+    assert [r.net for r in money.played] == [25.0]
+
+
+def test_a_round_whose_end_was_not_seen_is_listed_as_such() -> None:
+    money = money_with()
+    money.follow([MyRound((1, 2), one(10, 8), (10,)), won(3)], S17)
+    assert [(r.net, r.stake) for r in money.played] == [(None, 25.0), (25.0, 25.0)]
+
+
+def test_a_round_that_begins_before_the_maths_is_ready_has_no_odds() -> None:
+    money = Bankroll(1000.0, min_bet=10.0)
+    money.follow([lost()], S17)
+    (played,) = money.played
+    assert (played.stake, played.edge, played.variance) == (10.0, None, None)
+
+
+def test_rounds_of_shoes_that_are_forgotten_stay_in_the_list_and_in_their_order() -> None:
+    money = money_with(offer=10.0)
+    first, second, third = (replace(won(1 + 2 * n), number=1 + n) for n in range(3))
+    money.follow([first, second], S17)
+    money.follow([second, third], S17, forgotten=[first])
+    money.follow([third], S17, forgotten=[second])
+
+    assert [r.number for r in money.played] == [1, 2, 3]
+    assert money.balance == 1000.0 + sum(r.net for r in money.played)
+
+
+def test_a_round_that_was_counted_before_a_restart_is_not_listed_again() -> None:
+    money = Bankroll(1025.0, min_bet=10.0, counted=((9, 10), (7, 10)))
+    money.offer(25.0)
+    money.follow([MyRound((1, 2), one(9, 10), (7, 10), open=True)], S17)
+    assert money.played == ()
+    money.follow([won(1), lost(3)], S17)
+    assert [r.net for r in money.played] == [-25.0]
+    money.follow([lost(3)], S17, forgotten=[won(1)])
+    assert [r.net for r in money.played] == [-25.0]
+
+
+def test_a_round_entered_again_keeps_the_odds_it_was_dealt_with() -> None:
+    money = Bankroll(1000.0, min_bet=10.0)
+    money.offer(25.0, GOOD)
+    money.follow([won(1)], S17)
+    money.follow([], S17)
+    money.offer(40.0, BAD)
+    money.follow([won(3)], S17)
+    assert [(r.stake, r.edge) for r in money.played] == [(25.0, 0.01)]
+
+    money.follow([], S17)
+    money.follow([lost(5)], S17)  # other cards altogether
+    assert [(r.stake, r.edge) for r in money.played] == [(40.0, -0.02)]
+
+
+def test_a_named_bet_changes_nothing_about_the_odds() -> None:
+    money = Bankroll(1000.0, min_bet=10.0)
+    money.offer(25.0, GOOD)
+    money.say(100.0)
+    money.follow([won(1)], S17)
+    assert [(r.stake, r.net, r.edge) for r in money.played] == [(100.0, 100.0, 0.01)]
+
+
+def test_the_odds_of_a_round_hold_when_it_goes_on_after_a_window() -> None:
+    money = Bankroll(1000.0, min_bet=10.0)
+    money.offer(25.0, GOOD)
+    money.round_is([1, 2])
+    money.round_is([])
+    money.offer(15.0, BAD)  # for what seems to be the next round
+    money.round_is([1, 2])
+    money.follow([won(1)], S17)
+    assert [(r.stake, r.edge) for r in money.played] == [(25.0, 0.01)]
+
+
+def test_what_mistakes_gave_up_belongs_to_their_round() -> None:
+    money = money_with(offer=10.0)
+    first, second = won(1), replace(lost(3), number=2)
+    money.follow([first, second], S17)
+    money.judge(1, 2, moves=3, mistakes=1, ev_lost=0.25)
+    assert [(r.moves, r.mistakes, r.ev_lost) for r in money.played] == [(0, 0, 0.0), (3, 1, 0.25)]
+
+    money.judge(1, 2, moves=2, mistakes=0, ev_lost=0.0)  # the round has turned out otherwise
+    assert [(r.moves, r.mistakes, r.ev_lost) for r in money.played] == [(0, 0, 0.0), (2, 0, 0.0)]
+
+
+def test_a_judgement_that_comes_late_still_reaches_its_round() -> None:
+    money = money_with(offer=10.0)
+    money.follow([won(1)], S17)
+    money.follow([], S17, forgotten=[won(1)])
+    money.judge(1, 1, moves=1, mistakes=1, ev_lost=0.5)
+    assert [(r.moves, r.mistakes, r.ev_lost) for r in money.played] == [(1, 1, 0.5)]

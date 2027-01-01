@@ -562,10 +562,7 @@ QComboBox QAbstractItemView {{
     color: {theme.CHALK}; background: {theme.CUSHION}; border: 1px solid {theme.SEAM};
     selection-color: {theme.INK}; selection-background-color: {theme.PAPER}; outline: none;
 }}
-QScrollBar:vertical {{ background: {theme.RAIL}; width: 10px; margin: 0; border: none; }}
-QScrollBar::handle:vertical {{ background: {theme.SEAM}; border-radius: 4px; min-height: 30px; margin: 1px; }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
+{theme.SCROLL_BAR}
 QPushButton {{
     color: {theme.CHALK}; background: {theme.CUSHION}; border: 1px solid {theme.CUSHION};
     border-radius: 4px; padding: 6px 18px;

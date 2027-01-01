@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtGui import QImage
 
 from blackjack_coach.ui import preview
-from blackjack_coach.ui.samples import panel_samples
+from blackjack_coach.ui.samples import panel_samples, report_samples
 
 
 def colours(image: QImage) -> int:
@@ -25,7 +25,9 @@ def pictures(themed, tmp_path_factory):
 
 def test_there_is_one_for_every_state(pictures):
     assert {f"panel-{name}" for name in panel_samples()} <= set(pictures)
-    for name in ("panel-add-a-card", "panel-last-round", "panel-add-to-last-round"):
+    assert {f"report-{name}" for name in report_samples()} <= set(pictures)
+    for name in ("panel-add-a-card", "panel-last-round", "panel-add-to-last-round", "report-all-sessions",
+                 "report-read", "report-table", "report-table-of-sessions"):  # fmt: skip
         assert name in pictures
     for name in ("panel-correct-a-card", "pad-split", "pad-surrender", "selector-1-table", "selector-2-dealer",
                  "selector-3-my-cards", "selector-other-monitor", "settings-table-rules", "settings-refused"):  # fmt: skip

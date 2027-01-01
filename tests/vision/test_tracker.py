@@ -318,6 +318,19 @@ def test_cards_that_stop_on_their_way_off_the_table_are_no_new_ones(first, stops
     assert sorted(labels(table.show(NEXT_ROUND, pictures=4))) == ["2", "4", "7"]
 
 
+@pytest.mark.parametrize("part", [0.4, 0.5, 0.6, 0.7])
+def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(part):
+    """My king comes by where another player's lay, who has one of another suit."""
+    table = Felt()
+    table.covered = lambda place: False
+    kings = ("Khp@500,400", "6hp@520,400", "Khd@500,100", "9sd@520,100", "Kco@200,300", "5co@220,300")
+    table.show(" ".join(kings), pictures=15)
+    table.show(on_the_way_off(kings, part), pictures=8)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["5", "6", "9", "K", "K", "K"]
+    assert rounds(table.events) == 1
+
+
 def test_cards_that_stop_more_than_once_on_their_way_off_the_table_are_no_new_ones():
     table = Felt()
     table.covered = lambda place: False

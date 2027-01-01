@@ -529,7 +529,7 @@ class Tracker:
             self._leave_out_parts(explained, unchanged)
         self._find_closed_up(explained)
         events = self._follow(explained, t)
-        self._read([*explained.rest, *explained.doubted.values()], t)
+        self._read([*explained.rest, *explained.doubted.values()], t, still_there, alike)
         for card, place in list(explained.doubted.items()):
             reading = next((r for r in self._readings if r.latest is place), None)
             if reading is not None and self._is_dealt_on_top(reading, card, seen.cards):
@@ -1340,7 +1340,9 @@ class Tracker:
 
     # .. readings ..
 
-    def _read(self, cards: list[DetectedCard], t: float) -> None:
+    def _read(
+        self, cards: list[DetectedCard], t: float, still_there: StillThere | None, alike: Alike | None
+    ) -> None:
         """Adds what is not explained to the readings at the same places."""
         for reading in self._readings:
             near = [c for c in cards if _is_still(reading.first.box, c.box)]
@@ -1366,7 +1368,7 @@ class Tracker:
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
         self._hand_on_flights(out_of_nowhere, t)
-        self._follow_off_the_table(out_of_nowhere, t)
+        self._follow_off_the_table(out_of_nowhere, t, still_there, alike)
 
     def _hand_on_flights(self, turned_up: list[_Reading], t: float) -> None:
         """A card that has flown in lies on top. If an equal one is read on top of it a moment later, out of nowhere,
@@ -1389,37 +1391,44 @@ class Tracker:
                 reading.flown, reading.start, reading.appeared = under.flown, under.start, under.appeared
                 under.flown, under.start, under.appeared = 0, under.first.box, under.since
 
-    def _follow_off_the_table(self, turned_up: list[_Reading], t: float) -> None:
-        """Notes which of the counted cards may be on its way where something turns up: one of this rank that was lost
-        from sight a moment ago. On the way off the table, cards pass through the places of others and lie closer and
-        closer together, so one may also read as something else near the place where it was read a picture ago.
+    def _follow_off_the_table(
+        self, turned_up: list[_Reading], t: float, still_there: StillThere | None, alike: Alike | None
+    ) -> None:
+        """Notes which of the counted cards may be on its way where something turns up: one of this rank, and not surely
+        of another suit, that was lost from sight a moment ago. On the way off the table, cards pass through the places
+        of others and lie closer and closer together, so one may also read as something else near the place where it
+        was read a picture ago.
         """
-        followed = [r.leaving for r in self._readings if r.leaving is not None and not r.missed]
+        followed = {r.leaving for r in self._readings if r.leaving is not None and not r.missed}
         hands = (*self._hands, *self._leftovers, *self._last_round)
         lost = [
             card
             for card in dict.fromkeys(c for h in hands for c in h.cards)
             if card.hidden and not card.under and t - max(card.seen_at, card.left_at) <= _TOGETHER
         ]
-        pairs = [
-            (False, _distance(card.box, reading.latest.box), n, card)
-            for n, reading in enumerate(turned_up)
-            for card in lost
-            if card.label == reading.latest.label
-        ]
-        pairs += [
-            (True, _distance(before.latest.box, reading.latest.box), n, before.leaving)
+
+        def fits(card: _Card, reading: _Reading) -> bool:
+            return card.label == reading.latest.label and not _is_another_suit(card, reading.latest, alike)
+
+        gone = [c for c in lost if self._has_left_with_its_hand(c, still_there)]
+        for cards in (gone, lost):
+            free = [c for c in cards if c not in followed]
+            unknown = [r for r in turned_up if r.leaving is None]
+            for n, m in _pairs(free, unknown, fits).items():
+                unknown[n].leaving = free[m]
+                followed.add(free[m])
+        near = [
+            (_distance(before.latest.box, reading.latest.box), n, before.leaving)
             for n, reading in enumerate(turned_up)
             for before in self._readings
-            if before.leaving is not None
-            and before.missed
-            and _distance(before.latest.box, reading.latest.box)
-            <= _NEIGHBOURS * self._width(reading.latest.box)
+            if before.leaving is not None and before.missed
         ]
-        for _, _, n, card in sorted(pairs, key=lambda pair: pair[:3]):
-            if turned_up[n].leaving is None and not any(card is other for other in followed):
-                turned_up[n].leaving = card
-                followed.append(card)
+        for distance, n, card in sorted(near, key=lambda pair: pair[:2]):
+            reading = turned_up[n]
+            close = distance <= _NEIGHBOURS * self._width(reading.latest.box)
+            if close and reading.leaving is None and card not in followed:
+                reading.leaving = card
+                followed.add(card)
         for card in followed:
             card.left_at = t
 
@@ -1434,10 +1443,14 @@ class Tracker:
         card, place = reading.leaving, reading.latest
         if card is None or t - reading.since >= _STUTTER:
             return False
-        if alike is not None and card.label == place.label and alike(card.latest, place) is False:
+        if card.label == place.label and _is_another_suit(card, place, alike):
             return False
         if any(not c.hidden and self._lies_on(place.box, c.box) for c in self._cards(place.zone)):
             return False
+        return self._has_left_with_its_hand(card, still_there)
+
+    def _has_left_with_its_hand(self, card: _Card, still_there: StillThere | None) -> bool:
+        """Has no card of its hand stayed where it was when this one was seen last?"""
         hands = (*self._hands, *self._last_round, *self._leftovers)
         hand = next((h.cards for h in hands if any(c is card for c in h.cards)), [])
 
@@ -2765,6 +2778,11 @@ def _strangers(
         if len(_pairs(cards, places, fits)) < len(here):
             found += doubtful
     return found
+
+
+def _is_another_suit(card: _Card, place: DetectedCard, alike: Alike | None) -> bool:
+    """Is this surely not the same card, going by its suit?"""
+    return alike is not None and alike(card.latest, place) is False
 
 
 def _pairs[A, B](some: Sequence[A], others: Sequence[B], fit: Callable[[A, B], bool]) -> dict[int, int]:

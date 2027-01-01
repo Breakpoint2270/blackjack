@@ -200,8 +200,17 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A card that stops on its way is one card.** If a card had only just come to its place when it left it, by itself,
   and the same rank turns up further on, the first count is taken back and the card is counted where it lands.
   Without this, a simulator that stutters, or draws its animation only ten times a second, made the app count many
-  cards twice. `python -m blackjack_coach.verify.moving_cards` checks this. Cards that lie face up somewhere else for
-  a moment on their way off the table, such as on a discard pile, can still be counted again.
+  cards twice. `python -m blackjack_coach.verify.moving_cards` checks this.
+* **A card that stops on its way off the table is not a new one.** A simulator that stutters while it clears the table
+  shows the old cards at some other place for a moment, and up to seven of them were counted again. Now the app waits if
+  a hand is lost from sight as a whole and one of its ranks turns up elsewhere within 0.3 seconds. What still lies there
+  a second later was dealt. Nothing waits if the suit is surely another one, if the card lies on a hand that has stayed,
+  or as soon as one comes that cannot be an old card. Cards that lie face up elsewhere for longer than a second, such
+  as on a discard pile, can still be counted again.
+* **Small suits are compared one pixel aside, too.** Whether two equal ranks are the same card is told by the suit. A
+  small one is only five or six pixels wide, and if its card lies half a pixel further on, its print falls on them in
+  another way. Of 12,414 pairs of the same suit 19 were taken for two suits, which can make a card count twice. Now none
+  is, and hearts and diamonds of that size are still told apart in most cases.
 * **A split is not mistaken for a hand that moved.** On a slow computer the two cards of a pair can be seen apart
   only once or twice before the next card lands beside one of them. If that card has their rank, it looks as if both
   old cards had moved the same way. A card of their rank that lies far off, and lay there a picture ago, says
@@ -221,6 +230,11 @@ cards, because near zero the difference comes from which cards are left, not fro
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
   below its number. So what goes on for 16 times the height of its number and shows no such edge and no suit is not
   taken for a card.
+* **What a banner leaves of a card is no new card.** The foot of a crown and half a diamond below a banner were read as a
+  7. If that place looks as it did when the card could still be read, and nothing was read there then, it is left out.
+* **The white of a card has an end.** A table can be so pale that it passes for paper, and there a black disc with the
+  total 20 was read as a doubtful Q. The white of a real card ended somewhere in all of 27,946 readings at 300 tables. So
+  a doubtful rank on white that has no end is left out.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
@@ -308,8 +322,10 @@ cards, because near zero the difference comes from which cards are left, not fro
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.
 * **What it cannot read well**, found in tests with made-up tables: letters only three pixels wide, very small
-  slanted ones, white cards without an edge on a white table, and ranks that are more than half covered. If it is
-  unsure it asks. If it is wrong you can correct the card with a click. Ranks lower than 9 pixels were not tested.
+  slanted ones, white cards without an edge on a white table, and ranks that are more than half covered. Also ranks
+  that touch the upper edge of a card without a border which lies on another white card: only a faint shadow shows there
+  that the card begins. If it is unsure it asks. If it is wrong you can correct the card with a click. Ranks lower than
+  9 pixels were not tested, and some of them are missed or misread.
 * **A result banner across the cards can still add a card.** On 14 practice shoes (seed 1972530, 3,453 cards) it
   happened twice: an ace with its upper half under the banner was read as a 2 without a question, and two letters of
   "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.

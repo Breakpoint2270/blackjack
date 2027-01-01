@@ -76,7 +76,9 @@ _KEPT, _KEPT_BYTES = 14, 64_000_000
 #: Our own windows are painted over in this colour before anybody looks at the picture.
 _COVER = (64, 64, 64)
 _FAILED = "Card recognition failed. Details are in the log file."
-_OUT_OF_SIGHT = "The table is out of sight. If it looks different now, choose it again in the menu."
+_OUT_OF_SIGHT = (
+    "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
+)
 #: The boxes are said not to fit when cards have lain for so many seconds where they cannot. Cards that are being
 #: dealt pass through other boxes on their way.
 _WRONG_FOR = 2.0
@@ -716,6 +718,8 @@ class _MovingTable:
         self._asked: float | None = None
         #: The same for the search on all screens, and how often in a row that was in vain.
         self._next_tour, self._toured, self._vain = 0.0, 0.0, 0
+        #: Its felt is still at its place, but not its print.
+        self._other_print = False
         self._finder: TableFinder | None = None
         #: It was found there. So this one is of no more use.
         self.elsewhere: _Taken | None = None
@@ -768,10 +772,24 @@ class _MovingTable:
         if self._missing is None:
             return None
         place = self._memory.find(taken.picture, (here.w, here.h), covered)
-        if place is None:
-            self._searched = taken.t
+        if place is not None:
+            return self._go_on_at(place, taken, here)
+        self._searched = taken.t
+        self._other_print = self._is_only_felt(taken, here)
+        if self._other_print and self._toured < self._missing and self._known_by_its_print():
+            self._asked = taken.t
+            self._watch.look_everywhere()  # it may be shown in another size
             return None
-        return self._go_on_at(place, taken, here)
+        return self._with_other_print(taken, here) if self._other_print else None
+
+    def _is_only_felt(self, taken: _Taken, here: Rect) -> bool:
+        table = taken.part(here)
+        return self._memory.has_the_colours(table.picture, table.covered_parts(self._watch.covered))
+
+    def _with_other_print(self, taken: _Taken, here: Rect) -> _Taken | None:
+        """It is at its place and nowhere else. So this is how it looks from now on."""
+        self._memory.forget()
+        return self._go_on_at((here.x - taken.region.x, here.y - taken.region.y), taken, here)
 
     def _go_on_at(self, place: tuple[int, int], taken: _Taken, here: Rect) -> _Taken | None:
         """That is where it is in this wider picture, and nothing else has changed."""
@@ -788,7 +806,7 @@ class _MovingTable:
     def _search_everywhere(self, taken: _Taken, here: Rect) -> _Taken | None:
         """On all screens, and also in other sizes."""
         self._asked = None
-        if not (self.lost or self._watch.off_screen):
+        if not (self.lost or self._watch.off_screen or self._other_print):
             return None  # it is back by now
         if not ((self._certain or self._chosen) and self._known_by_its_print()):
             return None
@@ -807,6 +825,8 @@ class _MovingTable:
         self._toured = taken.t
         self._next_tour = taken.t + _WAITS[min(self._vain, len(_WAITS) - 1)]
         self._vain += 1
+        if self._other_print and self._is_only_felt(taken, here):
+            return self._with_other_print(taken, here)
         return None
 
     def _known_by_its_print(self) -> bool:
@@ -843,6 +863,7 @@ class _MovingTable:
 
     def _is_found(self) -> None:
         self._missing = self._asked = self._finder = None
+        self._other_print = False
         if self.lost:
             self.lost = False
             self._watch.out_of_sight(False)

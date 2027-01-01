@@ -43,7 +43,7 @@ class ScreenGrabber:
             with mss.MSS() as now:  # the one that takes the pictures remembers how the monitors were
                 if share_on_screen(region, now.monitors[1:]) < _LEAST_SHARE:
                     raise NotOnScreen(
-                        "The chosen part is not on any screen now. Please choose the table again."
+                        "The chosen part is not on any screen now. If I do not find the table, choose it again in the menu."
                     )
         return picture
 

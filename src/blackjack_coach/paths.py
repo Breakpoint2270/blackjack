@@ -46,6 +46,11 @@ def bankroll_file() -> Path:
     return home() / "bankroll.json"
 
 
+def table_file() -> Path:
+    """What the user's table looks like without cards, so that it can be found on another day."""
+    return home() / "table.png"
+
+
 def decision_log() -> Path:
     return home() / "decisions.sqlite"
 
@@ -82,8 +87,11 @@ def desktop() -> Path | None:
         return None
 
 
-def replace_file(path: Path, text: str) -> None:
+def replace_file(path: Path, content: str | bytes) -> None:
     """All of it or nothing, also when the computer goes off in the middle."""
     fresh = path.with_suffix(".new")
-    fresh.write_text(text, encoding="utf-8")
+    if isinstance(content, bytes):
+        fresh.write_bytes(content)
+    else:
+        fresh.write_text(content, encoding="utf-8")
     fresh.replace(path)

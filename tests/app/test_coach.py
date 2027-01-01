@@ -75,6 +75,7 @@ from blackjack_coach.interfaces import (
 )
 from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
+from blackjack_coach.vision.memory import TableLook
 from blackjack_coach.vision.rows import look_at
 
 from ..ui.inspection import key
@@ -127,9 +128,14 @@ class ToldEyes(QObject):
         super().__init__()
         self.told, self.places = [], []
         self.shots = ()
+        #: What the table looks like, and what was said about that at each start.
+        self.look: TableLook | None = None
+        self.looks: list[TableLook | None] = []
 
-    def start(self, calibration, vision, *, just_chosen=False):
+    def start(self, calibration, vision, *, just_chosen=False, look=None):
         self.told.append(("start", calibration, just_chosen))
+        self.looks.append(look)
+        self.look = None
 
     def stop(self, wait=0.0):
         self.told.append(("stop",))
@@ -444,6 +450,87 @@ def test_the_table_is_remembered_where_it_was_moved_to(watching):
     assert "start" not in watching.eyes.words(), "the eyes have followed it already"
     watching.do(AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)
     assert ("start", table, False) in watching.eyes.told
+
+
+def a_look(brightness: int = 90, region: Rect = TABLE.region) -> TableLook:
+    picture = np.full((region.h, region.w, 3), brightness, np.uint8)
+    known = np.ones(picture.shape[:2], bool)
+    known[:20] = False
+    return TableLook(picture, known)
+
+
+def same_look(one: TableLook | None, other: TableLook) -> bool:
+    return (
+        one is not None
+        and np.array_equal(one.picture, other.picture)
+        and np.array_equal(one.known, other.known)
+    )
+
+
+def test_the_table_is_remembered_in_the_size_it_has_now(watching):
+    """The zoom of the browser was changed."""
+    there = Rect(200, 100, 875, 625)
+    watching.eyes.moved.emit(there)
+    assert watching.settled().status == "The table has moved. I am following it."
+    watching.files_written()
+    assert load(paths.config_file()).vision.calibration == replace(TABLE, region=there)
+
+
+def test_what_the_table_looks_like_is_known_on_the_next_day(play, watching):
+    """So that it is found again wherever it is by then, and nothing else is taken for it."""
+    assert watching.eyes.looks == [None]
+    watching.eyes.look = a_look()
+    watching.coach.close()
+    again = play(load(paths.config_file()))
+    assert same_look(again.eyes.looks[0], a_look())
+
+
+def test_what_the_table_looks_like_is_written_down_during_the_game(watching, monkeypatch):
+    """The computer may go off. But as long as it changes every moment, once a minute is enough."""
+    now = [1000.0]
+    monkeypatch.setattr(coach_module.time, "monotonic", lambda: now[0])
+
+    def written() -> int | None:
+        watching.coach._tick()
+        watching.files_written()
+        file = paths.table_file()
+        return int(TableLook.from_png(file.read_bytes()).picture[50, 50, 0]) if file.exists() else None
+
+    assert written() is None
+    watching.eyes.look = a_look(91)
+    assert written() == 91
+    watching.eyes.look = a_look(92)
+    now[0] += 30
+    assert written() == 91
+    now[0] += 31
+    assert written() == 92
+
+
+def test_the_look_of_the_table_is_still_known_after_typing_cards_for_a_while(watching):
+    watching.eyes.look = a_look()
+    watching.do(AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)
+    assert same_look(watching.eyes.looks[-1], a_look())
+
+
+def test_a_table_that_was_chosen_anew_has_no_look_yet(play):
+    """Else it would be looked for with its old look, and the new boxes would be undone."""
+    player = play(
+        AppConfig(vision=VisionConfig(calibration=TABLE)), Mode.SCREEN, choose_table=lambda panel: ELSEWHERE
+    )
+    player.eyes.look = a_look()
+    player.coach._tick()
+    player.files_written()
+    assert paths.table_file().exists()
+    player.do(AppCommand.CALIBRATE)
+    player.coach._tick()
+    player.files_written()
+    assert player.eyes.looks[-1] is None and not paths.table_file().exists()
+
+
+def test_a_damaged_picture_of_the_table_does_not_matter(play, home):
+    paths.table_file().write_bytes(b"no picture")
+    player = play(AppConfig(vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
+    assert player.eyes.looks == [None]
 
 
 def test_a_damaged_file_is_named(watching):

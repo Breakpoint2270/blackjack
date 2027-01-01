@@ -74,6 +74,7 @@ from ..ui import (
 )
 from ..ui.windows import ToolWindow
 from ..ui.wording import a_card
+from ..vision.memory import TableLook
 from ..vision.rows import look_at
 from . import problem
 from .aside import step_aside
@@ -92,6 +93,8 @@ log = logging.getLogger(__name__)
 _LISTED = 20
 #: So long the table may be without a card before the panel says so, in seconds.
 _LONG_EMPTY = 120.0
+#: What the table looks like goes on file so many seconds after the last time, if there is anything new to it.
+_BETWEEN_LOOKS = 60.0
 #: A message about something that happened stays so many seconds, and longer for a longer text.
 _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 #: Covering this share of the dealer's or the player's area is worth a warning.
@@ -148,6 +151,17 @@ def saved_money(betting: BettingConfig) -> Bankroll:
     except (OSError, ValueError, KeyError, TypeError):
         log.exception("The saved balance cannot be read; starting from the bankroll of the settings.")
     return Bankroll(balance, min_bet=betting.min_bet, counted=counted)
+
+
+def saved_look() -> TableLook | None:
+    """What the table looked like when it was last seen. None if that is not known, and then it is learned again."""
+    try:
+        return TableLook.from_png(paths.table_file().read_bytes())
+    except FileNotFoundError:
+        return None
+    except OSError:
+        log.exception("The picture of the table cannot be read.")
+        return None
 
 
 def saved_order() -> bool:
@@ -243,6 +257,8 @@ class Coach(QObject):
         self._log_changes = 0  # so many times something was written there, or taken out
         self._reviewed: object = None  # how the log was when it was last read for the review
 
+        self._look = saved_look()  # what is on file about the table
+        self._look_kept = -inf  # when it was written
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
         self._empty_since: float | None = None
@@ -333,6 +349,7 @@ class Coach(QObject):
             window.hide()
         self.hotkeys.stop()
         self.voice.close()
+        self._keep_look(at_once=True)
         self.eyes.stop(wait=1.0)
         self.brain.close()
         if self._teacher is not None:
@@ -523,6 +540,7 @@ class Coach(QObject):
         return question(self.session.numbers_of_hand(hand), cards, self.session.dealer_up or 0)
 
     def _type_cards(self) -> None:
+        self._keep_look(at_once=True)
         self.eyes.stop()
         self._paused, self._trouble, self._empty_since = False, "", None
         self.session.set_manual(True)
@@ -539,7 +557,12 @@ class Coach(QObject):
         if self._step_aside(*self._windows, all_of_it=just_chosen):
             self.notice(_MOVED_ASIDE)
         self._cover_windows()
-        self.eyes.start(self.config.vision.calibration, self.config.vision, just_chosen=just_chosen)
+        if just_chosen:
+            self._forget_look()
+        else:
+            self._keep_look(at_once=True)
+        vision = self.config.vision
+        self.eyes.start(vision.calibration, vision, just_chosen=just_chosen, look=self._look)
         self._remember(start_mode=Mode.SCREEN)
 
     def _pause(self, paused: bool) -> None:
@@ -691,7 +714,8 @@ class Coach(QObject):
         self.refresh_soon()
 
     def _tick(self) -> None:
-        """Messages come and go with time."""
+        """Messages come and go with time, and the table gets to be known better."""
+        self._keep_look()
         if self._find_status() != self._status:
             self.refresh_soon()
 
@@ -860,6 +884,27 @@ class Coach(QObject):
     def _save_settings(self) -> None:
         config = self.config
         self._with_files("The settings could not be saved", lambda: settings.save(config))
+
+    def _keep_look(self, *, at_once: bool = False) -> None:
+        """Write down what the table looks like by now, so that it is found again when the app is next started,
+        wherever it is then."""
+        look, now = self.eyes.look, time.monotonic()
+        if look is None or (self._look is not None and look.picture is self._look.picture):
+            return
+        if at_once or now - self._look_kept >= _BETWEEN_LOOKS:
+            self._look, self._look_kept = look, now
+            self._with_files(
+                "The picture of the table could not be saved",
+                lambda: paths.replace_file(paths.table_file(), look.as_png()),
+            )
+
+    def _forget_look(self) -> None:
+        """It is another table, or there is something wrong with what is known about it."""
+        self._look, self._look_kept = None, -inf
+        self._with_files(
+            "The picture of the last table could not be deleted",
+            lambda: paths.table_file().unlink(missing_ok=True),
+        )
 
     def _with_files(self, complaint: str, job: Callable[[], None]) -> None:
         def attempt() -> None:
@@ -1226,7 +1271,10 @@ class Coach(QObject):
         if self._teacher is not None:
             return Level.OK, "Retraining card recognition. You can go on playing."
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
-            return Level.OK, "No cards for a while. If the table has moved, choose it again in the menu."
+            return (
+                Level.OK,
+                "No cards for a while. If there are cards on the table, choose it again in the menu.",
+            )
         return Level.OK, ""
 
 

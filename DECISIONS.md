@@ -230,6 +230,32 @@ cards, because near zero the difference comes from which cards are left, not fro
   version read whatever was at the chosen place, so a minimised simulator ended the round, and another window dragged
   across the table made its cards count twice. On a table with hardly any print, the colours and the cards have to do.
   Such a table is not always found again.
+* **The table is found anywhere, and at any zoom.** Until version 1.5 a table that had moved farther, or had another
+  size, had to be chosen again, and so it was every day if the browser opened somewhere else. Now all screens are
+  searched for it. The comparison pixel by pixel stays the first choice, because it is exact and takes a few
+  milliseconds. It works only near the old place and at the same size. Patches that can be told at any size (SIFT, which is
+  part of OpenCV) find the rest in 0.4 seconds. A trained network was not needed: of 78 practice tables, 76 to 78 were
+  found at each zoom from 60% to 150%. In 720 pictures of other tables nothing was taken for the known one but two tables
+  of the same make. Where print is missing there is nothing to compare, and the user has to choose the table.
+* **A message across the table does not hide it.** When the browser is zoomed at the end of a round, a banner such as
+  "DEALER WINS" lies over the printed words, and other cards and totals lie where the last ones were. So less than half
+  of what was known could be seen, and the table was overlooked. Now it is enough if patches from all over the table fit,
+  at least three in each of four parts. Nothing else came close to that in 1,200 pictures of other tables.
+* **The table cannot be turned.** Hands grow out of step with the table when it is zoomed, because the gaps between their
+  cards are rounded. A table turned by one degree then fitted more of the cards, and was ruled out as impossible. Now
+  only the size and the place are looked for.
+* **A new zoom is not new print.** On a table with few words, all of them are somewhere else after a zoom, while the
+  felt has the same colour. That was taken for the same table with other words on it, and the cards were read at the old
+  place. Now the app first searches all screens, and only if the table is nowhere else it believes that the words have
+  changed.
+* **It starts with yesterday's table.** One picture of the table without cards is kept in the data folder. With it, the
+  app knows on the next day what to look for, and reads nothing until it is there. Before, print on the desktop at that
+  place could be taken for cards. The picture is written at most once a minute, and deleted when another table is chosen.
+  The screens are photographed only while the table is out of sight, and those pictures are never saved or sent.
+* **A card that was cleared away is gone.** After a zoom the app compares the cards on the table with those it has
+  counted. One that it did not see there could be hidden, so the next card of its rank was taken for it. But a hand of
+  another player who has gone bust is often cleared at once, and then a new card was not counted. Now the app remembers
+  which hands it has seen go.
 * **A whole round makes the table known.** The app is only sure of a table once it has seen cards of the dealer's and
   of yours on it. With a box that does not fit, yours count as other players', and a minimised simulator went
   unnoticed. Now three cards at once, wherever they lie, are enough too.

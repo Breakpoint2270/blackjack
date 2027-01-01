@@ -159,15 +159,22 @@ cards there, the panel says so. If there is no room beside the table, use the [s
 
 Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
 
-**If you move the simulator's window,** the app follows it and says so. If you minimise it, or put another window over
-all of it, the panel says **The table is out of sight** and keeps the count until it is back. On a table with nothing
-printed on it, a moved window cannot always be found. Then choose the table again, also after you have changed the size
-of the window. You can do that at any time, even in the middle of a round: cards that were counted before are not
-counted again.
+**If you move the simulator's window, scroll the page or zoom it,** the app follows the table and says so. If it has
+lost it, the panel says **The table is out of sight. I am looking for it.** and keeps the count. The app then searches
+all your screens, also for a larger or smaller table, and goes on when it has found it. That usually takes one or two
+seconds. Wait for it before you play on: a card that is dealt and cleared away in the meantime cannot be counted. If
+you have minimised the simulator, or another window lies over all of it, take your time. It is found when it is back.
 
-**Next time,** the app looks at the same place on the screen as before. It does not search for a simulator window that
-has opened somewhere else, so put it where it was, or choose the table again. Open the simulator first: until it is
-there, print on your desktop or in another window at that place can be taken for a card.
+**Next time,** the app finds your table by itself, also if the browser has opened somewhere else or in another size. For
+that it keeps one picture of the table without cards in its data folder (`table.png`), until you choose another table.
+The pictures that it takes of your screens while it searches are compared with that one and thrown away at once. Like
+everything else, they never leave your computer.
+
+**Not every table can be found.** The app goes by what is printed on it, such as words, lines and signs. If there is
+hardly anything printed on yours, or if the page is laid out differently now and not just larger or smaller, choose the
+table again. You can do that at any time, even in the middle of a round: cards that were counted before are not counted
+again. At a table with hardly any print, open the simulator before the app. Until it is there, print on your desktop or
+in another window at that place can be taken for a card.
 
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
@@ -591,7 +598,8 @@ ordinary ZIP file.
 | Something else | **···** → **Report a problem**, see above. |
 
 **The data folder** holds the settings, your balance, your corrections, the log of your decisions, the rounds of every
-session (in the folder `sessions`) and the trained models. Delete it to start from scratch:
+session (in the folder `sessions`), a picture of your table without cards (`table.png`) and the trained models. Delete
+it to start from scratch:
 
 * Windows: `%LOCALAPPDATA%\BlackjackCoach`
 * Mac: `~/Library/Application Support/BlackjackCoach`

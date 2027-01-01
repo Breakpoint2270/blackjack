@@ -454,10 +454,15 @@ class TableMemory:
         if known.details.compare(grey, hidden).share >= _STILL_THERE:
             self._least = _STILL_THERE
             return True
-        if known.coloured(table, hidden) >= _SURELY_COLOURED:  # there is other print on it now
-            self.forget()
-            return True
         return False
+
+    def has_the_colours(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
+        """Of a place where nothing of the table's print is to be seen: is this its felt all the same? Then there may be
+        other print on it now. But it may just as well be shown in another size."""
+        known = self._print
+        if known is None or not known.enough or known.table.shape != table.shape:
+            return False
+        return known.coloured(table, _mask(table, covered)) >= _SURELY_COLOURED
 
     def _search(self, known: _Print, grey: np.ndarray, hidden: np.ndarray) -> Iterator[tuple[int, int]]:
         """Where the table could be, the likeliest place first."""

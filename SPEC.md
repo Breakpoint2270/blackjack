@@ -64,6 +64,10 @@ so in the final report; the integrator changes it.
   the user is asked, and until then the likelier answer counts.
 * Seeing a card the shoe cannot contain any more, or far more cards than the penetration allows, means a
   shuffle was missed: ask the user.
+* `HandsCleared` says which hands have been taken off the table while the round goes on, such as that of another player
+  who has gone bust. Their cards stay counted. But a first look later in the round does not look for them, and a card
+  that comes after it is a new one even if it has the rank of one of these. Before, it was taken for that one, which
+  could not be seen at the first look. If a whole such hand lies there at the first look after all, it is that hand.
 * `HandTotal` says what the table prints beside a hand. It is no part of the game: `Undo` passes it over, and it changes
   nothing by itself. If it does not fit the cards of that hand, `questions()` holds a `TotalQuestion`, with the command
   that would put it right, if one thing explains it. It is gone as soon as the cards fit or after `LeaveTotal`. Doubts
@@ -247,7 +251,20 @@ they are judged together: do the suits of the known ones go with as many places 
 lie over it. What is seen at the chosen place then is not the table, so nothing may be concluded from it. Before a
 picture reaches the `TableWatcher`, `app/eyes.py` asks its `TableMemory` whether it shows the table at its place. If
 not, it is searched for in a wider picture. If it is found, the app follows it, and the round goes on. If it is not,
-the panel says that the table is out of sight, and nothing changes until it is back. A card under something that lies
+the panel says that the table is out of sight, and nothing changes until it is back.
+
+In the meantime all screens are searched, at once and then after 2, 3, 5, 8 and every 10 seconds (`finder.py`). Small
+patches of print that can be told at any size (SIFT) are compared with those of the table. What is found has to have
+the shape of the table, at 0.4 to 2.6 times its size and not turned. And either three patches or more fit in each of
+four parts, spread over at least half of its width and height, or most parts of the table that have print on them look
+right there. A search takes about 0.4 seconds on the recognising thread, and the pictures are thrown away after it. A
+table found elsewhere or in another size is looked at afresh: new calibration, new watcher, a first look, and the
+session sorts out which cards it knows. A table with other print but the same colours is believed to be another one
+only when the known one is nowhere else. `TableLook` is the picture of the table as far as it has been seen without
+cards. The app keeps it in `table.png` in its data folder, written at most once a minute, and starts with it the next
+day. Then nothing else is taken for the table. It is deleted when another table is chosen.
+
+A card under something that lies
 on the table stays where it was (`laid_over`), and a table that is cleared while cards are hidden is not taken for the
 end of the round. While the table is darkened for a message and no card of mine or of the dealer can be read, the cards count as hidden.
 A look at the table's place, taken while it is out of sight, that shows some of the known cards where
@@ -440,8 +457,8 @@ all and keeps the output in `evidence/`, `... checklist show` sums it up (see RE
 | 8 | Fresh reviewer has no open critical bugs | review report |
 | 9 | README works for a beginner | README.md, clean-install test |
 
-The moved, minimised and covered window has a check of its own, `verify.moved_window`. It was not asked for, so it is
-listed with a + and does not count.
+The moved, minimised, covered and zoomed window has a check of its own, `verify.moved_window`, which also looks for a
+table that is known from another day. It was not asked for, so it is listed with a + and does not count.
 
 On check 2: each comparison has a 5% chance of missing its own 95% interval even if the engine is perfect. All
 hands are fixed in advance and all are printed; the check needs at least 20 hands inside their individual

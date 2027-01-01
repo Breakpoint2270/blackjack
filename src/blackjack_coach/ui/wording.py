@@ -245,8 +245,10 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
             return Call("Bust", f"{hand.total} is over 21")
         case "done":
             return Call("Done", guess_line(hand.guess) if hand.guess else "No more moves on this hand")
+        case "waiting" if hand.guess and not hand.guess.right:
+            return Call("Dealing", guess_line(hand.guess))
         case "waiting":
-            return Call("Dealing", _missing_card(number, state))
+            return Call("Dealing", f"{'Good split. ' if hand.guess else ''}{_missing_card(number, state)}")
     situation = _situation_text(hand, state)
     if len(state.hands) > 1:
         named = _hand_named(number, len(state.hands))

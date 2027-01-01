@@ -7,7 +7,7 @@ somebody else gets afterwards make nobody's answer wrong.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Set
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -55,6 +55,14 @@ class Quiz:
 
     def guess(self, asked: Question) -> Guess | None:
         return self._guesses.get(asked)
+
+    def split(self, half: Question, halves: Set[tuple[int, int]]) -> Guess | None:
+        """What was said about the pair that this single card comes from, as long as its other card is among the
+        ``halves`` as well: the cards that wait for their second one."""
+        for asked, guess in reversed(self._guesses.items()):
+            if guess.chosen is Action.SPLIT and half.cards < asked.cards <= halves:
+                return guess
+        return None
 
     @property
     def score(self) -> tuple[int, int]:

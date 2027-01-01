@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from math import ceil
@@ -891,7 +891,7 @@ class Coach(QObject):
         )
         if self.config.ui.test_me:
             self.quiz.judge(self._advice)
-            hands = tuple(self._ask_first(n, hand) for n, hand in enumerate(hands))
+            hands = tuple(self._ask_first(hands))
         edge, edge_pending, bet = self._next_round()
         questions = session.questions()
         self._status = level, status = self._find_status()
@@ -933,11 +933,18 @@ class Coach(QObject):
             score=self.quiz.score,
         )
 
-    def _ask_first(self, number: int, hand: HandView) -> HandView:
+    def _ask_first(self, hands: Sequence[HandView]) -> Iterator[HandView]:
         """Hold the advice back until the user has said what they would do."""
-        asked = self._question(number, [LABEL_TO_VALUE[c.label] for c in hand.cards])
-        hidden = hand.status == "playing" and self.quiz.said(asked) is None
-        return replace(hand, hidden=hidden, guess=self.quiz.guess(asked))
+        questions = [
+            self._question(n, [LABEL_TO_VALUE[c.label] for c in hand.cards]) for n, hand in enumerate(hands)
+        ]
+        halves = frozenset().union(*(asked.cards for asked in questions if len(asked.cards) == 1))
+        for asked, hand in zip(questions, hands, strict=True):
+            if hand.status == "waiting":
+                yield replace(hand, guess=self.quiz.split(asked, halves))
+            else:
+                hidden = hand.status == "playing" and self.quiz.said(asked) is None
+                yield replace(hand, hidden=hidden, guess=self.quiz.guess(asked))
 
     def _should_shuffle(self) -> bool:
         """Alone at a shoe that has turned against the player, between two rounds."""

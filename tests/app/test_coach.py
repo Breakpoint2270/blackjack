@@ -1558,6 +1558,35 @@ def test_after_a_wrong_answer_a_click_leads_to_the_question_of_the_other_hand(te
     assert state.score == (2, 3) and not state.hands[1].hidden
 
 
+def test_whether_a_split_was_right_is_shown_until_one_of_the_two_hands_has_its_card(play):
+    player = play(TESTING)
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert [h.status for h in state.hands] == ["waiting", "waiting"]
+    assert [h.guess.chosen for h in state.hands] == [Action.SPLIT] * 2 and state.hands[0].guess.right
+    state = player.do(AddCard(3))
+    assert state.hands[0].hidden and [h.guess for h in state.hands] == [None, None]
+
+
+def test_also_when_it_was_wrong(tested):
+    deal(tested, ("10", "10"), "6")
+    assert not tested.do(AnswerMove(Action.SPLIT)).hands[0].guess.right
+    state = tested.sees(HandsLayout(((1,), (3,))))
+    assert [(h.status, h.guess.best) for h in state.hands] == [("waiting", Action.STAND)] * 2
+
+
+def test_the_second_split_has_a_verdict_of_its_own(play):
+    player = play(replace(TESTING, rules=Rules(max_split_hands=4)))
+    player.do(AddCard(8), AddCard(6), AddCard(8))
+    player.do(AnswerMove(Action.SPLIT))
+    player.do(AddCard(10))
+    player.do(AnswerMove(Action.HIT))  # on 18
+    first = player.do(NextHand(), AddCard(8))
+    assert first.hands[1].hidden and first.hands[1].guess is None
+    state = player.do(AnswerMove(Action.SPLIT))
+    assert [h.guess and h.guess.chosen for h in state.hands] == [Action.HIT, Action.SPLIT, Action.SPLIT]
+
+
 def test_a_card_that_was_typed_and_is_seen_later_asks_nothing_twice(tested):
     tested.sees(seen(1, "10"), seen(2, "10", Zone.DEALER))
     tested.do(AddCard(6, Zone.PLAYER))

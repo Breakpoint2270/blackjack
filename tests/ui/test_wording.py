@@ -142,6 +142,19 @@ class TestCall:
         state = PanelState(mode=Mode.MANUAL, hands=(one, two), active_hand=1, dealer=cards("7", first_id=90))
         assert call(state).detail == "Enter a card for the right hand"
 
+    @pytest.mark.parametrize(
+        ("guess", "detail"),
+        [
+            (Guess(Action.SPLIT, Action.SPLIT, 0.0), "Good split. Enter a card for the left hand"),
+            (Guess(Action.SPLIT, Action.HIT, 0.0), "Good split. Enter a card for the left hand"),
+            (Guess(Action.SPLIT, Action.STAND, 0.506), "You said split. Stand is 0.506 better."),
+        ],
+    )
+    def test_until_then_it_says_whether_the_split_was_right(self, guess, detail):
+        hands = tuple(hand("8", first_id=n, status="waiting", from_split=True, guess=guess) for n in (1, 2))
+        state = PanelState(mode=Mode.MANUAL, test_me=True, hands=hands, dealer=cards("7", first_id=90))
+        assert (call(state).word, call(state).detail) == ("Dealing", detail)
+
     def test_more_than_two_split_hands_are_numbered_from_the_left(self):
         hands = tuple(hand("8", first_id=n, status="waiting", from_split=True) for n in (1, 2, 3))
         state = PanelState(mode=Mode.MANUAL, hands=hands, active_hand=2, dealer=cards("7", first_id=90))

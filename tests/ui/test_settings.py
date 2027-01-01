@@ -91,7 +91,7 @@ class TestRoundTrip:
         assert there - set(dialog().rows) == {
             "vision.calibration",  # chosen on the screen
             "ui.panel_pos", "ui.pad_pos", "ui.compact_pos",  # where they are dragged to
-            "ui.compact",  # a key at the top of the panel
+            "ui.compact", "ui.voice",  # in the menu of the panel
         }  # fmt: skip
 
     @pytest.mark.parametrize(

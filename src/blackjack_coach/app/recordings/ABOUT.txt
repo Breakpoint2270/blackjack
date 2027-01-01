@@ -1,0 +1,8 @@
+What the app says aloud. The recordings were made once, with a program that turns text into speech, and nothing of it is
+part of the app: sherpa-onnx 1.13.8 (Apache-2.0) with the voice "ljspeech (high)" for Piper. That voice was trained by
+Bryce Beattie on the LJ Speech Dataset (https://keithito.com/LJ-Speech-Dataset/). Dataset and voice are in the public
+domain, and so are these recordings.
+
+Each phrase was spoken 18 times. Kept was the one that a speech recogniser (pocketsphinx 5.1.1) understood best among
+all eight phrases. Every recording begins with 0.15 seconds of silence, because many loudspeakers and headphones swallow
+the beginning of a sound.

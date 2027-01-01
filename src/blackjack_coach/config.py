@@ -51,6 +51,8 @@ class UiConfig:
     #: The small panel, with only the move, the count and the bet. It has its own place.
     compact: bool = False
     compact_pos: tuple[int, int] | None = None
+    #: Say the best move aloud.
+    voice: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_mode", Mode(self.start_mode))

@@ -232,6 +232,14 @@ screen. To see the value of every option, or to correct or add a card, use the f
 
 <br clear="right">
 
+### Hear the move
+
+On Windows the app can say the best move, so that you can keep your eyes on the cards: **···**, then **Say the move**. It
+speaks once for every hand of cards, at the moment the panel shows the move: *Hit*, *Stand*, *Double*, *Split the pair* or
+*Surrender*, with *Take insurance* before it if that is worth it. *Check the card* means that the app is not sure
+about a card on which the move hangs, and the panel asks about it. With [Test me](#test-me) it waits for your answer.
+For louder or quieter, use the volume of Windows.
+
 ### When it asks you something
 
 Sometimes the panel asks something, right where you are looking:

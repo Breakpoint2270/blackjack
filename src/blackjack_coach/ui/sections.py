@@ -120,6 +120,9 @@ class Header(QWidget):
         self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
         self.test_me.setCheckable(True)
         self.test_me.setToolTip("Say what you would do before the panel shows the best move")
+        self.voice = self._add(menu, "Say the move", AppCommand.VOICE)
+        self.voice.setCheckable(True)
+        self.voice.setToolTip("Hear the best move without looking at the panel")
         self._add(menu, "Review my mistakes", AppCommand.REVIEW)
         self._add(menu, "Session report", AppCommand.REPORT)
         menu.addSeparator()
@@ -148,6 +151,8 @@ class Header(QWidget):
         self.manual_mode.setChecked(state.mode is Mode.MANUAL)
         self._mode_actions[state.mode].setChecked(True)
         self.test_me.setChecked(state.test_me)
+        self.voice.setVisible(state.voice is not None)
+        self.voice.setChecked(bool(state.voice))
         self.compact.setChecked(state.compact)
         if state.compact:
             self.fold.set_icon(Icon.UNFOLD, self._UNFOLD)

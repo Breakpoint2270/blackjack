@@ -343,6 +343,7 @@ class TestHeader:
             AppCommand.MODE_MANUAL,
             AppCommand.COMPACT,
             AppCommand.TEST_ME,
+            AppCommand.VOICE,
             AppCommand.REVIEW,
             AppCommand.REPORT,
             AppCommand.CALIBRATE,
@@ -355,6 +356,12 @@ class TestHeader:
             AppCommand.QUIT,
         ]
         assert all(a.text() for a in actions)
+
+    def test_the_voice_is_offered_only_where_there_is_one(self, panel):
+        (voice,) = [a for a in panel.header.menu.actions() if a.text() == "Say the move"]
+        for state, seen, ticked in ((None, False, False), (False, True, False), (True, True, True)):
+            panel.render(PanelState(voice=state))
+            assert (voice.isVisible(), voice.isChecked()) == (seen, ticked)
 
     def test_the_menu_opens_by_mouse_and_by_keyboard(self, panel, qtbot):
         button = key(panel, "More")

@@ -667,6 +667,7 @@ class AppCommand(StrEnum):
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
     TEST_ME = "test_me"  # hold the best move back until the user has said theirs, or stop that
+    VOICE = "voice"  # say the best move aloud, or stop that
     RETRAIN = "retrain"
     CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
     CHANGE_BET = "change_bet"  # ask what was put on the round
@@ -893,6 +894,8 @@ class PanelState:
     score: tuple[int, int] = (0, 0)
     #: The panel shows only the move, the count and the bet.
     compact: bool = False
+    #: Is the best move said aloud? None: this computer cannot do that.
+    voice: bool | None = None
 
 
 # --------------------------------------------------------------------------------------------------

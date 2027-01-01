@@ -83,6 +83,7 @@ from .eyes import Eyes, Sighting
 from .money import Bankroll
 from .quiz import Question, Quiz, question
 from .session import AnswerIsDone, Draft, GameSession, price_decisions
+from .voice import Voice, system_player
 from .workers import Refusal, Worker
 
 log = logging.getLogger(__name__)
@@ -205,6 +206,7 @@ class Coach(QObject):
         *,
         brain: Brain | None = None,
         eyes: Eyes | None = None,
+        voice: Voice | None = None,
         choose_table: Callable[[QWidget], Any] = choose_table,
         ask_amount: Callable[[QWidget, str, float], float | None] = ask_amount,
         ask_yes: Callable[[QWidget, str], bool] = ask_yes,
@@ -217,6 +219,7 @@ class Coach(QObject):
         )
         self.brain = brain or Brain(paths.models_dir(), self)
         self.eyes = eyes or Eyes(self)
+        self.voice = voice or Voice(system_player(), self._file_trouble.emit)
         self.panel, self.pad = SidePanel(), ManualPad()
         self.report: ReportWindow | None = None  # until somebody wants to see it
         self.review: ReviewWindow | None = None  # the same
@@ -329,6 +332,7 @@ class Coach(QObject):
         for window in self._windows:
             window.hide()
         self.hotkeys.stop()
+        self.voice.close()
         self.eyes.stop(wait=1.0)
         self.brain.close()
         if self._teacher is not None:
@@ -406,6 +410,10 @@ class Coach(QObject):
                 self._step_aside(self.panel)
             case AppCommand.TEST_ME:
                 self._remember(test_me=not self.config.ui.test_me)
+            case AppCommand.VOICE:
+                self._remember(voice=not self.config.ui.voice)
+                if self.config.ui.voice:
+                    self.voice.hello()
             case AppCommand.REVIEW:
                 self._open_review()
             case AppCommand.REPORT:
@@ -1057,6 +1065,7 @@ class Coach(QObject):
         self._state_shown = state = self._state()
         self.panel.render(state)
         self.pad.render(state)
+        self.voice.follow(state)
         if self.report is not None and self.report.isVisible():
             self._fill_report()
         if self.review is not None and self.review.isVisible():
@@ -1122,6 +1131,7 @@ class Coach(QObject):
             test_me=self.config.ui.test_me,
             score=self.quiz.score,
             compact=self.config.ui.compact,
+            voice=self.config.ui.voice if self.voice.possible else None,
         )
 
     def _ask_first(self, hands: Sequence[HandView]) -> Iterator[HandView]:

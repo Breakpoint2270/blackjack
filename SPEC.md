@@ -357,6 +357,10 @@ apply_theme(app: QApplication)
   the user takes the place of these figures: the keys of test me, or a question. Of the two, the keys go first unless
   the question is about a card on which the move hangs. Insurance is said in the line of the call. Each size has its own
   place on the screen (`ui.panel_pos`, `ui.compact_pos`).
+* **Spoken move** (`app/voice.py`, `AppCommand.VOICE`, kept in the settings, `PanelState.voice`): plays recordings that
+  come with the app, with `winsound` on a thread of its own. `None` where there is no such player, and then the menu
+  does not offer it. It follows the same snapshots as the panel and says the call of the hand being played once, and
+  again only if the move changes. Something new replaces whatever has not been said yet.
 * **Out of the way** (`app/aside.py`): after the table has been chosen, every visible window of ours goes to the nearest
   place on its screen that covers the least: of the dealer's and my area first, then of our other windows, then of the
   rest of the table. Later a window only moves if it covers a card area or another window of ours, and only when the

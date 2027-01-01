@@ -455,6 +455,13 @@ cards, because near zero the difference comes from which cards are left, not fro
   screen may be switched off, or stand where nobody looks. If no place is free, it covers the other players' side
   rather than your cards: a tenth of a card area weighs as much as the whole rest of the table.
 * **It does not fold by itself.** When the full panel has to cover cards, the warning names the arrow that folds it.
+* **The spoken move says what the panel shows, when the panel shows it.** One phrase for each hand of cards, off until you
+  switch it on. *Split the pair* instead of *Split*, which sounds too much like *Hit*. If a card of the hand is in
+  doubt, it says *Check the card* instead of a move that may be wrong.
+* **The phrases are recordings, and it speaks on Windows only.** There Python can play a sound by itself. On other
+  systems that would take a much larger package or another program, and the app starts none. The recordings were made
+  with a voice in the public domain; `app/recordings/ABOUT.txt` says how. No voice of the system is used, because what
+  is installed differs from computer to computer.
 
 ## When something goes wrong
 

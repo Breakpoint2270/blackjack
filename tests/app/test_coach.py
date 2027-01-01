@@ -22,6 +22,7 @@ from blackjack_coach.app import brain as brain_module
 from blackjack_coach.app import coach as coach_module
 from blackjack_coach.app.coach import Coach, Retrain, on_screen
 from blackjack_coach.app.eyes import Sighting, Snapshot
+from blackjack_coach.app.voice import Voice
 from blackjack_coach.app.workers import Refusal
 from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiConfig, VisionConfig, load
 from blackjack_coach.interfaces import (
@@ -814,6 +815,46 @@ def test_the_settings_do_not_bring_the_other_panel_back(play, monkeypatch):
     player.do(AppCommand.SETTINGS)
     ui = player.coach.config.ui
     assert (ui.compact, ui.compact_pos, ui.opacity) == (True, (400, 300), 0.5)
+
+
+# -- saying the move aloud ----------------------------------------------------------------------------
+
+
+def test_the_move_is_said_aloud_once_that_is_switched_on(play):
+    heard = []
+    player = play(voice=Voice(lambda recording: heard.append(recording.stem)))
+    assert player.do(AddCard(10), AddCard(7), AddCard(6)).voice is False
+    assert player.coach.voice.wait(5) and heard == []
+    assert player.do(AppCommand.VOICE).voice
+    assert player.coach.voice.wait(5)
+    assert heard[-1] == "hit" and set(heard) <= {"hello", "hit"}
+    heard.clear()
+    player.do(AddCard(4))
+    assert player.coach.voice.wait(5) and heard == ["stand"]
+    player.files_written()
+    assert load(paths.config_file()).ui.voice
+    assert not player.do(AppCommand.VOICE, StartNewRound(), AddCard(10), AddCard(7), AddCard(6)).voice
+    assert player.coach.voice.wait(5) and heard == ["stand"]
+
+
+def test_with_nothing_to_decide_it_introduces_itself(play):
+    heard = []
+    player = play(voice=Voice(lambda recording: heard.append(recording.stem)))
+    player.do(AppCommand.VOICE)
+    assert player.coach.voice.wait(5) and heard == ["hello"]
+
+
+@pytest.mark.parametrize("player_there", [False, True])
+def test_the_voice_is_only_offered_where_something_can_be_played(play, monkeypatch, player_there):
+    def broken(recording):
+        raise RuntimeError("no loudspeaker")
+
+    monkeypatch.setattr(coach_module, "system_player", lambda: broken if player_there else None)
+    player = play(AppConfig(ui=UiConfig(voice=True)))
+    assert player.settled().voice is (True if player_there else None)
+    player.do(AddCard(10), AddCard(7), AddCard(6))
+    complaint = "The move cannot be said aloud. Is there a loudspeaker?" if player_there else ""
+    player.qtbot.waitUntil(lambda: player.settled().status == complaint, timeout=3000)
 
 
 # -- retraining --------------------------------------------------------------------------------------

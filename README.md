@@ -515,6 +515,21 @@ that is not there, click it and pick **Not a card** (**Remove** for a card that 
 
 ## If something does not work
 
+### Report a problem
+
+Did the panel get something wrong? Choose **···** → **Report a problem**, if you can while that round is still on the
+table. Write a few words, such as "the 3 was read as a 5", and press **OK**. The app then puts one file on your desktop,
+named `problem-` and the date. Attach that file where you tell about the problem. With it the whole game can be played
+again card by card, so that the cause can be found.
+
+In it are the last pictures of the part of the screen that you chose, what was read in them, what the panel showed,
+everything that has happened in the game since the start of the app, your settings, the end of the log and the small
+pictures of the cards that you corrected. The app sends it nowhere, and your user name is taken out of the texts. If
+there may have been something private on the chosen part of the screen, look into the file before you hand it on: it is an
+ordinary ZIP file.
+
+### What else helps
+
 | Problem | What helps |
 |---|---|
 | The panel says that one of its windows covers the table | Move that window aside: the panel, the pad, the review or the report. What it covers cannot be read. |
@@ -526,8 +541,8 @@ that is not there, click it and pick **Not a card** (**Remove** for a card that 
 | "Is it still the same round?" | Press **Yes, the same** if the cards on the table belong to the round that the panel showed before, otherwise **No, new**. If you press the wrong one, **Undo** takes it back. |
 | "Was the shoe shuffled?" comes up too often | Set the reshuffle point in the settings to what your simulator does. |
 | Linux: the table cannot be read at all | With Wayland no program may look at the screen. Choose "Ubuntu on Xorg" when you sign in, or use manual mode. |
-| Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, send the file `logs/app.log` from the data folder with your report. |
-| Something else | The file `logs/app.log` in the data folder says what happened. |
+| Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, choose **···** → **Report a problem**. If the app does not start at all, send the file `logs/app.log` from the data folder. |
+| Something else | **···** → **Report a problem**, see above. |
 
 **The data folder** holds the settings, your balance, your corrections, the log of your decisions, the rounds of every
 session (in the folder `sessions`) and the trained models. Delete it to start from scratch:

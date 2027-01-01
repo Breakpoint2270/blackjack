@@ -77,6 +77,19 @@ so in the final report; the integrator changes it.
 * A decision (`Draft`) is kept with the numbers of its cards, and by these it finds its hand. The number of a hand changes
   when one to the left of it is split again.
 
+### When something goes wrong (integrator)
+
+* `app/eyes.py` keeps the last pictures in which something happened, at most 14 of them and 64 MB, and the newest one, each
+  as a `Snapshot` with what was read in it. Our own windows are painted over in them.
+* `app/story.py` keeps everything that is put into the `GameSession`, without pictures, in the order in which it came. Put
+  into a new game it leads to the same state.
+* `AppCommand.PROBLEM` packs both, with the state and the picture of the panel, the settings, the end of the log, the
+  corrections and a retrained model, into one ZIP (`app/problem.py`): on the desktop, or in the folder `problems` of the
+  data folder if there is none. How things stood when the command came is what counts. It is written on the thread for
+  files, all at once or not at all, and nothing is sent.
+* `python -m blackjack_coach.verify.problem FILE.zip` reads the pictures again and plays the game again. It treats the file
+  as somebody else's: it unpacks nothing, and the story can do nothing but what cards and clicks do.
+
 ### Money and the report (integrator)
 
 * `app/money.py` works out from the cards what every round came to, and lists the rounds as `PlayedRound`s: bet, result,

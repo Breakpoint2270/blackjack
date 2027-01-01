@@ -407,6 +407,19 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **New windows open where they cover the least of the others:** the right-hand corners first, then further left. Their
   places are not kept for the next start, since they are opened now and then.
 
+## When something goes wrong
+
+* **"Report a problem" makes one file and leaves it on your desktop.** There you see it and can attach it to a message. The
+  app does not open the folder or send the file, because it starts no other programs and uses no network, and it stays
+  that way.
+* **The game can be played again from it.** Until now a fault had to be found from a description or a video. The file
+  holds every card that was reported and every click, in order, and a game that gets the same once more ends the same.
+  After a repair the same file shows whether the fault is gone.
+* **The pictures are kept as they are, without loss,** since a 3 and a 5 may differ by a few pixels. So there are only the
+  last 14 in which something happened. If they take more than 16 MB, the oldest are left out, and the file can still be
+  attached to a message. What was read in them is always there.
+* **Your user name is taken out of the texts,** as it is part of the path of every file that the log speaks of.
+
 ## Technology
 
 * **PySide6** for the windows: real always-on-top support on all three systems, free licence, wheels.

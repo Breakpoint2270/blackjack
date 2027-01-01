@@ -6,6 +6,7 @@ that the card is small, as other players' cards are at some tables. The suit may
 ``"10sp@500,400"`` is the ten of spades. Without it, nobody can tell the suit.
 """
 
+import itertools
 import random
 import re
 from collections.abc import Sequence
@@ -1492,6 +1493,39 @@ def test_a_split_hand_that_takes_the_place_of_the_one_cleared_beside_it():
     assert events[-1].joins == max(first, second, third)
 
 
+@pytest.mark.parametrize(
+    ("bust", "other", "then"),
+    [
+        (["8c", "4d", "10h"], ["8s", "4s"], "8d"),
+        (["5d", "8s", "Qc"], ["5d", "8h"], "4h"),
+        (["10d", "3c", "Jh"], ["10s", "3h"], "9c"),
+    ],
+)
+@pytest.mark.parametrize("step", [20, 40, 90])
+@pytest.mark.parametrize("centred", [True, False])
+@pytest.mark.parametrize("first", [True, False])
+def test_the_other_hand_of_a_split_takes_the_middle_when_one_with_the_same_ranks_is_bust(
+    first, centred, step, bust, other, then
+):
+    """What lies there is the hand that is complete, and not what is left of the bust one. So its next card is new."""
+
+    def row(hand: Sequence[str], middle: int) -> str:
+        start = middle - (len(hand) - 1) * step // 2 if centred else middle - 40
+        return " ".join(f"{c}p@{start + step * n},400" for n, c in enumerate(hand))
+
+    table, dealer = Felt(), "6d@500,100"
+    left, right = (300, 700) if first else (700, 300)
+    pair = [bust[0], other[0]] if first else [other[0], bust[0]]
+    table.show(f"{row(pair, 500)} {dealer}", pictures=10)
+    table.show(f"{row(bust[:1], left)} {row(other[:1], right)} {dealer}", pictures=10)
+    table.show(f"{row(bust[:2], left)} {row(other[:1], right)} {dealer}", pictures=10)
+    table.show(f"{row(bust[:2], left)} {row(other, right)} {dealer}", pictures=10)
+    table.show(f"{row(bust, left)} {row(other, right)} {dealer}", pictures=10)
+    table.show(f"{row(other, 500)} {dealer}", pictures=10)
+    assert labels(table.show(f"{row([*other, then], 500)} {dealer}", pictures=10)) == [then[:-1]]
+    assert len(on_the_table(table.events)) == 7
+
+
 def test_a_split_hand_moves_over_and_gets_a_card_where_an_equal_one_lay():
     """The first hand was 2, A, J, K and is over. The second one, 2 and 8, moves over and gets a jack, which lands
     where the other jack was."""
@@ -1644,6 +1678,135 @@ def test_another_players_card_says_in_which_hand_it_lies():
     assert (ten.joins, six.joins) == (seven.card_id, nine.card_id)
 
 
+def laid_out(hands: dict[str, Sequence[str]], step: int, centred: bool) -> str:
+    """The hands as a table lays them out that centres each of them, or begins each at the same place. ``o`` and
+    ``o2`` are two other players."""
+    places = {"p": (500, 400), "d": (500, 100), "o": (150, 300), "o2": (150, 180)}
+    cards = []
+    for seat, hand in hands.items():
+        x, y = places[seat]
+        x -= (len(hand) - 1) * step // 2 if centred else 40
+        cards += [f"{c}{seat[0]}@{x + step * n},{y}" for n, c in enumerate(hand)]
+    return " ".join(cards)
+
+
+def cleared_card_by_card(
+    hands: dict[str, list[str]], step: int, centred: bool, taken: Sequence[int], pictures: int
+) -> Table:
+    """One hand after the other is taken off the table card by card, the first card or the last one: ``taken`` says it
+    for each card in turn, again and again. Each time what is left of the hand is laid out anew."""
+    table, turns = Felt(), itertools.cycle(taken)
+    hands = {zone: list(cards) for zone, cards in hands.items()}
+    table.show(laid_out(hands, step, centred), pictures=15)
+    for cards in hands.values():
+        while cards:
+            cards.pop(next(turns))
+            table.show(laid_out(hands, step, centred), pictures=pictures)
+    table.seconds(3)
+    return table
+
+
+@pytest.mark.parametrize("pictures", [1, 3, 6, 25])
+@pytest.mark.parametrize("step", [20, 40, 90])
+@pytest.mark.parametrize(("centred", "taken"), [(True, -1), (True, 0), (False, 0)])
+@pytest.mark.parametrize(
+    "hands",
+    [
+        {"p": ["10s", "6h", "3c"], "d": ["9d", "Qc"]},
+        {"d": ["9d", "Qc"], "p": ["10s", "6h", "3c"]},
+        {"p": ["Kd", "Jc"], "d": ["Jc", "6s", "2d"]},
+        {"p": ["2h", "4c", "7s", "5d"], "d": ["4s", "2h", "7d", "Ah", "3s"]},
+        {"p": ["9h", "Jc"], "d": ["5s", "10d"], "o": ["7d", "4h", "Qc"]},
+        {"o": ["Js", "9h"], "p": ["9h", "Jc"], "d": ["5s", "10d"]},
+    ],
+    ids=lambda hands: " ".join(f"{zone}{len(cards)}" for zone, cards in hands.items()),
+)
+def test_cards_that_move_over_while_others_are_taken_away_are_no_new_ones(
+    hands, centred, taken, step, pictures
+):
+    table = cleared_card_by_card(hands, step, centred, [taken], pictures)
+    assert sorted(labels(table.events)) == sorted(c[:-1] for cards in hands.values() for c in cards)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("pictures", [3, 6])
+@pytest.mark.parametrize("step", [20, 90])
+@pytest.mark.parametrize("centred", [True, False])
+@pytest.mark.parametrize("taken", list(itertools.product([0, -1], repeat=4)))
+@pytest.mark.parametrize(
+    "hands",
+    [
+        {"p": ["As", "As", "Jh", "As", "4d"], "d": ["8h", "6d", "Qs"]},
+        {"p": ["10c", "4d", "7c"], "d": ["6s", "3c", "3d", "6c"]},
+        {"p": ["Ac", "4s", "3h"], "d": ["6c", "8d", "As", "Ah", "Kh"]},
+    ],
+    ids=lambda hands: "".join(c[:-1] for cards in hands.values() for c in cards),
+)
+def test_equal_cards_in_a_hand_that_is_taken_away_card_by_card(hands, taken, centred, step, pictures):
+    table = cleared_card_by_card(hands, step, centred, taken, pictures)
+    assert sorted(labels(table.events)) == sorted(c[:-1] for cards in hands.values() for c in cards)
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("pictures", [3, 6])
+@pytest.mark.parametrize("step", [20, 40, 90])
+@pytest.mark.parametrize("centred", [True, False])
+@pytest.mark.parametrize("taken", list(itertools.product([0, -1], repeat=3)))
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (["6d", "2c"], ["6s", "2c", "9c"]),
+        (["7h", "4d"], ["7c", "4s", "Kd"]),
+        (["8h", "9d", "3s"], ["8d", "9c"]),
+        (["8h", "8d"], ["8d", "Kc"]),
+    ],
+)
+def test_split_hands_that_are_taken_away_card_by_card(first, second, taken, centred, step, pictures):
+    """When nothing is left of the first one, the second one takes the middle."""
+
+    def row(hand: Sequence[str], middle: int) -> str:
+        start = middle - (len(hand) - 1) * step // 2 if centred else middle - 40
+        return " ".join(f"{c}p@{start + step * n},400" for n, c in enumerate(hand))
+
+    table, dealer, turns = Felt(), "5d@500,100 Kd@520,100", itertools.cycle(taken)
+    table.show(f"{row([first[0], second[0]], 500)} {dealer}", pictures=10)
+    hands = [first[:1], second[:1]]
+    table.show(f"{row(hands[0], 300)} {row(hands[1], 700)} {dealer}", pictures=10)
+    for hand, cards in zip(hands, (first, second), strict=True):
+        for c in cards[1:]:
+            hand.append(c)
+            table.show(f"{row(hands[0], 300)} {row(hands[1], 700)} {dealer}", pictures=10)
+    for hand in hands:
+        while hand:
+            hand.pop(next(turns))
+            left = [h for h in hands if h]
+            middles = (300, 700) if len(left) == 2 else (500,)
+            table.show(" ".join([*map(row, left, middles), dealer]), pictures=pictures)
+    table.seconds(3)
+    assert sorted(labels(table.events)) == sorted(["5", "K", *(c[:-1] for c in first + second)])
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("pictures", range(3, 24, 2))
+@pytest.mark.parametrize("step", [20, 90])
+@pytest.mark.parametrize(("centred", "taken"), [(True, -1), (True, 0), (False, 0), (False, -1)])
+@pytest.mark.parametrize("longest", ["o", "o2"])
+def test_old_cards_of_other_players_are_taken_away_one_by_one_after_the_round(
+    longest, centred, taken, step, pictures
+):
+    """The round is over as soon as my cards and the dealer's have been gone for a while. What still lies there then
+    is old, wherever it moves."""
+    others = [["Jd", "4h", "3c"], ["3s", "9h"]]
+    hands = {"p": ["9h", "Jc"], "d": ["5s", "10d"]}
+    hands |= dict(zip(["o", "o2"], others if longest == "o" else others[::-1], strict=True))
+    table = cleared_card_by_card(hands, step, centred, [taken], pictures)
+    assert sorted(labels(table.events)) == ["10", "3", "3", "4", "5", "9", "9", "J", "J"]
+    assert rounds(table.events) == 1
+
+
 def test_another_players_hand_that_stays_longer_is_not_counted_again():
     table = Table()
     table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)
@@ -1652,6 +1815,14 @@ def test_another_players_hand_that_stays_longer_is_not_counted_again():
     table.seconds(1.0)
     table.show("3o@100,300", pictures=3)
     assert sorted(labels(table.events)) == ["10", "3", "6", "7", "8", "9"]
+
+
+def test_a_card_dealt_where_an_old_one_of_another_player_still_lay_a_moment_ago():
+    table = Table()
+    table.show(ROUND + " 7o@100,300 8o@120,300", pictures=3)
+    table.seconds(3.0, "7o@100,300 8o@120,300")
+    assert labels(table.show("Ko@100,300", pictures=5)) == ["K"]
+    assert labels(table.show("Ko@100,300 10p@500,400", pictures=5)) == ["10"]
 
 
 # --------------------------------------------------------------------------------------------------

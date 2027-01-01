@@ -42,6 +42,7 @@ from ..interfaces import (
     RoundGoesOn,
     TableEvent,
     Zone,
+    hand_total,
 )
 
 #: Asked about a card that was not found: is something of it still visible where it lay?
@@ -395,6 +396,7 @@ class Tracker:
         explained = self._explain([*self._hands, *self._leftovers], seen.cards)
         if unchanged is not None:
             self._leave_out_parts(explained, unchanged)
+        self._find_closed_up(explained)
         events = self._follow(explained, t)
         self._read([*explained.rest, *explained.doubted.values()], t)
         for card, place in list(explained.doubted.items()):
@@ -727,7 +729,8 @@ class Tracker:
             for hand in some:
                 self._find_in_place(hand, out, hands)
                 self._find_beside_others(hand, out)
-            for hand in some:
+            # Two split hands may have the same ranks. What lies there is the one that is complete.
+            for hand in sorted(some, key=lambda h: self._would_miss(h, out)):
                 self._find_moved(hand, out, hands)
         for hand in hands:
             if not self._is_replaced(hand, out.seen):
@@ -873,6 +876,13 @@ class Tracker:
         out.seen |= found
         _take(out.rest, found.values())
 
+    def _would_miss(self, hand: _Hand, out: _Explained) -> tuple[int, int]:
+        """How many of its cards would still not be found if it has moved? If two hands are equal in that, the longer
+        one comes first."""
+        missing = [c for c in hand.cards if c not in out.seen]
+        found = self._best_move(hand, missing, out.rest)[0] if missing else {}
+        return len(missing) - len(found), -len(found)
+
     def _is_back(self, hand: _Hand, other: _Hand, out: _Explained) -> bool:
         """Was it only covered, and is the other one covered now?
 
@@ -1006,6 +1016,69 @@ class Tracker:
             _take(explained.rest, [d for d in explained.rest if is_part(d)])
             if card in explained.doubted and is_part(explained.doubted[card]):
                 del explained.doubted[card]
+
+    def _find_closed_up(self, explained: _Explained) -> None:
+        """One card has been taken from the table, and what is left of its hand lies elsewhere for that.
+
+        Some tables take the cards away one by one when a round is over, and lay out anew what is left of a hand each
+        time. A new deal takes the place of all cards at once. So where only a single card is gone since the last
+        picture, and the others on its side of the table are the same ones in the same order, nothing is new.
+        """
+        new = [
+            d
+            for d in (*explained.rest, *explained.doubted.values())
+            if not any(
+                r.pictures > 1
+                and not r.missed
+                and r.latest.label == d.label
+                and _is_still(r.latest.box, d.box)
+                for r in self._readings
+            )
+        ]
+        if len({d.zone for d in new}) != 1:
+            return
+        zone = new[0].zone
+        # Now and then a card is not read in a single picture.
+        cards = [c for h in (*self._hands, *self._leftovers) for c in h.cards if c.hidden <= 1]
+        before = _in_rows([c for c in cards if c.zone is zone], key=lambda c: c.box)
+        places = [d for c, d in explained.seen.items() if c.zone is zone] + new
+        found = self._same_order(before, _in_rows(places, key=lambda d: d.box))
+        taken = [c for c in cards if c not in (found if c.zone is zone else explained.seen)]
+        if not found or any(sum(c.hidden == pictures for c in taken) > 1 for pictures in (0, 1)):
+            return
+        for pair in (h.pair for h in self._hands if h.pair and len(h.cards) == 2):
+            if any(c in taken for c in pair) and not self._gets_no_more(self._hand_of(pair[0])):
+                return  # it may be about to be split
+        explained.seen = {c: d for c, d in explained.seen.items() if c.zone is not zone} | found
+        explained.rest += [d for c, d in explained.doubted.items() if c in found]
+        explained.doubted = {
+            c: d for c, d in explained.doubted.items() if c not in found and not _is_in(d, found.values())
+        }
+        explained.rest = [d for d in explained.rest if not _is_in(d, found.values())]
+
+    def _same_order(
+        self, cards: Sequence[_Card], places: Sequence[DetectedCard]
+    ) -> dict[_Card, DetectedCard]:
+        """Which of the cards lie where, if all the places are taken by these cards, in this order."""
+        best, found = (math.inf, math.inf), {}
+        if not len(places) < len(cards) <= len(places) + 2:
+            return {}
+        for some in combinations(cards, len(places)):
+            there = list(zip(some, places, strict=True))
+            if any(c.label != d.label or not _lies_alike(c, d) for c, d in there):
+                continue
+            shifts = [_shift(c.box, d.box) for c, d in there]
+            ways: list[tuple[float, float]] = []
+            for shift, (card, _) in zip(shifts, there, strict=True):
+                if not any(math.dist(shift, way) <= _tolerance(card.box) for way in ways):
+                    ways.append(shift)
+            # Only a whole hand of mine moves far: when the one beside it is gone, it takes the middle.
+            far = len(places) > 1 and len(ways) == 1 and cards[0].zone is Zone.PLAYER
+            reach = (_FARTHEST if far else _NEIGHBOURS) * self._width(cards[0].box)
+            way = (len(ways), sum(math.hypot(*shift) for shift in shifts))
+            if way < best and all(math.hypot(*shift) <= reach for shift in shifts):
+                best, found = way, dict(there)
+        return found
 
     def _follow(self, explained: _Explained, t: float) -> list[TableEvent]:
         """Notes where the known cards are now."""
@@ -1186,6 +1259,8 @@ class Tracker:
             return True
         if self._lies_under_another(place, picture):
             return False  # it is what is left to see of the card
+        if card not in self._cards():
+            return False  # one of the last round, whose hands get no more cards
         # Its flight may not have been seen. A fan that has no room left puts the next card where the last one lay,
         # which takes at least three cards. That one gives way, from one picture to the next, to something that lies
         # further right than a card that lies still may seem to move. And to make room, the others move over or go
@@ -1275,7 +1350,7 @@ class Tracker:
         cards = [
             c
             for h in self._hands
-            for c in (self._left_last(h) if self._is_replaced(h) else h.cards)
+            for c in (self._left_last(h) if self._is_replaced(h) or self._was_bust(h) else h.cards)
             if c.gone
         ]
         for n, card in enumerate(cards):
@@ -1322,6 +1397,12 @@ class Tracker:
         return hand.away and any(
             _distance(c.box, place) <= _room(place) for c in hand.cards for place in places
         )
+
+    def _was_bust(self, hand: _Hand) -> bool:
+        """Was it taken off the table because it was over 21, while another one of mine is still played?"""
+        total, _ = hand_total([c.value for c in hand.cards])
+        others = [h for h in self._my_hands() if h is not hand]
+        return hand.zone is Zone.PLAYER and hand.away and total > 21 and any(not h.away for h in others)
 
     @staticmethod
     def _left_last(hand: _Hand) -> list[_Card]:
@@ -1421,7 +1502,7 @@ class Tracker:
             # A third card would lie next to my pair. So the pair was split, and the next card is already there.
             split = len(hand.cards) == 2 and card in hand.pair and not all(c.gone for c in hand.cards)
             return split and all(_distance(c.box, place) > _NEIGHBOURS * width for c in hand.cards)
-        if far <= card.box.h:
+        if far <= card.box.h or self._is_what_is_left(card, reading):
             return True
         near = far <= _SMALL_SHIFT * width
         # A hand grows to the right or downwards. When it is centred again, its cards move the other way.
@@ -1477,6 +1558,32 @@ class Tracker:
             return False
         # The upcard may make room for a hole card on its left.
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    def _is_what_is_left(self, card: _Card, reading: _Reading) -> bool:
+        """Was the last other card of its hand just taken away, and has this one moved over for that?
+
+        Some tables take the cards away one by one when a round is over, and lay out anew what is left of a hand. A new
+        deal takes the place of all cards at once.
+        """
+        hand = self._hand_of(card)
+        others = [c for c in self._cards() if c is not card]
+        went = [c for c in others if c.gone and abs(c.seen_at - card.seen_at) <= _AT_ONCE]
+        return (
+            len(went) == 1
+            and went[0] in hand.cards
+            and all(c.gone and not c.under for c in hand.cards)
+            and reading.appeared - card.seen_at <= _TOGETHER
+            and _distance(card.box, reading.latest.box) <= _NEIGHBOURS * self._width(card.box)
+            and self._gets_no_more(hand)
+        )
+
+    def _gets_no_more(self, hand: _Hand) -> bool:
+        """Is it over, as far as its cards and those on the other side of the table tell?"""
+        total, _ = hand_total([c.value for c in hand.cards])
+        if hand.zone is Zone.PLAYER:
+            return total > 21 or sum(1 for _ in self._cards(Zone.DEALER)) > 1
+        mine = list(self._cards(Zone.PLAYER))
+        return total > 16 or (bool(mine) and all(c.gone and not c.under for c in mine))
 
     def _is_followed(self, reading: _Reading) -> bool:
         """Has a later card come to rest just to the right of this one? It may have been counted already: this one
@@ -1980,6 +2087,15 @@ class Tracker:
         """Closes the round. Another player's hand may stay for a while, but not until the next deal."""
         gone = [c for c in self._cards() if c.hidden or c.there_since >= since > c.counted_at]
         others_gone = min(since, max((c.seen_at for c in gone if c.hidden), default=since))
+        end = max((c.seen_at for c in self._cards() if c.zone is not Zone.OTHER), default=since)
+
+        def stays(card: _Card, hand: _Hand) -> bool:
+            """Is this still the old card? If the one beside it has gone, that one must have been taken away by itself.
+            When all cards go at once, and one of them seems to be back, it is a new one."""
+            beside = _nearest(card, hand.cards)
+            by_itself = card.there_since <= beside.seen_at and abs(beside.seen_at - end) > _TOGETHER
+            return card not in gone and (beside not in gone or by_itself)
+
         # The first cards of the next deal may have been counted as some of the last round.
         early = self._came_too_early()
         self._remember_sizes([c for c in self._cards() if c not in early])
@@ -1991,8 +2107,7 @@ class Tracker:
                 min(there, key=lambda r: _distance(card.box, r.latest.box)).number = card.id
         for hand in self._hands:
             for card in hand.cards:
-                stays = card not in gone and _nearest(card, hand.cards) not in gone
-                if hand.zone is Zone.OTHER and stays and not new_deal and card not in early:
+                if hand.zone is Zone.OTHER and stays(card, hand) and not new_deal and card not in early:
                     self._leftovers.append(_Hand(Zone.OTHER, [card]))
                 elif not card.hidden:
                     # It was dealt since, even if it looks like a card of the last round.
@@ -2163,6 +2278,17 @@ class Tracker:
 # --------------------------------------------------------------------------------------------------
 # Places
 # --------------------------------------------------------------------------------------------------
+
+
+def _in_rows[T](things: Iterable[T], key: Callable[[T], Rect]) -> list[T]:
+    """As one reads them: row by row, and from the left to the right."""
+    rows: list[list[T]] = []
+    for thing in sorted(things, key=lambda thing: key(thing).center[1]):
+        box = key(thing)
+        if not rows or box.center[1] - key(rows[-1][0]).center[1] > _room(box):
+            rows.append([])
+        rows[-1].append(thing)
+    return [thing for row in rows for thing in sorted(row, key=lambda thing: key(thing).x)]
 
 
 def _shift(a: Rect, b: Rect) -> tuple[float, float]:

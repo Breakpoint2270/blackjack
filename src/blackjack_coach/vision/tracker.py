@@ -870,7 +870,13 @@ class Tracker:
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
             if len(whole) == len(hand.cards):
                 found, shift = whole, way
-        if takes_a_place and alike and any(alike(c.first, d) is False for c, d in found.items()):
+        incomplete = len(found) < len(hand.cards)
+        if (
+            takes_a_place
+            and incomplete
+            and alike
+            and all(alike(c.first, d) is False for c, d in found.items())
+        ):
             return  # both hands were taken away, and this is the next deal
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
@@ -1398,7 +1404,7 @@ class Tracker:
                 if (
                     self._reads_like(reading, card)
                     and card.seen_at - reading.since <= _AT_ONCE
-                    and not _is_another(card, reading.latest, self._cards(card.zone), alike)
+                    and not self._is_new_one(card, reading.latest, alike)
                 ):
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
@@ -1418,6 +1424,17 @@ class Tracker:
         for hand in self._hands:
             moves |= self._laid_out_anew(hand, [r for r in readings if r not in moves.values()], moves)
         return moves, [r for r in unclear if r not in moves.values()]
+
+    def _is_new_one(self, card: _Card, place: DetectedCard, alike: Alike | None) -> bool:
+        """Is the card at this place surely another one of the same rank, while the known one can be seen nowhere?
+
+        If that one lies elsewhere, the two may have been taken for one another. That does not matter for the count.
+        """
+        if not _is_another(card, place, self._cards(), alike):
+            return False
+        there = [c.latest for c in self._cards(card.zone) if not c.hidden]
+        there += [r.latest for r in self._readings if not r.missed and r.latest.zone is card.zone]
+        return all(alike(card.first, d) is False for d in there if d.label == card.label)
 
     @staticmethod
     def _was_over(hand: _Hand, other: _Hand) -> bool:
@@ -2091,8 +2108,7 @@ class Tracker:
             return False
         for card in cards:
             if card in there:
-                other = _is_another(card, there[card], self._cards(), alike)
-                card.strange = card.strange + 1 if other else 0
+                card.strange = card.strange + 1 if self._is_new_one(card, there[card], alike) else 0
         strange = [c for c in cards if c in there and c.strange >= pictures]
         dealers = [c for c in cards if c.zone is Zone.DEALER]
         known = [c for c in dealers if c in there and c not in strange]

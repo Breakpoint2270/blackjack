@@ -1259,6 +1259,42 @@ def test_an_ace_that_was_taken_for_the_one_before_it_is_no_new_deal():
     assert rounds(events) == 0
 
 
+@pytest.mark.parametrize("every", [1 / 15, 1 / 7])
+@pytest.mark.parametrize("wait", [3, 6, 12, 30])
+@pytest.mark.parametrize("suits", ["dc", "cd", "dh", "ss"])
+def test_a_pair_that_makes_room_for_a_third_card(suits, wait, every):
+    """Each time the hand moves by half a step. So the second card comes to lie where the first one was at first."""
+    table, one, other = Table(every=every), f"4{suits[0]}p", f"4{suits[1]}p"
+    table.show(f"{one}@508,400 8hd@508,88", pictures=10)
+    table.show(f"{one}@496,400 {other}@531,400 8hd@508,88")
+    table.show(f"{one}@485,400 {other}@531,400 8hd@508,88", pictures=wait)
+    table.show(f"{one}@474,400 {other}@520,400 3hp@554,400 8hd@508,88")
+    table.show(f"{one}@462,400 {other}@508,400 3hp@554,400 8hd@508,88", pictures=30)
+    assert sorted(labels(table.events)) == ["3", "4", "4", "8"]
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+
+
+@pytest.mark.parametrize("seen", [1, 2, 3])
+@pytest.mark.parametrize("first", ["8hp@220,400 Ksp@260,400 6dp@300,400", "8hp@220,400 9sp@260,400"])
+def test_a_split_hand_whose_eight_was_mixed_up_with_the_other_one_takes_the_middle(first, seen):
+    """The second 8 was taken for the first one when it landed. So its hand seems to have got another suit."""
+    table, dealer = Table(), "5dd@500,100"
+    table.show(f"8hp@500,400 {dealer}", pictures=10)
+    table.show(f"8hp@486,400 8cp@520,400 {dealer}")
+    table.show(f"8hp@480,400 8cp@520,400 {dealer}", pictures=10)
+    table.show(f"8hp@260,400 8cp@720,400 {dealer}", pictures=10)
+    for cards in (first, f"{first} 8cp@700,400 4dp@740,400"):
+        other = "" if "8cp" in cards else " 8cp@720,400"
+        table.show(f"{cards}{other} {dealer}", pictures=10)
+    table.show(f"8cp@700,400 4dp@740,400 {dealer}", pictures=10)
+    table.show(f"8cp@480,400 {dealer}", pictures=seen)
+    table.show(f"8cp@480,400 4dp@520,400 {dealer}", pictures=30)
+    table.show(f"8cp@460,400 4dp@500,400 9dp@540,400 {dealer}", pictures=30)
+    dealt = [*(c.split("@")[0][:-2] for c in first.split()), "8", "4", "5", "9"]
+    assert sorted(labels(table.events)) == sorted(dealt)
+    assert rounds(table.events) == 0
+
+
 @pytest.mark.parametrize("more", ["4cd@359,100", ""])
 def test_the_dealers_old_card_is_not_the_nearest_of_its_rank(more):
     """A table without animation shows all that he has drawn in one picture, and lays out his hand anew for it."""
@@ -2748,8 +2784,7 @@ def test_whole_shoes_at_tables_without_animation(seed, suits):
 
 
 @pytest.mark.parametrize("suits", [True, False], ids=["suits", "no_suits"])
-@pytest.mark.parametrize("seed", range(3300, 3316))
-@pytest.mark.parametrize("fps", [7.0, 4.0])
+@pytest.mark.parametrize(("seed", "fps"), [*itertools.product(range(3300, 3316), (7.0, 4.0)), (67497, 7.0)])
 def test_whole_shoes_on_a_slow_computer(seed, fps, suits):
     score, _ = play(seed, Eyes(), suits=suits, fps=fps)
     assert mistakes(score) == {}, score.notes

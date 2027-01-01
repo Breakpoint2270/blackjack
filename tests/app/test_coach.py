@@ -1768,6 +1768,18 @@ def test_what_was_done_before_a_card_was_put_right_stays_done(tested, put_right)
     assert state.last_round.net == 2 * state.last_round.stake
 
 
+def test_also_if_its_card_was_typed_before_it_was_seen(tested, put_right):
+    deal(tested, ("6", "5"), "5")
+    tested.do(AnswerMove(Action.DOUBLE), AddCard(4, Zone.PLAYER))
+    question = tested.sees(seen(4, "4")).question
+    assert isinstance(question, SameCardQuestion)
+    tested.do(AnswerSameCard(question.card_id, True))
+    (hand,) = put_right(tested, 2, "6").hands
+    assert hand.status == "done" and not hand.hidden
+    state = tested.sees(seen(5, "10", Zone.DEALER), seen(6, "10", Zone.DEALER), NewRound(20.0))
+    assert state.last_round.net == 2 * state.last_round.stake
+
+
 def test_a_neighbours_card_is_no_sign_that_i_have_done_what_i_said(tested, put_right):
     deal(tested, ("5", "4"), "6")
     tested.do(AnswerMove(Action.DOUBLE))

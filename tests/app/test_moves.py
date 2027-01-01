@@ -273,6 +273,26 @@ class TestACardBeatsMyWord:
             play(s, *self.FOURTEEN, ReportAction(Action.STAND), AddCard(2, Zone.PLAYER))
             assert not s.queries()
 
+    @pytest.mark.parametrize("make", [manual, screen])
+    def test_but_no_card_was_missed_before_i_gave_up(self, make):
+        """That can only be done with the first two."""
+        s = play(make(LATE), *self.FOURTEEN, ReportAction(Action.SURRENDER), AddCard(5, Zone.PLAYER))
+        assert hands(s) == (Played((10, 4, 5)),) and s.queries()[0].cards == (10, 4, 5)
+        play(s, dealer(7), StartNewRound())
+        assert settled(s) == 10.0
+        assert [(r.cards, r.chosen) for r in priced(s)] == [((10, 4), Action.HIT), ((10, 4, 5), Action.STAND)]
+
+    @pytest.mark.parametrize("make", [manual, screen])
+    def test_nor_before_i_doubled(self, make):
+        """It gives the hand one card. A second one shows that I have hit."""
+        s = play(make(LATE), *self.FOURTEEN, ReportAction(Action.DOUBLE), AddCard(2, Zone.PLAYER))
+        assert hands(s) == (Played((10, 4, 2), doubled=True),) and not s.queries()
+        play(s, AddCard(3, Zone.PLAYER))
+        assert hands(s) == (Played((10, 4, 2, 3)),) and s.queries()[0].cards == (10, 4, 2, 3)
+        play(s, dealer(7), StartNewRound())
+        assert settled(s) == 10.0
+        assert [r.chosen for r in priced(s)] == [Action.HIT, Action.HIT, Action.STAND]
+
     def test_only_the_hand_that_gets_the_card(self):
         s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1,), (3,))))
         play(s, seen(4, "10", joins=1), ReportAction(Action.STAND), seen(5, "3", joins=3))
@@ -659,6 +679,16 @@ def settled(session, rules=LATE, bet=10):
 
 
 DAS_LATE = Rules(surrender="late", double_after_split=True)
+
+
+def test_i_doubled_a_pair_that_i_had_wanted_to_split():
+    """I may say so when the card lies there, as after any other word."""
+    s = play(screen(DAS_LATE), seen(1, "4"), seen(2, "6", Zone.DEALER), seen(3, "4"), *did(Action.SPLIT))
+    play(s, seen(4, "10"), *did(Action.DOUBLE))
+    assert hands(s) == (Played((4, 4, 10), doubled=True),) and not s.queries()
+    play(s, seen(5, "10", Zone.DEALER), seen(6, "10", Zone.DEALER), NewRound(9.0))
+    assert settled(s, DAS_LATE) == 20.0
+    assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.DOUBLE, "reported")]
 
 
 class TestTheShuffleEndsTheRoundToo:

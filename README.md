@@ -288,7 +288,8 @@ like a hit. Where both are possible, the app goes by the first of these that it 
    takes the plain move: a hit, or a stand.
 
 If you say one thing and the cards show another, the cards count: whoever gets one more card has not stood, and whoever
-gets none has not hit.
+gets none has not hit. There is one exception: if you have said that you stood and then type in a card, the app takes it
+for one that was missed before, and the stand counts.
 
 When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
 **Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
@@ -315,7 +316,7 @@ there was a better one. The line at the bottom counts how many you had right.
   or gave up, say it with **I did**, or [afterwards](#surrender-and-double).
 * The log and the review keep what you said. Your balance and the session report follow what was played.
 * If the dealer shows a blackjack just after your answer, the round is over before your move. Your answer still counts,
-  and you lose one bet, whatever it was.
+  and you lose one bet, whatever it was. Only an early surrender is in time and costs half a bet.
 * Wrong key? **Undo** on the pad takes the answer back, and it does not count.
 * If you play on without an answer, nothing is lost: the cards are counted as always. One more card is taken for a hit,
   none for a stand.

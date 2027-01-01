@@ -68,11 +68,12 @@ so in the final report; the integrator changes it.
   answer to a question, the question is there again.
 * `ReportAction` says what I did with a hand, and the last one about the same cards counts. The cards beat it: one more
   card, or two hands, show that it was not so, and at the end of the round so does a hit without a card or a split with
-  fewer than four. `AnswerIsDone`, for a right answer in test me, goes for the cards of that answer only. If one of them
-  gets another value before the game has gone on, it is as if it had not been said.
+  fewer than four. Only a typed card does not beat a stand, as it may have been missed before. `AnswerIsDone`, for a right
+  answer in test me, goes for the cards of that answer only. If one of them gets another value before the next card of
+  mine or the dealer's, and before I speak of another hand, it is as if it had not been said.
 * If the dealer looks for a blackjack and has one, no card can have come. So the word stays in the log, and one bet is
-  lost, also after a late surrender. For a hand of which nothing was said there is a `Draft` that was not `made`. It is
-  no decision, and goes into the log only with an answer given in test me.
+  lost, also after a late surrender; after an early one it is half a bet. For a hand of which nothing was said there is a
+  `Draft` that was not `made`. It is no decision, and goes into the log only with an answer given in test me.
 * A decision (`Draft`) is kept with the numbers of its cards, and by these it finds its hand. The number of a hand changes
   when one to the left of it is split again.
 

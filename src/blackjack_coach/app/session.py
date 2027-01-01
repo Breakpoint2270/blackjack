@@ -485,10 +485,9 @@ class _Replay:
 
     def is_new(self, e: CardSeen) -> bool:
         """A card of mine or of the dealer's that had not been counted before, under whichever number. With it the
-        game has gone on.
+        game has gone on. It may have been typed, and have the number of the same card on the screen since.
         """
-        card = self.cards.get(e.card_id)
-        return card is not None and e.zone is not Zone.OTHER and card.first == _numbers(e)[0]
+        return e.zone is not Zone.OTHER and any(c.first == _numbers(e)[0] for c in self.cards.values())
 
     def on_the_table(self) -> list[int]:
         """The ids of all cards of this round."""
@@ -754,7 +753,9 @@ class _Replay:
             if len(earlier.cards) > 2 or not at_once:
                 self._turn_is_over(earlier, e)
         drew = Action.DOUBLE if double else Action.HIT
-        if e.source is Source.SCREEN and self._is_over_by_my_word(hand):
+        # A card that I type in may have been missed before I stood, but not before I doubled or gave up.
+        tells = e.source is Source.SCREEN or hand.doubled or hand.surrendered
+        if tells and self._is_over_by_my_word(hand):
             self._was_not_over(hand, drew, e)
         elif len(hand.cards) >= 2 and self.status(hand) == "playing":
             self._decide(hand, drew, drawn=e)
@@ -776,7 +777,7 @@ class _Replay:
         return (hand.closed or hand.surrendered) and not on_its_side
 
     def _was_not_over(self, hand: _Hand, drew: Action, e: CardSeen) -> None:
-        """What I said cannot be: the screen shows one more card on this hand. Cards beat words."""
+        """What I said cannot be: there is one more card on this hand. Cards beat words."""
         doubled = hand.doubled
         hand.closed = hand.doubled = hand.surrendered = False
         hand.reported = None
@@ -1054,7 +1055,9 @@ class _Replay:
         if len(hand.cards) != 3 or hand.doubled or hand.closed:
             return False
         mine = [d for d in self.drafts if self._is_about(d, hand)]
-        hit = next((d for d in mine if d.chosen is Action.HIT and len(d.query.cards) == 2), None)
+        # I may have said that I split the pair, but here are all three cards.
+        drew = (Action.HIT, Action.SPLIT)
+        hit = next((d for d in mine if d.chosen in drew and len(d.query.cards) == 2), None)
         if hit is None or Action.DOUBLE not in legal_actions(hit.query, self.rules):
             return False
         later = [d for d in mine if len(d.query.cards) == 3]  # "stand", taken from what came after
@@ -1852,6 +1855,8 @@ class GameSession:
             manual = _mode_after((entry,), manual)
             if isinstance(entry, CardSeen) and entry.source is Source.MANUAL and not manual:
                 hidden.add(entry.card_id)
+        # As they lie in their hands. They were dealt to and fro, and two split hands may have the same card.
+        place = {i: n for n, i in enumerate(state.on_the_table())}
         return [
             same_round.Counted(
                 i,
@@ -1861,7 +1866,7 @@ class GameSession:
                 i in named,
                 i in hidden,
             )
-            for i, card in cards.items()
+            for i, card in sorted(cards.items(), key=lambda item: place.get(item[0], len(place)))
             if i in state.cards or (i in named and named[i] is None)
         ]
 
@@ -2492,8 +2497,9 @@ def _until_cleared(events: tuple[TableEvent, ...]) -> tuple[tuple[TableEvent, ..
 
 
 def _shown(events: Iterable[TableEvent]) -> list[same_round.Shown]:
-    """The cards that these events put on the table."""
+    """The cards that these events put on the table, in the order in which they lie in my hands."""
     cards: dict[int, same_round.Shown] = {}
+    place: dict[int, int] = {}
     for event in events:
         match event:
             case CardSeen(card_id=i, label=label, zone=zone):
@@ -2502,7 +2508,9 @@ def _shown(events: Iterable[TableEvent]) -> list[same_round.Shown]:
                 cards[i] = replace(cards[i], label=label)
             case CardRetracted(card_id=i):
                 cards.pop(i, None)
-    return list(cards.values())
+            case HandsLayout(hands=hands):
+                place = {i: n for n, i in enumerate(i for hand in hands for i in hand)}
+    return sorted(cards.values(), key=lambda card: place.get(card.id, len(place)))
 
 
 def _once_each(events: Iterable[TableEvent]) -> tuple[TableEvent, ...]:

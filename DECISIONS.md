@@ -93,11 +93,14 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Cards beat words.** If you say that you stood, doubled or gave up, and the screen then finds one more card on that
   hand, the move you named was not made. The hand goes on, and the log has what the cards show. It is the same the other
   way round: no hit or double without a card, if the dealer has played, and no split with fewer than four cards in the
-  end. With four or more the word stays, because then the split itself may have gone unseen.
+  end. With four or more the word stays, because then the split itself may have gone unseen. A card that you type in may
+  be one that was missed before you stood, so after "I stood" it joins the hand and the word stays. After a double or a
+  surrender no card can have been missed, so there it beats the word like one on the screen.
 * **A blackjack that the dealer finds by looking leaves no time for a move.** What you had said a moment before is then
   what you decided, not what you did: no other move is read into the missing card. The round costs one bet, also after "I
   give up" where the surrender is late. The log and the review keep your word, and so they do with any answer in test
-  me. Where the dealer does not look, or the surrender is early, there was time, and the cards and words count as usual.
+  me. An early surrender comes before he looks, so it is in time and costs half a bet. Where the dealer does not look,
+  there was time for every move, and the cards and words count as usual.
 * **What you say last about the same cards counts.** That puts a wrong key right, also when the hand was over by it: after
   "I gave up" comes "I stood". The exception is a double whose card lies on its side, because that is no matter of words.
 * **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,
@@ -348,7 +351,8 @@ cards, because near zero the difference comes from which cards are left, not fro
   for the cards, or for you to say it once more. Where the maths has no answer, or the next card comes before it is
   ready, nobody has named a better move, and your word counts at once. Another player's card is no such sign.
 * **A right answer counts as done for the cards it was about, and for no others.** When one of them turns out to be another
-  card before the game has gone on, the hand is open again and the app asks again. What you say with **I did** is
+  card before the game has gone on, the hand is open again and the app asks again. The game has gone on as soon as you or
+  the dealer get one more card, or you have said something about another of your hands. What you say with **I did** is
   different: you know what you have done, whatever the cards are called.
 * **A double click is one click.** In test me the first click on a key is the answer, and a second one would say that you
   have done it, or answer the question about the next split hand. So nothing that is said about a move counts within the

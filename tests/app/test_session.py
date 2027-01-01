@@ -951,6 +951,33 @@ class TestSwitchingModes:
         assert cards_of(s) == [("K", "6")]
         assert s.dealer_up == 9
 
+    def split_fives(self):
+        """Each hand has a five, and the left one has got another."""
+        s = play(
+            screen(Rules(double_after_split=True)), seen(1, "5"), seen(2, "2", Zone.DEALER), seen(3, "5")
+        )
+        return play(s, HandsLayout(((1,), (3,))), seen(4, "5", joins=1))
+
+    def test_the_same_card_in_two_split_hands_stays_where_it_is(self):
+        """The cards were dealt to and fro, but the first look goes from one hand to the next."""
+        s = self.split_fives()
+        s.first_look(
+            [seen(11, "5"), seen(12, "2", Zone.DEALER), seen(13, "5", joins=11), seen(14, "5", joins=13)]
+        )
+        play(s, seen(15, "10", joins=13), seen(16, "6", joins=14))
+        assert cards_of(s) == [("5", "5", "10"), ("5", "6")]
+
+    def test_and_so_does_a_double_if_the_first_look_tells_the_hands_apart(self):
+        """Then its cards may come in any order."""
+        s = play(self.split_fives(), seen(5, "K", joins=4), seen(6, "5", joins=3))
+        play(s, ReportAction(Action.DOUBLE), seen(7, "9", joins=6))
+        look = [seen(n, label) for n, label in enumerate("555K59", start=11)]
+        s.first_look([*look, seen(17, "2", Zone.DEALER), HandsLayout(((11, 13, 14), (12, 15, 16)))])
+        assert s.my_rounds()[-1].hands == (
+            Played((5, 5, 10), from_split=True),
+            Played((5, 5, 9), doubled=True, from_split=True),
+        )
+
     def test_the_table_is_empty_so_the_round_is_over(self):
         s = play(manual(), 10, 9, 6)
         s.set_manual(False)

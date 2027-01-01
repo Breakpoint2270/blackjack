@@ -224,9 +224,41 @@ I then found two more myself, both about an answer given just before the dealer 
 as half a bet although the whole one is lost, and after the repairs above "Hit" counted as a stand or a surrender. And a
 wrong answer was missing in the review.
 
+### The third look
+
+The same reviewer went over these repairs as well. It found nothing serious: the nine faults were gone. It played about
+8,500 rounds against its own books of the money, the log, the report and the count, with every kind of noise it could think
+of. Six came out differently: one because of the third fault below, and five for reasons that are left as they are (see the
+end of this section). About 2,000 steps taken back with **Undo** left everything as it had been before. It found three
+small faults and an old one. All four are fixed, each with a test that failed without it:
+
+* You said "Split", doubled the pair instead, and then pressed "I doubled": nothing happened.
+* A right answer could be taken back although the game had gone on, if the next card had been typed in before it was seen.
+* In manual mode a card that you typed in did not count against "I doubled" or "I gave up", so a hand could end as a double
+  with four cards.
+* If the table was chosen again in the middle of a split round, and both hands had the same card, cards could change hands
+  (also in 1.3.0).
+
+The repairs follow what the reviewer had tried out itself. It has not looked at them again. With them, 1,920 new rounds of
+the same kind came out without a difference. Of split rounds like the last one, 22 of 120 had ended with a card in the
+wrong hand; now it was none of 96.
+
+These rare things are left as they are:
+
+* In manual mode, whether an unsaid stand on a split hand was a mistake is judged by the number of hands at the end of the
+  round.
+* "Split" that was said and not done stays in the log if the hand ends with four or more cards.
+* If **Test me** is switched off and on between an answer and the next card, a double that was not spoken of counts as a
+  hit. **Last round** has the key that puts it right.
+* A question "Same card?" that nobody answers keeps the first version of a covered round in the log.
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are
 confused, or judge the look of the panel.
+
+The five below are the rows of the table under [The later rounds](#the-later-rounds): rare faults in reading cards that
+cover each other or move, and hands that a table draws smaller. Nothing critical is open in what came with 1.2.0, 1.3.0 and
+1.4.0.
 
 Open critical bugs: 5

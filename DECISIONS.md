@@ -326,6 +326,48 @@ cards, because near zero the difference comes from which cards are left, not fro
   ruined. The result of one hand says nothing about the next one, so streaks are not used.
 * **No setting to switch the balance off.** Correct it to the number you like, or change the bankroll in the settings.
 
+## Playing better
+
+* **Test me hides everything that gives the answer away:** the best move, the values, insurance and the bust chance. The
+  chance of each card next stays, because you could work that out yourself from the cards on the table.
+* **An answer belongs to the cards it was given for.** A new card is a new question, and the same cards are not asked
+  about twice. It is judged by the cards that were out when you gave it, so a card that somebody gets afterwards does
+  not make it wrong.
+* **The log keeps what you said, the money follows what was done.** After the panel has shown the best move, playing it
+  says nothing about what you know. The balance and the mistakes in the session report go by the table, though: a bad
+  answer costs nothing if the right move is played.
+* **The review shows all sessions first.** One session has hardly enough moves for a habit. It asks the log only while
+  its window is open, and only when something was written there, on the thread that works with files.
+* **Habits are grouped by hand, dealer's card, your move and the best one.** Standing on 16 against a 10 where the count
+  said hit, and hitting it where the count said stand, are two different mistakes.
+* **The practice asks for real hands from the log,** with the values from then. Nothing is worked out anew, so the
+  answer is the same as on the day, also after an update or under other rules. What you answer is not logged: a move
+  that the window has just explained to you is no decision at the table. What was wrong comes again at the end, and only
+  first answers count for the score.
+* **A round that was read wrong can be taken out of the log for good,** with all its moves, since none of them was made
+  with the cards that the log names. It takes two clicks. For a round of the present session, the report forgets its
+  mistakes, too. The reports of earlier sessions keep theirs: their files are not rewritten.
+* **The report takes a result apart into three:** what the bets were worth when they were made, what the moves gave up,
+  and the rest, which is luck. The worth of a bet is the edge of the next round that the panel showed at the deal. The
+  round that begins before the maths is ready takes the edge of its neighbour.
+* **The range of normal luck is 1.96 standard deviations either way,** from the variance of each round and the bet on it.
+  In made-up sessions (4,000 each of 5, 20 and 60 rounds, 1,500 of 200) between 93% and 97% of the results ended
+  inside, with equal bets and with very different ones. For one or two rounds it is only a rough guide.
+* **"Rounds before skill weighs as much as luck"** is what card counters call N0: the variance divided by the square of
+  the average. From 20 rounds on the report names it, rounded to two figures, because an estimate has no more to offer.
+* **Rounds with an unknown end are left out and counted.** They are not left out by chance: that you bust always shows,
+  while other ends may not, so what is left looks worse than it was. If more than a tenth of the rounds is missing, the
+  report gives no verdict on luck.
+* **The bet is taken as suggested unless you name another one,** and the report says so below the chart.
+* **Correcting the balance by hand is not part of the report.** It is neither a bet nor luck.
+* **A session is one start of the app.** Each has a small file of its own in the folder `sessions`, written anew after
+  every round, so that a crash or a damaged file costs one session at the most. The report reads the others when it is
+  first opened.
+* **The chart has no colours,** because a colour on the panel always means a move. The result is a bright line, what was
+  to be expected a dashed one (the worth of the bets less the mistakes), the range of luck a shaded area.
+* **New windows open where they cover the least of the others:** the right-hand corners first, then further left. Their
+  places are not kept for the next start, since they are opened now and then.
+
 ## Technology
 
 * **PySide6** for the windows: real always-on-top support on all three systems, free licence, wheels.

@@ -67,6 +67,15 @@ so in the final report; the integrator changes it.
 * Undo removes the last thing that happened, whatever its source, with all that followed from it. If that was the
   answer to a question, the question is there again.
 
+### Money and the report (integrator)
+
+* `app/money.py` works out from the cards what every round came to, and lists the rounds as `PlayedRound`s: bet, result,
+  edge and variance at the deal, and what the moves gave up.
+* `reckoning.reckon(rounds, since=None) -> Report` adds them up: the result, what was to be expected, and the standard
+  deviation after every round. Rounds without a known end are left out and counted.
+* `app/diary.py` keeps the rounds of every session in a file of its own and reads the earlier ones. Files are only
+  touched on the thread for files.
+
 ## 4. Engine (A)
 
 Public API, module-level functions of `blackjack_coach.engine`:
@@ -283,6 +292,8 @@ Public API of `blackjack_coach.ui`:
 ```python
 SidePanel(QWidget):   render(state: PanelState); command = Signal(object); painted = Signal(int, float); moved = Signal(int, int)
 ManualPad(QWidget):   render(state: PanelState); command = Signal(object); moved = Signal(int, int)
+ReportWindow(QWidget): render(state: ReportState)                            # was it skill or luck?
+ReviewWindow(QWidget): render(state: ReviewState); command = Signal(object)  # the costliest mistakes, and a practice
 calibrate(parent=None) -> Calibration | None      # full-screen region selector, returns when done or cancelled
 SettingsDialog(config: AppConfig, parent=None).result_config() -> AppConfig | None
 GlobalHotkeys(command_sink).start() / .stop()     # optional, needs pynput, listens only
@@ -312,6 +323,15 @@ apply_theme(app: QApplication)
 * **Hotkeys while pad or panel has the keyboard:** `A`/`1` ace, `2`-`9`, `0`/`T`/`J`/`Q`/`K` ten; `P`/`D`/`O` target;
   `U` or `Backspace` undo; `N` or `Enter` new round; `S` shuffle; `F1` hit, `F2` stand, `F3` double, `F4` split, `F5`
   surrender, `F6` insurance taken; `Tab` next hand. Global hotkeys (off by default) are the same keys with `Ctrl+Alt`.
+* **Test me** (`AppCommand.TEST_ME`, kept in the settings): a hand with `hidden` set shows "Your move?" and a key for
+  every legal move in the place of the values; `AnswerMove` says what the user would do. `HandView.guess` then holds the
+  answer against the best move, and `PanelState.score` counts first answers.
+* **Report:** opened from the menu. `ReportState` holds this session, the earlier ones and all of them together as
+  `Report`s. Which of them, and whether chart or table, is the window's own affair.
+* **Review:** opened from the menu. `ReviewState` holds a `Review` of this session and one of everything that is logged:
+  how many moves were best, what was given up, the five costliest habits and the five costliest moves. The practice asks
+  these hands again and is the window's own affair, too. Its only command is `ForgetDecisions`, for a round whose cards
+  were read wrong. A new state does not disturb a practice that is going on.
 * **Region selector:** each monitor is shown as a frozen screenshot taken with `mss`, the user drags the table,
   then the dealer area, then their own area (sensible boxes are pre-drawn, Enter accepts). Coordinates come
   from image pixels scaled to the monitor's `mss` size, so display scaling cannot shift them.
@@ -327,7 +347,8 @@ Public API of `blackjack_coach.learning`:
 ```python
 CorrectionStore(folder): .add(patch, label, predicted, confidence, kind) ; .load() -> (patches, labels) ; len()
 retrain(corrections: Path, models: Path, *, seed=0) -> RetrainReport       # runs in a worker process
-DecisionLog(path): .record(DecisionRecord) ; .summary() -> DecisionSummary ; .worst(n) ; .export_csv(path) ; .close()
+DecisionLog(path): .record(DecisionRecord) ; .forget(t, shoe, round) ; .summary() -> DecisionSummary ; .worst(n) ; .leaks(n)
+                   .review(n=5, *, since=0.0) -> Review ; .export_csv(path) ; .close()
 train_challenger(rules, folder, *, shoes, seed, workers) -> Path
 evaluate_challenger(folder, rules, *, shoes, seed, workers) -> GateReport   # writes the verdict next to the model
 load_advisor(folder, rules) -> StrategyEngine | None     # the challenger, only if its gate passed for these rules

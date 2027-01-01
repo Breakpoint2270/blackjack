@@ -1159,6 +1159,28 @@ class TestLookingAgain:
         play(s, seen(4, "5", joins=3))  # and this is another five
         assert s.unseen == remove_cards(EIGHT, (8, 10, 5, 5))
 
+    def test_a_hole_card_is_none_of_a_hand_that_has_gone(self):
+        """Another player was bust. The hand was taken away while the table changed its size, so nobody saw it go."""
+        bust = (
+            seen(4, "9", Zone.OTHER),
+            seen(5, "7", Zone.OTHER, joins=4),
+            seen(6, "Q", Zone.OTHER, joins=5),
+        )
+        s = play(screen(), *bust, *self.TABLE)
+        s.first_look(self.TABLE)
+        play(s, AnswerRound(True), seen(7, "9", Zone.DEALER))
+        assert s.unseen == remove_cards(self.COUNTED, (9, 7, 10, 9))
+        assert labels(s.dealer_cards) == ["K", "9"]
+
+    def test_a_covered_card_is_found_elsewhere_if_the_others_are_too(self):
+        """The parts of the table were chosen anew, because mine was too small."""
+        others = [replace(e, zone=Zone.OTHER) if e.zone is Zone.PLAYER else e for e in self.TABLE]
+        s = play(screen(), *others)
+        s.first_look(self.TABLE[:2])
+        play(s, self.TABLE[2])
+        assert s.unseen == self.COUNTED
+        assert cards_of(s) == [("8", "5")] and s.other_cards == ()
+
     def test_a_mistyped_card_is_put_right(self):
         s = play(manual(), 8, 10, 6)
         s.set_manual(False)

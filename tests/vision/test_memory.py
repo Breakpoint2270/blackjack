@@ -215,6 +215,28 @@ def test_the_place_of_a_card_is_bare_or_something_else_lies_there(moment):
     assert known.laid_over(felt, [Rect(200, 200, 500, 500)])(card), "our own windows lie there, too"
 
 
+def test_a_window_is_noticed_where_cards_have_lain_since_the_watching_began():
+    """Nobody has seen the table there yet. But it can hardly look like a window that reaches far beyond that place."""
+    felt = (
+        np.full((HEIGHT, WIDTH, 3), FELT, np.float32) * np.linspace(0.7, 1.3, WIDTH)[None, :, None]
+    ).astype(np.uint8)
+    cards = [Rect(300 + 30 * n, 400 - 12 * n, 70, 100) for n in range(3)]
+    dealt = felt.copy()
+    for card in cards:
+        put(dealt, np.full((card.h, card.w, 3), 250, np.uint8), card.x, card.y)
+    known = TableMemory()
+    known.remember(dealt, 0.0, cards)
+    over, half_over, face_down = dealt.copy(), dealt.copy(), felt.copy()
+    put(over, letter(600, 300), 100, 300)
+    put(half_over, letter(600, 300), 100, 130)
+    put(face_down, np.full((100, 70, 3), (150, 60, 40), np.uint8), 310, 396)
+    for card in cards:
+        assert known.laid_over(over)(card)
+        assert known.laid_over(half_over)(card), "its rank is covered, and the rest of it can be seen"
+        assert not known.laid_over(felt)(card)
+        assert not known.laid_over(face_down)(card)
+
+
 def test_a_card_that_lies_there_now_is_nothing_strange():
     """The next cards may be a little further to the left, on the place where the last one was."""
     known = TableMemory()
@@ -263,6 +285,72 @@ def test_what_lay_there_at_first_was_no_part_of_the_table_if_a_card_lies_there(m
     known.remember(bare, 4.0)
     assert not known.laid_over(bare)(card)
     assert known.laid_over(covered)(card)
+
+
+@pytest.mark.parametrize("size", [(0.4, 0.95), (0.6, 0.8), (0.9, 0.9), (0.35, 0.4)])
+@pytest.mark.parametrize("dark", [False, True])
+@pytest.mark.parametrize("step", [0, 60, 230])
+def test_a_window_that_lay_over_the_table_at_first_is_forgotten_when_it_goes(game, size, dark, step):
+    """The watching began while it lay there. Once it has been dragged aside, perhaps not in one go, nothing of it is
+    taken for a part of the table any more."""
+    table = game[len(game) // 2]
+    window = letter(round(size[0] * WIDTH), round(size[1] * HEIGHT))
+    window = np.where(window < 128, 220, 45).astype(np.uint8) if dark else window
+    x, y = (WIDTH - window.shape[1]) // 2, (HEIGHT - window.shape[0]) // 2
+    known = TableMemory()
+    for n, way in enumerate((0, step)):
+        covered = table.picture.copy()
+        put(covered, window, x + way, y)
+        known.remember(covered, float(n))
+    known.remember(table.picture, 2.0, table.cards)
+    look = known.look
+    assert look is not None
+    assert (look.picture[look.known] == table.picture[look.known]).all()
+    assert look.known.mean() > 0.7
+
+
+def test_a_window_that_was_there_at_first_does_not_lead_to_the_table_when_it_comes_back(moment):
+    """It lay over the table when the watching began. Then it was dragged aside. Now it lies over the table again, but
+    at another place, and hides most of what is printed there. The table has not gone where that window has."""
+    window, known = letter(700, 560), TableMemory()
+    for n, place in enumerate(((50, 60), (WIDTH, 60), (200, 130))):
+        now = desk(moment.picture)
+        put(now, window, WAS[0] + place[0], WAS[1] + place[1])
+        if known.in_place(region(now)):
+            known.remember(region(now), float(n), moment.cards if n == 1 else [])
+    now[WAS[1] - 40 : WAS[1] + 130, WAS[0] : WAS[0] + WIDTH] = 64  # and something else hides the rest
+    assert known.find(now, WAS) in (None, WAS)
+
+
+@pytest.mark.parametrize("left", [50, 550])
+def test_a_window_in_the_colour_of_the_rim_is_not_taken_for_the_table(game, left):
+    """It hides the felt up to its rim. That looks as if the felt had been a window that has gone. But cards have lain
+    there, and cards lie on the table."""
+    moment = max(game, key=lambda moment: len(moment.cards))
+    table = moment.picture.copy()
+    table[:50] = table[-50:] = table[:, :50] = table[:, -50:] = 45  # its rim
+    known = memory_of(Moment(table, 0.0, moment.cards))
+    window = np.where(letter(WIDTH - 50 - left, HEIGHT - 100) < 128, 220, 45).astype(np.uint8)
+    covered = table.copy()
+    put(covered, window, left, 50)
+    for n in range(1, 4):
+        known.remember(covered, float(n), [card for card in moment.cards if card.right < left])
+    look = known.look
+    assert (look.picture[look.known] == table[look.known]).all()
+
+
+@pytest.mark.parametrize("share", [0.25, 0.5, 0.75])
+def test_cards_that_stick_out_from_under_a_window_do_not_prove_that_it_is_the_table(game, share):
+    """It lay there at first, and only the upper part of some cards could be seen. Then it was closed."""
+    table = max(game, key=lambda moment: len(moment.cards))
+    top = min(card.y for card in table.cards) + round(share * table.cards[0].h)
+    covered = table.picture.copy()
+    put(covered, letter(WIDTH - 200, HEIGHT - top), 100, top)
+    known = TableMemory()
+    known.remember(covered, 0.0, [Rect(c.x, c.y, c.w, top - c.y) for c in table.cards if c.y < top])
+    known.remember(table.picture, 1.0, [])
+    look = known.look
+    assert (look.picture[look.known] == table.picture[look.known]).all()
 
 
 def test_what_lies_beside_a_card_does_not_become_a_part_of_the_table(moment):

@@ -264,7 +264,7 @@ class _Unanswered:
     """
 
     look: _Look | None
-    covered: frozenset[int]
+    covered: frozenset[tuple[int, Zone]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1326,8 +1326,9 @@ class GameSession:
         self._next_id = -1  # typed cards get negative ids
         self._asking = _Asking()
         self._look: _Look | None = None  # with the question whether it showed the same round
-        #: Cards of this round that were not found at the first look. Something covers them, so they will be back.
-        self._covered: set[int] = set()
+        #: Cards of this round that were not found at the first look, and the parts of the table where each may come to
+        #: light. Something covers them, so they will be back.
+        self._covered: set[tuple[int, Zone]] = set()
         self._collected: set[tuple[int, int]] = set()  # (shoe, round) whose decisions are in the outbox
         self._outbox: list[tuple[int, Draft]] = []
         self._forgotten: list[MyRound] = []  # rounds of shoes that are no longer kept, not handed over yet
@@ -1958,7 +1959,14 @@ class GameSession:
             self._journal[start:] = [*round_, *new_ones, *rest]
         else:
             self._journal[start:] = [*round_, *rest, *new_ones]
-            self._covered = {c.id for c in known if c.label is not None and c.id not in pairs}
+            # The parts of the table may have been marked anew. Then the cards that were found say so.
+            as_before = pairs and all(c.zone is pairs[c.id].zone for c in known if c.id in pairs)
+            self._covered = {
+                (c.id, zone)
+                for c in known
+                if c.label is not None and c.id not in pairs
+                for zone in ((c.zone,) if as_before else Zone)
+            }
         self._replay()
         for event in doubts:
             self._do(event)
@@ -1968,7 +1976,11 @@ class GameSession:
         if not self._covered:
             return False
         shown = same_round.Shown(seen.card_id, seen.label, seen.zone)
-        known = [c for c in self._known_round(self._journal) if c.id in self._covered and c.fits(shown)]
+        known = [
+            c
+            for c in self._known_round(self._journal)
+            if (c.id, seen.zone) in self._covered and c.fits(shown)
+        ]
         if not known or seen.source is not Source.SCREEN:
             return False
         card = min(known, key=lambda c: c.zone is not seen.zone)
@@ -1977,7 +1989,7 @@ class GameSession:
             e for e in self._journal[start:] if not (isinstance(e, CardSeen) and e.card_id == seen.card_id)
         ]
         self._journal[start:] = _with_cards(round_, {card.id: seen})
-        self._covered.discard(card.id)
+        self._covered = {(i, zone) for i, zone in self._covered if i != card.id}
         self._replay()
         return True
 

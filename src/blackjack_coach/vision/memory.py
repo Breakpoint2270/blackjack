@@ -7,7 +7,8 @@ from it, least of all that the round is over. So it is remembered what the table
 * its *print*: all fine details that are there apart from the cards. It is learned once, when the watching begins.
   What was under a card then is added when it comes to light. Nothing else is, because a window that lies over the
   table for a while is no part of it. But if a card lies where something else was, that was no part of the table
-  either, and the place around the card is learned anew.
+  either, and the place around the card is learned anew. So is the place of what lay there at first and has gone.
+  But where a card has lain and the table around it looked as it was learned, that is the table for certain.
 * its colours, roughly. On a table with hardly any print, they have to do.
 * the cards that lie there now.
 
@@ -68,9 +69,17 @@ _ALIKE, _PLACES, _BEST = 0.7, 8, 5
 _ROUGHLY = 1000
 #: What was learned about the place around a card is wrong if so much of it looks different.
 _WRONG = 0.7
+#: Something that lay over the table when it was learned has gone if its edge has gone, with at least so many pairs of
+#: squares on both sides of it. Of all the pairs around that place it must be this share, and for each so many at most
+#: may have got an edge since then.
+_LEAST_OF_AN_EDGE, _MOST_OF_THE_EDGE, _OTHER_EDGE = 6, 0.5, 0.7
+#: A square is the same to the letter if so much of it is.
+_UNCHANGED = 0.98
 #: What comes to light is the table if the bare table around it, so many squares wide, looks as it was learned. At
 #: most this share of it may differ, such as for chips and the totals of hands.
 _AROUND, _ODD_AROUND = 2, 0.2
+#: What lies around a hand is the table if so much of it is one even stretch.
+_ALL_AROUND = 0.7
 #: A card throws a shadow, so it can seem to be so many times its size.
 _CARD_AND_SHADOW = 1.25
 #: How often it is noted what the table looks like, in seconds.
@@ -123,6 +132,11 @@ class _Details:
     def parts(self) -> int:
         """How many parts of the table have enough of them."""
         return int((np.bincount(self.part, minlength=1) >= _LEAST).sum())
+
+    def outside(self, places: np.ndarray) -> _Details:
+        """Only those that are in none of these places."""
+        some = ~places[self.y, self.x]
+        return _Details(*(getattr(self, name)[some] for name in self.__slots__))
 
     def fewer(self, number: int) -> _Details:
         """Only every so manieth of them."""
@@ -192,13 +206,17 @@ class _Print:
     #: Not known is what a card or one of our own windows has covered ever since.
     known: np.ndarray
     details: _Details
-    #: The colour of each small square, and which of them are known.
+    #: The colour of each small square, and which of them are known. The others have about the colour of those around.
     colours: np.ndarray
     plain: np.ndarray
+    #: Which of these squares show the table for certain, because cards have lain there.
+    proven: np.ndarray
 
     @classmethod
-    def of(cls, table: np.ndarray, known: np.ndarray) -> _Print:
-        return cls(table, known, _details(_grey(table), ~known), *_colours(table, known))
+    def of(cls, table: np.ndarray, known: np.ndarray, proven: np.ndarray | None = None) -> _Print:
+        colours, plain = _colours(table, known)
+        proven = np.zeros(plain.shape, bool) if proven is None else proven
+        return cls(table, known, _details(_grey(table), ~known), _filled_up(colours, plain), plain, proven)
 
     @property
     def enough(self) -> bool:
@@ -292,6 +310,9 @@ class TableMemory:
                 return True
             if self._dark and known.details.compare(grey, hidden, faint=True).share >= _FAINT:
                 return True
+            rest = known.details.outside(_gone(known, table, ~hidden))
+            if rest.compare(grey, hidden).share >= _FITS:
+                return True
         if any(card.compare(grey, hidden).share >= _FITS for card in self._cards):
             self._dark = False  # as bright as it was
             return True
@@ -320,11 +341,13 @@ class TableMemory:
             visible = ~(_mask(table, covered) | _mask(table, map(_with_shadow, cards)))
             if known is None:
                 known = self._print = _Print.of(table.copy(), visible)
+            _prove(known, table, visible, cards)
             wrong = _mask(table, self._wrong_places(known, table, visible, cards))
+            wrong |= _gone(known, table, visible)
             new = visible & wrong | _come_to_light(known, table, visible)
             if np.count_nonzero(new) > _CELL * _CELL or np.any(wrong & known.known):
                 now = np.where(new[:, :, None], table, known.table)
-                self._print = _Print.of(now, known.known & ~wrong | new)
+                self._print = _Print.of(now, known.known & ~wrong | new, known.proven)
         if cards != self._places:
             self._places, self._latest = cards, _grey(table)
             hidden = _mask(table, covered)
@@ -349,12 +372,8 @@ class TableMemory:
         better = strange & (now < then)
         rows, columns = strange.shape
         high, wide = table.shape[0] / rows, table.shape[1] / columns
-        for card in cards:
-            place = _with_shadow(card)
-            # All squares that it touches, and one more on each side.
-            top, bottom = max(0, int(place.y / high) - 1), int(place.bottom / high) + 2
-            left, right = max(0, int(place.x / wide) - 1), int(place.right / wide) + 2
-            around = np.s_[top:bottom, left:right]
+        for around in (_squares_around(card, table) for card in cards):
+            top, left = (part.start for part in around)
             number, odd = np.count_nonzero(both[around]), np.count_nonzero(strange[around])
             if (
                 number < _LEAST_CELLS
@@ -371,12 +390,12 @@ class TableMemory:
         self, table: np.ndarray, covered: Iterable[Rect] = (), cards: Iterable[Rect] = ()
     ) -> Callable[[Rect], bool]:
         """Tells of a place, where a card was, whether something else lies there now, apart from the ``cards`` that
-        are seen now. If not, or if nobody knows what the table looks like there, it is bare.
+        are seen now. If not, it is bare. Where nobody has seen the table yet, it is taken to go on as it does around.
 
         Only what is larger than a card counts as lying over it, besides our own windows (``covered``). What is no
         larger can be a card that lies face down there, such as the dealer's in the next round."""
         known = self._print
-        if known is None or known.table.shape != table.shape or self._dark:
+        if known is None or known.table.shape != table.shape or self._dark or not known.plain.any():
             return lambda place: False
         # This is done for every picture, so no masks of its size are made.
         colours = _mean_colours(table)
@@ -393,25 +412,24 @@ class TableMemory:
             # The squares with their middle in this place.
             top, bottom = (max(0, round(y / high)) for y in (place.y, place.bottom))
             left, right = (max(0, round(x / wide)) for x in (place.x, place.right))
-            plain = known.plain[top:bottom, left:right]
-            if np.count_nonzero(plain) < _LEAST_CELLS:
-                return False
             over = strange[top:bottom, left:right]
+            if over.size < _LEAST_CELLS:
+                return False
             # What looks like the table around it is not covered, whatever was learned there: a card that lay face down
             # when the watching began was taken for a part of the table.
             usual = _colour_around(known, top, bottom, left, right)
             if usual is not None:
                 alike = np.abs(colours[top:bottom, left:right] - usual).max(axis=2) <= _SAME_COLOUR
                 over = over & ~(seen[top:bottom, left:right] & alike)
-            if over[plain].mean() < _LAID_OVER:
+            if over.mean() < _LAID_OVER:
                 return False
-            if (~seen[top:bottom, left:right])[plain].mean() >= _LAID_OVER:
+            if (~seen[top:bottom, left:right]).mean() >= _LAID_OVER:
                 return True
             # A card can reach into one square more than it is wide or high.
             across = math.ceil(_CARD_AND_SHADOW * max(place.w, widest) / wide) + 1
             down = math.ceil(_CARD_AND_SHADOW * max(place.h, tallest) / high) + 1
             large = _in_a_stretch(strange, across + 1, down + 1)
-            return bool((large[top:bottom, left:right] & over & plain).any())
+            return bool((large[top:bottom, left:right] & over).any())
 
         return is_over
 
@@ -555,13 +573,26 @@ def _compare(
     return colours, both, both & (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
 
 
+def _prove(known: _Print, table: np.ndarray, visible: np.ndarray, cards: Iterable[Rect]) -> None:
+    """Cards lie on the table. So what is all around a hand, without an edge in it, is the table. If it looks as it was
+    learned, that was the table, too."""
+    colours, both, strange = _compare(known, table, visible)
+    near = np.zeros(both.shape, np.uint8)
+    for card in cards:
+        near[_squares_around(card, table)] = 1
+    number, hands = cv2.connectedComponents(near)
+    for n in range(1, number):
+        around = (hands == n) & both
+        stretch = _largest_stretch(colours, around)
+        if np.count_nonzero(stretch) >= max(_LEAST_CELLS, _ALL_AROUND * np.count_nonzero(around)):
+            known.proven[stretch & ~strange] = True
+
+
 def _come_to_light(known: _Print, table: np.ndarray, visible: np.ndarray) -> np.ndarray:
     """Which of the places that were not known can be learned now. What a card has hidden may be seen for the first
     time because another window lies over it. Then something lies on the bare table around that place, too."""
     unknown = visible & ~known.known
-    colours, both, strange = _compare(known, table, visible)
-    same = both & ~strange
-    anywhere = np.median(colours[same], axis=0) if same.any() else None
+    _, both, strange = _compare(known, table, visible)
     rows, columns = both.shape
     touched = cv2.resize(unknown.astype(np.float32), (columns, rows), interpolation=cv2.INTER_AREA) > 0
     number, places = cv2.connectedComponents(touched.astype(np.uint8))
@@ -569,15 +600,48 @@ def _come_to_light(known: _Print, table: np.ndarray, visible: np.ndarray) -> np.
     for n in range(1, number):
         place = (places == n).astype(np.uint8)
         around = cv2.dilate(place, np.ones((3, 3), np.uint8), iterations=_AROUND).astype(bool) & (places != n)
-        usual = np.median(colours[around & same], axis=0) if (around & same).any() else anywhere
-        if usual is not None:
-            # Where it was bare. What was learned as something else there may have been a window at first.
-            bare = around & both & (np.abs(known.colours - usual).max(axis=2) <= _SAME_COLOUR)
-            if np.count_nonzero(bare & strange) > _ODD_AROUND * np.count_nonzero(bare):
-                continue
-        learnable |= place
+        # Where it was bare. The total of a hand and the frame around it go with its cards.
+        bare = _largest_stretch(known.colours, around & both)
+        if np.count_nonzero(bare & strange) <= _ODD_AROUND * np.count_nonzero(bare):
+            learnable |= place
     height, width = table.shape[:2]
     return unknown & cv2.resize(learnable, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+def _gone(known: _Print, table: np.ndarray, visible: np.ndarray) -> np.ndarray:
+    """Which places show the table only now, because something else lay there when they were learned, such as another
+    window. It had an edge, and where that was, the table goes on now. If something has come to lie over the table since
+    then, it is the other way round. But a window in the colour of the table's rim can hide the edge of its felt. So
+    nothing has gone where cards have lain."""
+    colours, both, strange = _compare(known, table, visible)
+    # Another window that has been moved by a little shows its paper there as before, but not its text.
+    as_it_was = cv2.inRange(cv2.absdiff(known.table, table), (0, 0, 0), (_SAME, _SAME, _SAME))
+    same = both & ~strange
+    same &= cv2.resize(as_it_was, _cells(table), interpolation=cv2.INTER_AREA) >= 255 * _UNCHANGED
+    number, places = cv2.connectedComponents(strange.astype(np.uint8), connectivity=4)
+    gone, come, neither = np.zeros((3, number), int)
+    down, across = (np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])
+    for inside, outside in (down, down[::-1], across, across[::-1]):
+        pairs = strange[inside] & same[outside]
+        place = places[inside][pairs]
+        then, now = (
+            np.abs(squares[inside] - squares[outside]).max(axis=2)[pairs] > _SAME_COLOUR
+            for squares in (known.colours, colours)
+        )
+        for count, chosen in ((gone, then & ~now), (come, now & ~then), (neither, ~then & ~now)):
+            count += np.bincount(place[chosen], minlength=number)
+    chosen = (gone >= _LEAST_OF_AN_EDGE) & (come <= _OTHER_EDGE * gone)
+    chosen &= gone >= _MOST_OF_THE_EDGE * (gone + come + neither)
+    chosen[places[strange & known.proven]] = False
+    wrong = chosen[places]
+    # A card may lie there now.
+    under = known.plain & ~both
+    _, together = cv2.connectedComponents((wrong | under).astype(np.uint8), connectivity=4)
+    wrong |= under & np.isin(together, together[wrong])
+    # Its edge may reach a little into the next squares.
+    squares = cv2.dilate(wrong.astype(np.uint8), np.ones((3, 3), np.uint8))
+    height, width = table.shape[:2]
+    return cv2.resize(squares, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)
 
 
 def _with_shadow(card: Rect) -> Rect:
@@ -588,6 +652,30 @@ def _with_shadow(card: Rect) -> Rect:
 def _cells(picture: np.ndarray) -> tuple[int, int]:
     """The number of small squares across and down."""
     return max(1, picture.shape[1] // _CELL), max(1, picture.shape[0] // _CELL)
+
+
+def _squares_around(card: Rect, picture: np.ndarray) -> tuple[slice, slice]:
+    """All small squares that it touches, and one more on each side."""
+    columns, rows = _cells(picture)
+    high, wide = picture.shape[0] / rows, picture.shape[1] / columns
+    place = _with_shadow(card)
+    top, left = max(0, int(place.y / high) - 1), max(0, int(place.x / wide) - 1)
+    return slice(top, int(place.bottom / high) + 2), slice(left, int(place.right / wide) + 2)
+
+
+def _largest_stretch(colours: np.ndarray, chosen: np.ndarray) -> np.ndarray:
+    """Of these squares, the most that hang together without an edge between two of them."""
+    largest = np.zeros(chosen.shape, bool)
+    step, flags = (_SAME_COLOUR,) * 3, 4 | cv2.FLOODFILL_MASK_ONLY | 1 << 8
+    done = np.pad(~chosen, 1, constant_values=True).astype(np.uint8)
+    while not done.all():
+        before = done.copy()
+        y, x = np.argwhere(done == 0)[0] - 1
+        cv2.floodFill(colours, done, (int(x), int(y)), 0, step, step, flags)
+        stretch = (done != before)[1:-1, 1:-1]
+        if np.count_nonzero(stretch) > np.count_nonzero(largest):
+            largest = stretch
+    return largest
 
 
 def _mean_colours(picture: np.ndarray) -> np.ndarray:
@@ -621,6 +709,22 @@ def _colours(picture: np.ndarray, known: np.ndarray) -> tuple[np.ndarray, np.nda
     """The mean colour of each small square, and whether all of it is known."""
     plain = cv2.resize(known.astype(np.float32), _cells(picture), interpolation=cv2.INTER_AREA) > 0.999
     return _mean_colours(picture), plain
+
+
+def _filled_up(colours: np.ndarray, plain: np.ndarray) -> np.ndarray:
+    """Each square that is not known gets the mean colour of those next to it, from the outside in."""
+    if not plain.any():
+        return colours
+    colours, known = colours.copy(), plain.astype(np.float32)
+    while not known.all():
+        number, total = (
+            cv2.blur(values, (3, 3), borderType=cv2.BORDER_CONSTANT)
+            for values in (known, colours * known[:, :, None])
+        )
+        next_ = (known == 0) & (number > 0.1)
+        colours[next_] = total[next_] / number[next_][:, None]
+        known[next_] = 1
+    return colours
 
 
 def _details(grey: np.ndarray, hidden: np.ndarray) -> _Details:

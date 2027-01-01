@@ -269,7 +269,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A card that was cleared away is gone.** After a zoom the app compares the cards on the table with those it has
   counted. One that it did not see there could be hidden, so the next card of its rank was taken for it. But a hand of
   another player who has gone bust is often cleared at once, and then a new card was not counted. Now the app remembers
-  which hands it has seen go.
+  which hands it has seen go. And a card that could not be found again after the table had changed its size or place comes back
+  only in the hand where it lay, unless the others turned up in other hands as well. Otherwise the dealer's hole card was
+  taken for a card of a hand that had been cleared meanwhile.
 * **A whole round makes the table known.** The app is only sure of a table once it has seen cards of the dealer's and
   of yours on it. With a box that does not fit, yours count as other players', and a minimised simulator went
   unnoticed. Now three cards at once, wherever they lie, are enough too.
@@ -293,6 +295,19 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
   bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
   the table, and later windows like it were not seen to lie there.
+* **A window that lay there from the start is forgotten when its edge is gone.** When the watching begins, the app takes
+  for the table what it sees beside the cards. If another window lies over a part of it at that moment, that window was
+  taken for a part of the table, and when it went away, the table itself looked like something on top: the cards there
+  counted as hidden. Now the app looks at the edge. What has a straight edge in the old picture and none in the new one
+  was a window, so the new picture is the table. Where nobody has seen the table yet, it is expected to look like what
+  is around it.
+* **Cards prove where the table is.** A large dark window on a dark table can hide the edge of the felt, and then the
+  window itself was taken for the table. Cards lie on the table, though. So where a hand has even felt all around it, that
+  is the table for certain, and nothing that differs from it is taken for the table later.
+* **The mouse pointer on a card does not make it a new one.** A pointer on the corner of a queen made it read as a 10
+  for a moment, just while the card left of it was counted. Each card of yours lies right of those before it, so a card
+  out of sight that lay right of a new one counts as gone, and the queen was counted once more when the pointer had left.
+  Now it only counts as gone if the new card did not lie left of it all along.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
   a badge, cut off by the edge of another window, was found out.

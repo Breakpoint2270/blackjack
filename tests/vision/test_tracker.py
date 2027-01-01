@@ -495,10 +495,43 @@ def test_a_card_that_is_read_as_something_else_for_long_is_corrected():
     assert events == [CardRelabelled(seen.card_id, "8", pytest.approx(0.98))]
 
 
+@pytest.mark.parametrize("sure", ["", "?"])
+@pytest.mark.parametrize("longer", [0, 3])
+def test_a_new_hand_beside_a_window_does_not_rename_the_old_one(sure, longer):
+    """A window comes over the table just as the next round is dealt, or ``longer`` before that. Only the hand of
+    another player can be seen beside it."""
+    table = Table()
+    first, second = "10p@500,400 6p@520,400 9d@500,100", "Ap@500,400 4p@520,400 Kd@500,100"
+    theirs, new = f"8o@900,400{sure} 5o@920,400{sure}", "3o@900,400 9o@920,400"
+    table.seconds(2, f"{first} {theirs}")
+    if not longer:
+        table.show(f"{second} {new}", pictures=2)
+    table.still_there = table.covered = lambda found: found.box.x < 800
+    table.seconds(longer, theirs)
+    table.seconds(4, new)
+    table.still_there = table.covered = lambda found: False
+    table.seconds(2, f"{second} {new}")
+    assert not [e for e in table.events if isinstance(e, CardRelabelled)]
+    assert sorted(labels(table.events)) == sorted(["10", "6", "9", "8", "5", "A", "4", "K", "3", "9"])
+    assert rounds(table.events) == 1
+
+
 def test_a_doubtful_second_opinion_is_not_believed():
     table = Table()
     table.show("6p@500,400", pictures=3)
     assert table.seconds(3, "8p@500,400?") == []
+
+
+@pytest.mark.parametrize("sliding", [1, 2, 3])
+def test_a_card_that_is_misread_while_the_one_left_of_it_is_counted_is_the_same(sliding):
+    """The left one was dealt first, but it was still sliding to make room. Then the mouse pointer came to the right one,
+    beside its rank. "Each card lies right of those before it" says nothing about these two."""
+    table = Table()
+    for n in range(3):
+        table.show(f"6p@{428 + 8 * max(0, sliding - n)},371 Qp@512,371")
+    table.show("6p@428,371 10p@508,371", pictures=9)
+    table.show("6p@428,371 Qp@512,371", pictures=30)
+    assert sorted(labels(table.events)) == ["6", "Q"]
 
 
 def test_a_misreading_before_a_card_is_reported_is_forgotten():

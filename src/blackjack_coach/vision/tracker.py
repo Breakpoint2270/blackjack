@@ -221,6 +221,9 @@ class _Card:
     #: Its rank is not as large as the others on this side of the table.
     odd: bool
     counted_at: float
+    #: Since when it has been on the table at all, and where it was first read.
+    appeared: float
+    start: Rect
     #: When it was seen last, and since when it has been there without a longer break.
     seen_at: float
     there_since: float
@@ -1603,6 +1606,9 @@ class Tracker:
         halfway = card.confidence + 0.5 * (1 - card.confidence)
         if t - reading.since < _SECOND_THOUGHTS or confidence < halfway:
             return []
+        others = [c for c in self._cards() if c is not card]
+        if sum(c.gone and c.under for c in others) > sum(not c.gone for c in others):
+            return []  # Something lies over the others, so this one may be of the next round already.
         self._readings.remove(reading)
         card.label, card.confidence, card.unsure = label, confidence, False
         self._found(card, reading.latest, t)
@@ -2038,6 +2044,8 @@ class Tracker:
             unsure=odd or confidence < self._ask_below,
             odd=odd,
             counted_at=reading.since,
+            appeared=reading.appeared,
+            start=reading.start or latest.box,
             seen_at=t,
             there_since=reading.since,
             read_as={label: chance * len(reading.lately) for label, chance in reading.chances(self._confirm)},
@@ -2128,10 +2136,11 @@ class Tracker:
         near = _NEIGHBOURS * self._width(card.box)
         for under in hand.cards:
             # Each card of mine lies right of those before it. So one that is out of sight and was last seen right of
-            # this new one does not lie there any more.
-            right, down = _shift(card.box, under.box)
-            stale = card.zone is Zone.PLAYER and right > _room(card.box) and abs(down) <= _room(card.box)
-            if under.hidden and stale:
+            # this new one does not lie there any more. Unless the new one lay left of it even then: one that slides to
+            # its place is counted later than the one that lies still.
+            stale = card.zone is Zone.PLAYER and _is_right_of(under.box, card.box)
+            lay_left = card.appeared <= under.seen_at and _is_right_of(under.box, card.start)
+            if under.hidden and stale and not lay_left:
                 under.buried = True
             # Covered before anything lay beside it, it goes where this card goes from now on.
             elif under.hidden and under.neighbour is None and _distance(under.box, card.box) <= near:
@@ -2634,6 +2643,12 @@ def _shift(a: Rect, b: Rect) -> tuple[float, float]:
 
 def _distance(a: Rect, b: Rect) -> float:
     return math.hypot(*_shift(a, b))
+
+
+def _is_right_of(a: Rect, b: Rect) -> bool:
+    """Does the card with the one rank lie in the same row as the one with the other, but further right?"""
+    right, down = _shift(b, a)
+    return right > _room(b) and abs(down) <= _room(b)
 
 
 def _space(a: Rect, b: Rect) -> float:

@@ -723,16 +723,18 @@ class Tracker:
         for some in ([h for h in hands if not h.away], [h for h in hands if h.away]):
             some = [h for h in some if not self._is_replaced(h, out.seen)]
             for hand in some:
-                self._find_in_place(hand, out)
+                self._find_in_place(hand, out, hands)
                 self._find_beside_others(hand, out)
             for hand in some:
-                self._find_moved(hand, out)
+                self._find_moved(hand, out, hands)
         for hand in hands:
             if not self._is_replaced(hand, out.seen):
                 self._find_misread(hand, out)
         return out
 
-    def _find_in_place(self, hand: _Hand, out: _Explained) -> None:
+    def _in_place(self, hand: _Hand, places: Sequence[DetectedCard]) -> dict[_Card, DetectedCard]:
+        """Its cards that lie where they lay."""
+
         def reach(card: _Card) -> float:
             # Two cards of the same rank never lie so close that their ranks touch. In the middle between two places
             # it could be either card, though: a hand moves by half a step when it gets another one.
@@ -743,7 +745,7 @@ class Tracker:
         pairs = sorted(
             (_distance(c.box, d.box), n, m)
             for n, c in enumerate(hand.cards)
-            for m, d in enumerate(out.rest)
+            for m, d in enumerate(places)
             if d.label == c.label
             and d.zone is hand.zone
             and not c.buried
@@ -752,20 +754,46 @@ class Tracker:
         )
         found: dict[_Card, DetectedCard] = {}
         for _, n, m in pairs:
-            if hand.cards[n] not in found and not _is_in(out.rest[m], found.values()):
-                found[hand.cards[n]] = out.rest[m]
-        if hand.away and 2 * len(found) < len(hand.cards) and not self._dealer_is_through(out):
-            return  # one card where a whole hand was taken away is a new card
+            if hand.cards[n] not in found and not _is_in(places[m], found.values()):
+                found[hand.cards[n]] = places[m]
+        return found
+
+    def _in_their_place(
+        self, hand: _Hand, hands: Iterable[_Hand], places: Sequence[DetectedCard]
+    ) -> list[DetectedCard]:
+        """What lies where the cards of other hands lay."""
+        others = [h for h in hands if h is not hand and h.zone is hand.zone]
+        found = [(h, self._in_place(h, places)) for h in others]
+        return [d for h, cards in found if self._is_enough(h, cards) for d in cards.values()]
+
+    def _is_enough(self, hand: _Hand, found: dict[_Card, DetectedCard]) -> bool:
+        """One card where a whole hand was taken away is a new card."""
+        return not hand.away or 2 * len(found) >= len(hand.cards)
+
+    def _find_in_place(self, hand: _Hand, out: _Explained, hands: Sequence[_Hand]) -> None:
+        found = self._in_place(hand, out.rest)
+        if not self._is_enough(hand, found) and not self._dealer_is_through(out):
+            return
+        if len(found) == len(hand.cards):
+            out.seen |= found
+            _take(out.rest, found.values())
+            return
         # In a narrow hand that moves a little, a card can come to lie where an equal one was. And while some
-        # cards were covered, their hand may have moved. If that explains more of them, it is so.
-        if len(found) < len(hand.cards):
-            moved, shift = self._best_move(hand, hand.cards, out.rest, _SMALL_SHIFT)
-            if len(moved) > max(1, len(found)):
-                found = moved
-                out.shifted |= {c: shift for c in hand.cards if c not in moved}
+        # cards were covered, their hand may have moved. If that explains more of them, it is so. But what it takes
+        # from another hand, which has gone nowhere, is not explained any better.
+        theirs = self._in_their_place(hand, hands, out.rest)
+
+        def explains(moved: dict[_Card, DetectedCard]) -> int:
+            own = list(found.values())
+            return sum(_is_in(d, own) or not _is_in(d, theirs) for d in moved.values())
+
+        moved, shift = self._best_move(hand, hand.cards, out.rest, _SMALL_SHIFT)
+        if explains(moved) > max(1, len(found)):
+            found = moved
+            out.shifted |= {c: shift for c in hand.cards if c not in moved}
         back = [c for c in found if c.gone]
         moved, _ = self._best_move(hand, [c for c in hand.cards if c.gone], out.rest)
-        if back and len(moved) > len(back):
+        if back and explains(moved) > len(back):
             found = {c: d for c, d in found.items() if c not in back}
         out.seen |= found
         _take(out.rest, found.values())
@@ -795,7 +823,7 @@ class Tracker:
             if distance <= _room(card.box):
                 out.seen[card] = out.rest.pop(n)
 
-    def _find_moved(self, hand: _Hand, out: _Explained) -> None:
+    def _find_moved(self, hand: _Hand, out: _Explained, hands: Sequence[_Hand]) -> None:
         """A hand that was moved as a whole, to make room or closer together.
 
         At least two of its cards must turn up. A single one could just as well be a new card of that rank, so
@@ -803,27 +831,29 @@ class Tracker:
         and was taken away, the other one takes its place, however far that is, and even if it has only one card.
         """
         missing = [c for c in hand.cards if c not in out.seen]
-        if 0 < len(missing) < len(hand.cards):
+        if not missing:
+            return
+        theirs = self._in_their_place(hand, hands, out.rest)
+        free = [d for d in out.rest if not _is_in(d, theirs)]
+        if len(missing) < len(hand.cards):
             # By chance, some of its cards may lie where equal ones were. It has moved if that explains them all.
             places = {c: out.seen[c] for c in hand.cards if c in out.seen}
-            seen = [*out.rest, *places.values()]
+            seen = [*free, *places.values()]
             found, _ = self._best_move(hand, hand.cards, seen)
             if len(found) == len(hand.cards) and not self._leaves_one_behind(hand, found, seen):
                 out.seen |= found
                 out.rest += places.values()
                 _take(out.rest, found.values())
                 return
-        found, shift = self._best_move(hand, missing, out.rest)
+        found, shift = self._best_move(hand, missing, free)
         # A hand of which a card lies where it lay has gone nowhere.
         gone_from_its_place = len(missing) == len(hand.cards)
-        takes_a_place = (
-            hand.zone is Zone.PLAYER
-            and gone_from_its_place
-            and any(self._was_over(h, hand) for h in self._my_hands())
-        )
+        mine = hand.zone is Zone.PLAYER and gone_from_its_place
+        over = [h for h in self._my_hands() if mine and self._was_over(h, hand)]
+        takes_a_place = bool(over)
         if takes_a_place and len(found) < len(hand.cards):
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
-            if len(whole) == len(hand.cards):
+            if len(whole) == len(hand.cards) and not any(self._is_back(h, hand, out) for h in over):
                 found, shift = whole, way
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
@@ -833,6 +863,21 @@ class Tracker:
             out.shifted |= {c: shift for c in missing if c not in found}
         out.seen |= found
         _take(out.rest, found.values())
+
+    def _is_back(self, hand: _Hand, other: _Hand, out: _Explained) -> bool:
+        """Was it only covered, and is the other one covered now?
+
+        What lies at its place might be the other one, which has moved there. That one may have got its second card on
+        the way, but none after that, for I have to ask for it.
+        """
+        there, others = len(self._in_place(hand, out.rest)), len(other.cards)
+        if there < others:
+            return False
+        rest = [c for c in self._cards() if c.zone is not Zone.PLAYER]
+        gone_too = any(not c.hidden and c not in out.seen for c in rest)
+        if gone_too or all(c.under for c in other.cards):
+            return True
+        return there > max(2, others) or (there == len(hand.cards) and others > 1)
 
     def _leaves_one_behind(
         self, hand: _Hand, found: dict[_Card, DetectedCard], seen: Sequence[DetectedCard]

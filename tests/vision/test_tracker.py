@@ -1685,6 +1685,98 @@ def test_a_split_is_reported_before_the_cards_dealt_to_the_new_hands():
     assert (three.joins, ten.joins, two.joins) == (first, second, three.card_id)
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "covered"),
+    [
+        ("2hp@200,400 7hp@290,400 2dp@380,400 10hp@470,400", "2sp@560,400 Qcp@650,400 10hp@740,400", 2),
+        ("Kcp@150,400 Kcp@240,400", "Kcp@350,400 5hp@440,400", 1),
+        ("7hp@150,400 6dp@240,400 7hp@330,400", "7sp@420,400 7dp@530,400 6cp@620,400", 2),
+    ],
+)
+@pytest.mark.parametrize("known", [True, False])
+def test_split_hands_that_look_like_one_that_has_moved_are_still_where_they_were(left, right, covered, known):
+    """What can be seen of both of them would fit one that lies further right. But all of it lies where it lay."""
+    table = Table()
+    first, second = left.split()[0], right.split()[0]
+    table.show(f"{first.split('@')[0]}@460,400 9d@500,100", pictures=8)
+    table.show(f"{first.split('@')[0]}@460,400 {second.split('@')[0]}@500,400 9d@500,100", pictures=8)
+    table.show(f"{first} {second} 9d@500,100", pictures=8)
+    for n in range(2, 5):
+        table.show(" ".join([*left.split()[:n], second, "9d@500,100"]), pictures=8)
+    for n in range(2, 5):
+        table.show(" ".join([left, *right.split()[:n], "9d@500,100"]), pictures=8)
+    cards = count(table.events)
+    table.covered = under(Rect(0, 0, 2000, 1000)) if known else None
+    table.show("", pictures=10)
+    edge = int(left.split()[covered].split("@")[1].split(",")[0]) if covered < len(left.split()) else 0
+    table.covered = under(Rect(0, 0, edge - 10, 1000)) if known else None
+    for pictures in (10, 30):
+        table.show(" ".join([*left.split()[covered:], right, "9d@500,100"]), pictures=pictures)
+        assert count(table.events) == cards
+    table.covered = None
+    table.show(f"{left} {right} 9d@500,100", pictures=30)
+    assert count(table.events) == cards
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "known"),
+    [
+        ("5p@150,400 Kp@240,400", "5p@380,400 Kp@470,400 Kp@560,400", True),
+        ("5p@150,400 Kp@240,400", "5p@380,400 Kp@470,400 Kp@560,400", False),
+        ("5p@150,400 Kp@240,400", "5p@380,400 Kp@470,400", True),
+        ("5p@150,400 Kp@240,400", "5p@380,400 Kp@470,400", False),
+        (
+            "5p@150,400",
+            "5p@380,400 Kp@470,400",
+            True,
+        ),  # this looks as if the left one had moved and got a king
+    ],
+)
+@pytest.mark.parametrize("pictures", [3, 5, 12])
+def test_a_window_that_goes_from_one_split_hand_to_the_other_moves_none_of_them(left, right, known, pictures):
+    """The left one begins like the right one. So it seemed to lie where the right one was, which was over."""
+    table = Table()
+    table.show("5p@460,400", pictures=8)
+    table.show("5p@460,400 9d@500,100", pictures=8)
+    table.show("5p@460,400 5p@500,400 9d@500,100", pictures=8)
+    for n in range(1, 3):
+        table.show(" ".join([*left.split()[:n], "5p@380,400 9d@500,100"]), pictures=8)
+    for n in range(2, 4):
+        table.show(" ".join([left, *right.split()[:n], "9d@500,100"]), pictures=8)
+    cards = count(table.events)
+    for left_out, window in ((left, Rect(300, 0, 2000, 1000)), (right, Rect(0, 0, 340, 1000))):
+        table.covered = under(window) if known else None
+        table.show(f"{left_out} 9d@500,100", pictures=pictures)
+    table.covered = None
+    table.show(f"{left} {right} 9d@500,100", pictures=30)
+    assert count(table.events) == cards
+
+
+@pytest.mark.parametrize("bit_by_bit", [False, True])
+@pytest.mark.parametrize(
+    "others", ["9d@500,100", "7o@900,300 8o@920,300", "9d@500,100 7o@900,300 8o@920,300"]
+)
+def test_a_split_hand_that_goes_together_with_cards_of_others_has_not_moved(others, bit_by_bit):
+    """It has one card, which could have moved to the place of the other hand and got a second one there. But a card of
+    somebody else has gone at the same time. So a window covers them."""
+    around = "9d@500,100 7o@900,300 8o@920,300"
+    table = Table()
+    for cards in (
+        "3p@460,400",
+        "3p@460,400 3p@500,400",
+        "3p@200,400 3p@560,400",
+        "3p@200,400 Kp@240,400 3p@560,400",
+    ):
+        table.show(f"{cards} {around}", pictures=8)
+    table.show(f"3p@560,400 {others}", pictures=30)
+    if bit_by_bit:
+        table.show("3p@200,400", pictures=5)
+    table.show("3p@200,400 Kp@240,400", pictures=10)
+    table.show(f"3p@200,400 Kp@240,400 3p@560,400 {around}", pictures=30)
+    assert count(table.events) == ["3", "3", "7", "8", "9", "K"]
+    assert rounds(table.events) == 0
+
+
 def test_a_card_that_covers_all_of_one_split_hand_belongs_to_that_hand():
     """Three and four hands stand so close that a new card can hide every other rank of its hand."""
     table = split_table()

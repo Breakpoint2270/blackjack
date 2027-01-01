@@ -1674,7 +1674,7 @@ def report(player) -> ReportState:
 
 def sessions_on_file(player) -> list[dict]:
     player.files_written()
-    return [json.loads(file.read_text()) for file in sorted(paths.sessions_dir().iterdir())]
+    return [json.loads(file.read_text()) for file in sorted(paths.sessions_dir().glob("*"))]
 
 
 def test_every_round_is_known_by_its_bet_its_odds_and_its_mistakes(play):
@@ -1862,6 +1862,17 @@ def test_rounds_that_cannot_be_written_down_are_mentioned(play, monkeypatch):
     player.files_written()
     player.qtbot.waitUntil(lambda: "could not be saved" in player.states[-1].status, timeout=3000)
     assert player.states[-1].level is Level.WARN
+
+
+def test_the_game_goes_on_without_a_folder_for_the_rounds(play, home):
+    (home / "sessions").write_text("a file of somebody else")
+    player = play()
+    state = player.do(*A_WIN)
+    assert state.balance == 10_010
+    player.files_written()
+    player.qtbot.waitUntil(lambda: "could not be saved" in player.states[-1].status, timeout=3000)
+    player.do(AppCommand.REPORT)
+    assert report(player).session.counted == 1
 
 
 def test_the_report_on_the_table_is_mentioned_like_the_panel(play):

@@ -24,6 +24,8 @@ _VERSION = 1
 _COLUMNS = tuple(f.name for f in fields(PlayedRound))
 #: Those that may be unknown.
 _OPEN = {"net", "edge", "variance"}
+#: In the year 2286. The calendar of some systems ends soon after.
+_END_OF_TIME = 1e10
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +46,7 @@ class Diary:
 
     def write(self, rounds: Sequence[PlayedRound]) -> None:
         """These are the rounds of this session, in place of what was written before."""
+        self._folder.mkdir(parents=True, exist_ok=True)
         if self._path is None:
             self._path = self._free_name()
         rows = ",\n".join(json.dumps(astuple(r)) for r in rounds)
@@ -58,7 +61,7 @@ class Diary:
                 continue
             try:
                 found.append(_read(path))
-            except (OSError, ValueError, KeyError, TypeError) as problem:
+            except (OSError, ValueError, KeyError, TypeError, RecursionError) as problem:
                 log.warning("Leaving out the session in %s, which cannot be read: %s", path, problem)
         return sorted((s for s in found if s.rounds), key=lambda s: s.started)
 
@@ -74,9 +77,12 @@ def _read(path: Path) -> Session:
     content = json.loads(path.read_text(encoding="utf-8"))
     if content["version"] != _VERSION:
         raise ValueError(f"it has format {content['version']}, this version of the app reads {_VERSION}")
+    started = _number(content["started"])
+    if not 0 <= started < _END_OF_TIME:
+        raise ValueError(f"it began {started:,.0f} seconds after 1970")
     columns = content["columns"]
     rounds = tuple(_round(dict(zip(columns, row, strict=True))) for row in content["rounds"])
-    return Session(_number(content["started"]), rounds)
+    return Session(started, rounds)
 
 
 def _round(row: dict[str, Any]) -> PlayedRound:

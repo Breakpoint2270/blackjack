@@ -70,6 +70,9 @@ def test_one_damaged_file_does_not_hide_the_others(tmp_path, caplog) -> None:
         '{"version": 1}',
         whole.replace("15.0", '"much"'),
         whole.replace("15.0", "NaN"),
+        whole.replace(f"{MONDAY}", "1e15"),  # no calendar goes that far
+        whole.replace(f"{MONDAY}", "-1e12"),
+        "[" * 200_000,
     ):
         caplog.clear()
         first.write_text(damaged)
@@ -113,6 +116,21 @@ def test_other_files_in_the_folder_are_left_alone(tmp_path) -> None:
 
 def test_a_file_that_cannot_be_written_says_so(tmp_path) -> None:
     """Who asks for it to be written tells the user."""
-    today = diary(tmp_path / "gone")
+    in_the_way = tmp_path / "sessions"
+    in_the_way.write_text("mine")
+    today = diary(in_the_way)
     with pytest.raises(OSError):
         today.write(ROUNDS)
+    assert today.earlier() == [] and in_the_way.read_text() == "mine"
+
+
+def test_the_folder_is_made_when_there_is_something_to_write(tmp_path) -> None:
+    folder = tmp_path / "sessions"
+    today = diary(folder)
+    assert today.earlier() == [] and not folder.exists()
+    today.write(ROUNDS[:1])
+    for file in folder.iterdir():
+        file.unlink()
+    folder.rmdir()  # somebody has tidied up
+    today.write(ROUNDS)
+    assert diary(folder, MONDAY + 60).earlier() == [Session(MONDAY, ROUNDS)]

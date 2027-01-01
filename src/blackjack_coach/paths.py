@@ -60,8 +60,8 @@ def numba_cache_dir() -> Path:
 
 
 def sessions_dir() -> Path:
-    """The rounds of every session, for the report."""
-    return _folder("sessions")
+    """The rounds of every session, for the report. Created with the first one."""
+    return home() / "sessions"
 
 
 def replace_file(path: Path, text: str) -> None:

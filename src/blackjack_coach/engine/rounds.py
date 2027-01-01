@@ -105,6 +105,7 @@ _AFTER = _one_more_card()
 class Table(NamedTuple):
     hit_soft_17: bool
     peeks: bool
+    early: bool  # surrender is decided before the dealer looks for blackjack
     payout: float
     max_hands: int
     resplit_aces: bool
@@ -113,8 +114,8 @@ class Table(NamedTuple):
 
 def table_for(rules: Rules) -> Table:
     return Table(
-        rules.hit_soft_17, rules.dealer_peeks, float(rules.blackjack_payout), rules.max_split_hands,
-        rules.resplit_aces, not rules.hit_split_aces,
+        rules.hit_soft_17, rules.dealer_peeks, rules.surrender is SurrenderRule.EARLY,
+        float(rules.blackjack_payout), rules.max_split_hands, rules.resplit_aces, not rules.hit_split_aces,
     )  # fmt: skip
 
 
@@ -135,7 +136,7 @@ class Player(NamedTuple):
 
 def player_for(strategy: Strategy) -> Player:
     rules, chart, counts = strategy.rules, strategy.chart, strategy.counts
-    give_up = _GIVE_UP if rules.surrender is SurrenderRule.LATE else 0
+    give_up = _GIVE_UP if rules.surrender is not SurrenderRule.NONE else 0
     split = _SPLIT if rules.max_split_hands > 1 else 0
     hands = chart.hit * _HIT + chart.surrender * give_up
     for from_split, bit in ((False, _DOUBLE), (True, _DOUBLE_AFTER_SPLIT)):
@@ -262,12 +263,14 @@ def play_round(shoe, at, running, luck, table, player, purse, finals):
     hands = 0  # that wait for the dealer's cards
     if hand == _SOFT_21:
         result += 0.0 if dealer_blackjack else table.payout
-    elif dealer_blackjack and table.peeks:
-        result -= 1.0
     else:
         says = _says(player, deal, _PAIR + first if first == second else hand, up)
-        if says & _GIVE_UP:
-            result -= 0.5
+        if says & _GIVE_UP and table.early:
+            result -= 0.5  # before the dealer looks, so it is safe from a blackjack too
+        elif dealer_blackjack and table.peeks:
+            result -= 1.0
+        elif says & _GIVE_UP:
+            result -= 1.0 if dealer_blackjack else 0.5  # without a peek a late one can come too late
         elif says & _SPLIT and purse >= paid + 1.0:
             paid += 1.0
             hands = 2

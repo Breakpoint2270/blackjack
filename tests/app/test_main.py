@@ -7,10 +7,14 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QLockFile
+from PySide6.QtCore import QLockFile, QObject
+from PySide6.QtWidgets import QApplication
 
+from blackjack_coach import __main__ as program
 from blackjack_coach import __version__
+from blackjack_coach import ui as ui_module
 from blackjack_coach.__main__ import load_settings, main
+from blackjack_coach.app import coach as coach_module
 from blackjack_coach.config import AppConfig, save
 from blackjack_coach.interfaces import Rules
 
@@ -56,6 +60,40 @@ def test_a_settings_file_that_cannot_be_used_is_kept_and_said(tmp_path, content)
     assert config == AppConfig()
     assert "settings.broken.json" in message
     assert not file.exists() and (tmp_path / "settings.broken.json").read_bytes() == content
+
+
+@pytest.mark.parametrize(("settings_exist", "offered"), [(False, True), (True, False)])
+def test_the_trainers_table_is_offered_only_where_there_are_no_settings_yet(
+    tmp_path, monkeypatch, qapp, settings_exist, offered
+):
+    calls = []
+
+    class FakeCoach(QObject):
+        def __init__(self, config):
+            super().__init__()
+
+        def start(self, mode=None):
+            calls.append("start")
+
+        def first_start(self):
+            calls.append("first start")
+
+        def notice(self, *_):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    if settings_exist:
+        save(AppConfig(), tmp_path / "settings.json")
+    monkeypatch.setattr(coach_module, "Coach", FakeCoach)
+    monkeypatch.setattr(program, "_write_log", lambda path: None)
+    monkeypatch.setattr(program, "quit_on_ctrl_c", lambda app: None)
+    monkeypatch.setattr(QApplication, "exec", lambda *_: QApplication.processEvents() or 0)
+    monkeypatch.setattr(ui_module, "apply_theme", lambda app: None)
+    assert program.main([]) == 0
+    assert calls == ["start", "first start"] if offered else calls == ["start"]
 
 
 def test_a_second_start_says_that_the_app_is_running(tmp_path, monkeypatch, capsys):
@@ -139,7 +177,11 @@ def alive(pid: int) -> bool:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot send Ctrl+C to one other process")
-def test_a_real_start_and_ctrl_c(tmp_path):
+@pytest.mark.parametrize("new_here", [False, True], ids=["settings there", "a new computer"])
+def test_a_real_start_and_ctrl_c(tmp_path, new_here):
+    """On a new computer the question about the table is open when Ctrl+C arrives."""
+    if not new_here:
+        save(AppConfig(), tmp_path / "settings.json")
     environment = {**os.environ, "BLACKJACK_COACH_HOME": str(tmp_path), "QT_QPA_PLATFORM": "offscreen"}
     app = subprocess.Popen(
         [sys.executable, "-m", "blackjack_coach", "--manual"],
@@ -158,6 +200,8 @@ def test_a_real_start_and_ctrl_c(tmp_path):
         assert len(started) >= 2  # one process for hands, one for the next round
         app.send_signal(signal.SIGINT)
         output, _ = app.communicate(timeout=10)
+        if new_here:  # a message box fixes its size, which the screen that is only made up cannot do
+            output = output.replace("This plugin does not support propagateSizeHints()\n", "")
         assert (app.returncode, output) == (0, "")
         assert "ERROR" not in log.read_text() and "CRITICAL" not in log.read_text()
         assert f"Blackjack Coach {__version__} on Python " in log.read_text()  # for reports of problems

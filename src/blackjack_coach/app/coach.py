@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QWidget
 
 from .. import config as settings
 from .. import engine, paths
-from ..config import AppConfig
+from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import (
     Advice,
     AnswerShuffle,
@@ -80,6 +80,14 @@ def ask_amount(parent: QWidget, question: str, value: float) -> float | None:
     """An amount of money, or None if the user would rather not say."""
     amount, answered = QInputDialog.getDouble(parent, "Blackjack Coach", question, value, 0.0, 1e12, 2)
     return amount if answered else None
+
+
+def ask_yes(parent: QWidget, question: str) -> bool:
+    """A yes or a no. Closing the question is a no."""
+    buttons = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+    box = QMessageBox(QMessageBox.Icon.Question, "Blackjack Coach", question, buttons, parent)
+    box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    return box.exec() == QMessageBox.StandardButton.Yes
 
 
 def saved_money(betting: BettingConfig) -> Bankroll:
@@ -137,6 +145,7 @@ class Coach(QObject):
         eyes: Eyes | None = None,
         choose_table: Callable[[QWidget], Any] = choose_table,
         ask_amount: Callable[[QWidget, str, float], float | None] = ask_amount,
+        ask_yes: Callable[[QWidget, str], bool] = ask_yes,
     ) -> None:
         super().__init__()
         self.config = config
@@ -149,6 +158,7 @@ class Coach(QObject):
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
         self._ask_amount = ask_amount
+        self._ask_yes = ask_yes
         self.money = saved_money(config.betting)
         self._kept: str | None = None  # the money as last written
 
@@ -169,6 +179,9 @@ class Coach(QObject):
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
+        #: What is on file for each round, to be taken out again if the round turns out otherwise: the time it was
+        #: recorded with, how many decisions, and what they cost.
+        self._written: dict[tuple[int, int], tuple[float, int, float]] = {}
         self._edge: EdgeEstimate | None = None
         self._version = 0
         self._due = self._in_dialog = self._closed = False
@@ -288,6 +301,8 @@ class Coach(QObject):
                 self._calibrate()
             case AppCommand.SETTINGS:
                 self._change_settings()
+            case AppCommand.TRAINER_RULES:
+                self._set_up_the_trainers_table()
             case AppCommand.RETRAIN:
                 self._retrain()
             case AppCommand.CORRECT_BALANCE:
@@ -357,6 +372,36 @@ class Coach(QObject):
             ui, table = self.config.ui, self.config.vision.calibration
             new = replace(new, ui=replace(new.ui, panel_pos=ui.panel_pos, pad_pos=ui.pad_pos))
             self.apply(replace(new, vision=replace(new.vision, calibration=table)))
+
+    def first_start(self) -> None:
+        """On a computer that has no settings yet, offer the trainer's table, once."""
+        self._in_dialog = True
+        try:
+            yes = self._ask_yes(
+                self.panel,
+                "Do you play at blackjacktrainer.fyi?\n\nYes fills in its table: 6 decks, the dealer hits soft 17, "
+                "double after split, late surrender. No keeps 8 decks and a dealer who stands. All of it can be "
+                "changed under Settings.",
+            )
+        finally:
+            self._in_dialog = False
+        if self._closed:
+            return
+        if yes:
+            self._set_up_the_trainers_table()
+        self._save_settings()  # there are settings now
+
+    def _set_up_the_trainers_table(self) -> None:
+        """Its rules, then what there is to bet with, then where its table is, as far as that is not known."""
+        self.apply(for_blackjacktrainer(self.config))
+        if (amount := self._ask("What is your balance at the table?", self.money.balance)) is not None:
+            self.money.correct(amount)
+            self._keep_balance()
+        if self._closed:
+            return
+        self.notice("Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender.")
+        if self.config.vision.calibration is None:
+            self._calibrate()
 
     def _ask(self, question: str, value: float) -> float | None:
         self._in_dialog = True
@@ -485,6 +530,9 @@ class Coach(QObject):
     def _log_decisions(self) -> None:
         """Write down every finished round for which the engine has worked out what the moves were worth."""
         self._drafts += self.session.collect_decisions()
+        for shoe, number, drafts in self.session.take_rewrites():
+            self._unwrite(shoe, number)
+            self._drafts += [(shoe, d) for d in drafts]
         if not self.config.learning.log_decisions:
             self._drafts.clear()
         waiting = []
@@ -495,11 +543,23 @@ class Coach(QObject):
                 waiting += drafts
                 continue
             known = [d for _, d in drafts if isinstance(answers[d.query], Advice)]
-            for record in price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time()):
+            records = price_decisions(known, answers.get, self.config.rules, shoe=shoe, now=time.time())
+            for record in records:
                 self._decisions.record(record)
                 self._logged += 1
                 self._lost += record.ev_loss
+            if records:
+                self._written[shoe, number] = records[0].t, len(records), sum(r.ev_loss for r in records)
         self._drafts = waiting
+
+    def _unwrite(self, shoe: int, number: int) -> None:
+        """A round has turned out otherwise: what is known of it so far is to be replaced."""
+        self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
+        if written := self._written.pop((shoe, number), None):
+            t, count, lost = written
+            self._decisions.forget(t, shoe, number)
+            self._logged -= count
+            self._lost = max(0.0, self._lost - lost)
 
     @property
     def _unwritten(self) -> tuple[int, float]:
@@ -569,8 +629,10 @@ class Coach(QObject):
 
     def _count_money(self) -> None:
         """Before the panel is shown again, so that the next bet is sized from what is left."""
-        forgotten = self.session.take_forgotten()
-        self.money.follow(self.session.my_rounds(), self.config.rules, forgotten=forgotten)
+        session = self.session
+        self.money.round_is(session.numbers_on_table)
+        forgotten = session.take_forgotten()
+        self.money.follow(session.my_rounds(), self.config.rules, forgotten=forgotten)
         self._keep_balance()
 
     def _keep_balance(self) -> None:
@@ -637,9 +699,21 @@ class Coach(QObject):
             past=session.past_rounds(),
             round_done=session.round_done,
             shoe=session.shoe,
+            shuffle_now=self._should_shuffle(),
             balance=self.money.balance,
             stake=self.money.stake,
             last_round=self.money.last,
+        )
+
+    def _should_shuffle(self) -> bool:
+        """Alone at a shoe that has turned against the player, between two rounds."""
+        betting, session = self.config.betting, self.session
+        return (
+            betting.advise_shuffle
+            and (not session.cards_on_table or session.round_done)  # typed cards stay until the next one
+            and session.alone
+            and session.cards_seen > 0
+            and session.true_count < betting.shuffle_below
         )
 
     def _advice(self, query: HandQuery) -> Advice | None:
@@ -701,6 +775,8 @@ class Coach(QObject):
             return Level.WARN, f"{what} cannot be saved for now. Is the disk full? I will go on trying."
         if watching and self._covering:
             return Level.WARN, "The panel or the pad covers part of the table. Please move it aside."
+        if doubt := self.session.rules_doubt():
+            return Level.WARN, doubt
         if self._teacher is not None:
             return Level.OK, "Retraining card recognition. You can go on playing."
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:

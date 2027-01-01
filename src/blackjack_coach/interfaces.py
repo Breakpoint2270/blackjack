@@ -90,6 +90,7 @@ def hand_total(cards: Iterable[int]) -> tuple[int, bool]:
 class SurrenderRule(StrEnum):
     NONE = "none"
     LATE = "late"  # give up half the bet, after the dealer has checked for blackjack
+    EARLY = "early"  # give up half the bet before the dealer checks, so it is safe from a blackjack too
 
 
 class DoubleRule(StrEnum):
@@ -147,6 +148,10 @@ class BettingConfig:
     max_bankroll_fraction: float = 0.02
     #: False: at a negative edge suggest the table minimum instead of sitting out.
     can_sit_out: bool = True
+    #: Nobody else at the table: say when to leave a bad shoe by starting a new one.
+    advise_shuffle: bool = True
+    #: The true count below which that is said.
+    shuffle_below: float = -1.0
 
     def __post_init__(self) -> None:
         if self.bankroll < 0:
@@ -163,6 +168,8 @@ class BettingConfig:
             raise ValueError("Kelly fraction must be above 0 and at most 1")
         if not 0 < self.max_bankroll_fraction <= 1:
             raise ValueError("bankroll cap must be above 0 and at most 1")
+        if not -20 <= self.shuffle_below <= 0:
+            raise ValueError("the shuffle count must be between -20 and 0")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -229,7 +236,7 @@ def legal_actions(q: HandQuery, rules: Rules) -> tuple[Action, ...]:
             and (not q.split_aces or rules.resplit_aces)
         ):
             actions.append(Action.SPLIT)
-        if rules.surrender is SurrenderRule.LATE and not q.from_split:
+        if rules.surrender is not SurrenderRule.NONE and not q.from_split:
             actions.append(Action.SURRENDER)
     return tuple(actions)
 
@@ -253,6 +260,7 @@ class Advice:
 
     With ``rules.dealer_peeks`` and a dealer ace or ten showing, ``evs``, ``next_card``, ``bust_if_hit``
     and ``dealer`` are conditional on the dealer not having blackjack: the player only gets to act then.
+    Where an early surrender is on offer, ``evs`` are for before the dealer looks, because it is chosen then.
     """
 
     query: HandQuery
@@ -269,6 +277,8 @@ class Advice:
     insurance_ev: float | None = None
     source: str = "engine"
     compute_ms: float = 0.0
+    #: What basic strategy, which does not count cards, does with this hand. None where that was not asked.
+    basic: Action | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,7 +414,11 @@ class Source(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CardSeen:
-    """A new card is on the table. Emitted exactly once per physical card."""
+    """A new card is on the table.
+
+    Every physical card has one number for as long as the table is watched, and is emitted once. Only if the card turns
+    out to be somebody else's, or the first one of the next round, it is taken back and comes again, under its number.
+    """
 
     card_id: int  # unique for the life of the tracker
     label: str
@@ -437,7 +451,9 @@ class CardRelabelled:
 
 @dataclass(frozen=True, slots=True)
 class CardRetracted:
-    """An already counted card turned out not to be a card."""
+    """An already counted card turned out not to be a card, or has been counted twice. Or it comes again at once, see
+    ``CardSeen``.
+    """
 
     card_id: int
 
@@ -463,6 +479,18 @@ class NewRound:
 
 
 @dataclass(frozen=True, slots=True)
+class RoundGoesOn:
+    """The table had not been cleared at the last ``NewRound``, something had only covered it. The cards that lay there
+    are on it still, under their numbers.
+    """
+
+    cards: tuple[int, ...]
+    #: Those that were counted again before that was clear: the later number, which is taken back right after this, and
+    #: the first one. A card may have been counted several times.
+    twice: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ShuffleSeen:
     """The shoe was shuffled: every card is unseen again."""
 
@@ -474,7 +502,9 @@ class ShuffleSeen:
     reason: str = ""
 
 
-type TableEvent = CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | ShuffleSeen
+type TableEvent = (
+    CardSeen | CardRelabelled | CardRetracted | HandsLayout | NewRound | RoundGoesOn | ShuffleSeen
+)
 
 
 # -- Commands: what the user asked for, emitted by the panel and the pad. --
@@ -532,6 +562,15 @@ class ReportAction:
 
 
 @dataclass(frozen=True, slots=True)
+class SayMove:
+    """The user says what they did in a round that is over, where its cards leave two moves open."""
+
+    round: int
+    hand: int
+    action: Action  # STAND or SURRENDER, HIT or DOUBLE
+
+
+@dataclass(frozen=True, slots=True)
 class CorrectCard:
     """The user names a card already on the table; label None means "that is not a card"."""
 
@@ -563,6 +602,7 @@ class AppCommand(StrEnum):
     TOGGLE_PAUSE = "toggle_pause"
     CALIBRATE = "calibrate"
     SETTINGS = "settings"
+    TRAINER_RULES = "trainer_rules"  # the table of blackjacktrainer.fyi, in one click
     SHOW_PAD = "show_pad"
     MODE_SCREEN = "mode_screen"
     MODE_MANUAL = "mode_manual"
@@ -582,6 +622,7 @@ type UserCommand = (
     | StartNewRound
     | Shuffle
     | ReportAction
+    | SayMove
     | CorrectCard
     | AnswerShuffle
     | AnswerRound
@@ -616,6 +657,17 @@ class CardView:
 
 
 @dataclass(frozen=True, slots=True)
+class MoveView:
+    """A hand of a finished round whose cards leave two moves open: stand or surrender, hit or double."""
+
+    hand: int
+    counted: Action
+    other: Action
+    #: Taken from the cards or from the advice; the user has not said.
+    assumed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class RoundView:
     """The cards of a round that is over."""
 
@@ -623,6 +675,7 @@ class RoundView:
     dealer: tuple[CardView, ...]
     hands: tuple[tuple[CardView, ...], ...]
     others: tuple[CardView, ...]
+    moves: tuple[MoveView, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,6 +731,8 @@ class LastRound:
     #: What was won or lost, in money. None: the cards did not show how the round ended.
     net: float | None
     stake: float
+    #: A surrender or a double that was taken for granted, because the cards do not show it.
+    assumed: Action | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,6 +757,8 @@ class PanelState:
     cards_left: int = 0
     running_count: int = 0
     true_count: float = 0.0
+    #: Between two rounds, alone at a bad shoe: start a new one.
+    shuffle_now: bool = False
     edge: EdgeEstimate | None = None
     edge_pending: bool = False
     bet: BetAdvice | None = None

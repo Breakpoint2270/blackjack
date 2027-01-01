@@ -19,6 +19,26 @@ Choices made without asking, why, and what would change them. Newest section las
 | Bankroll and limits | 10,000, bets 10 to 500 in steps of 5 | Round numbers for play money | Settings |
 | Kelly | Half Kelly, at most 2% of the bankroll | Full Kelly swings hard and assumes the edge is known exactly | Settings |
 
+**One click for blackjacktrainer.fyi.** Its sign says "6D · H17 · DAS · Late surrender · 3:2 · Peek" and bets of 10
+to 1,000, and that is what "Set up for blackjacktrainer.fyi" fills in. Two things the sign does not say are assumed: a
+shuffle after about three quarters of the shoe (only used to decide when to ask "was it shuffled?") and up to four hands
+after splitting. The defaults stay as you wrote them, so another simulator is not given these rules by accident; on a
+computer without settings the app asks once which it is to be.
+
+**Cards that do not fit the settings.** Only what a card can prove is taken up, over every round of the session. A
+dealer who draws on a soft 17 shows it by the card. One who stops on it only shows that no card came, which a missed
+card does too, so it is said the second time, and a round in which he drew on one weighs twice as much. Nothing is
+changed by itself.
+
+**Leaving a cold shoe.** Where nobody else gets cards, sitting out changes nothing, so the advice is to start a new shoe.
+"Alone" means no card of anybody else in this round or the three before. The count to leave at is -1: in a simulation
+with blackjacktrainer's rules (10,000 players, 10,000 rounds, half Kelly, shuffles taken to be free, reshuffle at three
+quarters) leaving below -1 won 42.5 per 100 rounds against 20.4 with the smallest bet and playing on, at 3.4 extra
+shuffles per 100 rounds. Below 0 it won 53.9, at 11.9 extra shuffles. It is a setting.
+
+**Why a move is not basic strategy's.** The line names the count when it is at least 1 either way, and otherwise the
+cards, because near zero the difference comes from which cards are left, not from how many high or low ones.
+
 ## Which house edge is "cited"
 
 * Wizard of Odds, [appendix 9, 8 decks S17](https://wizardofodds.com/games/blackjack/appendix/9/8ds17r4/): overall
@@ -49,6 +69,11 @@ Choices made without asking, why, and what would change them. Newest section las
 * **Few cards left.** The engine refuses to answer when the shoe could run out in the middle of the hand, and the
   panel says so, instead of showing numbers that would not be exact. It sets aside 30 points for a split hand that goes
   over, 21 for the last one and 16 for the dealer.
+* **Early surrender.** It is chosen before the dealer looks for blackjack, so while it is on offer the figures for the
+  other moves are for before the look too, each with the chance of losing to a blackjack in it. Simulated with 6 decks
+  and a dealer who stands on soft 17, over 20 million rounds each: -0.60% without surrender, -0.53% with late and
+  +0.03% with early surrender. At the same time a mistake was mended: late surrender at a table without a peek was
+  priced at half a bet, although a dealer blackjack takes all of it there.
 * **The bet limit has the last word.** If even the table minimum is more than the largest share of the bankroll that you
   allow, the advice is to sit out.
 
@@ -57,15 +82,37 @@ Choices made without asking, why, and what would change them. Newest section las
 * Tens and faces are one value for the maths ("10" on the pad) but 13 separate symbols for recognition.
 * An unsure card counts at once with the best guess and is marked, so the count is never silently behind. Your
   answer then corrects it.
-* **Inferred moves.** In screen mode the app cannot see whether you doubled. If two cards became three and then
-  the dealer played, it assumes the reading that costs less EV (hit then stand, or double) and marks the log
-  entry "inferred". Press the button on the pad to record it exactly.
+* **Moves that the cards do not show.** A surrender looks like a stand, and a double whose card lies upright like a
+  hit. Where both are possible, what you say counts (**I did** on the pad). Without that the cards may prove it: a
+  dealer who stops below 17 had nobody left to play against, unless a card of his was missed, so this is not assumed
+  where Stand was advised. A table that has laid a double card on its side would do so again. Failing all that, the app
+  takes the move it advised, as it does for insurance: you follow it as a rule, and taking the other one would leave
+  the balance and the log wrong more often. A surrender or double taken this way is named above the last result, and
+  **Last round** has a key for the other reading, which rewrites the balance and the log.
+* **A card keeps one number for as long as the table is watched.** If a window covers the table for more than a moment,
+  the screen reports the round as over, for it cannot know better. When the cards turn up again in their places, it says
+  that the round goes on, and they have the numbers that they had before. Cards that it has counted a second time by then,
+  because the table came to light bit by bit, are named together with their first number and taken back. So what you said
+  about a card or a move, your bet and the log stay where they were, and nothing has to be worked out from ranks and
+  times. Up to version 1.2.0 such cards got new numbers and were compared with the old ones. Three reviews in a row found
+  another case in which that went wrong, so it was replaced.
+* **A round that the table shows again is read once.** If you choose the table again and a round ends with the cards that
+  it had before, its decisions and what you said about them are taken from the first time, so the log and the balance do
+  not change by themselves.
+* **New rules begin with the round on the table.** The rounds before it were played by the old ones, and are read,
+  logged and paid as before.
 * **A decision is priced with what you could know.** If other players draw after you, their cards do not count
   for the decision you made before.
 * **Whose word counts.** You know better than the recogniser: once you have named a card, a second reading does not
   change it. Only when a card turns out not to lie there at all does it go, whatever it was called.
 * **Undo** takes back the last thing that happened, seen or typed, and reaches back through three shoes. "Yes, shuffled"
   and what it did to the round are one step.
+* **The new shoe begins with the round that gave it away.** When more cards turn up than the shoe can still hold, the app
+  asks whether it was shuffled. A yes puts the round in which that happened into the new shoe, also if the answer comes
+  after it, so its cards stay counted.
+* **Questions and answers outlast a window over the table.** "Is it still the same round?" comes back with the cards, and
+  the answer counts as if nothing had covered them. A card that you name meanwhile is compared with those that you typed
+  once the round goes on. Decisions of a round that turns out to be none do not stay in the log.
 * **Looking at the table again in the same round.** Each card on the table is compared with the ones known: the same
   value in the same place first, then what was corrected, then the same value elsewhere. From how many fit, and from
   what the user did before (pressed **New round**, or just opened the selector), the app works out how likely it is that
@@ -86,14 +133,15 @@ Choices made without asking, why, and what would change them. Newest section las
   hands lie there, so an equal card is quite likely another player's, and dropping it would leave the count short.
 * **A round that is over can be put right,** because a table can change hands before a wrong card is noticed.
   The finished rounds of the shoe can be opened; their cards can be added, changed and removed. The count, the
-  balance and the next bet follow. The decision log is written when a round ends and is not rewritten; only
-  decisions that wait for a "same card?" answer are held back.
+  balance and the next bet follow. The decision log is written when a round ends. It is rewritten only when the
+  decisions themselves turn out otherwise, as when you say that a double was none. Decisions that wait for a "same
+  card?" answer are held back.
 * **A round that ends while you are adding keeps your cards.** The picker moves to that round with you instead
   of putting the next card into the new one. A new shoe closes the picker: what was being added is not in it.
 * **A window over the table does not double your cards.** If the screen reported a round over and then finds its
-  cards again, the cards you had typed into it come along, each to the hand it was in. A card on the screen is the
-  typed one only if it can be: the one it was before (the screen reports it with the time of its first counting), or
-  one that was not there before. A round that you end with **New round** stays ended.
+  cards again, the round goes on in its old place, with all that you had typed into it, each card in the hand it was in.
+  What you typed while the table was covered is compared with the cards of the round: it may be one of them, if none of
+  them has been taken for it before. A round that you end with **New round** stays ended.
 * **Split hands stay split** when you add a card. For a first split the pair is read from the first two cards that
   the screen counted, or from a card you typed, since nothing says when a typed card was dealt.
 * **Choosing the table again** after adding cards: a typed card that is not to be seen there is no proof of a new
@@ -113,7 +161,9 @@ Choices made without asking, why, and what would change them. Newest section las
 
 * **The bet written down is the one on the panel at the deal**, not the one suggested after other players' cards
   have come. A table that takes the old cards away as it deals the new ones is never seen empty, so the bet is also
-  taken at the moment the app sees that the old round is over.
+  taken at the moment the app sees that the old round is over. If something covers the table before your first card, the
+  bet of that moment still holds when the round goes on. The balance knows the round on the table by its cards, not by
+  its number, which changes when you say that the shoe was shuffled.
 * **The balance is worked out from the cards**, so it is only as right as they are. A round whose result the cards
   do not show is left out and marked unclear, never guessed.
 * **A bet that you typed stays with its round**, also when a card of it is taken back and entered again, or the
@@ -196,11 +246,24 @@ Choices made without asking, why, and what would change them. Newest section las
   window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
   count as a split only if the first two cards were a pair.
+* **A split hand has not moved if something lies over the table.** When one of my split hands is over and taken away, some
+  tables move the other one to its place. A window that goes from one hand to the other looks the same, above all when both
+  begin with an equal card. So it counts as a move only if nothing speaks for a window: no card of the dealer or of
+  another player went at the same moment, and there are not more cards at that place than the other hand can have.
 * **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same
   ranks to the same places, from one picture to the next. Suits do not matter for the count, but there they are
   compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card
   after the dealer has drawn, and a hand grows only at its end. If nothing at all tells the two deals apart, the last
   round seems to go on until somebody gets another card, and up to four cards can be missing from the count.
+* **Equal ranks are looked at together.** When a hand moves, one 8 can be taken for the other. That does not matter for
+  the count, but then a card seems to have changed its suit. So the app does not ask that of a single card. It asks
+  whether the suits of all known cards of the rank go with as many places as seem to be theirs. Three rules that each
+  looked at one card were replaced by this one: each of them took a few deals for another one, or missed one.
+* **Tables are cleared in different ways:** everything at once, hand by hand, or card by card, with what is left of a hand
+  laid out anew each time. What is left is not the next deal: since the picture before, one card has gone, and the others
+  are the same ones in the same order. A new deal takes the place of all cards at once. Another player's card that stays
+  longer than mine and the dealer's belongs to the old round, wherever it moves. When a new card is dealt beside it, it
+  was a new one as well, for an old hand gets no more cards.
 * **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.

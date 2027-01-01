@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
-from .interfaces import BettingConfig, Calibration, Mode, Rect, Rules
+from .interfaces import BettingConfig, Calibration, DoubleRule, Mode, Rect, Rules, SurrenderRule
 
 CONFIG_VERSION = 1
 
@@ -66,6 +66,29 @@ class AppConfig:
     vision: VisionConfig = field(default_factory=VisionConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     learning: LearningConfig = field(default_factory=LearningConfig)
+
+
+def for_blackjacktrainer(config: AppConfig) -> AppConfig:
+    """The same settings with the table of blackjacktrainer.fyi: what it shows, and its bet limits.
+
+    The sign says "6D · H17 · DAS · Late surrender · 3:2 · Peek", bets from 10 to 1,000. It does not say when the shoe
+    is shuffled or how often a hand may be split; three quarters and up to four hands are the usual ones.
+    """
+    rules = dataclasses.replace(
+        config.rules,
+        decks=6,
+        hit_soft_17=True,
+        double_after_split=True,
+        surrender=SurrenderRule.LATE,
+        blackjack_payout=1.5,
+        dealer_peeks=True,
+        double_rule=DoubleRule.ANY,
+        max_split_hands=4,
+        penetration=0.75,
+    )
+    step = min(config.betting.bet_step, 1000.0)
+    betting = dataclasses.replace(config.betting, min_bet=10.0, max_bet=1000.0, bet_step=step)
+    return dataclasses.replace(config, rules=rules, betting=betting)
 
 
 class ConfigError(ValueError):

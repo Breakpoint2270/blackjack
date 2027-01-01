@@ -123,6 +123,12 @@ class TestLegalActions:
             query(10, 6, up=10, from_split=True, hands_in_play=2), late
         )
 
+    def test_an_early_surrender_is_offered_on_the_same_hands(self):
+        early = Rules(surrender=SurrenderRule.EARLY)
+        assert Action.SURRENDER in legal_actions(query(10, 6, up=1), early)
+        assert Action.SURRENDER not in legal_actions(query(10, 4, 2, up=1), early)
+        assert Rules(surrender="early").surrender is SurrenderRule.EARLY
+
     def test_restricted_doubling_ignores_soft_hands(self):
         rules = Rules(double_rule=DoubleRule.NINE_TO_ELEVEN)
         assert Action.DOUBLE in legal_actions(query(5, 4), rules)

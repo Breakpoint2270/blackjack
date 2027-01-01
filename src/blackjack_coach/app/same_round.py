@@ -81,8 +81,13 @@ def pair_up(known: Sequence[Counted], shown: Sequence[Shown]) -> dict[int, Shown
                 left.remove(partner)
 
     cards = [card for card in known if card.label is not None]
-    # A card is mostly read as before, even if that was wrong.
-    match(cards, lambda card, s: s.zone is card.zone and card.read_as == s.label)
+    # A card is mostly read as before, even if that was wrong. If fewer are read as this now, it is those that the user
+    # has put right that may be read rightly at last.
+    for zone, label in dict.fromkeys((s.zone, s.label) for s in shown):
+        now = [s for s in shown if (s.zone, s.label) == (zone, label)]
+        before = [c for c in cards if (c.zone, c.read_as) == (zone, label)]
+        likely = sorted(before, key=lambda c: c.label != label)[: len(now)]
+        match((c for c in before if c in likely), lambda card, s, now=now: s in now)
     match(cards, lambda card, s: s.zone is card.zone and card.fits(s))
     # What the user has called no card is still none when it is read again.
     match(set(known) - set(cards), lambda card, s: s.zone is card.zone and card.fits(s))

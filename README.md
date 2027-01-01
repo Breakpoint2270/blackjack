@@ -182,8 +182,8 @@ rounds: cards that change their colour on the table can be taken for new ones.
   which side gets its second card first, then advises that hand, and puts every new card with the hand that it was
   dealt to.
 * **Doubles.** Some tables lay the card of a double, or of a split ace, on its side. Such a card is read in your box,
-  and if it is the third card of a hand the app takes it for a double. With three or four hands some tables, the
-  practice table among them, have no room to turn the card. Press **I did: Double** then, so that your balance is right.
+  and if it is the third card of a hand the app takes it for a double. Where the card lies upright, see
+  [Surrender and double](#surrender-and-double).
 * **Other players.** Their cards are counted too, because every card that has left the shoe changes the chances of the
   next one. A card that lies on its side is read only in your box.
 * **One place.** The app follows your hand and the hands that you split it into. Playing two places at the same table
@@ -198,6 +198,9 @@ From top to bottom:
 * **The best move** in large letters, with its value (EV). EV is what the hand brings on average, measured in bets:
   +0.737 means that on average you win 74% of your bet. It is an average over many hands. A good move can still lose.
 * **Every option** with its value. The bar shows how much worse it is than the best one.
+* **Why it is not the usual move.** Above the options, where the best move is not what basic strategy (the chart for
+  people who do not count) does: *Basic strategy: hit. Count +3.2: stand.* Near a count of zero it says **These cards**
+  instead, because then it is the exact cards left that make the difference.
 * **The cards** of this round. Click a card if it is wrong, and pick the right one. A card with a question mark is one
   that the app is not sure about. The **+** at the end of each row adds a card that was
   [missed](#cards-the-screen-misses).
@@ -240,7 +243,7 @@ it is counted once, unless you click **No, another**. Among the others, where se
 counted until you click **Yes, the same**. This works for a card in the same place in the round being played.
 
 If the screen could not see the table for a while, filling in what you missed puts the count right. The log of your
-decisions is the one thing that stays as it was written.
+decisions stays as it was written, unless you [say what you did](#surrender-and-double).
 
 <br clear="right">
 
@@ -258,13 +261,32 @@ settings.
   simulators take the bet off the moment you place it.
 * **Unclear** under **Last round** means that the cards did not show how the round ended, for example because the
   dealer's hidden card was never turned over. That round is left out. Correct the balance if you like.
-* **Surrender, insurance and a double with an upright card** are counted only if you press **I did** on the pad, or its
-  hotkey. A double whose card lies on its side is seen by itself.
+* **Insurance** is counted only if you press **I did** on the pad, or its hotkey. For surrender and double, see below.
 * **Hot** means that the cards left in the shoe favour you, and **Cold** that they favour the dealer. It says nothing
   about any one hand, and it has nothing to do with winning or losing streaks. When the table is hot the app suggests
   more, and when it is cold it says to sit out.
+* **Alone at the table, a cold shoe is left** instead: when the true count is below -1 and nobody else has had cards for
+  a few rounds, the panel says **Shuffle**. Start a new shoe in your simulator and, if the panel does not notice, press
+  **Shuffle** on the pad. In a simulation with the rules of blackjacktrainer.fyi this won about twice as much as playing
+  through the cold shoes with the smallest bet. Turn it off under **Settings** → **Money**, or change the count there.
 
 The balance is kept when you close the app. If you change the bankroll in the settings, it starts again from there.
+
+### Surrender and double
+
+The cards do not always show what you did. A surrender looks like a stand, and a double whose card lies upright looks
+like a hit. Where both are possible, the app goes by the first of these that it has:
+
+1. What you say, with **I did** on the pad or its hotkey.
+2. What the cards prove. A dealer who stops below 17 while your hand is still in had nobody to play against, so you
+   surrendered. A table that has shown a double card on its side would have done that again, so an upright card was a
+   hit.
+3. What the panel advised, which is what you usually do.
+
+When it takes a surrender or a double for granted, the last result is headed **Surrender** or **Doubled** instead of
+**Last round**. Click it: the round says **Counted as doubled** (or what else was taken) under your hand, with a key for
+the other move: **I only hit**, **I stood**, **I doubled** or **I surrendered**. One click puts the balance and the log
+of your decisions right.
 
 ## Manual mode
 
@@ -324,8 +346,22 @@ Press **···** and then **Settings**. Set the rules of your simulator first, b
 | Screen | How often the app looks at the table, and how sure it must be of a card |
 | App | How it starts, hotkeys, log |
 
-Many simulators print their rules above the table. For one that says **6D · H17 · DAS · Late surrender · 3:2**, set
-six decks, the dealer **hits** on soft 17, doubling after a split on, surrender **late**, and 3 to 2.
+**If you play at blackjacktrainer.fyi**, one click sets it up: press **···** and then **Set up for
+blackjacktrainer.fyi**. The app takes its table (6 decks, the dealer **hits** on soft 17, doubling after a split,
+**late** surrender, 3 to 2, bets from 10 to 1,000, up to 4 hands), asks what your balance is there, and, if you have
+not chosen a table yet, lets you choose it. The settings window has the same as a button, which fills in the fields and
+keeps nothing until you press **Save**. On a computer that has no settings yet, the app asks once, when it first starts.
+
+The site does not say when it shuffles. The app expects three quarters of the shoe, and notices the real shuffles.
+
+For any other simulator: many print their rules above the table. Set the same here. **Surrender** comes in two kinds:
+**late**, after the dealer has checked for blackjack, which is the usual one, and **early**, before. Early surrender is
+rare and worth much more to you, about 0.6% of every bet.
+
+**The panel tells you when the cards do not fit the rules**: a dealer who takes a card on a soft 17 where the settings
+say he stands, or stops on one twice where they say he hits, a doubled card on a split hand where that is not allowed,
+more hands than you may split to, or a split ace that takes another card. Check the settings then, or the card in the
+round it names.
 
 At first they are set to 8 decks, a reshuffle after about half of the shoe, a dealer who stands on soft 17, a blackjack
 that pays 3 to 2, no doubling after a split, no surrender, a bankroll of 10,000 and bets from 10 to 500.

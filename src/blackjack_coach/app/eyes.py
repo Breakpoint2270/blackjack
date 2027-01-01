@@ -38,6 +38,7 @@ from ..interfaces import (
     DetectedCard,
     NewRound,
     Rect,
+    RoundGoesOn,
     ShuffleSeen,
     TableEvent,
     Zone,
@@ -427,6 +428,8 @@ class _Looker:
         self._most = 0
         #: What was seen at first, unless that is over. Since when, and when the latest card came.
         self._first: list[TableEvent] | None = []
+        #: And what was seen before that and seems to be over.
+        self._over: list[TableEvent] = []
         self._began: float | None = None
         self._latest = 0.0
         self._pictures = 0
@@ -453,7 +456,8 @@ class _Looker:
     def look(self, picture: np.ndarray, t: float, covered: Sequence[Rect]) -> Sighting | None:
         events = self.watcher.process(picture, t, covered)
         zones = {e.zone for e in events if isinstance(e, CardSeen)}
-        cards = bool(zones)
+        back = any(isinstance(e, RoundGoesOn) for e in events)  # cards that were only covered
+        cards = bool(zones) or back
         self._zones |= zones
         self._most = max(self._most, len(self.watcher.known_cards))
         if self._first is None and self._empty and cards:
@@ -464,6 +468,8 @@ class _Looker:
         self._began = t if self._began is None else self._began
         self._latest = t if cards else self._latest
         self._pictures += 1
+        if back:
+            self._first, self._over = [*self._over, *self._first], []
         self._first += events
         if not self._is_over(t):
             return None
@@ -476,8 +482,11 @@ class _Looker:
         assert self._first is not None and self._began is not None
         cards = [e for e in self._first if isinstance(e, CardSeen)]
         if self._may_be_it is not None and cards:
-            if any(isinstance(e, NewRound) for e in self._first):  # they are gone again
-                self._first, self._began, self._complete_since = [], t, None
+            ends = [n for n, e in enumerate(self._first) if isinstance(e, NewRound | RoundGoesOn)]
+            if ends and isinstance(self._first[ends[-1]], NewRound):  # they are gone again
+                n = ends[-1] + 1
+                self._over, self._first = self._first[:n], self._first[n:]
+                self._began, self._complete_since = t, None
                 return False
             if not {Zone.PLAYER, Zone.DEALER} <= {card.zone for card in cards}:
                 return False

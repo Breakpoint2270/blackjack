@@ -9,13 +9,17 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton
 
 from blackjack_coach.interfaces import (
+    Action,
     AddCard,
     CardView,
     CorrectCard,
     CountCard,
+    LastRound,
     Mode,
+    MoveView,
     PanelState,
     RoundView,
+    SayMove,
     Zone,
 )
 from blackjack_coach.ui.panel import SidePanel
@@ -371,3 +375,85 @@ class TestTypedCards:
         assert "Not a card" not in button_names(panel)
         click(panel, "Remove")
         assert panel.got == [CorrectCard(-4, None)]
+
+
+class TestAMoveThatTheCardsDoNotShow:
+    """A surrender looks like a stand, and a double whose card lies upright like a hit."""
+
+    def a_round_with(self, *moves, mine=("6", "5", "9")):
+        return replace(a_round(3, mine), moves=moves)
+
+    def look_at(self, panel, past, **state):
+        panel.render(sixteen_against_ten(past=(past,), **state))
+        click(panel, "Show the last round")
+
+    @pytest.mark.parametrize(
+        "counted, other, line, offered",
+        [
+            (Action.DOUBLE, Action.HIT, "Counted as doubled", "I only hit"),
+            (Action.HIT, Action.DOUBLE, "Counted as hit", "I doubled"),
+            (Action.SURRENDER, Action.STAND, "Counted as surrendered", "I stood"),
+            (Action.STAND, Action.SURRENDER, "Counted as stood", "I surrendered"),
+        ],
+    )
+    def test_the_round_says_what_was_taken_and_offers_the_other(self, panel, counted, other, line, offered):
+        self.look_at(panel, self.a_round_with(MoveView(0, counted, other, assumed=True)))
+        assert line in texts(panel) and offered in button_names(panel)
+        assert overflow(panel) == [] and hard_to_read(panel) == [] and unnamed(panel) == []
+        click(panel, offered)
+        assert panel.got == [SayMove(3, 0, other)]
+
+    def test_what_i_said_is_not_called_counted(self, panel):
+        self.look_at(panel, self.a_round_with(MoveView(0, Action.HIT, Action.DOUBLE, assumed=False)))
+        assert "You hit" in texts(panel) and "I doubled" in button_names(panel)
+
+    def test_each_hand_of_a_split_has_its_own(self, panel):
+        finished = replace(
+            a_round(3, ("8", "3", "10")),
+            hands=(cards("8", "3", "10", first_id=300), cards("8", "3", "9", first_id=310)),
+            moves=(
+                MoveView(0, Action.DOUBLE, Action.HIT, assumed=True),
+                MoveView(1, Action.HIT, Action.DOUBLE, assumed=True),
+            ),
+        )
+        self.look_at(panel, finished)
+        assert {"Left: I only hit", "Right: I doubled"} <= button_names(panel)
+        assert overflow(panel) == []
+        click(panel, "Right: I doubled")
+        assert panel.got == [SayMove(3, 1, Action.DOUBLE)]
+
+    def test_nothing_of_the_kind_where_the_cards_say_it_all(self, panel):
+        self.look_at(panel, a_round(3))
+        assert not {"I only hit", "I doubled", "I stood", "I surrendered"} & button_names(panel)
+
+    def test_it_goes_with_the_round_that_is_shown(self, panel):
+        newer = a_round(4, ("10", "7"))
+        older = self.a_round_with(MoveView(0, Action.DOUBLE, Action.HIT, assumed=True))
+        panel.render(sixteen_against_ten(past=(newer, older)))
+        click(panel, "Show the last round")
+        assert "I only hit" not in button_names(panel)
+        click(panel, "Older round")
+        assert "I only hit" in button_names(panel)
+        click(panel, "Back to this round")
+        assert "I only hit" not in button_names(panel)
+
+    def test_it_makes_room_while_a_card_is_being_added(self, panel):
+        self.look_at(panel, self.a_round_with(MoveView(0, Action.DOUBLE, Action.HIT, assumed=True)))
+        click(panel, "Add a card to Dealer")
+        assert "I only hit" not in button_names(panel)
+        assert overflow(panel) == []
+
+    def test_the_money_line_says_what_was_taken_and_leads_to_it(self, panel):
+        past = self.a_round_with(MoveView(0, Action.SURRENDER, Action.STAND, assumed=True), mine=("10", "6"))
+        lost = LastRound(-5.0, 10.0, assumed=Action.SURRENDER)
+        panel.render(sixteen_against_ten(past=(past,), last_round=lost))
+        assert "Surrender" in texts(panel) and "Last round" not in texts(panel)
+        assert overflow(panel) == []
+        QTest.mouseClick(panel.figures.last, LEFT_BUTTON)
+        assert "I stood" in button_names(panel)
+
+    def test_a_double_is_named_there_too(self, panel):
+        panel.render(sixteen_against_ten(past=(a_round(3),), last_round=LastRound(20.0, 10.0, Action.DOUBLE)))
+        assert "Doubled" in texts(panel)
+        panel.render(sixteen_against_ten(past=(a_round(3),), last_round=LastRound(10.0, 10.0)))
+        assert "Last round" in texts(panel) and "Doubled" not in texts(panel)

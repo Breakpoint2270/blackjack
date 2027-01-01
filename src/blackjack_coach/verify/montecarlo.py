@@ -5,7 +5,8 @@ means something. It works the way a real table does:
 
 1. the dealer's hole card is dealt first, face down;
 2. with a peeking dealer, deals where the dealer turns out to have blackjack are thrown away, because
-   the player would never have had this decision;
+   the player would never have had this decision. Where an early surrender is on offer the decision comes
+   before the look, so they count instead, as a lost bet;
 3. the player acts, drawing real cards without replacement;
 4. the dealer plays out the hand and bets are settled.
 
@@ -131,7 +132,7 @@ def _dealer_plays(up, hole, cards, left, hits_soft_17):
 
 @njit(nogil=True, cache=True)
 def _run(
-    unseen, up, hits_soft_17, peeks, natural, payout,
+    unseen, up, hits_soft_17, peeks, early, natural, payout,
     total, move, after,
     pair, others, max_hands, resplit_ok, one_card_only,
     n, seed,
@@ -158,6 +159,10 @@ def _run(
             hole = _draw(cards, left)
             left -= 1
             if (up == 1 and hole == 10) or (up == 10 and hole == 1):
+                if early:  # what the move is weighed against: it is never made, and the bet is lost
+                    s1 -= 1.0
+                    s2 += 1.0
+                    done += 1
                 continue  # dealer blackjack: the round is over before the player can act
 
         hands = 2 if pair else 1
@@ -230,6 +235,11 @@ def estimate_ev(
     ``unseen`` has this hand's extra cards removed; for split hands ``from_split`` is set.
     """
     if action is Action.SURRENDER:
+        if rules.surrender == "late" and not rules.dealer_peeks:
+            # Half the bet comes back, unless the dealer turns out to have blackjack.
+            completing = {1: q.unseen[9], 10: q.unseen[0]}.get(q.dealer_up, 0)
+            lost = _how_often(completing, sum(q.unseen), n, seed)
+            return _summary(-0.5 * (n - lost) - lost, 0.25 * (n - lost) + lost, n)
         return McEstimate(-0.5, 0.0, n)
     if action is Action.INSURANCE:
         raise ValueError("use estimate_insurance")
@@ -258,12 +268,14 @@ def estimate_ev(
         table = _reachable(q, policy, action, ask_at_start=True)
 
     natural = action is Action.STAND and not q.from_split and sorted(q.cards) == [1, 10]
+    two_cards = len(q.cards) == 2 and not q.from_split and sorted(q.cards) != [1, 10]
+    early = rules.surrender == "early" and two_cards
     seeds = np.random.SeedSequence(seed).generate_state(workers, np.uint32)
     shares = [n // workers + (i < n % workers) for i in range(workers)]
 
     def job(i: int) -> tuple[float, float]:
         return _run(
-            np.array(q.unseen, np.int64), q.dealer_up, rules.hit_soft_17, rules.dealer_peeks, natural,
+            np.array(q.unseen, np.int64), q.dealer_up, rules.hit_soft_17, rules.dealer_peeks, early, natural,
             rules.blackjack_payout, table.total, table.move, table.after, pair, q.hands_in_play - 1,
             rules.max_split_hands, resplit_ok, one_card_only, shares[i], int(seeds[i]),
         )  # fmt: skip
@@ -277,18 +289,19 @@ def estimate_ev(
 
 
 @njit(nogil=True, cache=True)
-def _run_insurance(tens, n_unseen, n, seed):
+def _how_often(wanted, n_unseen, n, seed):
+    """Of ``n`` draws from ``n_unseen`` cards, how many give one of the ``wanted`` ones?"""
     np.random.seed(seed)
-    wins = 0
+    found = 0
     for _ in range(n):
-        if np.random.randint(0, n_unseen) < tens:
-            wins += 1
-    return wins
+        if np.random.randint(0, n_unseen) < wanted:
+            found += 1
+    return found
 
 
 def estimate_insurance(unseen: Counts, n: int, seed: int) -> McEstimate:
     """Average result per unit staked on insurance (pays 2:1 when the hole card is a ten)."""
-    wins = _run_insurance(unseen[9], sum(unseen), n, seed)
+    wins = _how_often(unseen[9], sum(unseen), n, seed)
     return _summary(2.0 * wins - (n - wins), 4.0 * wins + (n - wins), n)
 
 

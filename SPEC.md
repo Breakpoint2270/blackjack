@@ -54,6 +54,10 @@ so in the final report; the integrator changes it.
 * `CardSeen.joins` says which hand a new player card lies on, and `HandsLayout` which cards form which hand. Two
   groups count as a split only if the first two cards of the round had equal value.
 * `NewRound` clears the table but keeps the count. `ShuffleSeen` puts every card back.
+* `RoundGoesOn` takes the last `NewRound` back: the table had not been cleared, something had only covered it. It names the
+  cards that are on the table still, under the numbers that they had before, and pairs of numbers for those that have been
+  counted a second time since. The second ones are taken back right after it with `CardRetracted`. The round goes on where
+  it was, with all that the user has typed or said since, unless they have ended it themselves.
 * Watching may begin in the middle of a round whose cards are known already: typed in, or seen before the table was
   chosen again or went out of sight. The first look hands over all cards on the table together. They are compared one by
   one with the known ones, and only new ones are counted. If it cannot be told whether it is still the same round,
@@ -80,6 +84,8 @@ warm_up(rules: Rules) -> None                                       # compile/lo
 * **Peek.** With `dealer_peeks` and an ace/ten up, everything is conditional on no dealer blackjack. That
   also shifts the next-card odds: P(next = r | no blackjack) = P(r) · P(no blackjack | r drawn) / P(no
   blackjack). Without a peek, a dealer blackjack takes doubled and split bets too.
+* **Surrender.** Late: given up after the peek; without a peek a dealer blackjack still takes the whole bet. Early:
+  always half the bet, and while it is on offer (the first decision) every EV is for before the peek.
 * **Split.** Each split hand is played by the best policy that sees only its own cards. With one split
   allowed the EV is exactly twice the EV of one such hand (the shoe is exchangeable). With resplits, handle
   the changing number of pair cards exactly or state and test the error bound. `verify/montecarlo.py`
@@ -191,11 +197,14 @@ have fewer than 11.
 
 **Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
-dropped frames, a mid-round redraw, hands cleared one by one, a misread that later corrects itself, and
-tables without any animation, where a hand is laid out anew from one picture to the next.
-`NewRound` when the table clears or is replaced by a fresh deal. Pure logic, testable without pixels. When a new deal
+dropped frames, a mid-round redraw, tables cleared hand by hand or card by card, a misread that later corrects
+itself, and tables without any animation, where a hand is laid out anew from one picture to the next.
+`NewRound` when the table clears or is replaced by a fresh deal, and `RoundGoesOn` if its cards turn up again after all. A
+card keeps its number for as long as the table is watched, also when it changes its seat: then it is taken back and
+reported again under the same number. Pure logic, testable without pixels. When a new deal
 brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
-names of suits, only whether two of them can be the same).
+names of suits, only whether two of them can be the same). Cards of equal rank may have been taken for one another, so
+they are judged together: do the suits of the known ones go with as many places as seem to be theirs?
 
 **When the table cannot be seen.** The simulator's window can be moved, dragged or minimised, and other windows can
 lie over it. What is seen at the chosen place then is not the table, so nothing may be concluded from it. Before a
@@ -288,8 +297,9 @@ apply_theme(app: QApplication)
 * **Missed cards:** every row (dealer, each of my hands, others) ends in a **+** that opens a picker with a key
   for every value; it stays open, the number keys add to the same place, **Take back** removes the last one and
   **Off table** only counts. **Last round** shows the finished rounds of the shoe, where cards can be added,
-  changed and removed; the count, the balance and the next bet are worked out again, the decision log is not
-  rewritten. A card added by hand to my hand or the dealer's and then seen in the same place counts once, and the
+  changed and removed; the count, the balance and the next bet are worked out again, and the logged decisions of
+  that round are replaced if they turn out otherwise. Where the cards leave two moves open (stand or surrender,
+  hit or double), the view says which one was counted and has a key for the other (`SayMove`). A card added by hand to my hand or the dealer's and then seen in the same place counts once, and the
   panel asks; among the other players both count until the user says they are one. A new shoe closes the picker.
 * **Question:** shown inside the panel, never as a pop-up that steals focus: the picture, the best guesses
   as one-click buttons, all ranks, "not a card". The same place asks "Did the shoe just shuffle?", "Is it still

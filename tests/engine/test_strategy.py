@@ -211,6 +211,27 @@ def test_the_edge_rises_by_about_half_a_percent_per_count():
     assert ((tables.variance > 1) & (tables.variance < 1.5)).all()
 
 
+def test_early_surrender_gives_up_the_published_hands():
+    """What to give up before the dealer looks, at a table without a hole card:
+    https://wizardofodds.com/games/blackjack/strategy/european/
+    """
+    rules = Rules(decks=6, surrender=SurrenderRule.EARLY, dealer_peeks=False)
+    chart = basic_strategy(rules)
+
+    def gives_up(cards, up):
+        q = HandQuery(cards, up, remove_cards(full_shoe(6), (*cards, up)))
+        return chart.choose(q) is Action.SURRENDER
+
+    against_an_ace = [(2, 3), (2, 4), (3, 4), (3, 3), (10, 2), (10, 3), (10, 4), (10, 5), (10, 6), (10, 7)]
+    against_an_ace += [(6, 6), (7, 7), (8, 8)]
+    against_a_ten = [(10, 4), (10, 5), (10, 6), (7, 7), (8, 8)]
+    assert [cards for cards in against_an_ace if not gives_up(cards, 1)] == []
+    assert [cards for cards in against_a_ten if not gives_up(cards, 10)] == []
+    for cards, up in (((2, 6), 1), ((6, 5), 1), ((10, 8), 1), ((1, 6), 1), ((10, 3), 10), ((10, 7), 10)):
+        assert not gives_up(cards, up), (cards, up)
+    assert not gives_up((6, 6), 10)
+
+
 def test_the_printed_chart():
     text = format_chart(basic_strategy(Rules(surrender=SurrenderRule.LATE, hit_soft_17=True)))
     rows = {line[:12].strip(): line[12:].split() for line in text.splitlines()[:-1]}

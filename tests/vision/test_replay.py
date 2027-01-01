@@ -9,12 +9,13 @@ from blackjack_coach.interfaces import (
     HandsLayout,
     NewRound,
     Rect,
+    RoundGoesOn,
     ShuffleSeen,
     Source,
     Zone,
 )
 from blackjack_coach.vision import replay
-from blackjack_coach.vision.mock.referee import Referee
+from blackjack_coach.vision.mock.referee import Referee, Score
 from blackjack_coach.vision.mock.scene import VisibleCard
 from blackjack_coach.vision.mock.timeline import Truth
 from blackjack_coach.vision.replay import Shoe, play, report
@@ -50,6 +51,14 @@ def test_the_command_says_pass_or_fail(monkeypatch, capsys):
     monkeypatch.setattr(replay, "is_clean", lambda score: False)
     assert replay.main(options) == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def test_a_card_that_counted_twice_for_a_moment_is_a_mistake_too():
+    """Nothing covers the table here. So no round may seem to be over before it is."""
+    assert replay.is_clean(Score(dealt=70, reported=70, rounds=5, rounds_found=5))
+    assert not replay.is_clean(Score(missed=1))
+    assert not replay.is_clean(Score(doubled=1))
+    assert not replay.is_clean(Score(rounds_torn=1))
 
 
 def test_the_shoes_differ_in_seats_depth_and_look():
@@ -131,10 +140,51 @@ def test_a_card_that_was_taken_back_and_reported_again_counts_once():
     match = Match()
     match.report_all()
     match.watch(2.0, CardRetracted(1))
-    match.report(4, match.queen, joins=2)
+    match.report(1, match.queen, joins=2)
     assert match.score("missed", "doubled") == (0, 0)
-    match.watch(3.0, CardRetracted(4))
+    match.watch(3.0, CardRetracted(1))
     assert match.score("missed") == (1,)
+
+
+@pytest.mark.parametrize("bit_by_bit", [False, True])
+def test_a_round_that_was_only_covered_is_torn_but_its_cards_count_once(bit_by_bit):
+    match = Match()
+    match.report_all()
+    match.watch(4.0, NewRound(4.0))
+    twice = ()
+    if bit_by_bit:
+        match.report(11, match.queen, t=5.0)
+        match.report(13, match.nine, t=5.1)
+        twice = ((11, 1), (13, 3))
+    match.watch(5.2, RoundGoesOn((1, 2, 3), twice), *(CardRetracted(i) for i, _ in twice))
+    ten = match.lying(4, "10", 540)
+    match.cards.append(ten)
+    match.watch(6.0, truth=[Truth(6.0, {"type": "card", "seq": 4, "round": 1})])
+    match.report(4, ten, t=6.1, joins=2)
+    match.watch(9.0, NewRound(9.0), truth=[Truth(9.0, {"type": "round_end"})])
+    names = ("missed", "doubled", "misread", "wrong_hand", "rounds_joined", "rounds_torn")
+    assert match.score(*names) == (0, 0, 0, 0, 0, 1)
+    assert match.score("rounds", "rounds_found", "reported") == (1, 1, 4)
+
+
+def test_a_round_that_is_said_to_go_on_although_it_does_not_is_noticed():
+    match = Match()
+    match.report_all()
+    match.watch(4.5, NewRound(4.5))
+    ace = match.lying(4, "A", 500, round=2)
+    match.cards = [ace]
+    match.watch(5.0, RoundGoesOn((1, 2, 3)))
+    match.report(4, ace, t=5.2)
+    assert match.score("rounds_joined") == (1,)
+
+
+def test_a_card_counted_twice_that_is_never_taken_back_is_noticed():
+    match = Match()
+    match.report_all()
+    match.watch(4.0, NewRound(4.0))
+    match.report(11, match.queen, t=5.0)
+    match.watch(5.2, RoundGoesOn((1, 2, 3)))
+    assert match.score("doubled") == (1,)
 
 
 def test_a_report_where_no_card_lies_is_a_phantom():

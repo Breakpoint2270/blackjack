@@ -12,7 +12,15 @@ from collections.abc import Callable, Iterator
 from fractions import Fraction
 from functools import cache
 
-from blackjack_coach.interfaces import Action, Counts, HandQuery, Rules, hand_total, legal_actions
+from blackjack_coach.interfaces import (
+    Action,
+    Counts,
+    HandQuery,
+    Rules,
+    SurrenderRule,
+    hand_total,
+    legal_actions,
+)
 
 type Results = dict[tuple[Fraction, bool], Fraction]  # (amount won, dealer had blackjack) -> chance
 
@@ -36,6 +44,17 @@ def without(shoe: Counts, *cards: int) -> Counts:
 
 def is_blackjack(a: int, b: int) -> bool:
     return {a, b} == {1, 10}
+
+
+def blackjack_chance(up: int, seen: Counts) -> Fraction:
+    """Chance that the hidden card gives the dealer blackjack."""
+    return sum((chance for hole, chance, _ in deals(seen) if is_blackjack(up, hole)), Fraction(0))
+
+
+def two_ways(no_blackjack: tuple[Fraction, Fraction], blackjack: tuple[Fraction, Fraction]) -> Results:
+    """Results from (amount won, chance) without and with a dealer blackjack. What cannot happen is left out."""
+    ways = {(no_blackjack[0], False): no_blackjack[1], (blackjack[0], True): blackjack[1]}
+    return {key: chance for key, chance in ways.items() if chance}
 
 
 def add(results: dict, key, chance: Fraction) -> None:
@@ -190,6 +209,10 @@ def whole_round(shoe: Counts, rules: Rules) -> Results:
                     act = no_blackjack if rules.dealer_peeks else Fraction(1)
                     for key, p in best_play((first, second), up, seen, rules).items():
                         add(rest, key, act * p)
+                # An early surrender is decided before anybody knows of a blackjack, so against all of the above.
+                if rules.surrender is SurrenderRule.EARLY and not natural and mean(rest) < Fraction(-1, 2):
+                    theirs = blackjack_chance(up, seen)
+                    rest = two_ways((Fraction(-1, 2), 1 - theirs), (Fraction(-1, 2), theirs))
                 for (won, blackjack), p in rest.items():
                     side = (Fraction(1) if blackjack else Fraction(-1, 2)) if insured else 0
                     add(results, (won + side, blackjack), deal * p)
@@ -203,8 +226,10 @@ def best_play(cards: tuple[int, int], up: int, seen: Counts, rules: Rules) -> Re
     options = []
     for action in legal_actions(HandQuery(cards, up, seen), rules):
         if action is Action.SURRENDER:
-            assert rules.dealer_peeks, "without a peek the result would depend on the hole card"
-            options.append({(Fraction(-1, 2), False): Fraction(1)})
+            if rules.surrender is SurrenderRule.LATE:  # an early one is weighed up in whole_round
+                # With a peek the dealer has no blackjack by now; without one it takes the whole bet after all.
+                theirs = Fraction(0) if rules.dealer_peeks else blackjack_chance(up, seen)
+                options.append(two_ways((Fraction(-1, 2), 1 - theirs), (Fraction(-1), theirs)))
         elif action is Action.SPLIT:
             assert rules.max_split_hands == 2
             options.append(split(cards[0], up, seen, rules, lambda count: False))

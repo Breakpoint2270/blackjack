@@ -139,7 +139,9 @@ def describe_rules(rules: Rules) -> str:
         f"blackjack pays {rules.blackjack_payout:g} to 1",
         f"{'double' if rules.double_after_split else 'no double'} after a split",
         f"at most {rules.max_split_hands} hand{'s' if rules.max_split_hands > 1 else ''}",
-        "surrender" if rules.surrender is SurrenderRule.LATE else "no surrender",
+        {SurrenderRule.NONE: "no surrender", SurrenderRule.LATE: "surrender"}.get(
+            rules.surrender, "early surrender"
+        ),
     ]
     if rules.double_rule is not DoubleRule.ANY:
         facts.append(f"doubling on {rules.double_rule} only")

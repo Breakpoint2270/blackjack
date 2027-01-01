@@ -33,7 +33,15 @@ from .sections import (
     TableView,
 )
 from .windows import ToolWindow
-from .wording import AdviceMemory, active_number, call_for, footer_status, guidance, insurance_line
+from .wording import (
+    AdviceMemory,
+    active_number,
+    call_for,
+    footer_status,
+    guidance,
+    insurance_line,
+    why_line,
+)
 
 PANEL_WIDTH = 300
 PANEL_HEIGHT = 692
@@ -85,6 +93,8 @@ class SidePanel(ToolWindow):
         self.past.older.connect(lambda: self._step(1))
         self.past.newer.connect(lambda: self._step(-1))
         self.past.back.connect(self._close_past)
+        self.past.command.connect(self.command)
+        self.figures.past_wanted.connect(self._open_past)
         self.odds.past_wanted.connect(self._open_past)
         self.picker.closed.connect(self._close_picker)
         self.adding.closed.connect(self._close_adding)
@@ -110,6 +120,7 @@ class SidePanel(ToolWindow):
             stale=stale,
             source=state.advice_source,
             guidance=guidance(state),
+            why=why_line(advice, state.true_count),
         )
         self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)
@@ -153,7 +164,8 @@ class SidePanel(ToolWindow):
         else:
             view = self.past
             ago, rounds = self._state.past.index(past), len(self._state.past)
-            height = self.past.show_round(past, ago=ago, rounds=rounds, chosen=chosen)
+            busy = self._adding or card is not None  # the pickers need the room
+            height = self.past.show_round(past, ago=ago, rounds=rounds, chosen=chosen, moves=not busy)
         view.setGeometry(0, y, PANEL_WIDTH, height)
         y += height
         parts = (self.odds, self.question, self.picker, self.adding)

@@ -40,6 +40,9 @@ DAS = Rules(double_after_split=True)
 FOUR_HANDS = Rules(max_split_hands=4)
 SURRENDER = Rules(surrender=SurrenderRule.LATE)
 NO_PEEK = Rules(dealer_peeks=False)
+EARLY = Rules(surrender=SurrenderRule.EARLY)
+NO_PEEK_LATE = Rules(dealer_peeks=False, surrender=SurrenderRule.LATE)
+NO_PEEK_EARLY = Rules(dealer_peeks=False, surrender=SurrenderRule.EARLY)
 
 FILLER = 7  # a card without a tag, for the part of the shoe that a round must not reach
 
@@ -106,6 +109,12 @@ def play(text: str, strategy: Strategy, running: int = 0, purse: float = np.inf)
         ("no splitting at all", Rules(max_split_hands=1), "8 6 8 T 2", -1),
         ("surrender costs half", SURRENDER, "T T 6 7", -0.5),
         ("surrender comes after the peek", SURRENDER, "T T 6 A", -1),
+        ("early surrender comes before the peek", EARLY, "T T 6 A", -0.5),
+        ("early surrender against an ace", EARLY, "T A 6 T", -0.5),
+        ("early surrender costs half", EARLY, "T T 6 7", -0.5),
+        ("no peek: late surrender is lost to a natural", NO_PEEK_LATE, "T T 6 A", -1),
+        ("no peek: late surrender otherwise costs half", NO_PEEK_LATE, "T T 6 7", -0.5),
+        ("no peek: early surrender keeps half", NO_PEEK_EARLY, "T T 6 A", -0.5),
         ("no surrender with three cards", SURRENDER, "6 T 4 7 6 9", -1),
         ("a pair given up", Rules(surrender=SurrenderRule.LATE, hit_soft_17=True), "8 A 8 7", -0.5),
         ("no peek: a dealer's natural beats 20", NO_PEEK, "T A T T", -1),
@@ -225,11 +234,14 @@ def referee(shoe: list[int], running: int, strategy: Strategy) -> tuple[float, i
         result = 1.0 if dealer_natural else -0.5
     if sorted((first, second)) == [1, 10]:
         return result + (0.0 if dealer_natural else rules.blackjack_payout), 4
+    early = rules.surrender is SurrenderRule.EARLY
+    if early and decide([first, second]) is Action.SURRENDER:
+        return result - 0.5, 4  # given up before the dealer looks
     if dealer_natural and rules.dealer_peeks:
         return result - 1.0, 4
     action = decide([first, second])
     if action is Action.SURRENDER:
-        return result - 0.5, 4
+        return result - (1.0 if dealer_natural else 0.5), 4  # without a peek a late one comes too late
     finished = []
     if action is Action.SPLIT:
         waiting, hands = [first, second], 2
@@ -278,6 +290,8 @@ RULES = [
     Rules(max_split_hands=4, resplit_aces=True, hit_split_aces=True, double_after_split=True, blackjack_payout=1.2),
     Rules(decks=1, max_split_hands=1, dealer_peeks=False, surrender=SurrenderRule.LATE, double_rule=DoubleRule.NINE_TO_ELEVEN),
     Rules(max_split_hands=3, resplit_aces=True, hit_soft_17=True),
+    Rules(decks=6, surrender=SurrenderRule.EARLY, double_after_split=True, max_split_hands=4),
+    Rules(decks=2, surrender=SurrenderRule.EARLY, dealer_peeks=False, hit_soft_17=True),
 ]  # fmt: skip
 
 

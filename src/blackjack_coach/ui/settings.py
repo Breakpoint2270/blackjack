@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import AppConfig
+from ..config import AppConfig, for_blackjacktrainer
 from ..interfaces import DoubleRule, Mode, SurrenderRule
 from . import theme
 
@@ -87,7 +87,11 @@ RULES: tuple[Field, ...] = (
     Choice(
         "rules.surrender",
         "Surrender",
-        ((SurrenderRule.NONE, "not offered"), (SurrenderRule.LATE, "late: half the bet back")),
+        (
+            (SurrenderRule.NONE, "not offered"),
+            (SurrenderRule.LATE, "late: half the bet back"),
+            (SurrenderRule.EARLY, "early: before the peek"),
+        ),
     ),
     Choice(
         "rules.double_rule",
@@ -127,6 +131,12 @@ MONEY: tuple[Field, ...] = (
         "I can sit out a round",
         note="Otherwise the smallest bet is suggested when the house has the edge.",
     ),
+    Switch(
+        "betting.advise_shuffle",
+        "When I play alone, tell me to leave a bad shoe",
+        note="Sitting out does not help where nobody else gets cards. A new shoe does.",
+    ),
+    Number("betting.shuffle_below", "Leave it when the true count is below"),
 )
 
 SCREEN: tuple[Field, ...] = (
@@ -301,6 +311,16 @@ class _Row:
         self.editor.setAccessibleName(field.label)
         self.editor.setFont(theme.font(14))
 
+    def fill(self, value: Any) -> None:
+        """Put a value in the editor, as if it had been chosen there."""
+        match self.field:
+            case Choice():
+                self.editor.setCurrentIndex(self._options.index(value))
+            case Switch():
+                self.editor.setChecked(value)
+            case Number(share=share):
+                self.editor.setText(format_number(100 * value if share else value))
+
     def read(self) -> Any:
         """The value in the editor. Raises ValueError with a message if it is not one."""
         match self.field:
@@ -367,13 +387,20 @@ class SettingsDialog(QDialog):
         self.save = QPushButton("Save", self, default=True)
         self.save.setObjectName("save")
         self.cancel = QPushButton("Cancel", self, autoDefault=False)
-        for button in (self.save, self.cancel):
+        self.trainer = QPushButton("blackjacktrainer.fyi's table", self, autoDefault=False)
+        self.trainer.setToolTip(
+            "Fill in 6 decks, dealer hits soft 17, double after split, late surrender, 3 to 2, "
+            "bets from 10 to 1,000. Nothing is kept until you press Save."
+        )
+        for button in (self.trainer, self.save, self.cancel):
             button.setFont(theme.font(14, theme.MEDIUM))
         self.save.clicked.connect(self.accept)
         self.cancel.clicked.connect(self.reject)
+        self.trainer.clicked.connect(self._fill_in_the_trainers_table)
 
         buttons = QHBoxLayout()
         buttons.setContentsMargins(18, 10, 18, 16)
+        buttons.addWidget(self.trainer)
         buttons.addStretch()
         buttons.addWidget(self.cancel)
         buttons.addWidget(self.save)
@@ -437,6 +464,13 @@ class SettingsDialog(QDialog):
             box.addWidget(_label(row.field.unit, page))
         box.addStretch()
         return box
+
+    def _fill_in_the_trainers_table(self) -> None:
+        chosen = for_blackjacktrainer(self.read()[0])
+        for key, row in self.rows.items():
+            if row.section == "rules" or key in ("betting.min_bet", "betting.max_bet"):
+                row.fill(getattr(getattr(chosen, row.section), row.name))
+        self._show(self.read()[1])
 
     # .. checking ..
 

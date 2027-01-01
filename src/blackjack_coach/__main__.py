@@ -57,6 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as problem:
         print(f"Blackjack Coach cannot write to its data folder: {problem}", file=sys.stderr)
         return 1
+    from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
     from .app.coach import Coach
@@ -66,12 +67,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setApplicationName("Blackjack Coach")
     app.setQuitOnLastWindowClosed(False)  # the windows hide while the table is being chosen
     apply_theme(app)
+    new_here = not paths.config_file().exists()
     config, problem = load_settings(paths.config_file())
     coach = Coach(config)
     quit_on_ctrl_c(app)
     coach.start(Mode.MANUAL if options.manual else Mode.SCREEN if options.screen else None)
     if problem:
         coach.notice(problem, Level.WARN)
+    if new_here:
+        QTimer.singleShot(0, coach, coach.first_start)
     try:
         return app.exec()
     finally:

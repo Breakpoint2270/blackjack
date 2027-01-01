@@ -19,6 +19,7 @@ from ...interfaces import (
     HandsLayout,
     NewRound,
     Rect,
+    RoundGoesOn,
     ShuffleSeen,
     TableEvent,
     Zone,
@@ -75,6 +76,9 @@ class Referee:
         self._card_of: dict[int, int] = {}  # event id -> physical card, 0 for none
         self._labels: dict[int, str] = {}  # event id -> label as it stands
         self._groups: list[list[int]] = []  # my hands of the current round, as event ids
+        #: Those of the last round, and how many cards were in a wrong one.
+        self._last_groups: tuple[list[list[int]], int] = [], 0
+        self._twice: set[int] = set()  # event ids of cards that had been reported before
         self._asked: set[int] = set()
         self._shuffles: list[float] = []
         self._shuffles_heard: list[float] = []
@@ -116,6 +120,8 @@ class Referee:
                     self._close_hands()
                     self._score.rounds_found += 1
                     self._fresh = True
+                case RoundGoesOn(twice=twice):
+                    self._go_on(t, dict(twice))
                 case ShuffleSeen(needs_confirmation=doubted):
                     (self._shuffles_doubted if doubted else self._shuffles_heard).append(t)
 
@@ -162,6 +168,7 @@ class Referee:
         if event.needs_confirmation:
             self._asked.add(event.card_id)
         if self._reports[number]:
+            self._twice.add(event.card_id)
             score.doubled += 1
             score.notes.append(f"{t:.1f} s: {truth.label}{truth.suit} (card {number}) reported again")
         elif number in self._dealt:
@@ -191,6 +198,25 @@ class Referee:
             self._reports[number].remove(card_id)
         self._groups = [g for g in ([i for i in g if i != card_id] for g in self._groups) if g]
 
+    def _go_on(self, t: float, first: Mapping[int, int]) -> None:
+        """The new round reported last was none. ``first``: the first number of each card that was counted twice."""
+        score = self._score
+        score.rounds_found -= 1
+        if self._fresh:  # otherwise the cards that were reported since have told it
+            score.rounds_torn += 1
+            score.notes.append(f"{t:.1f} s: new round reported in the middle of round {self._latest_round}")
+        score.doubled -= len(self._twice & first.keys())
+        groups, strays = self._last_groups
+        score.wrong_hand -= strays
+        for since in self._groups:
+            ids = [first.get(i, i) for i in since]
+            group = next((g for g in groups if not set(ids).isdisjoint(g)), None)
+            if group is None:
+                groups.append(ids)
+            else:
+                group += [i for i in ids if i not in group]
+        self._groups, self._last_groups, self._fresh = groups, ([], 0), False
+
     def _close_hands(self) -> None:
         """At the end of a round: were the cards of my hands kept apart rightly? Judged by rank."""
         reported = [Counter(self._labels[i] for i in group if self._card_of[i]) for group in self._groups]
@@ -210,7 +236,7 @@ class Referee:
             shown = " / ".join(" ".join(sorted(r.elements())) for r in reported)
             truth = " / ".join(" ".join(sorted(r.elements())) for r in real)
             self._score.notes.append(f"round {self._latest_round}: hands {shown} instead of {truth}")
-        self._groups = []
+        self._last_groups, self._groups = (self._groups, strays), []
 
     def unreported(self) -> list[int]:
         """Numbers of the cards that were dealt and never reported."""

@@ -75,6 +75,16 @@ def test_a_surrender_loses_half_the_bet() -> None:
     assert result(one(10, 6, surrendered=True), (10,), False, LATE) == -0.5
 
 
+def test_an_early_surrender_says_nothing_about_the_dealers_hidden_card() -> None:
+    """It comes before the dealer looks, so the round that shows no more may still have been a blackjack."""
+    early = Rules(surrender="early")
+    given_up = one(10, 6, surrendered=True)
+    assert result(given_up, (1,), False, early) == -0.5
+    assert result(given_up, (1,), True, early) is None  # did the insurance win?
+    assert result(given_up, (1,), True, LATE) == -1.0  # no: the dealer had looked
+    assert result(given_up, (1, 10), True, early) == 0.5  # half a bet lost, the insurance won
+
+
 def test_without_a_look_for_blackjack_it_takes_doubled_bets_too_and_late_surrender() -> None:
     no_peek = Rules(dealer_peeks=False, surrender="late")
     assert result(one(5, 6, 10, doubled=True), (10, 1), False, no_peek) == -2.0
@@ -181,6 +191,53 @@ def test_the_bet_of_a_round_is_the_one_suggested_when_it_began() -> None:
     assert money.stake == 25.0
     money.follow([lost()], S17)
     assert money.balance == 975.0
+    assert money.stake == 40.0
+
+
+def test_the_bet_of_a_round_holds_when_it_goes_on_after_a_window() -> None:
+    """The others have got cards, and I have not. Then something covers the table, which seems to be empty."""
+    money = money_with(offer=100.0)
+    money.round_is([7, 8])
+    money.round_is([])
+    money.offer(15.0)  # for what seems to be the next round
+    assert money.stake == 15.0
+
+    money.round_is([7, 8])
+    assert money.stake == 100.0
+    money.follow([dealing()], S17)
+    assert money.stake == 100.0
+
+
+def test_a_part_of_a_round_that_seemed_to_be_the_next_one_changes_no_bet() -> None:
+    money = money_with(offer=100.0)
+    money.round_is([7, 8])
+    money.offer(15.0)
+    money.round_is([17])  # the first of its cards that come to light again, which is counted a second time
+    assert money.stake == 15.0
+    money.round_is([7, 17, 8, 18])  # the numbers that they have had
+    assert money.stake == 100.0
+
+    money.offer(40.0)
+    money.round_is([19])
+    assert money.stake == 40.0
+
+
+def test_a_round_that_begins_anew_gets_the_newest_bet() -> None:
+    """Its first card was none, and has been taken back."""
+    money = money_with(offer=100.0)
+    money.round_is([7])
+    money.round_is([])
+    money.offer(40.0)
+    money.round_is([8])
+    assert money.stake == 40.0
+
+
+def test_a_card_that_was_counted_too_early_does_not_bring_its_bet_along() -> None:
+    """It was taken for one of the last round, and is the first of the next one."""
+    money = money_with(offer=100.0)
+    money.round_is([7, 8])
+    money.offer(40.0)
+    money.round_is([8])
     assert money.stake == 40.0
 
 
@@ -316,7 +373,7 @@ def test_a_named_bet_is_not_lost_when_its_round_is_taken_back_and_entered_again(
     money = money_with()
     money.follow([dealing(1)], S17)
     money.say(100.0)
-    money.follow([], S17)  # a wrong card was taken back, or a window covered the table
+    money.follow([], S17)  # a wrong card was taken back
     money.offer(30.0)
     money.follow([won(3)], S17)
 
@@ -333,14 +390,117 @@ def test_a_bet_named_for_the_next_round_outlasts_cards_that_were_taken_for_mine(
     assert money.balance == 1100.0
 
 
-def test_a_round_seen_again_keeps_the_bet_it_was_dealt_for() -> None:
+def test_a_round_entered_again_keeps_the_bet_it_was_dealt_for() -> None:
     money = money_with()
     money.follow([won(1)], S17)
-    money.follow([], S17)  # the window over the table made it look cleared
+    money.follow([], S17)
     money.offer(40.0)  # worked out from what was seen until then
     money.follow([won(3)], S17)
 
     assert money.balance == 1025.0
+
+
+def test_a_round_that_goes_on_keeps_its_bet_and_leaves_none_to_the_next_one() -> None:
+    """A window had covered it, and when its cards were counted a second time they seemed to be another round."""
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    money.offer(40.0)
+    money.follow([won(1), dealing(3)], S17)
+    assert money.stake == 40.0
+
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10,), open=True)], S17)
+    assert money.stake == 25.0
+    money.offer(60.0)
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10, 7)), dealing(5)], S17)
+    assert money.stake == 60.0 and money.balance == 1025.0
+
+
+@pytest.mark.parametrize("named_before", [False, True])
+def test_a_bet_named_for_cards_that_were_counted_a_second_time_is_that_of_their_round(named_before) -> None:
+    money = money_with()
+    money.follow([dealing(1)], S17)
+    if named_before:
+        money.say(50.0)
+    money.follow([won(1), dealing(3)], S17)
+    money.say(100.0)
+    money.follow([MyRound((1, 2, 3, 4), one(10, 9), (10, 7))], S17)
+    assert money.balance == 1100.0
+
+
+def test_the_bet_that_was_named_last_holds_whichever_cards_of_the_round_come_back() -> None:
+    money = money_with(offer=10)
+    money.say(5)
+    money.follow([MyRound((1, 2), one(10, 6), (10,), open=True)], S17)
+    money.follow([MyRound((2,), one(6), (10,), open=True)], S17)  # the first card was none of mine
+    money.say(75)
+    money.follow([MyRound((2, 1), one(6, 10), (10,), open=True)], S17)  # it was, after all
+    assert money.stake == 75
+
+
+def test_a_bet_named_for_the_next_round_is_still_for_that_one_when_the_present_one_goes_on() -> None:
+    """The table was covered, so the round seemed to be over, and the panel asked for the bet on the next one."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    money.follow([won(1)], S17)
+    money.say(50)
+    money.follow([won(1), dealing(3)], S17)  # the old cards, one after the other
+    money.follow([won(1), MyRound((3, 4, 5), one(10, 9, 2), (10,), open=True)], S17)
+    assert money.stake == 50
+
+    goes_on = MyRound((1, 2, 3, 4, 5), one(10, 9), (10,), open=True)
+    money.follow([goes_on], S17)
+    assert money.stake == 10
+    money.follow([goes_on], S17)
+    over = MyRound((1, 2, 3, 4, 5), one(10, 9), (10, 7))
+    money.follow([over], S17)
+    assert money.balance == 1010 and money.stake == 50
+    money.follow([over, dealing(6)], S17)
+    assert money.stake == 50
+    money.follow([over, lost(6), dealing(8)], S17)
+    assert money.stake == 10 and money.balance == 960
+
+
+def test_a_round_that_went_on_leaves_no_bet_behind_even_if_none_of_its_cards_count() -> None:
+    """I had taken back a 10 that the screen had found. Then a window covered the table, and the 10 was the first card
+    to come to light: it looked like a new round."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    over = MyRound((1, 2), one(10, 6), (10,))
+    money.offer(20)
+    money.follow([over, MyRound((9,), one(10), (), open=True)], S17)
+    money.follow([MyRound((1, 2), one(10, 6), (10,), open=True)], S17)  # it was the old one
+    money.follow([over], S17)
+    money.offer(25)
+    money.follow([over, MyRound((11,), one(10), (), open=True)], S17)
+    assert money.stake == 25
+
+
+def test_the_next_round_does_not_get_the_bet_of_a_card_that_was_never_its_own() -> None:
+    """The same again, and a second window covered the table before the next picture: the old round went on and seemed
+    to be over at once."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    over = MyRound((1, 2), one(10, 6), (10,))
+    money.follow([over, MyRound((9,), one(10), (), open=True)], S17)
+    money.follow([over], S17)
+    money.offer(25)
+    money.follow([over, MyRound((11,), one(10), (), open=True)], S17)
+    assert money.stake == 25
+
+
+def test_a_round_that_turns_out_to_be_two_leaves_the_later_one_the_bet_that_was_suggested() -> None:
+    """The table was chosen again, its cards seemed to be the same ones, and I say that they are not."""
+    money = Bankroll(1000, min_bet=10)
+    money.offer(20)
+    money.follow([MyRound((1, 2), one(10, 6), (9,), open=True)], S17)
+    money.say(50)
+    money.follow([MyRound((1, 2, 11, 12), one(10, 5), (9,), open=True)], S17)
+    assert money.stake == 50
+    first = MyRound((1, 2), one(10, 6), (9, 8))
+    money.follow([first, MyRound((11, 12), one(10, 5), (9,), open=True)], S17)
+    assert money.stake == 20 and money.last == LastRound(-50, 50)
+    money.follow([first, MyRound((11, 12), one(10, 5), (9, 8))], S17)
+    assert money.balance == 930
 
 
 def test_the_bet_of_a_round_that_was_never_mine_is_not_carried_to_another_one() -> None:
@@ -390,6 +550,11 @@ def test_an_answer_finds_its_round_although_its_cards_were_counted_anew() -> Non
     money.say(100.0, asked)
 
     assert money.stake == 100.0
+
+
+def test_a_dealer_with_three_cards_has_no_blackjack() -> None:
+    """One that was added afterwards stands at the end, so a 10 and an ace may seem to have come first."""
+    assert result(one(10, 8), (10, 1, 6), False, S17) == 1.0
 
 
 # -- What a round came to does not change afterwards --

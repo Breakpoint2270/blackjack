@@ -30,7 +30,6 @@ from blackjack_coach.interfaces import (
     AppCommand,
     Calibration,
     CardQuestion,
-    CardRetracted,
     CardSeen,
     CorrectCard,
     CountCard,
@@ -38,17 +37,21 @@ from blackjack_coach.interfaces import (
     LastRound,
     Level,
     Mode,
+    MoveView,
     NewRound,
     NextHand,
     PanelState,
     Rect,
     ReportAction,
+    RoundQuestion,
     Rules,
     SameCardQuestion,
+    SayMove,
     SetTarget,
     Shuffle,
     ShuffleSeen,
     StartNewRound,
+    SurrenderRule,
     Undo,
     Zone,
     full_shoe,
@@ -56,6 +59,8 @@ from blackjack_coach.interfaces import (
 from blackjack_coach.learning import CorrectionStore, decision_log
 from blackjack_coach.ui import SettingsDialog
 from blackjack_coach.vision.rows import look_at
+
+from .test_session import AT_ONCE, BIT_BY_BIT, a_window_passes
 
 TABLE = Calibration(Rect(1000, 300, 700, 500), (0.0, 0.0, 1.0, 0.4), (0.0, 0.5, 1.0, 1.0))
 ELSEWHERE = replace(TABLE, region=Rect(1000, 350, 700, 500))
@@ -176,6 +181,9 @@ def play(qtbot, home, monkeypatch):
     coaches = []
 
     def start(config=AppConfig(), mode=None, choose_table=lambda panel: None, **more):  # noqa: B008
+        # A question nobody answers would wait for ever: unless a test says otherwise, it is closed unanswered.
+        more.setdefault("ask_amount", lambda *_: None)
+        more.setdefault("ask_yes", lambda *_: False)
         coach = Coach(config, eyes=ToldEyes(), choose_table=choose_table, **more)
         coaches.append(coach)
         player = Player(qtbot, coach)
@@ -283,6 +291,23 @@ def test_a_finished_round_is_priced_and_written_down(play, home):
     hit, stand = decisions(home)
     assert (hit["situation"], hit["best"], hit["chosen"]) == ("hard 16", "stand", "hit")
     assert hit["ev_loss"] == pytest.approx(loss) and stand["ev_loss"] == 0
+
+
+def test_a_round_that_is_set_right_afterwards_is_logged_again(play, home):
+    player = play()
+    player.do(AddCard(6), AddCard(6), AddCard(5))  # 11 against a 6, and the panel says to double
+    state = player.do(AddCard(9), AddCard(10, Zone.DEALER), AddCard(7, Zone.DEALER), StartNewRound())
+    assert state.decisions_logged == 1 and state.ev_lost == 0
+    assert state.last_round.assumed is Action.DOUBLE
+    assert state.past[0].moves == (MoveView(0, Action.DOUBLE, Action.HIT, assumed=True),)
+    state = player.do(SayMove(1, 0, Action.HIT))
+    assert state.decisions_logged == 2 and state.ev_lost > 0.25
+    assert state.last_round.assumed is None
+    player.coach.close()
+    assert [(row["cards"], row["chosen"], row["chosen_from"]) for row in decisions(home)] == [
+        ("6,5", "hit", "reported"),
+        ("6,5,9", "stand", "inferred"),
+    ]
 
 
 def test_decisions_are_not_kept_if_the_user_does_not_want_it(play, home):
@@ -550,6 +575,108 @@ def test_new_rules_count_at_once_and_the_cards_stay(play):
     assert after.edge.edge != before.edge.edge
     player.files_written()
     assert load(paths.config_file()).rules.decks == 2
+
+
+def test_one_click_sets_up_the_trainers_table(play):
+    player = play()
+    player.do(AddCard(10), AddCard(7), AddCard(10))
+    after = player.do(AppCommand.TRAINER_RULES)
+    rules = player.coach.config.rules
+    assert (rules.decks, rules.hit_soft_17, rules.surrender) == (6, True, SurrenderRule.LATE)
+    assert after.cards_seen == 3 and after.cards_left == 6 * 52 - 3
+    assert after.status == "Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender."
+    assert "surrender" in [action.value for action in after.hands[0].advice.evs]
+    player.files_written()
+    assert load(paths.config_file()).rules == rules
+    assert load(paths.config_file()).betting.max_bet == 1000
+
+
+def test_setting_up_asks_for_the_balance_and_then_for_the_table(play):
+    asked, chosen = [], []
+
+    def amount(panel, question, value):
+        asked.append((question, value))
+        return 2500.0
+
+    player = play(ask_amount=amount, choose_table=lambda panel: chosen.append(True))
+    after = player.do(AppCommand.TRAINER_RULES)
+    assert asked == [("What is your balance at the table?", 10_000.0)]
+    assert after.balance == 2500 and chosen == [True]
+
+
+def test_a_table_that_is_chosen_already_is_not_asked_for_again(play):
+    chosen = []
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, choose_table=lambda panel: chosen.append(True))
+    player.do(AppCommand.TRAINER_RULES)
+    assert chosen == [] and player.coach.config.vision.calibration == TABLE
+
+
+@pytest.mark.parametrize(("answer", "decks"), [(True, 6), (False, 8)])
+def test_on_a_new_computer_the_trainers_table_is_offered_once(play, answer, decks):
+    asked = []
+
+    def yes(panel, question):
+        asked.append(question)
+        return answer
+
+    player = play(ask_yes=yes)
+    player.coach.first_start()
+    player.settled()
+    player.files_written()
+    assert len(asked) == 1 and "blackjacktrainer.fyi" in asked[0]
+    assert player.coach.config.rules.decks == decks
+    assert load(paths.config_file()).rules.decks == decks  # there are settings now, so it is not asked again
+
+
+def test_the_panel_says_when_the_cards_do_not_fit_the_settings(play):
+    player = play()
+    mine = AddCard(10, Zone.PLAYER), AddCard(9, Zone.PLAYER)
+    theirs = AddCard(6, Zone.DEALER), AddCard(1, Zone.DEALER), AddCard(5, Zone.DEALER)
+    after = player.do(*mine, *theirs, StartNewRound())
+    assert after.level is Level.WARN
+    assert after.status == "Round 1: the dealer hit a soft 17. Your settings say the dealer stands on it."
+    after = player.do(AppCommand.TRAINER_RULES)
+    assert "soft 17." not in after.status  # its table hits a soft 17
+
+
+def bad_shoe(rounds=3):
+    """Rounds in which only tens are dealt, to me alone: the true count falls below -1."""
+    cards = (
+        AddCard(10, Zone.PLAYER),
+        AddCard(10, Zone.DEALER),
+        AddCard(10, Zone.PLAYER),
+        AddCard(10, Zone.DEALER),
+    )
+    return [command for _ in range(rounds) for command in (*cards, StartNewRound())]
+
+
+def test_alone_at_a_bad_shoe_the_panel_says_to_shuffle(play):
+    player = play()
+    assert not player.do(*bad_shoe(1)).shuffle_now  # not bad enough yet
+    state = player.do(*bad_shoe(2))
+    assert state.true_count < -1 and state.shuffle_now
+    assert player.coach.panel.band.word.text() == "Shuffle"
+    assert not player.do(Shuffle()).shuffle_now
+
+
+def test_nor_does_it_wait_for_new_round(play):
+    """Typed cards stay on the table until the next one, which starts the next round."""
+    player = play()
+    state = player.do(*bad_shoe(3)[:-1])
+    assert state.round_done and state.true_count < -1 and state.shuffle_now
+    assert player.coach.panel.band.word.text() == "Shuffle"
+
+
+def test_not_with_others_at_the_table(play):
+    player = play()
+    state = player.do(*bad_shoe(2), AddCard(10, Zone.OTHER), *bad_shoe(1))
+    assert state.true_count < -1 and not state.shuffle_now
+
+
+def test_nor_when_it_is_not_wanted(play):
+    player = play(AppConfig(betting=BettingConfig(advise_shuffle=False)))
+    assert not player.do(*bad_shoe()).shuffle_now
 
 
 def test_other_ways_of_watching_start_it_anew(watching):
@@ -904,6 +1031,31 @@ def test_the_bet_written_down_is_the_one_shown_before_the_deal(watching):
     assert watching.sees(*cards).last_round.stake == shown
 
 
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_the_bet_stays_the_one_before_the_deal_if_a_window_covers_the_cards_of_the_others(watching, way):
+    """I have no card yet when that happens. The cards of the others have made the count worse since the deal began."""
+    shown = rich_shoe(watching).stake
+    others = [seen(2000 + n, label, Zone.OTHER) for n, label in enumerate(["10"] * 30 + ["A"] * 8)]
+    assert watching.sees(*others).stake == shown
+    for event in a_window_passes(*others, way=way):
+        state = watching.sees(event)
+    assert state.stake == shown and state.bet.stake != shown
+    assert watching.sees(seen(9000, "10")).stake == shown
+
+
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_also_if_i_say_under_the_window_that_the_shoe_was_shuffled(watching, way):
+    """By that the round gets another number."""
+    shown = rich_shoe(watching).stake
+    others = [seen(2000, "10", Zone.OTHER), seen(2001, "A", Zone.OTHER)]
+    watching.sees(*others, ShuffleSeen(2002.0, needs_confirmation=True, reason="x"))
+    covers, *goes_away = a_window_passes(*others, way=way)
+    watching.sees(covers)
+    assert watching.do(AnswerShuffle(True)).stake != shown
+    assert watching.sees(*goes_away).stake == shown
+    assert watching.sees(seen(9000, "10")).stake == shown
+
+
 def test_a_table_cleared_and_dealt_at_once_gets_the_bet_that_was_shown_before_it(watching):
     """Some tables take the old cards away only as they deal the new ones."""
     old = rich_shoe(watching).stake
@@ -927,16 +1079,20 @@ def test_a_named_bet_stays_with_a_card_taken_back_and_typed_again(play):
     assert state.last_round == LastRound(100.0, 100.0)
 
 
-def test_a_named_bet_stays_with_a_round_that_a_window_covered_for_a_while(play):
+@pytest.mark.parametrize("way", [AT_ONCE, BIT_BY_BIT])
+def test_the_bet_stays_with_a_round_that_a_window_covered_for_a_while(play, way):
     config = AppConfig(vision=VisionConfig(calibration=TABLE))
     player = play(config, Mode.SCREEN, ask_amount=told(100.0))
-    player.sees(seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    table = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "9"))
+    player.sees(*table)
     player.do(AppCommand.CHANGE_BET)
-    player.sees(NewRound(5.0))  # what is reported when the table is out of sight
-    again = (seen(4, "10"), seen(5, "10", Zone.DEALER), seen(6, "9"))
-    state = player.sees(CardRetracted(1), CardRetracted(2), CardRetracted(3), *again)
+    state = player.sees(*a_window_passes(*table, way=way))
+    assert state.stake == 100 and state.last_round is None
 
-    assert state.stake == 100
+    state = player.sees(seen(300, "7", Zone.DEALER), NewRound(400.0))
+    assert state.last_round == LastRound(100.0, 100.0)
+    state = player.sees(seen(401, "10"), seen(402, "10", Zone.DEALER), seen(403, "9"))
+    assert state.stake != 100
 
 
 @pytest.mark.parametrize("how", [AppCommand.MODE_SCREEN, AppCommand.CALIBRATE])
@@ -956,6 +1112,40 @@ def test_a_named_bet_stays_when_the_table_is_looked_at_anew(play, how):
     state = player.sees(seen(4, "8", Zone.DEALER))
 
     assert state.last_round == LastRound(100.0, 100.0) and state.balance == 10_100
+
+
+def test_a_round_that_is_another_one_after_all_has_a_bet_of_its_own(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN, ask_amount=told(50.0), choose_table=lambda panel: TABLE)
+    player.do(AppCommand.CHANGE_BET)  # for the round that comes now
+    player.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6"), seen(4, "8", Zone.DEALER))
+    player.do(AppCommand.CALIBRATE)
+    state = player.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"), first_look=True)
+    assert isinstance(state.question, RoundQuestion)
+    state = player.do(AnswerRound(False))
+    assert state.stake == 10 and state.last_round == LastRound(-50.0, 50.0) and state.balance == 9_950
+    state = player.sees(seen(4, "3"), seen(5, "10", Zone.DEALER), NewRound(6.0))
+    assert state.last_round == LastRound(-10.0, 10.0) and state.balance == 9_940
+    assert player.sees(seen(7, "7"), seen(8, "6", Zone.DEALER), seen(9, "2")).stake == 10
+
+
+@pytest.mark.parametrize("again", [(AppCommand.CALIBRATE,), (AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)])
+def test_a_named_bet_finds_its_round_on_a_table_that_a_window_had_covered_and_that_is_watched_anew(
+    play, again
+):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN, ask_amount=told(50.0), choose_table=lambda panel: TABLE)
+    lost = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6"), seen(4, "8", Zone.DEALER))
+    player.sees(*lost)
+    player.sees(*a_window_passes(*lost, way=BIT_BY_BIT, second=4), NewRound(70.0))
+    player.do(*again)
+    player.sees(first_look=True)
+    assert player.do(AppCommand.CHANGE_BET).stake == 50
+    state = player.sees(seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "K"))
+    assert state.stake == 50 and state.last_round == LastRound(-10.0, 10.0)
+    state = player.sees(seen(4, "9", Zone.DEALER), NewRound(80.0))
+    assert state.last_round == LastRound(-50.0, 50.0) and state.balance == 9_940
+    assert player.sees(seen(5, "7"), seen(6, "6", Zone.DEALER), seen(7, "2")).stake == 10
 
 
 def test_an_answer_given_after_the_next_round_is_dealt_still_goes_to_its_own_round(play):

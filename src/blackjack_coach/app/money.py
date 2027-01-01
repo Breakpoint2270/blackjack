@@ -10,11 +10,12 @@ that taking back a card, naming it right or answering a question about the shoe 
 
 from __future__ import annotations
 
+import itertools
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ..interfaces import LastRound, Rules, SurrenderRule, hand_total
+from ..interfaces import Action, LastRound, Rules, SurrenderRule, hand_total
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +36,8 @@ type Cards = tuple[tuple[int, ...], tuple[int, ...]]
 class MyRound:
     """A round in which I had cards."""
 
-    #: The ids of my cards, which tell the round apart from all others.
+    #: The ids of my cards, which tell the round apart from all others. Those that they have had before, or for a while,
+    #: are among them.
     ids: tuple[int, ...]
     hands: tuple[Played, ...]
     dealer: tuple[int, ...]
@@ -44,6 +46,8 @@ class MyRound:
     open: bool = False
     #: All of my cards in it were entered after it had ended.
     added_later: bool = False
+    #: A surrender or a double that is taken for granted: the cards do not show it, and the user has not said.
+    assumed: Action | None = None
 
 
 # -- What a round came to --
@@ -63,7 +67,7 @@ def result(hands: Sequence[Played], dealer: Sequence[int], insured: bool, rules:
         blackjack = _dealer_has_blackjack(dealer)
         if blackjack:
             total += 1.0  # half a bet, paid 2 to 1
-        elif len(dealer) >= 2 or (rules.dealer_peeks and any(_was_played(h) for h in hands)):
+        elif len(dealer) >= 2 or (rules.dealer_peeks and any(_was_played(h, rules) for h in hands)):
             total -= 0.5
         else:
             return None
@@ -101,7 +105,8 @@ def _hand_result(hand: Played, dealer: Sequence[int], rules: Rules) -> float | N
 
 
 def _dealer_has_blackjack(dealer: Sequence[int]) -> bool:
-    return len(dealer) >= 2 and {dealer[0], dealer[1]} == {1, 10}
+    """With more than two cards it is none, whatever the first two: one that was added later stands at the end."""
+    return len(dealer) == 2 and set(dealer) == {1, 10}
 
 
 def _could_have_blackjack(dealer: Sequence[int]) -> bool:
@@ -116,9 +121,10 @@ def _dealer_is_done(dealer: Sequence[int], rules: Rules) -> bool:
     return total > 17 or (total == 17 and not (soft and rules.hit_soft_17))
 
 
-def _was_played(hand: Played) -> bool:
-    """A move was made, which the dealer allows only after finding no blackjack."""
-    return len(hand.cards) > 2 or hand.from_split or hand.doubled or hand.surrendered
+def _was_played(hand: Played, rules: Rules) -> bool:
+    """A move was made, which the dealer allows only after finding no blackjack. An early surrender is none."""
+    surrendered = hand.surrendered and rules.surrender is not SurrenderRule.EARLY
+    return len(hand.cards) > 2 or hand.from_split or hand.doubled or surrendered
 
 
 # -- The balance --
@@ -134,14 +140,16 @@ class Asked:
 
 
 class Bankroll:
-    """Feed it the bet that is suggested before a round is dealt (``offer``) and the rounds that the game knows
-    (``follow``).
+    """Feed it the bet that is suggested before a round is dealt (``offer``), what cards are on the table
+    (``round_is``), and the rounds that the game knows (``follow``).
 
     ``counted``: the round that was counted last before the app was closed. It may still lie on the table when the
     app starts to watch again, and it must not be counted a second time.
 
-    A round is told apart from all others by the ids of my cards in it. These change when cards are taken back and
-    entered again, so the bet of a round that is gone is held ready for the one that takes its place.
+    A round is told apart from all others by the ids of my cards in it, of which no two rounds share one. These change
+    when cards are taken back and entered again, so the bet of a round that is gone is held ready for the one that takes
+    its place. And a round may turn out to be the one before it, which a window had only covered. Then that one has the
+    ids of both.
     """
 
     def __init__(self, balance: float, *, min_bet: float, counted: Cards | None = None) -> None:
@@ -154,8 +162,11 @@ class Bankroll:
         # What is known of a round, by the id of a card of mine in it.
         self._stakes: dict[int, float] = {}
         self._rules_of: dict[int, Rules] = {}  # those it is played by, which are the ones it is settled by
-        self._named: set[int] = set()  # those whose bet the user has named
-        self._offer = 0.0  # suggested for the next round, 0 to sit out
+        self._named: dict[int, int] = {}  # when the user has named the bet of it, as a running number
+        self._now = itertools.count()
+        self._named_before: set[int] = set()  # and those of a round that had not begun when they did
+        self._offer = 0.0  # suggested for the round on the table, or else for the next one; 0 to sit out
+        self._offers: dict[int, float] = {}  # for each round that has begun, by the id of its first card
         self._said: float | None = None  # what the user says the next round's bet is
         #: Bet and cards of a round that is gone, and whether the user had named the bet.
         self._taken_back: tuple[float, Cards, bool] | None = None
@@ -187,7 +198,7 @@ class Bankroll:
             if units is None and played.open:
                 continue
             stake = self._stake(played)
-            return LastRound(None if units is None else units * stake, stake)
+            return LastRound(None if units is None else units * stake, stake, played.assumed)
         return None
 
     @property
@@ -201,6 +212,17 @@ class Bankroll:
     def offer(self, stake: float) -> None:
         """The panel suggests this bet for the next round. 0: sit it out."""
         self._offer = stake
+
+    def round_is(self, ids: Sequence[int]) -> None:
+        """The round on the table has these cards, whoever got them: all the ids that they have had, in the order of the
+        deal. None: the next round has not begun.
+
+        I bet before the first card is dealt. So what was suggested then holds for the round, also if it seemed to be
+        over for a while because something covered the table.
+        """
+        if ids:
+            first = next((i for i in self._offers if i in ids), ids[0])
+            self._offer = self._offers.setdefault(first, self._offer)
 
     def about(self) -> Asked:
         """What a question about the bet is about right now."""
@@ -239,6 +261,8 @@ class Bankroll:
         """
         self._rules = rules
         self._look_for_the_old_round(rounds)
+        self._part_the_bets((*forgotten, *rounds))
+        self._free_the_bet_for_the_next_round((*forgotten, *rounds))
         self._hold_the_bets_of_rounds_gone((*forgotten, *rounds))
         for played in (*forgotten, *rounds):
             self._take_stake(played)
@@ -261,26 +285,55 @@ class Bankroll:
             self._loaded = None
         self._after_empty = False
 
+    def _part_the_bets(self, known: Sequence[MyRound]) -> None:
+        """A round may turn out to be two, when the user says that another one lay on the table. What is known of it holds
+        for the first. The other gets a bet like any round that begins."""
+        for played in self._rounds:
+            of_it = [r for r in known if not set(r.ids).isdisjoint(played.ids)]
+            for i in (i for other in of_it[1:] for i in other.ids):
+                for what in (self._stakes, self._named, self._rules_of):
+                    what.pop(i, None)
+
+    def _free_the_bet_for_the_next_round(self, known: Sequence[MyRound]) -> None:
+        """A round may turn out to be a part of the one before. What was named before it seemed to begin is still for the
+        next one."""
+        for played in known:
+            _, *parts = [r for r in self._rounds if not set(r.ids).isdisjoint(played.ids)] or [played]
+            for part in parts:
+                if self._named_before.isdisjoint(part.ids):
+                    continue
+                if self._said is None:
+                    self._said = self._stake(part)
+                for i in part.ids:
+                    self._named.pop(i, None)
+                    self._stakes.pop(i, None)
+
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
-        """A wrong card was taken back, or a window covered the table and its cards were counted anew."""
+        """A wrong card was taken back, or the user has entered the round anew."""
         ids = {i for played in known for i in played.ids}
+        present = {i for played in known if played.open for i in played.ids}
+        goes_on = any(not played.open and present.intersection(played.ids) for played in self._rounds)
         for played in self._rounds:
             if not ids.isdisjoint(played.ids):
                 continue
-            named = bool(self._named.intersection(played.ids))
+            named = self._named_last(played) is not None
             if named and played.open:
                 if self._said is None:
                     self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
-            else:
+            elif not (goes_on or played.open):
+                # Else it was a part of the round before, which is not over after all, or it has not been played yet:
+                # then what was suggested last holds.
                 self._taken_back = self._stake(played), _cards_of(played), named
 
     def _take_stake(self, played: MyRound) -> None:
-        stake = next((self._stakes[i] for i in played.ids if i in self._stakes), None)
+        # What the user has named holds, and of two such bets the newer one.
+        named = self._named_last(played)
+        stake = next((self._stakes[i] for i in (named, *played.ids) if i in self._stakes), None)
         if stake is None:
             taken_back, self._taken_back = self._taken_back, None
             if self._said is not None and not played.added_later:  # what was said is about a round to come
                 self._name(played, self._said)
-                self._said = None
+                self._named_before, self._said = set(played.ids), None
                 return
             # The same cards again are the same round, and what was bet on it has not changed. A round that is
             # being put right afterwards is known by the dealer's cards, which stay.
@@ -293,13 +346,18 @@ class Bankroll:
                 return
             # Cards of mine were dealt, so something was bet.
             stake = (taken_back[0] if again else self._offer) or self.min_bet
-        elif self._named.intersection(played.ids):
-            self._named.update(played.ids)
+        elif named is not None:
+            self._named.update(dict.fromkeys(played.ids, self._named[named]))
         self._stakes.update(dict.fromkeys(played.ids, stake))
 
     def _name(self, played: MyRound, stake: float) -> None:
         self._stakes.update(dict.fromkeys(played.ids, stake))
-        self._named.update(played.ids)
+        self._named.update(dict.fromkeys(played.ids, next(self._now)))
+        self._named_before.difference_update(played.ids)
+
+    def _named_last(self, played: MyRound) -> int | None:
+        """The card of mine in it that has the bet which the user named last."""
+        return max((i for i in played.ids if i in self._named), key=self._named.__getitem__, default=None)
 
     def _take_rules(self, played: MyRound, rules: Rules) -> None:
         """The present round follows the rules as they are now; one that is over keeps those it ended with."""

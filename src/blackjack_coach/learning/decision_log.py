@@ -27,7 +27,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -76,6 +76,7 @@ _COLUMNS = (
     "ev_loss", "chosen_from", "true_count", "from_split", "hands_in_play", "advice_source", "rules",
 )  # fmt: skip
 _INSERT = f"INSERT INTO decisions ({', '.join(_COLUMNS)}) VALUES ({', '.join(':' + c for c in _COLUMNS)})"
+_DELETE = "DELETE FROM decisions WHERE t = :t AND shoe = :shoe AND round = :round"
 
 type _Row = dict[str, Any]
 
@@ -192,7 +193,7 @@ class DecisionLog:
         self.path = Path(path)
         #: Decisions that could not be written so far, although it was tried: how many, and what they cost.
         self.waiting: tuple[int, float] = (0, 0.0)
-        self._inbox: queue.SimpleQueue[_Row | _Question | _Close] = queue.SimpleQueue()
+        self._inbox: queue.SimpleQueue[_Row | _Forget | _Question | _Close] = queue.SimpleQueue()
         self._closed = False
         self._gate = threading.Lock()  # nothing may enter the inbox after the _Close
         # A daemon, so that forgetting to close the log cannot keep the app from quitting.
@@ -202,6 +203,12 @@ class DecisionLog:
     def record(self, decision: DecisionRecord) -> None:
         """Queue one decision. Returns at once. Refuses (TypeError, ValueError) what is not a decision."""
         self._send(_to_row(decision))
+
+    def forget(self, t: float, shoe: int, round: int) -> None:
+        """Take out the decisions of a round that were recorded with the time ``t``, because the round has turned out
+        otherwise. Returns at once. ``record`` what takes their place afterwards.
+        """
+        self._send(_Forget(t, shoe, round))
 
     def summary(self) -> DecisionSummary:
         return self._ask(summarise)
@@ -223,7 +230,7 @@ class DecisionLog:
                 self._inbox.put(_Close())
         self._thread.join()
 
-    def _send(self, message: _Row | _Question) -> None:
+    def _send(self, message: _Row | _Forget | _Question) -> None:
         with self._gate:
             if self._closed:
                 raise ValueError("the decision log is closed")
@@ -239,17 +246,27 @@ class DecisionLog:
     def _work(self) -> None:
         file = _LogFile(self.path)
         unsaved: list[_Row] = []
+        gone: list[_Forget] = []  # still to be taken out of the file
         in_trouble = False
         give_up_at = math.inf
         while time.monotonic() < give_up_at:
-            messages = self._next_messages(timeout=RETRY_S if unsaved else None)
-            unsaved += [m for m in messages if isinstance(m, dict)]
+            messages = self._next_messages(timeout=RETRY_S if unsaved or gone else None)
+            for message in messages:
+                if isinstance(message, dict):
+                    unsaved.append(message)
+                elif isinstance(message, _Forget):
+                    unsaved = [row for row in unsaved if not message.covers(row)]
+                    gone.append(message)
             if any(isinstance(m, _Close) for m in messages):
                 # Whatever has kept it from writing for a while will not be over in a few seconds.
                 give_up_at = time.monotonic() + (RETRY_S if in_trouble else CLOSE_PATIENCE_S)
-            if unsaved:
+            if unsaved or gone:
                 try:
-                    file.save(unsaved)
+                    if gone:
+                        file.delete(gone)
+                        gone = []
+                    if unsaved:
+                        file.save(unsaved)
                     unsaved = []
                     in_trouble = False
                 except Exception as problem:  # whatever it is: others wait for this thread's answers
@@ -262,13 +279,15 @@ class DecisionLog:
             for message in messages:
                 if isinstance(message, _Question):
                     message.reply(file)
-            if give_up_at < math.inf and not unsaved:
+            if give_up_at < math.inf and not unsaved and not gone:
                 break
         file.close()
+        if gone:
+            log.warning("Could not take what has turned out otherwise out of %s", self.path)
         if unsaved:
             self._rescue(unsaved)
 
-    def _next_messages(self, timeout: float | None) -> list[_Row | _Question | _Close]:
+    def _next_messages(self, timeout: float | None) -> list[_Row | _Forget | _Question | _Close]:
         """Sleep until something arrives (or the timeout), then take all there is: one write for many."""
         messages = []
         try:
@@ -293,6 +312,18 @@ class DecisionLog:
 
 class _Close:
     """The last message."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Forget:
+    """Which decisions are to be taken out again."""
+
+    t: float
+    shoe: int
+    round: int
+
+    def covers(self, row: _Row) -> bool:
+        return (row["t"], row["shoe"], row["round"]) == (self.t, self.shoe, self.round)
 
 
 class _Question:
@@ -323,6 +354,9 @@ class _LogFile:
     def save(self, rows: list[_Row]) -> None:
         """Write all rows or none."""
         self.run(lambda db: db.executemany(_INSERT, rows), writing=True)
+
+    def delete(self, gone: list[_Forget]) -> None:
+        self.run(lambda db: db.executemany(_DELETE, [asdict(f) for f in gone]), writing=True)
 
     def run[T](self, work: Callable[[sqlite3.Connection], T], *, writing: bool = False) -> T:
         try:

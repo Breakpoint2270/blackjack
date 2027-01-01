@@ -1648,13 +1648,47 @@ def test_without_test_me_nothing_is_held_back(play):
 
 def test_the_menu_turns_test_me_on_and_off_and_it_is_remembered(play, home):
     player = play()
+    assert player.do(AppCommand.TEST_ME).test_me
     sixteen(player)
-    state = player.do(AppCommand.TEST_ME)
-    assert state.test_me and state.hands[0].hidden
+    assert player.settled().hands[0].hidden
     player.files_written()
     assert load(paths.config_file()).ui.test_me
     state = player.do(AppCommand.TEST_ME)
     assert not state.test_me and not state.hands[0].hidden
+
+
+def test_a_hand_whose_best_move_i_have_seen_is_not_asked_about(play, home):
+    player = play()
+    sixteen(player)
+    state = player.do(AppCommand.TEST_ME)
+    assert state.test_me and not state.hands[0].hidden
+    assert not player.do(AddCard(5, Zone.OTHER)).hands[0].hidden  # still the same hand
+    state = player.do(ReportAction(Action.STAND), AddCard(4, Zone.PLAYER))
+    assert state.score == (0, 0), "that was a move and no answer"
+    player.do(Undo(), Undo(), ReportAction(Action.HIT))
+    state = player.do(AddCard(2, Zone.PLAYER))
+    assert state.hands[0].hidden, "this is a new question"
+    assert player.do(AnswerMove(Action.STAND)).score[1] == 1
+
+
+def test_nor_after_a_short_look_at_it(play):
+    player = play(TESTING)
+    sixteen(player)
+    assert player.settled().hands[0].hidden
+    player.do(AppCommand.TEST_ME)
+    assert not player.do(AppCommand.TEST_ME).hands[0].hidden
+
+
+def test_what_was_in_view_when_i_turned_test_me_on_is_taken_as_done(play, home):
+    """The best move has been on show, so a move that the cards do not show is taken to be that one."""
+    eleven_against_6 = AddCard(6), AddCard(6), AddCard(5)
+    player = play()
+    player.do(*eleven_against_6)
+    player.do(AppCommand.TEST_ME)
+    player.do(AddCard(5, Zone.OTHER))  # the maths starts anew
+    player.do(AddCard(10, Zone.PLAYER), AddCard(10, Zone.DEALER), AddCard(8, Zone.DEALER), StartNewRound())
+    player.coach.close()
+    assert [row["chosen"] for row in decisions(home)] == ["double"]
 
 
 # -- the session report ------------------------------------------------------------------------------

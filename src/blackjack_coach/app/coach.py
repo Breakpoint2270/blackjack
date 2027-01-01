@@ -225,6 +225,8 @@ class Coach(QObject):
         self.quiz = Quiz()
         #: Test me: the last answer, as long as it is not known whether it was right.
         self._word: tuple[Question, HandQuery, Action] | None = None
+        #: The hands whose best move the user has seen on the panel. Test me does not ask about them any more.
+        self._on_show: set[Question] = set()
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
         #: What is on file for each round, to be taken out again if the round turns out otherwise.
@@ -401,7 +403,7 @@ class Coach(QObject):
         if query is None or not self.config.ui.test_me:
             return False
         asked = self._question(hand, query.cards)
-        if not self.quiz.answer(asked, query, action, self.config.rules):
+        if asked in self._on_show or not self.quiz.answer(asked, query, action, self.config.rules):
             return False
         self._word = asked, query, action
         self._weigh_my_word()
@@ -912,15 +914,18 @@ class Coach(QObject):
         queries = session.queries()
         for query in sorted(queries, key=lambda n: n != mine):  # the hand being played comes first
             brain.about_hand(queries[query])
-        said = {n: self.quiz.said(self._question(n, query.cards)) for n, query in queries.items()}
+        asked = {n: self._question(n, query.cards) for n, query in queries.items()}
+        tested = {n: q for n, q in asked.items() if self.config.ui.test_me and q not in self._on_show}
         hands = session.hand_views(
             self._advice,
             lambda query: brain.about_hand(query) is None,
-            said if self.config.ui.test_me else {},
+            {n: self.quiz.said(q) for n, q in tested.items()},
         )
         if self.config.ui.test_me:
             self.quiz.judge(self._advice)
             hands = tuple(self._ask_first(hands))
+        else:
+            self._on_show = {q for n, q in asked.items() if hands[n].advice or q in self._on_show}
         edge, edge_pending, bet = self._next_round()
         questions = session.questions()
         self._status = level, status = self._find_status()
@@ -972,7 +977,8 @@ class Coach(QObject):
             if hand.status == "waiting":
                 yield replace(hand, guess=self.quiz.split(asked, halves))
             else:
-                hidden = hand.status == "playing" and self.quiz.said(asked) is None
+                known = asked in self._on_show or self.quiz.said(asked) is not None
+                hidden = hand.status == "playing" and not known
                 yield replace(hand, hidden=hidden, guess=self.quiz.guess(asked))
 
     def _should_shuffle(self) -> bool:

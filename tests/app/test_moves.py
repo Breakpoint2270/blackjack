@@ -394,6 +394,121 @@ class TestASecondWord:
         assert hands(s) == (Played((10, 6)),)
 
 
+class TestAMoveThatTheTableDoesNotShow:
+    """I have said what I do, and then did something else: no card came, or no second hand."""
+
+    PAIR = (seen(1, "8"), seen(2, "10", Zone.DEALER), seen(3, "8"))
+
+    @pytest.mark.parametrize("said", [Action.HIT, Action.DOUBLE])
+    def test_without_a_card_i_stood(self, said):
+        s = play(screen(LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "2"), ReportAction(said))
+        play(s, seen(4, "7", Zone.DEALER), NewRound(9.0))
+        assert hands(s) == (Played((10, 2)),)
+        assert s.past_rounds()[0].moves == (MoveView(0, Action.STAND, Action.SURRENDER, assumed=True),)
+        assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.STAND, "inferred")]
+
+    def test_a_card_that_was_missed_shows_that_it_was_so_after_all(self):
+        s = play(screen(LATE), seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "2"))
+        play(s, ReportAction(Action.HIT), seen(4, "7", Zone.DEALER), NewRound(9.0))
+        play(s, AddCard(5, Zone.PLAYER, round=1))
+        assert hands(s) == (Played((10, 2, 5)),)
+        assert [(r.cards, r.chosen, r.chosen_from) for r in priced(s)] == [
+            ((10, 2), Action.HIT, "reported"),
+            ((10, 2, 5), Action.STAND, "inferred"),
+        ]
+
+    def test_as_long_as_the_dealer_has_not_played_the_card_may_still_come(self):
+        """Nothing was seen of the end of this round, so there is only my word."""
+        s = play(sixteen(), ReportAction(Action.HIT), StartNewRound())
+        assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.HIT, "reported")]
+
+    def test_a_pair_that_was_not_split_but_stood_on(self):
+        s = play(screen(LATE), *self.PAIR, ReportAction(Action.SPLIT), seen(4, "7", Zone.DEALER))
+        play(s, NewRound(9.0))
+        assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.STAND, "inferred")]
+
+    def test_a_pair_that_was_not_split_but_hit(self):
+        s = play(screen(LATE), *self.PAIR, ReportAction(Action.SPLIT), seen(4, "3"))
+        play(s, seen(5, "7", Zone.DEALER), NewRound(9.0))
+        assert [(r.cards, r.chosen, r.chosen_from) for r in priced(s)] == [
+            ((8, 8), Action.HIT, "inferred"),
+            ((8, 8, 3), Action.STAND, "inferred"),
+        ]
+
+    def test_four_cards_do_not_show_that_i_did_not_split(self):
+        """Then the split may have gone unnoticed."""
+        s = play(screen(LATE), *self.PAIR, ReportAction(Action.SPLIT), seen(4, "3"), seen(5, "9"))
+        play(s, seen(6, "7", Zone.DEALER), NewRound(9.0))
+        first, *_ = priced(s)
+        assert (first.chosen, first.chosen_from) == (Action.SPLIT, "reported")
+
+    @pytest.mark.parametrize("said", [Action.HIT, Action.STAND, Action.DOUBLE, Action.SURRENDER])
+    def test_a_pair_that_was_split_after_all(self, said):
+        s = play(screen(LATE), *self.PAIR, ReportAction(said), HandsLayout(((1,), (3,))))
+        play(s, seen(4, "10", joins=1), seen(5, "9", joins=3))
+        assert len(s.queries()) == 2
+        play(s, seen(6, "7", Zone.DEALER), NewRound(9.0))
+        assert [(r.cards, r.chosen) for r in priced(s)] == [
+            ((8, 8), Action.SPLIT),
+            ((8, 10), Action.STAND),
+            ((8, 9), Action.STAND),
+        ]
+        assert hands(s) == (Played((8, 10), from_split=True), Played((8, 9), from_split=True))
+
+    def test_also_a_split_hand_that_i_had_said_i_stood_on(self):
+        s = play(screen(AGAIN), *self.PAIR, HandsLayout(((1,), (3,))), seen(4, "8", joins=1))
+        play(s, ReportAction(Action.STAND), HandsLayout(((1,), (4,), (3,))), seen(5, "3", joins=1))
+        assert s.queries()[0].cards == (8, 3)
+        play(s, seen(6, "7", Zone.DEALER), NewRound(9.0))
+        assert [r.chosen for r in priced(s, rules=AGAIN)][:2] == [Action.SPLIT, Action.SPLIT]
+
+
+#: A table where a hand can be split again and doubled after it.
+AGAIN = Rules(double_after_split=True, max_split_hands=4)
+
+
+class TestTheLeftHandIsSplitAgainAfterTheRightOneWasPlayed:
+    """Then the right one is the third hand, and it had been the second when it was played."""
+
+    SPLIT = (seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1,), (3,))))
+    END = (seen(20, "10", Zone.DEALER), seen(21, "10", Zone.DEALER), NewRound(30.0))
+
+    def test_a_double_that_was_advised_is_one_on_every_hand(self):
+        s = play(screen(AGAIN), *self.SPLIT, seen(4, "3", joins=3))
+        told(s, Action.DOUBLE)
+        play(s, seen(5, "10", joins=3), seen(6, "8", joins=1), HandsLayout(((1,), (6,), (3, 4, 5))))
+        play(s, seen(7, "2", joins=6))
+        told(s, Action.DOUBLE)
+        play(s, seen(8, "9", joins=6), seen(9, "5", joins=1), *self.END)
+        assert [(h.cards, h.doubled) for h in hands(s)] == [
+            ((8, 5), False),
+            ((8, 2, 9), True),
+            ((8, 3, 10), True),
+        ]
+        assert [(m.hand, m.counted) for m in s.past_rounds()[0].moves] == [
+            (1, Action.DOUBLE),
+            (2, Action.DOUBLE),
+        ]
+        assert [(r.hand, r.cards, r.chosen) for r in priced(s, rules=AGAIN)] == [
+            (0, (8, 8), Action.SPLIT),
+            (0, (8, 8), Action.SPLIT),
+            (0, (8, 5), Action.STAND),
+            (1, (8, 2), Action.DOUBLE),
+            (2, (8, 3), Action.DOUBLE),
+        ]
+
+    def test_a_card_beats_my_word_about_the_hand_that_gets_it_only(self):
+        s = play(screen(AGAIN), *self.SPLIT, seen(4, "9", joins=3), ReportAction(Action.STAND))
+        play(s, seen(6, "8", joins=1), ReportAction(Action.SPLIT), HandsLayout(((1,), (6,), (3, 4))))
+        play(s, seen(7, "10", joins=6), ReportAction(Action.STAND), seen(8, "5", joins=6))
+        play(s, seen(9, "10", joins=1), *self.END)
+        assert [(r.hand, r.cards, r.chosen) for r in priced(s, rules=AGAIN)][2:] == [
+            (0, (8, 10), Action.STAND),
+            (1, (8, 10), Action.HIT),
+            (2, (8, 9), Action.STAND),
+        ]
+
+
 class TestTheBestMoveWasKeptFromMe:
     """Test me. What I have not been shown says nothing about what I did."""
 

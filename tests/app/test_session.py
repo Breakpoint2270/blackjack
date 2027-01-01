@@ -797,6 +797,12 @@ class TestDecisionLog:
         )
         assert got[0].ev_loss == pytest.approx(0.04)
 
+    def test_insurance_that_is_said_twice_is_taken_once(self):
+        twice = (ReportAction(Action.INSURANCE), ReportAction(Action.INSURANCE))
+        s = play(manual(), 10, 1, 6, *twice, 4, StartNewRound())
+        got = records(s, {**self.HIT_IS_BEST, Action.INSURANCE: -0.08})
+        assert [r.chosen for r in got] == [Action.INSURANCE, Action.HIT, Action.STAND]
+
     def test_unreported_insurance_is_assumed_to_follow_the_advice(self):
         s = play(manual(), 10, 1, 6, 4, StartNewRound())
         got = records(s, {**self.HIT_IS_BEST, Action.INSURANCE: -0.08})

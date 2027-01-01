@@ -1,5 +1,5 @@
 $ python -m blackjack_coach.verify.moving_cards --processes 4
-commit 70995ee, started 2027-01-01 05:46:29 UTC
+commit eb550ba, started 2027-01-01 12:01:21 UTC
   not right: Result(table=Table(seed=4900014, kind=Kind(name='stops for 0.4 s on the way', stops=0.4, drawn=0.0, taken=15.0), rounds=4), dealt=34, missed=0, too_many=1, questions=0)
   not right: Result(table=Table(seed=4900020, kind=Kind(name='stops for 0.4 s on the way', stops=0.4, drawn=0.0, taken=15.0), rounds=4), dealt=21, missed=0, too_many=5, questions=0)
   not right: Result(table=Table(seed=4900025, kind=Kind(name='stops for 0.15 s on the way', stops=0.15, drawn=0.0, taken=15.0), rounds=4), dealt=33, missed=0, too_many=7, questions=0)
@@ -14,4 +14,4 @@ drawn 12 times a second: count right at 10 of 10 tables; 289 cards, 0 missed, 0 
 watched 5 times a second: count right at 10 of 10 tables; 302 cards, 0 missed, 0 counted twice or made up; 0 questions
 all together: count right at 54 of 60 tables; 1973 cards, 2 missed, 16 counted twice or made up; 3 questions
 FAIL: a card was counted twice or made up, or more than 1 in 100 was missed
-exit code 1, finished 2027-01-01 05:51:49 UTC
+exit code 1, finished 2027-01-01 12:07:21 UTC

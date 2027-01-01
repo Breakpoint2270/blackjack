@@ -1,5 +1,5 @@
 $ python -m blackjack_coach.verify.moved_window --processes 4
-commit 70995ee, started 2027-01-01 05:51:49 UTC
+commit eb550ba, started 2027-01-01 12:07:21 UTC
   not right all the time: Result(table=Table(seed=4800009, mishap='the simulator started later', rounds=3, animated=True), dealt=32, counted=29, right=False, happened=7, compared=1, wrong=1, questions=0)
   not right all the time: Result(table=Table(seed=4800028, mishap='another window over it at first', rounds=3, animated=True), dealt=24, counted=24, right=True, happened=7, compared=5, wrong=4, questions=0)
   not right all the time: Result(table=Table(seed=4800070, mishap='moved', rounds=3, animated=False), dealt=14, counted=14, right=True, happened=3, compared=4, wrong=1, questions=0)
@@ -16,4 +16,4 @@ another window over it at first, 72 times: count right at the end of 9 of 10 tab
 the simulator started later, 65 times: count right at the end of 9 of 10 tables; 208 cards, 3 missing, 0 too many; count and place wrong 1 of 17 times in between; 0 questions
 all together, 642 times: count right at the end of 98 of 100 tables; 2,374 cards, 3 missing, 1 too many; count and place wrong 8 of 213 times in between; 0 questions
 FAIL: the count or the place of a table was wrong
-exit code 1, finished 2027-01-01 06:02:35 UTC
+exit code 1, finished 2027-01-01 12:17:40 UTC

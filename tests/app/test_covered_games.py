@@ -119,7 +119,8 @@ def deal(dice: random.Random, seats: list[int]) -> Iterator[str]:
         return table()
 
     def table() -> str:
-        places = [460] if len(mine) == 1 else [200, 560]
+        # Even a hand of six cards must not reach the other one.
+        places = [460] if len(mine) == 1 else [20, 560]
         cards = [
             f"{c}p@{x + step * n},400"
             for x, hand in zip(places, mine, strict=True)

@@ -422,7 +422,7 @@ class Tracker:
             for c, d in explained.doubted.items()
             if d is r.latest and (r in ready or c.hidden > r.pictures + 1)
         ]
-        moves, unclear = self._lone_moves(ready, still_there)
+        moves, unclear = self._lone_moves(ready, still_there, alike)
         new = [r for r in ready if r not in moves.values() and r not in unclear]
         if self._table_vanished:
             new = ready  # nothing of it is back, so what comes now is not one of the old cards that has moved
@@ -455,7 +455,7 @@ class Tracker:
             if doubted is not None and doubted in self._cards():
                 events += self._second_thoughts(doubted, reading, t)
             elif doubted is None or not self._is_leftover(doubted):
-                events.append(self._count(reading, t))
+                events.append(self._count(reading, t, alike))
                 counted = True
         if counted and self._last_round:
             self._note_covered(self._last_round, covered)
@@ -1377,7 +1377,7 @@ class Tracker:
     # .. single cards that moved ..
 
     def _lone_moves(
-        self, readings: list[_Reading], still_there: StillThere | None
+        self, readings: list[_Reading], still_there: StillThere | None, alike: Alike | None
     ) -> tuple[dict[_Card, _Reading], list[_Reading]]:
         """Known cards that are gone from their places and lie somewhere else now.
 
@@ -1393,8 +1393,13 @@ class Tracker:
         for n, card in enumerate(cards):
             taken = self._is_taken(card)
             for m, reading in enumerate(readings):
-                # What lay elsewhere while the card was still at its place is not the card that has moved there.
-                if self._reads_like(reading, card) and card.seen_at - reading.since <= _AT_ONCE:
+                # What lay elsewhere while the card was still at its place is not the card that has moved there. Nor is
+                # what has another suit.
+                if (
+                    self._reads_like(reading, card)
+                    and card.seen_at - reading.since <= _AT_ONCE
+                    and not _is_another(card, reading.latest, self._cards(card.zone), alike)
+                ):
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
                     if moved and (taken is None or self._is_nearer(card, reading)):
@@ -1762,7 +1767,7 @@ class Tracker:
 
     # .. new cards ..
 
-    def _count(self, reading: _Reading, t: float) -> CardSeen:
+    def _count(self, reading: _Reading, t: float, alike: Alike | None) -> CardSeen:
         self._readings.remove(reading)
         label, confidence = self._best(reading)
         latest = reading.latest
@@ -1792,6 +1797,14 @@ class Tracker:
             there_since=reading.since,
             still=len(reading.lately) - 1,
         )
+        for other in self._cards(card.zone) if alike is not None else ():
+            # Of two equal ranks the new one may have been taken for the old one, and now that one seems to be new.
+            if (
+                other.label == label
+                and alike(other.first, other.latest) is False
+                and alike(other.first, latest) is not False
+            ):
+                other.first = other.latest
         neighbour = self._join(card)
         clearest = reading.clearest or reading.latest
         return CardSeen(
@@ -1997,7 +2010,7 @@ class Tracker:
             return False
         if new and self._table_vanished:
             return True  # if something had covered the cards, they would be back by now
-        moving, unclear = self._lone_moves(self._readings, still_there)
+        moving, unclear = self._lone_moves(self._readings, still_there, alike)
         found = {c: c.latest for c in self._cards() if not c.gone} | {c: r.latest for c, r in moving.items()}
         for reading in unclear:
             lost = [c for c in self._cards() if c not in found and self._reads_like(reading, c)]

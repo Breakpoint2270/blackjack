@@ -1241,6 +1241,48 @@ def test_two_equal_ranks_of_mine_may_be_mistaken_for_one_another():
     assert table.seconds(2, "8hp@480,400 8sp@500,400 9hd@455,100") == []
 
 
+def test_an_ace_that_was_taken_for_the_one_before_it_is_no_new_deal():
+    """My second ace has landed while the first one could not be read for a moment. So it was taken for that one, and
+    the first one for the new card. Later my next card comes just as the dealer's cannot be read."""
+    table, dealer = Table(), "8dd@537,88"
+    table.show(f"2cp@465,412 Jhp@514,412 Ahp@561,412 {dealer}", pictures=20)
+    table.show(f"2cp@464,412 Jhp@513,412 Acp@584,412 {dealer}")
+    for x in (452, 445, 442):
+        table.show(f"2cp@{x},412 Jhp@{x + 49},412 Ahp@{x + 97},412 Acp@585,412 {dealer}")
+    table.show(f"2cp@441,412 Jhp@490,412 Ahp@537,412 Acp@585,412 {dealer}", pictures=10)
+    assert sorted(labels(table.events)) == ["2", "8", "A", "A", "J"]
+    mine = "2cp@417,412 Jhp@466,412 Ahp@513,412 Acp@561,412 Jcp@609,412"
+    events = table.show(f"{mine} {dealer}")
+    events += table.show(mine, pictures=3)
+    events += table.show(f"{mine} {dealer}", pictures=10)
+    assert labels(events) == ["J"]
+    assert rounds(events) == 0
+
+
+@pytest.mark.parametrize("more", ["4cd@359,100", ""])
+def test_the_dealers_old_card_is_not_the_nearest_of_its_rank(more):
+    """A table without animation shows all that he has drawn in one picture, and lays out his hand anew for it."""
+    table = Table()
+    table.show("10hp@460,400 6sp@500,400 9dp@540,400 3sd@569,100 7so@843,300", pictures=10)
+    table.show("3sd@569,100 7so@843,300", pictures=8)  # I had too many
+    dealers = f"{more} 3sd@443,100 3hd@527,100 6hd@612,100 3cd@695,100"
+    events = table.show(f"{dealers} 7so@843,300", pictures=20)
+    assert sorted(labels(events)) == sorted(["3", "3", "6", *(["4"] if more else [])])
+    assert rounds(events) == 0
+
+
+def test_the_dealer_draws_a_card_of_the_same_rank_while_something_covers_his_others():
+    table = Table()
+    mine = "3sp@445,400 Ahp@495,400 Jhp@545,400"
+    table.show(f"{mine} 2sd@478,100", pictures=10)
+    table.show(f"{mine} 2sd@478,100 9sd@523,100", pictures=10)
+    table.show(f"{mine} 9sd@523,100", pictures=5)
+    events = table.show(f"{mine} 2hd@545,100", pictures=10)
+    events += table.show(f"{mine} 2sd@455,100 9sd@500,100 2hd@545,100", pictures=10)
+    assert labels(events) == ["2"]
+    assert rounds(events) == 0
+
+
 def test_nobody_gets_a_card_after_the_dealer_has_drawn():
     """Same ranks, and nobody can tell the suits: that is no reason to believe in a new deal yet. But my next card is
     one."""
@@ -2647,9 +2689,9 @@ def test_places_tell_where_the_counted_cards_are():
 
 
 def play(
-    seed: int, eyes: Eyes, *, held_out=(), penetration=0.1, fps=15.0, animated=True
+    seed: int, eyes: Eyes, *, suits: bool, held_out=(), penetration=0.1, fps=15.0, animated=True
 ) -> tuple[Score, Referee]:
-    """One shoe with a random look, watched by the given eyes."""
+    """One shoe with a random look, watched by the given eyes. ``suits``: can they tell red from black?"""
     rules = Rules(penetration=penetration)
     scene = mock_scene(seed, seats=seed % 4, rules=rules, shoes=1, held_out=held_out, animated=animated)
     tracker, referee, t = Tracker(VisionConfig()), Referee(), 0.0
@@ -2658,7 +2700,7 @@ def play(
         scene.timeline.advance(t)
         truth, cards = scene.timeline.truth(t), scene.cards_at(t)
         seen = eyes.look(t, cards)
-        events = tracker.update(seen, eyes.still_there) if seen else []
+        events = tracker.update(seen, eyes.still_there, None, eyes.alike if suits else None) if seen else []
         referee.watch(t, truth, cards, events, tracker.places)
     return referee.score(), referee
 
@@ -2677,35 +2719,39 @@ def mistakes(score: Score) -> dict[str, int]:
     return {kind: getattr(score, kind) for kind in kinds if getattr(score, kind)}
 
 
+@pytest.mark.parametrize("suits", [True, False], ids=["suits", "no_suits"])
 @pytest.mark.parametrize("seed", range(3100, 3108))
-def test_whole_shoes_with_good_eyes(seed):
-    score, _ = play(seed, Eyes())
+def test_whole_shoes_with_good_eyes(seed, suits):
+    score, _ = play(seed, Eyes(), suits=suits)
     assert mistakes(score) == {}, score.notes
     assert score.rounds_found == score.rounds > 0
     assert max(score.delays) <= 0.4
 
 
-@pytest.mark.parametrize("seed", range(41000, 41018))
-def test_whole_shoes_with_tired_eyes(seed):
+@pytest.mark.parametrize("suits", [True, False], ids=["suits", "no_suits"])
+@pytest.mark.parametrize("seed", [*range(41000, 41018), 64044])
+def test_whole_shoes_with_tired_eyes(seed, suits):
     """Dropped pictures, missed and misread cards, things that pass in front of the table."""
     eyes = TiredEyes(seed, (1100, 720), trouble=1.5)
-    score, referee = play(seed, eyes, held_out=("layout",) if seed % 6 == 0 else ())
+    score, referee = play(seed, eyes, suits=suits, held_out=("layout",) if seed % 6 == 0 else ())
     hopeless = [n for n in referee.unreported() if eyes.best_view[n] < 3]
     score.missed -= len(hopeless)
     assert mistakes(score) == {}, score.notes
 
 
-@pytest.mark.parametrize("seed", range(3200, 3216))
-def test_whole_shoes_at_tables_without_animation(seed):
-    score, _ = play(seed, Eyes(), animated=False)
+@pytest.mark.parametrize("suits", [True, False], ids=["suits", "no_suits"])
+@pytest.mark.parametrize("seed", [*range(3200, 3216), 67993])
+def test_whole_shoes_at_tables_without_animation(seed, suits):
+    score, _ = play(seed, Eyes(), suits=suits, animated=False)
     assert mistakes(score) == {}, score.notes
     assert score.rounds_found == score.rounds > 0
 
 
+@pytest.mark.parametrize("suits", [True, False], ids=["suits", "no_suits"])
 @pytest.mark.parametrize("seed", range(3300, 3316))
 @pytest.mark.parametrize("fps", [7.0, 4.0])
-def test_whole_shoes_on_a_slow_computer(seed, fps):
-    score, _ = play(seed, Eyes(), fps=fps)
+def test_whole_shoes_on_a_slow_computer(seed, fps, suits):
+    score, _ = play(seed, Eyes(), suits=suits, fps=fps)
     assert mistakes(score) == {}, score.notes
     assert score.rounds_found == score.rounds > 0
 

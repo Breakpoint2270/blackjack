@@ -89,6 +89,25 @@ def test_i_can_say_that_the_cards_are_right():
     assert len(asked(s)) == 1
 
 
+def test_undo_takes_back_that_the_cards_are_right_and_no_card():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), LeaveTotal(1), Undo())
+    assert cards_of(s) == [("10", "2")] and len(asked(s)) == 1
+    play(s, LeaveTotal(1), NewRound(9.0))
+    assert asked(s) == []
+    play(s, Undo(), Undo())
+    assert len(asked(s)) == 1 and cards_of(s) == [("10", "2")]
+
+
+def test_cards_that_are_right_stay_so_when_the_table_is_looked_at_afresh():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), LeaveTotal(1))
+    s.first_look([*DEAL, HandTotal((1, 3), "17")])
+    assert cards_of(s) == [("10", "2")] and asked(s) == []
+    # Also when it was said after the round had ended, and the shoe is found to be a new one.
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), NewRound(9.0), LeaveTotal(1))
+    s.first_look([*DEAL, HandTotal((1, 3), "17")])
+    assert cards_of(s) == [("10", "2")] and asked(s) == []
+
+
 def test_a_total_from_before_the_last_card_says_nothing_about_it():
     s = play(screen(), *DEAL, HandTotal((1, 3), "12"), seen(4, "5"))
     assert asked(s) == []
@@ -104,6 +123,68 @@ def test_a_card_added_by_hand_counts_too():
     s = play(screen(), *DEAL, AddCard(4), HandTotal((1, 3), "17"))
     [question] = asked(s)
     assert labels(question.cards) == ["10", "2", "4"] and question.fix == AddCard(1, Zone.PLAYER, hand=0)
+
+
+def test_a_card_that_i_add_after_the_total_is_not_held_against_it():
+    """The table printed 12 for the 10 and the 2. Then I took a 5, which the camera missed."""
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), AddCard(5))
+    assert asked(s) == []
+    play(s, HandTotal((1, 3), "17"))
+    assert asked(s) == []
+
+
+def test_a_card_that_i_add_to_the_dealer_or_to_the_last_round_is_not_held_against_it_either():
+    s = play(screen(), *DEAL, HandTotal((2,), "9+"), AddCard(8, Zone.DEALER))
+    assert asked(s) == [] and labels(s.dealer_cards) == ["9", "8"]
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), NewRound(9.0), AddCard(5, Zone.PLAYER, 0, round=1))
+    assert asked(s) == []
+
+
+def test_a_wrong_card_that_i_add_is_doubted_when_the_table_says_what_the_hand_makes():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), AddCard(6))
+    assert asked(s) == []
+    play(s, HandTotal((1, 3), "17"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2", "6"]
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), AddCard(6))  # the other way round
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2", "6"]
+
+
+def test_of_two_cards_that_i_add_one_may_be_in_the_total_already():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "14"), AddCard(2), AddCard(5))
+    assert asked(s) == []
+
+
+def test_a_new_total_for_the_same_cards_tells_of_one_that_was_missed():
+    s = play(screen(), *DEAL, HandTotal((1, 3), "12"), HandTotal((1, 3), "17"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2"] and question.fix == AddCard(5, Zone.PLAYER, hand=0)
+
+
+def test_a_card_that_has_made_a_total_is_not_doubted_by_the_next_one():
+    """A 5 was missed. The 2 could have been a 7, as far as the camera knows, but not for 10 and 2 that made 12."""
+    two = seen(3, "2", candidates=(("2", 0.97), ("7", 0.03)))
+    s = play(screen(), MINE, DEALERS, two, HandTotal((1, 3), "12"), seen(4, "3"), HandTotal((1, 3, 4), "20"))
+    [question] = asked(s)
+    assert question.fix == AddCard(5, Zone.PLAYER, hand=0)
+    # If no card explains it, the total before may have been read wrong.
+    play(s, HandTotal((1, 3, 4), "9"), HandTotal((1, 3, 4), "10"))
+    [question] = asked(s)
+    assert question.fix is not None
+
+
+def test_a_card_that_was_missed_before_is_still_the_one_that_is_missing():
+    two = seen(3, "2", candidates=(("2", 0.97), ("7", 0.03)))
+    s = play(screen(), MINE, DEALERS, HandTotal((1,), "15"), two, HandTotal((1, 3), "17"))
+    [question] = asked(s)
+    assert question.fix == AddCard(5, Zone.PLAYER, hand=0)
+    play(s, seen(4, "A"), HandTotal((1, 3, 4), "18"))
+    [question] = asked(s)
+    assert question.fix == AddCard(5, Zone.PLAYER, hand=0)
+    play(s, seen(5, "A"), HandTotal((1, 3, 4, 5), "21"))  # no, it must be something else
+    [question] = asked(s)
+    assert question.fix == CorrectCard(3, "7") or question.fix == AddCard(7, Zone.PLAYER, hand=0)
 
 
 def test_a_card_that_is_none_does_not_count():

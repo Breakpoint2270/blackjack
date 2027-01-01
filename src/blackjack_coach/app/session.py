@@ -58,6 +58,7 @@ from ..interfaces import (
     StartNewRound,
     SurrenderRule,
     TableEvent,
+    TotalQuestion,
     Undo,
     UserCommand,
     Zone,
@@ -213,6 +214,13 @@ class _SameAnswer:
 
 
 @dataclass(frozen=True, slots=True)
+class _LeftAsIs:
+    """The user says that the cards of the hand with this one are right, whatever the table prints beside it."""
+
+    card_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Mode:
     """From here on cards are typed in, or watched."""
 
@@ -298,6 +306,7 @@ type _Entry = (
     | _SameCard
     | _MaybeSame
     | _SameAnswer
+    | _LeftAsIs
 )
 
 #: Entries that say what a card seen earlier really is.
@@ -443,6 +452,8 @@ class _Replay:
     awaited: set[int] = field(default_factory=set)
     #: Cards on the screen that have been taken for typed ones, by id, and in which round.
     merged: dict[int, int] = field(default_factory=dict)
+    #: Cards whose hands are right, whatever the table prints beside them.
+    left_as_is: set[int] = field(default_factory=set)
     history: list[_Past] = field(default_factory=list)
     seen: list[int] = field(default_factory=lambda: [0] * 10)
     round: int = 1
@@ -638,6 +649,8 @@ class _Replay:
                 pass  # already known, see ``late``, ``typed_as`` and ``answers``
             case _MaybeSame(seen_id=i, typed_id=typed):
                 self.maybe[i] = typed
+            case _LeftAsIs(card_id=i):
+                self.left_as_is.add(i)
             case _Kept():
                 self.kept.append(entry)
             case _TableRules(rules=rules):
@@ -1383,7 +1396,7 @@ class GameSession:
             case HandsLayout():
                 self._add(item)
             case HandTotal():
-                self._printed.note(item)
+                self._printed.note(item, self._lying())
             case HandsCleared(hands=hands):
                 self._cleared = hands
             case RoundGoesOn():
@@ -1440,7 +1453,7 @@ class GameSession:
                 if card_id in self._state.cards or card_id in self._state.gone:
                     self._correct(card_id, label)
             case LeaveTotal(card_id=card_id):
-                self._printed.leave(card_id)
+                self._add(_LeftAsIs(card_id))
             case Undo():
                 self._undo()
             case _:
@@ -1697,6 +1710,7 @@ class GameSession:
                     | CardRelabelled(card_id=i)
                     | CardRetracted(card_id=i)
                     | _SameAnswer(card_id=i)
+                    | _LeftAsIs(card_id=i)
                     | _SameCard(seen_id=i)
                     | _MaybeSame(seen_id=i)
                 ) if i == card_id:
@@ -1889,7 +1903,7 @@ class GameSession:
             match entry:
                 case _Late(card=card) if entry.ends is ends:
                     later.append(card)
-                case _Confirmed(card_id=i) | _SameAnswer(card_id=i) if i in of_it:
+                case _Confirmed(card_id=i) | _SameAnswer(card_id=i) | _LeftAsIs(card_id=i) if i in of_it:
                     later.append(entry)
                 case _:
                     rest.append(entry)
@@ -2070,7 +2084,7 @@ class GameSession:
         def of_the_old(e: _Entry) -> bool:
             if isinstance(e, _Late | _Said):
                 return id(e.ends) in ends
-            return isinstance(e, _Confirmed | _SameAnswer) and e.card_id in theirs
+            return isinstance(e, _Confirmed | _SameAnswer | _LeftAsIs) and e.card_id in theirs
 
         self._journal = [*old, *filter(of_the_old, new), shuffle, *(e for e in new if not of_the_old(e))]
 
@@ -2410,8 +2424,11 @@ class GameSession:
         ]
         about_all = (self._look and self._look.question, self._asking.question)
         same = [SameCardQuestion(i, c.label, c.event.zone) for i, c in self._state.twins_in_doubt().items()]
-        totals = [question for _, question in self._printed.in_question(self._lying())]
+        totals = [question for _, question in self._totals_in_question()]
         return (*(q for q in about_all if q is not None), *same, *totals, *cards)
+
+    def _totals_in_question(self) -> list[tuple[Lying, TotalQuestion]]:
+        return self._printed.in_question(self._lying(), self._state.left_as_is)
 
     def _lying(self) -> list[Lying]:
         """The hands of this round and of the one before it."""
@@ -2527,7 +2544,7 @@ class GameSession:
         # One that was over and is on the table again may still be put right. It is written down anew at its end.
         self._forget_rounds((shoe, self._state.round + 1 if self.cards_on_table else self._state.round))
         open_ = (*self._state.questions().values(), *self._state.twins_in_doubt().values())
-        totals = (hand.round or self._state.round for hand, _ in self._printed.in_question(self._lying()))
+        totals = (hand.round or self._state.round for hand, _ in self._totals_in_question())
         doubtful = set() if all_of_them else {*(card.round for card in open_), *totals}
         for number, drafts in self._state.finished.items():
             key = (shoe, number)
@@ -2726,7 +2743,7 @@ def _about(entry: _Entry, now: Callable[[int], int]) -> _Entry:
             return replace(entry, joins=now(i))
         case _Late(card=CardSeen(joins=int(i)) as card):
             return replace(entry, card=replace(card, joins=now(i)))
-        case _Confirmed(card_id=i) | _SameAnswer(card_id=i):
+        case _Confirmed(card_id=i) | _SameAnswer(card_id=i) | _LeftAsIs(card_id=i):
             return replace(entry, card_id=now(i))
         case _SameCard(seen_id=i) | _MaybeSame(seen_id=i):
             return replace(entry, seen_id=now(i))

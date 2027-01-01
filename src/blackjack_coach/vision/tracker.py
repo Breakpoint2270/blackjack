@@ -50,7 +50,7 @@ from ..interfaces import (
     Zone,
     hand_total,
 )
-from ..totals import judge, numbers_in
+from ..totals import fits, judge, numbers_in
 
 #: Asked about a card that was not found: is something of it still visible where it lay?
 type StillThere = Callable[[DetectedCard], bool]
@@ -354,6 +354,8 @@ class _Hand:
     layout: dict[_Card, Rect] = field(default_factory=dict)
     #: It was seen to be taken off the table while others stayed.
     cleared: bool = False
+    #: The last total beside it did not fit, and it is not known why.
+    unexplained: bool = False
 
     @property
     def real_cards(self) -> list[_Card]:
@@ -496,23 +498,30 @@ class Tracker:
         """The card with this number is this, whatever it reads as. None: it is no card."""
         for card in [c for c in self._cards() if c.id == card_id]:
             card.by_user, card.no_card = True, label is None
+            self._hand_of(card).unexplained = False
             if label is not None:
                 self._make_certain(card, label)
 
     def compare(self, said: HandTotal) -> list[TableEvent]:
         """Compares the cards of a hand with what the table prints beside it: what was in doubt or wrong is settled."""
-        hands = (h.real_cards for h in self._hands)
-        cards = next((cards for cards in hands if {c.id for c in cards} == set(said.cards)), None)
+        hands = ((h, h.real_cards) for h in self._hands)
+        hand, cards = next(((h, c) for h, c in hands if {x.id for x in c} == set(said.cards)), (None, []))
         numbers = numbers_in(said.total)
-        if cards is None or numbers is None:
+        if hand is None or numbers is None:
             return []
-        known = {n: c.truth for n, c in enumerate(cards) if c.truth is not None and c.by_user}
-        settled = judge(numbers, [c.chances for c in cards], known).settled
+        chances = [c.chances for c in cards]
+        known = {n: c.truth for n, c in enumerate(cards) if c.truth is not None}
+        verdict = judge(numbers, chances, known)
+        if not verdict.fits and verdict.best is None:  # then an earlier total may have been read wrong
+            verdict = judge(numbers, chances, {n: label for n, label in known.items() if cards[n].by_user})
+        if hand.unexplained and not verdict.fits:
+            return []  # a card may have been missed before, and with that one the others may well be right
         events: list[TableEvent] = []
-        for card, label in ((cards[n], label) for n, label in settled.items()):
+        for card, label in ((cards[n], label) for n, label in verdict.settled.items()):
             if card.unsure or label != (card.truth or card.label):
                 events.append(CardRelabelled(card.id, label, total=said.total))
             self._make_certain(card, label)
+        hand.unexplained = not fits(numbers, [LABEL_TO_VALUE[c.truth or c.label] for c in cards])
         return events
 
     def _make_certain(self, card: _Card, label: str) -> None:

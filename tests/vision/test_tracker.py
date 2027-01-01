@@ -619,6 +619,29 @@ def test_a_later_total_knows_better_than_the_one_before():
     assert [e.label for e in says(table, "16", "10", "6")] == ["6"]
 
 
+def test_a_card_that_has_made_a_total_is_not_changed_by_the_next_one():
+    """10 and 6 made 16. Then a 4 was missed and a 2 came, so the table says 22. That makes no queen of the 6."""
+    table = Table()
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    assert [e.label for e in says(table, "16", "10", "6")] == ["6"]
+    assert says(table, "20", "10", "6") == []
+    table.show("10p@500,400 6p@520,400? 2p@560,400 9d@500,100", pictures=6)
+    assert says(table, "22", "10", "6", "2") == []
+
+
+def test_no_card_is_changed_while_nobody_knows_why_the_total_before_did_not_fit():
+    """The table said 14 beside the 10, so a 4 had been missed. Then a 6 comes, and with the 4 it makes 20."""
+    table = Table()
+    table.show("10p@500,400 9d@500,100", pictures=12)
+    assert says(table, "14", "10") == []
+    table.show("10p@500,400 6p@520,400? 9d@500,100", pictures=12)
+    assert says(table, "20", "10", "6") == []  # although the 6 may be a queen
+    table.tracker.settle(numbers(table.events)["6"], "6")  # until the user has looked at the cards
+    table.show("10p@500,400 6p@520,400? 2p@540,400? 9d@500,100", pictures=12)
+    [other] = says(table, "26", "10", "6", "2")
+    assert other.label == "Q"
+
+
 def test_a_pair_is_a_pair_whatever_one_of_its_cards_reads_as():
     table = Table()
     table.show("6p@500,400? Qp@520,400 9d@500,100", pictures=12)

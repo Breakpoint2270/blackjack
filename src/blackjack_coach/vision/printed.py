@@ -26,8 +26,11 @@ from .tracker import HandThere
 #: has been the same for so long. If it does not fit the cards it has to be there longer, because some tables count up
 #: a moment after the card has landed.
 _AT_REST, _SAME, _LONGER = 0.4, 0.3, 0.9
+#: If it was right for these cards until now, there is another card. Tables count that one while it flies in, and the
+#: camera needs a moment to read it. And if it is still what was right without the latest card, the table may be slow.
+_ANOTHER, _BEHIND = 1.5, 2.5
 #: If a number changes the next look comes after so many seconds. If nothing was found it does, too, and each time after
-#: twice as many. There are no more looks than that.
+#: twice as many, but not more often than that.
 _AGAIN, _LOOKS = 0.5, 5
 #: A number has to be read so surely.
 _SURE = 0.9
@@ -65,10 +68,11 @@ class _Spot:
     def hits(self) -> int:
         return sum(right for right, _ in self.votes.values())
 
-    @property
-    def trusted(self) -> bool:
+    def is_trusted(self, hand: tuple[int, ...]) -> bool:
+        """Is this where the totals are? That it is wrong for this hand does not count: then a card is wrong."""
+        others = [right for cards, (right, _) in self.votes.items() if right or cards != hand]
         different = {text for right, text in self.votes.values() if right}
-        return self.hits >= max(_HITS, _SHARE * len(self.votes)) and len(different) >= _DIFFERENT
+        return self.hits >= max(_HITS, _SHARE * len(others)) and len(different) >= _DIFFERENT
 
     def vote(self, hand: tuple[int, ...], right: bool, text: str) -> None:
         if right or not self.votes.get(hand, (False,))[0]:  # what comes after the right one is something else
@@ -92,10 +96,15 @@ class _Look:
     looks: int
     #: There was a number where one was to be expected. If that is not known: one that fits.
     found: bool
-    #: The total among these numbers, once they have been compared with the cards, and whether it fits.
-    weighed: bool = False
+    #: The total that was there before, from when until when.
+    before: tuple[str, float, float] = ("", 0.0, 0.0)
+    #: The total among these numbers, once they have been compared with cards of these values, whether it fits, and from
+    #: when until when it has been there. If there is none now, it is the one before.
+    weighed: tuple[int, ...] | None = None
     total: str = ""
     right: bool = False
+    since: float = 0.0
+    until: float = 0.0
 
 
 class Totals:
@@ -113,42 +122,86 @@ class Totals:
         self._in_vain = dict.fromkeys(Zone, 0)
         #: The total that was said last for a hand, and whether it fits.
         self._said: dict[tuple[int, ...], tuple[str, bool]] = {}
+        #: When the dealer began to draw, if he has.
+        self._over: float | None = None
 
     def look(
-        self, picture: np.ndarray, t: float, hands: Sequence[HandThere], covered: Sequence[Rect] = ()
+        self,
+        picture: np.ndarray,
+        t: float,
+        hands: Sequence[HandThere],
+        covered: Sequence[Rect] = (),
+        *,
+        playing: bool = True,
     ) -> list[HandTotal]:
-        """What the table says about these hands, if it has not been said before."""
+        """What the table says about these hands, if it has not been said before.
+
+        ``playing``: the dealer has not drawn yet, so the others can still get cards.
+        """
+        if playing:
+            self._over = None
+        elif self._over is None:
+            self._over = t
         here = {hand.cards for hand in hands}
         self._looks = {cards: look for cards, look in self._looks.items() if cards in here}
         out = []
         may_read = True  # once in each picture, because it takes time
         for hand in hands:
-            look = self._looks.get(hand.cards)
             total, right = self._said.get(hand.cards, ("", False))
-            if right:
-                continue  # what comes there later is something else, such as what the hand has won
+            look = self._looks.get(hand.cards)
+            may_grow = _may_grow(hand) and (hand.zone is Zone.DEALER or self._is_in_time(t, look))
+            if right and not may_grow:
+                continue  # what comes there now is something else, such as what the hand has won
             if t - hand.since < _AT_REST:
                 self._looks.pop(hand.cards, None)  # it has moved
                 continue
             if look is None and self._is_hopeless(hand):
-                look = self._looks[hand.cards] = _Look(t, [], [], _LOOKS, False)
-            elif may_read and (look is None or self._is_due(picture, t, hand, look)):
-                may_read = False
-                looks = look.looks + 1 if look is not None else 1
-                look = self._looks[hand.cards] = self._look_at(picture, t, hand, hands, covered, looks)
-            if look is None or t - look.t < _SAME:
+                self._looks[hand.cards] = _Look(t, [], [], _LOOKS, False)
                 continue
-            if not look.weighed:
-                self._weigh(hand, look)
-            if look.total not in ("", total) and (look.right or t - look.t >= _LONGER):
-                self._say(hand, look)
-                out.append(HandTotal(hand.cards, look.total))
-        return out
-
-    def _say(self, hand: HandThere, look: _Look) -> None:
-        self._said[hand.cards] = look.total, look.right
+            same = look is not None and _looks_the_same(picture, look)
+            if look is not None and t - look.t >= _SAME:
+                if look.weighed != hand.values:  # not yet, or the cards have been corrected since then
+                    self._weigh(hand, look)
+                if same and look.numbers:
+                    look.until = t
+                if look.total and self._is_believed(hand, look, may_grow):
+                    self._said[hand.cards] = look.total, look.right
+                    if look.total != total:
+                        out.append(HandTotal(hand.cards, look.total))
+            if may_read and (look is None or self._is_due(t, hand, look, same, right)):
+                may_read = False
+                self._looks[hand.cards] = self._look_at(picture, t, hand, hands, covered, look)
         while len(self._said) > _KEPT:
             del self._said[next(iter(self._said))]
+        return out
+
+    def _is_in_time(self, t: float, look: _Look | None) -> bool:
+        """Was this printed before the dealer began to draw? A number that is new by then cannot have been read yet."""
+        if self._over is None or t < self._over + _AGAIN:
+            return True
+        if look is None:
+            return False
+        # As long as these numbers have not been compared with the cards the total may be the one before.
+        began = look.since if look.total else look.before[1] if look.before[0] else look.t
+        return began < self._over + _AGAIN
+
+    def _is_believed(self, hand: HandThere, look: _Look, may_grow: bool) -> bool:
+        """Is this the total of the hand?"""
+        last, agreed = self._said.get(hand.cards, ("", False))
+        if look.total == last:
+            return look.right  # or nothing new
+        if agreed and not _fits_with_another(look.total, hand):
+            return False
+        if look.right:
+            patience = _SAME
+        elif last and not may_grow:
+            return False  # what comes there now is something else, such as what the hand has won
+        elif self._said.get(hand.cards[:-1]) == (look.total, True):
+            patience = _BEHIND
+        else:
+            patience = _ANOTHER if agreed else _LONGER
+        # It may be gone by now, but nothing else may have come. Whether it has is only known until the last look.
+        return look.until - look.since >= _SAME and max(look.until, look.t) - look.since >= patience
 
     def _is_hopeless(self, hand: HandThere) -> bool:
         """This table seems to print no totals, so a new hand is only looked at now and then."""
@@ -157,13 +210,16 @@ class Totals:
         self._in_vain[hand.zone] += 1
         return self._in_vain[hand.zone] % _NOW_AND_THEN != 0
 
-    def _is_due(self, picture: np.ndarray, t: float, hand: HandThere, look: _Look) -> bool:
-        """Is this the time to read what is printed beside a hand once more?"""
-        if self._in_vain[hand.zone] >= _IN_VAIN:
+    def _is_due(self, t: float, hand: HandThere, look: _Look, same: bool, agreed: bool) -> bool:
+        """Is this the time to read what is printed beside a hand once more?
+
+        ``same``: what was read there looks the same. ``agreed``: it was the right total.
+        """
+        if t - look.t < _AGAIN or self._in_vain[hand.zone] >= _IN_VAIN:
             return False
-        changed = bool(look.numbers) and not _looks_the_same(picture, look)
-        wait = _AGAIN if changed else _AGAIN * 2 ** (look.looks - 1)
-        return look.looks < _LOOKS and t - look.t >= wait and (changed or not look.found)
+        if not same or (agreed and not look.numbers):  # it was there a moment ago
+            return True
+        return not look.found and look.looks < _LOOKS and t - look.t >= _AGAIN * 2 ** (look.looks - 1)
 
     def _look_at(
         self,
@@ -172,10 +228,10 @@ class Totals:
         hand: HandThere,
         hands: Sequence[HandThere],
         covered: Sequence[Rect],
-        looks: int,
+        before: _Look | None,
     ) -> _Look:
         """Reads the numbers beside a hand."""
-        spot = self._trusted(hand.zone)
+        spot = self._trusted(hand)
         part = _within(_surroundings(hand, spot), picture)
         numbers = []
         for found in self._read(picture[part.y : part.bottom, part.x : part.right]):
@@ -190,16 +246,19 @@ class Totals:
             ):
                 numbers.append(number)
         expected = (_fits(n, hand) if spot is None else spot.is_at(n, hand) for n in numbers)
-        return _Look(t, numbers, [_cut(picture, n.box).copy() for n in numbers], looks, any(expected))
+        look = _Look(t, numbers, [_cut(picture, n.box).copy() for n in numbers], 1, any(expected))
+        if before is not None:
+            look.looks, look.before = before.looks + 1, (before.total, before.since, before.until)
+        return look
 
     def _weigh(self, hand: HandThere, look: _Look) -> None:
         """Compares these numbers with the cards, and notes which places are right."""
-        look.weighed = True
-        if look.looks == 1:
+        if look.looks == 1 and look.weighed is None:
             self._in_vain[hand.zone] += 1
+        look.weighed, look.total, look.right = hand.values, "", False
         if any(_fits(n, hand) for n in look.numbers):
             self._in_vain[hand.zone] = 0
-        trusted = self._trusted(hand.zone)
+        trusted = self._trusted(hand)
         there = [n for n in look.numbers if trusted is not None and trusted.is_at(n, hand)]
         right = {id(n): _fits(n, hand) for n in look.numbers}
         for from_top in (True, False):
@@ -210,11 +269,16 @@ class Totals:
             for spot, some in by_spot.values():
                 best = next((n for n in some if right[id(n)]), some[0])
                 spot.vote(hand.cards, right[id(best)], best.text)
+        total, since, until = look.before
+        if not there and trusted is not None:  # a total that is gone was still the last one
+            look.total, look.since, look.until = total, since, until
+            look.right = fits(numbers_in(total) or (), hand.values)
         # If there are two and one of them is right, that is the total. If none is, nobody knows which one it is.
         if len(there) > 1:
             there = [n for n in there if right[id(n)]]
         if there:
             look.total, look.right = there[0].text, right[id(there[0])]
+            look.since, look.until = since if total == look.total else look.t, look.t
 
     def _spot_of(self, number: Number, hand: HandThere, from_top: bool) -> _Spot:
         """The place where this number has been found, which may be a new one."""
@@ -228,14 +292,26 @@ class Totals:
         del spots[:-_SPOTS]
         return spot
 
-    def _trusted(self, zone: Zone) -> _Spot | None:
-        """Where the totals of these hands are printed."""
-        known = [spot for spot in self._spots[zone] if spot.trusted]
+    def _trusted(self, hand: HandThere) -> _Spot | None:
+        """Where the total of this hand is printed."""
+        known = [spot for spot in self._spots[hand.zone] if spot.is_trusted(hand.cards)]
         return max(known, key=lambda spot: spot.hits, default=None)
+
+
+def _may_grow(hand: HandThere) -> bool:
+    """Can it get another card, as long as it is its turn?"""
+    hard = sum(hand.values)
+    best = hard + 10 if 1 in hand.values and hard <= 11 else hard
+    return best < 21 if hand.zone is not Zone.DEALER else best < 17 or hard < best == 17
 
 
 def _fits(number: Number, hand: HandThere) -> bool:
     return fits(numbers_in(number.text) or (), hand.values)
+
+
+def _fits_with_another(total: str, hand: HandThere) -> bool:
+    """Is this what it makes together with one more card?"""
+    return any(fits(numbers_in(total) or (), (*hand.values, value)) for value in range(1, 11))
 
 
 def _measures(number: Number, hand: HandThere, from_top: bool) -> tuple[float, float]:

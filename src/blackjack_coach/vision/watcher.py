@@ -36,7 +36,7 @@ from .reader import CardReader
 from .recogniser import ReadCard
 from .shuffles import ShuffleSpotter
 from .suits import alike
-from .tracker import Tracker, _touch, around
+from .tracker import Stage, Tracker, _touch, around
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +140,8 @@ class TableWatcher:
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
                 if not event.needs_confirmation:
                     self._tracker.shuffled()
-        for total in self._totals.look(picture, t, self._tracker.hands, covered):
+        playing = self._tracker.stage is Stage.PLAYING
+        for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing):
             events += [*self._tracker.compare(total), total]
         self._observation = observation
         return events

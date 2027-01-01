@@ -10,6 +10,7 @@ from blackjack_coach.interfaces import (
     Advice,
     CardRelabelled,
     CardRetracted,
+    HandsLayout,
     MoveView,
     NewRound,
     NextHand,
@@ -33,9 +34,14 @@ def answer(q, best, evs):
     return Advice(q, best, evs, (0.1,) * 10, 0.5, NO_DEALER)
 
 
-def told(session, best):
+def told(session, best, **kw):
     """The panel shows ``best`` as the move to make with the cards as they are now."""
-    session.hand_views(lambda q: answer(q, best, {best: 0.1, Action.STAND: 0.0}))
+    session.hand_views(lambda q: answer(q, best, {best: 0.1, Action.STAND: 0.0}), **kw)
+
+
+def asked(session, best, said=None):
+    """Test me: the panel keeps ``best`` to itself until I have ``said`` what I would do."""
+    told(session, best, said={0: said})
 
 
 def priced(session, evs=None, rules=LATE):
@@ -218,6 +224,131 @@ class TestDoubleWithTheCardUpright:
         told(s, Action.DOUBLE)
         play(s, seen(14, "2"), seen(15, "7", Zone.DEALER), NewRound(16.0))
         assert [h.doubled for r in s.my_rounds() for h in r.hands] == [True, False]
+
+
+class TestACardBeatsMyWord:
+    """I have said what I did, and then the screen shows one more card on that hand."""
+
+    FOURTEEN = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "4"))
+
+    @pytest.mark.parametrize("said", [Action.STAND, Action.SURRENDER])
+    def test_it_was_a_hit_then(self, said):
+        s = play(screen(LATE), *self.FOURTEEN, ReportAction(said), seen(4, "2"))
+        assert s.queries()[0].cards == (10, 4, 2)  # there is something to decide again
+        play(s, seen(5, "7", Zone.DEALER), NewRound(9.0))
+        assert hands(s) == (Played((10, 4, 2)),)
+        assert [(r.cards, r.chosen, r.chosen_from) for r in priced(s)] == [
+            ((10, 4), Action.HIT, "inferred"),
+            ((10, 4, 2), Action.STAND, "inferred"),
+        ]
+
+    def test_also_when_the_dealer_has_turned_over_by_then(self):
+        """The card was there before, and was seen late."""
+        s = play(screen(LATE), *self.FOURTEEN, ReportAction(Action.SURRENDER), seen(5, "7", Zone.DEALER))
+        play(s, seen(6, "2"), NewRound(9.0))
+        assert hands(s) == (Played((10, 4, 2)),)
+        assert [(r.cards, r.chosen) for r in priced(s)] == [((10, 4), Action.HIT)]
+
+    def test_a_second_card_after_the_double_that_i_spoke_of(self):
+        nine = seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "4")
+        s = play(screen(LATE), *nine, ReportAction(Action.DOUBLE), seen(4, "2"))
+        assert hands(s) == (Played((5, 4, 2), doubled=True),) and not s.queries()
+        play(s, seen(5, "3"))
+        assert hands(s) == (Played((5, 4, 2, 3)),) and s.queries()[0].cards == (5, 4, 2, 3)
+        play(s, seen(6, "7", Zone.DEALER), NewRound(9.0))
+        assert [(r.cards, r.chosen) for r in priced(s)] == [
+            ((5, 4), Action.HIT),
+            ((5, 4, 2), Action.HIT),
+            ((5, 4, 2, 3), Action.STAND),
+        ]
+
+    def test_a_double_that_lies_on_its_side_stays_one(self):
+        nine = seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "4")
+        s = play(screen(LATE), *nine, seen(4, "2", turned=True), seen(5, "3"))
+        assert hands(s)[0].doubled and not s.queries()
+
+    def test_a_card_that_i_type_in_is_one_that_was_missed(self):
+        """It says nothing about when it was dealt, and I had stood."""
+        for s in (manual(LATE), screen(LATE)):
+            play(s, *self.FOURTEEN, ReportAction(Action.STAND), AddCard(2, Zone.PLAYER))
+            assert not s.queries()
+
+    def test_only_the_hand_that_gets_the_card(self):
+        s = play(screen(), seen(1, "8"), seen(2, "6", Zone.DEALER), seen(3, "8"), HandsLayout(((1,), (3,))))
+        play(s, seen(4, "10", joins=1), ReportAction(Action.STAND), seen(5, "3", joins=3))
+        assert list(s.queries()) == [1]
+        play(s, seen(6, "2", joins=3))
+        assert list(s.queries()) == [1]
+        play(s, seen(7, "2", joins=1))
+        assert sorted(s.queries()) == [0, 1]
+
+
+class TestTheBestMoveWasKeptFromMe:
+    """Test me. What I have not been shown says nothing about what I did."""
+
+    def test_two_cards_were_a_stand(self):
+        s = sixteen()
+        asked(s, Action.SURRENDER)
+        play(s, dealer(9), StartNewRound())
+        assert hands(s) == (Played((10, 6)),)
+        assert [(r.chosen, r.chosen_from) for r in priced(s)] == [(Action.STAND, "inferred")]
+
+    def test_unless_the_dealer_had_nobody_left_to_play_against(self):
+        s = sixteen()
+        asked(s, Action.STAND)
+        play(s, dealer(5), StartNewRound())
+        assert hands(s)[0].surrendered
+
+    def test_one_more_card_was_a_hit_in_the_balance_and_in_the_log(self):
+        s = play(manual(), 6, dealer(6), 5)
+        asked(s, Action.DOUBLE)
+        play(s, 9, dealer(10), dealer(7), StartNewRound())
+        assert hands(s) == (Played((6, 5, 9)),)
+        assert s.past_rounds()[0].moves == (MoveView(0, Action.HIT, Action.DOUBLE, assumed=True),)
+        got = priced(s, {Action.HIT: 0.3, Action.STAND: 0.1, Action.DOUBLE: 0.6})
+        assert [(r.cards, r.chosen) for r in got] == [((6, 5), Action.HIT), ((6, 5, 9), Action.STAND)]
+
+    def test_also_while_the_maths_is_still_at_it(self):
+        s = play(manual(), 6, dealer(6), 5)
+        s.hand_views(lambda q: None, said={0: None})
+        play(s, 9, dealer(10), dealer(7), StartNewRound())
+        got = priced(s, {Action.HIT: 0.3, Action.STAND: 0.1, Action.DOUBLE: 0.6})
+        assert [r.chosen for r in got] == [Action.HIT, Action.STAND]
+
+    def test_after_my_answer_it_is_advice_like_any_other(self):
+        s = sixteen()
+        asked(s, Action.SURRENDER)
+        asked(s, Action.SURRENDER, said=Action.STAND)
+        play(s, dealer(9), StartNewRound())
+        assert hands(s)[0].surrendered
+
+    def test_a_move_that_was_in_view_before_i_wanted_to_be_tested(self):
+        s = sixteen(advised=Action.SURRENDER)
+        asked(s, Action.SURRENDER)
+        play(s, dealer(9), StartNewRound())
+        assert hands(s)[0].surrendered
+
+
+class TestTheCardsRuleOutTheBetterMove:
+    """Test me: I have answered wrong, and have not played the move that the panel named then. So I did what I said."""
+
+    def test_i_gave_up_where_i_should_have_hit(self):
+        s = sixteen()
+        asked(s, Action.HIT, said=Action.SURRENDER)
+        play(s, dealer(9), StartNewRound())
+        assert hands(s)[0].surrendered
+
+    def test_i_doubled_where_i_should_have_stood(self):
+        s = play(manual(), 6, dealer(6), 6)
+        asked(s, Action.STAND, said=Action.DOUBLE)
+        play(s, 8, dealer(10), dealer(7), StartNewRound())
+        assert hands(s)[0].doubled
+
+    def test_a_move_that_the_cards_rule_out_as_well_says_nothing(self):
+        s = sixteen()
+        asked(s, Action.SPLIT, said=Action.HIT)
+        play(s, dealer(9), StartNewRound())
+        assert hands(s) == (Played((10, 6)),)
 
 
 class TestTheUserSetsItRight:

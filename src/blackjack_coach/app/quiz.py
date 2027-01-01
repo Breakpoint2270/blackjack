@@ -7,7 +7,7 @@ somebody else gets afterwards make nobody's answer wrong.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -16,20 +16,14 @@ from .session import Draft
 
 
 class Question(NamedTuple):
-    """One of my hands, as long as no card is added to it."""
+    """One of my hands, as long as no card is added to it or read anew."""
 
-    shoe: int
-    round: int
-    hand: int
-    cards: tuple[int, ...]  # by value, in no order
+    cards: frozenset[tuple[int, int]]  # the number that each was counted under first, and its value
     dealer_up: int
-    from_split: bool
 
 
-def question(
-    shoe: int, round_: int, hand: int, cards: Sequence[int], dealer_up: int, from_split: bool
-) -> Question:
-    return Question(shoe, round_, hand, tuple(sorted(cards)), dealer_up, from_split)
+def question(numbers: Iterable[int], values: Iterable[int], dealer_up: int) -> Question:
+    return Question(frozenset(zip(numbers, values, strict=True)), dealer_up)
 
 
 class Quiz:
@@ -39,11 +33,13 @@ class Quiz:
         self._answers: dict[Question, tuple[HandQuery, Action]] = {}
         self._guesses: dict[Question, Guess] = {}
 
-    def answer(self, asked: Question, query: HandQuery, action: Action, rules: Rules) -> None:
-        """Only the first answer counts, and only where there is something to choose from."""
+    def answer(self, asked: Question, query: HandQuery, action: Action, rules: Rules) -> bool:
+        """Is this an answer? Only the first one is, and only where there is something to choose from."""
         moves = legal_actions(query, rules)
-        if action in moves and len(moves) > 1:
-            self._answers.setdefault(asked, (query, action))
+        if asked in self._answers or action not in moves or len(moves) < 2:
+            return False
+        self._answers[asked] = query, action
+        return True
 
     def judge(self, advice: Callable[[HandQuery], Advice | None]) -> None:
         """Hold the answers against the best moves, as far as these are known."""
@@ -52,8 +48,10 @@ class Quiz:
                 cost = max(0.0, found.evs[found.best] - found.evs[action])
                 self._guesses[asked] = Guess(action, found.best, cost)
 
-    def is_answered(self, asked: Question) -> bool:
-        return asked in self._answers
+    def said(self, asked: Question) -> Action | None:
+        """The answer, if there is one."""
+        _, action = self._answers.get(asked, (None, None))
+        return action
 
     def guess(self, asked: Question) -> Guess | None:
         return self._guesses.get(asked)
@@ -63,13 +61,12 @@ class Quiz:
         """How many answers were right, and how many there were."""
         return sum(guess.right for guess in self._guesses.values()), len(self._guesses)
 
-    def as_said(self, shoe: int, draft: Draft) -> Draft:
+    def as_said(self, draft: Draft) -> Draft:
         """A decision for the log. Where the user has said what they would do, that is what they decided: what they did
         after the best move was on show says nothing about what they know."""
         if draft.insurance:
             return draft
-        q = draft.query
-        said = self._answers.get(question(shoe, draft.round, draft.hand, q.cards, q.dealer_up, q.from_split))
+        said = self._answers.get(question(draft.numbers, draft.query.cards, draft.query.dealer_up))
         if said is None:
             return draft
         query, action = said

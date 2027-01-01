@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from itertools import combinations
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -305,6 +306,9 @@ class _Card:
     label: str
     unsure: bool
     round: int
+    #: The number that it was counted under first. It keeps that one when the screen sees a card that was typed in, or
+    #: the table is chosen again.
+    first: int
 
     @property
     def value(self) -> int:
@@ -345,6 +349,8 @@ class Draft:
     insurance: bool = False
     #: It is clear which move this was, so it is not read any other way when it is priced.
     settled: bool = False
+    #: The cards of the hand by their first numbers, see ``_Card.first``, in the order of ``query.cards``.
+    numbers: tuple[int, ...] = field(default=(), compare=False)
 
 
 @dataclass(slots=True)
@@ -393,8 +399,8 @@ class _Replay:
     late: Mapping[int, Sequence[CardSeen]] = field(default_factory=dict)
     #: What the user says about moves afterwards, by the ``id`` of that entry and then by hand.
     said: Mapping[int, Mapping[int, Action]] = field(default_factory=dict)
-    #: The move that was advised for the cards, where advice has been shown.
-    advised: Mapping[HandQuery, Action] = field(default_factory=dict)
+    #: See ``GameSession._advised``.
+    advised: Mapping[HandQuery, tuple[Action, ...]] = field(default_factory=dict)
     #: What was said about this round when it seemed to be over before.
     kept: list[_Kept] = field(default_factory=list)
     table: _Table = field(default_factory=_Table)
@@ -448,6 +454,9 @@ class _Replay:
 
     def values(self, ids: Iterable[int]) -> tuple[int, ...]:
         return tuple(self.cards[i].value for i in ids)
+
+    def first_numbers(self, hand: _Hand) -> tuple[int, ...]:
+        return tuple(self.cards[i].first for i in hand.cards)
 
     def on_the_table(self) -> list[int]:
         """The ids of all cards of this round."""
@@ -609,7 +618,8 @@ class _Replay:
         if label is None:
             self.struck_here = self.struck_here or e.card_id in self.struck
             return
-        card = _Card(e, label, e.needs_confirmation and e.card_id not in self.truth, self.round)
+        unsure = e.needs_confirmation and e.card_id not in self.truth
+        card = _Card(e, label, unsure, self.round, first=_numbers(e)[0])
         if e.source is Source.MANUAL:
             if self._was_seen(card):
                 return
@@ -653,7 +663,7 @@ class _Replay:
             card.value != typed.value and e.card_id not in self.truth
         ):  # an unsure reading: what was typed holds
             card.label = typed.label
-        card.unsure, card.round = False, typed.round
+        card.unsure, card.round, card.first = False, typed.round, typed.first
         del self.cards[typed_id]
         self.cards[e.card_id] = card
         for pile in (self.dealer, self.others, *(h.cards for h in self.hands)):
@@ -710,8 +720,11 @@ class _Replay:
         for earlier in played_before:
             if len(earlier.cards) > 2 or not at_once:
                 self._turn_is_over(earlier, e)
-        if len(hand.cards) >= 2 and self.status(hand) == "playing":
-            self._decide(hand, Action.DOUBLE if double else Action.HIT, drawn=e)
+        drew = Action.DOUBLE if double else Action.HIT
+        if e.source is Source.SCREEN and self._is_over_by_my_word(hand):
+            self._was_not_over(self.active, hand, drew, e)
+        elif len(hand.cards) >= 2 and self.status(hand) == "playing":
+            self._decide(hand, drew, drawn=e)
         elif len(hand.cards) >= 2 and hand.reported in (None, Action.HIT, Action.DOUBLE):
             self._drew_after_all(self.active, hand)
         hand.left = None  # it was not over after all
@@ -722,6 +735,26 @@ class _Replay:
         hand.doubled = hand.doubled or doubled
         hand.closed = hand.closed or doubled
         self._advance()
+
+    def _is_over_by_my_word(self, hand: _Hand) -> bool:
+        """I have said that I stood on it, gave it up or doubled it, and nothing on the table has shown that."""
+        on_its_side = hand.doubled and self.cards[hand.cards[2]].event.turned
+        return (hand.closed or hand.surrendered) and not on_its_side
+
+    def _was_not_over(self, number: int, hand: _Hand, drew: Action, e: CardSeen) -> None:
+        """What I said cannot be: the screen shows one more card on this hand. Cards beat words."""
+        doubled = hand.doubled
+        hand.closed = hand.doubled = hand.surrendered = False
+        hand.reported = None
+        over = (Action.STAND, Action.SURRENDER, Action.DOUBLE)
+        self.drafts = [
+            replace(d, chosen=Action.HIT if doubled else drew, reported=False)
+            if d.hand == number and d.chosen in over and not d.insurance
+            else d
+            for d in self.drafts
+        ]
+        if doubled:
+            self._decide(hand, drew, drawn=e)
 
     def _drew_after_all(self, number: int, hand: _Hand) -> None:
         """This card shows that I did not stand on the cards before it, as was taken from what the dealer did: it
@@ -952,7 +985,10 @@ class _Replay:
         else:
             query = self.query(hand) if drawn is None else self.query_before(hand, drawn)
         if query is not None:
-            self.drafts.append(Draft(self.round, self.hands.index(hand), query, action, reported))
+            numbers = self.first_numbers(hand)[: len(query.cards)]
+            self.drafts.append(
+                Draft(self.round, self.hands.index(hand), query, action, reported, numbers=numbers)
+            )
 
     # .. moves that leave no mark ..
 
@@ -1011,11 +1047,10 @@ class _Replay:
         reported = reported or next((d.chosen for d in reversed(drafts) if d.reported), None)
         chosen = said or reported
         if chosen is None:
-            advised = self.advised.get(first)
             # A dealer who stops short had nobody left to play against.
             short = len(self.dealer) >= 2 and not self.others and not self._dealer_may_stop()
-            surrendered = advised is Action.SURRENDER or (short and advised is not Action.STAND)
-            chosen = Action.SURRENDER if surrendered else Action.STAND
+            otherwise = Action.SURRENDER if short else Action.STAND
+            chosen = self._likelier(first, Action.STAND, Action.SURRENDER) or otherwise
         known = said is not None or reported is not None
         hand.surrendered = chosen is Action.SURRENDER
         if chosen is Action.STAND and not known and self._ended_on_the_peek(hand):
@@ -1025,6 +1060,10 @@ class _Replay:
             self._settle(drafts, replace(drafts[0], chosen=chosen, reported=known, settled=True))
         other = Action.STAND if chosen is Action.SURRENDER else Action.SURRENDER
         return MoveView(number, chosen, other, assumed=not known)
+
+    def _likelier(self, query: HandQuery, *alike: Action) -> Action | None:
+        """Which of these moves, which look alike on the table, there is something to be said for."""
+        return next((action for action in self.advised.get(query, ()) if action in alike), None)
 
     def _hit_or_doubled(
         self, number: int, hand: _Hand, drafts: list[Draft], said: Action | None
@@ -1049,8 +1088,8 @@ class _Replay:
             doubled = first.chosen is Action.DOUBLE
         elif self.table.turns_doubles and self.cards[hand.cards[2]].event.source is Source.SCREEN:
             doubled = False  # the card would lie on its side
-        elif (advised := self.advised.get(first.query)) is not None:
-            doubled = advised is Action.DOUBLE
+        elif first.query in self.advised:
+            doubled = self._likelier(first.query, Action.HIT, Action.DOUBLE) is Action.DOUBLE
         else:  # nothing to go by: the log takes the reading that gives up less
             return MoveView(number, Action.HIT, Action.DOUBLE, assumed=True)
         hand.doubled = doubled
@@ -1069,7 +1108,8 @@ class _Replay:
         query = self.query(hand)
         if query is None or hand_total(query.cards)[0] >= 21:
             return []
-        return [Draft(self.round, number, hand.left or query, Action.STAND, False, settled=True)]
+        stood = Draft(self.round, number, hand.left or query, Action.STAND, False, settled=True)
+        return [replace(stood, numbers=self.first_numbers(hand))]
 
     def _settle(self, old: list[Draft], *new: Draft) -> None:
         """These are the decisions, in place of what was noted before."""
@@ -1150,8 +1190,10 @@ class GameSession:
         self._taken_back: set[int] = set()
         #: The entry for the last round that the screen has reported as over, unless the user had said so before.
         self._reported_over: NewRound | None = None
-        #: The move that was advised for the cards, as far as advice has been shown.
-        self._advised: dict[HandQuery, Action] = {}
+        #: What speaks for a move with these cards if they leave two open: first the move that was advised, where advice
+        #: has been shown, then the one that the user had said they would make. Nothing does where the advice was kept
+        #: from the user.
+        self._advised: dict[HandQuery, tuple[Action, ...]] = {}
         self._table_shows = _Table()
         #: The decisions of each round that was handed out, and those of rounds that have turned out otherwise.
         self._handed: dict[tuple[int, int], tuple[Draft, ...]] = {}
@@ -1420,6 +1462,12 @@ class GameSession:
         """All the ids that the cards of this round have had, in the order of the deal. The money knows it by them."""
         here = set(self._state.on_the_table())
         return tuple(i for n, c in self._state.cards.items() if n in here for i in _numbers(c.event))
+
+    def numbers_of_hand(self, hand: int) -> tuple[int, ...]:
+        """The numbers that its cards were counted under first. They tell it from every other hand, and stay the same
+        when rounds and shoes are numbered anew.
+        """
+        return self._state.first_numbers(self._state.hands[hand])
 
     @property
     def _table_in_use(self) -> bool:
@@ -2038,15 +2086,21 @@ class GameSession:
         self,
         advice: Callable[[HandQuery], Advice | None],
         thinking: Callable[[HandQuery], bool] = lambda query: True,
+        said: Mapping[int, Action | None] = MappingProxyType({}),
     ) -> tuple[HandView, ...]:
-        """``advice`` gives None if it has no answer, and ``thinking`` says whether there will be one."""
+        """``advice`` gives None if it has no answer, and ``thinking`` says whether there will be one. ``said`` names the
+        hands whose advice is shown only after the user has said what they would do, and what that was, or None.
+        """
         queries = self.queries()
         views = []
         for n, hand in enumerate(self._state.hands):
             total, soft = hand_total(self._state.values(hand.cards))
             found = advice(queries[n]) if n in queries else None
-            if found is not None:
-                self._advised[queries[n]] = found.best
+            answer = said.get(n)
+            if n in queries and n in said and answer is None:
+                self._advised.setdefault(queries[n], ())
+            elif found is not None:
+                self._advised[queries[n]] = (found.best,) if answer is None else (found.best, answer)
             views.append(
                 HandView(
                     cards=self._views(hand.cards),

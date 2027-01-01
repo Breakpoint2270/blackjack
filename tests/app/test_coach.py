@@ -1346,13 +1346,139 @@ def test_an_answer_that_comes_before_the_maths_is_ready_is_kept(play):
     assert not state.hands[0].hidden and state.hands[0].guess.right and state.score == (1, 1)
 
 
-def test_what_i_say_i_did_is_my_answer_too(play):
+@pytest.fixture
+def tested(play):
+    """Test me, at a table on the screen that plays as the trainer does."""
+    rules = Rules(decks=6, hit_soft_17=True, surrender=SurrenderRule.LATE, double_after_split=True)
+    return play(replace(TESTING, rules=rules, vision=VisionConfig(calibration=TABLE)), Mode.SCREEN)
+
+
+def deal(player, mine, up) -> PanelState:
+    first, second = mine
+    return player.sees(seen(1, first), seen(2, up, Zone.DEALER), seen(3, second))
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+def test_the_best_move_is_taken_as_done_once_i_have_said_it(play, say):
+    player = play(TESTING)
+    player.do(AddCard(10), AddCard(6), AddCard(6))
+    state = player.do(say(Action.STAND))
+    (hand,) = state.hands
+    assert hand.status == "done" and hand.guess.right and state.score == (1, 1)
+    assert state.target is Zone.DEALER
+    state = player.do(AddCard(10))
+    assert [c.label for c in state.dealer] == ["6", "10"]
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+def test_a_wrong_answer_is_no_move(play, say):
+    """The panel has just named a better one, and that is what I do now."""
+    player = play(TESTING)
+    sixteen(player)
+    state = player.do(say(Action.STAND))
+    (hand,) = state.hands
+    assert hand.status == "playing" and not hand.hidden and not hand.guess.right and state.score == (0, 1)
+    state = player.do(AddCard(2))
+    assert [c.label for c in state.hands[0].cards] == ["10", "6", "2"]
+
+
+def test_what_i_say_after_my_answer_is_what_i_did(play):
     player = play(TESTING)
     sixteen(player)
     state = player.do(ReportAction(Action.STAND))
-    (hand,) = state.hands
-    assert hand.status == "done" and hand.guess.chosen is Action.STAND and not hand.guess.right
+    state = player.do(ReportAction(Action.STAND))
+    assert state.hands[0].status == "done" and state.target is Zone.DEALER
     assert state.score == (0, 1)
+
+
+def test_what_i_did_before_the_maths_was_ready_is_done(play):
+    """Nobody had named a better move by then."""
+    player = play(TESTING)
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.STAND), AddCard(7))
+    assert [c.label for c in state.dealer] == ["10", "7"]
+    assert state.hands[0].guess.chosen is Action.STAND and state.score == (0, 1)
+
+
+def test_the_round_that_my_word_ends_is_paid_before_the_next_bet(play):
+    """All in one breath: the next round begins before the maths is ready."""
+    player = play(replace(TESTING, rules=Rules(surrender=SurrenderRule.LATE)))
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.SURRENDER), StartNewRound())
+    assert state.last_round.net == -0.5 * state.last_round.stake
+
+
+def test_where_the_maths_has_no_answer_my_word_is_enough(play, monkeypatch):
+    player = play(TESTING)
+    monkeypatch.setitem(SameThread.instead, brain_module.AboutHand, Refusal("Too few cards."))
+    state = player.do(AddCard(10), AddCard(10), AddCard(6), ReportAction(Action.STAND))
+    assert state.hands[0].status == "done" and state.target is Zone.DEALER and state.score == (0, 0)
+
+
+@pytest.mark.parametrize("say", [AnswerMove, ReportAction])
+@pytest.mark.parametrize(
+    ("mine", "up", "said", "drawn", "hole", "net"),
+    [
+        (("10", "3"), "6", Action.HIT, (), ("10", "9"), 1),
+        (("10", "4"), "10", Action.SURRENDER, ("7",), ("10",), 1),
+        (("5", "4"), "10", Action.DOUBLE, ("2", "10"), ("10",), 1),
+        (("10", "2"), "10", Action.STAND, ("2", "7"), ("10",), 1),
+        (("6", "5"), "6", Action.HIT, ("9",), ("10", "9"), 2),
+    ],
+)
+def test_after_a_wrong_answer_the_round_is_what_the_cards_show(tested, say, mine, up, said, drawn, hole, net):
+    """I answer wrong, and then play the move that the panel names."""
+    deal(tested, mine, up)
+    state = tested.do(say(said))
+    assert not state.hands[0].guess.right
+    for n, label in enumerate(drawn, start=4):
+        state = tested.sees(seen(n, label))
+        assert state.hands[0].status != "done" or net == 2
+    for n, label in enumerate(hole, start=10):
+        tested.sees(seen(n, label, Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == net * state.last_round.stake
+    (played,) = tested.coach.money.played
+    assert played.mistakes == 0 and played.ev_lost == 0
+
+
+def test_a_double_that_i_have_said_is_over_with_its_card(tested):
+    """The card may lie upright. Without my word there would be a question about a hand that cannot be played."""
+    deal(tested, ("6", "5"), "6")
+    tested.do(AnswerMove(Action.DOUBLE))
+    (hand,) = tested.sees(seen(4, "4")).hands
+    assert hand.status == "done" and not hand.hidden
+
+
+@pytest.mark.parametrize(
+    ("mine", "up", "drawn", "hole", "logged"),
+    [
+        (("10", "6"), "10", (), ("4", "9"), ["stand"]),  # giving up is best
+        (("6", "5"), "6", ("9",), ("10", "9"), ["hit", "stand"]),  # doubling is best
+    ],
+)
+def test_without_an_answer_the_round_is_what_the_cards_show(tested, home, mine, up, drawn, hole, logged):
+    """The panel has not shown the best move, so nothing says that it was played."""
+    assert deal(tested, mine, up).hands[0].hidden
+    for n, label in enumerate(drawn, start=4):
+        tested.sees(seen(n, label))
+    for n, label in enumerate(hole, start=10):
+        tested.sees(seen(n, label, Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == state.last_round.stake and state.last_round.assumed is None
+    (played,) = tested.coach.money.played
+    assert (played.moves, played.mistakes) == (len(logged), 1)
+    tested.coach.close()
+    assert [(row["chosen"], row["chosen_from"]) for row in decisions(home)] == [
+        (move, "inferred") for move in logged
+    ]
+
+
+def test_i_gave_up_though_hitting_was_better(tested):
+    """The cards show that the better move was not played. So I did what I had said."""
+    deal(tested, ("10", "4"), "10")
+    tested.do(AnswerMove(Action.SURRENDER))
+    tested.sees(seen(4, "10", Zone.DEALER))
+    state = tested.sees(NewRound(30.0))
+    assert state.last_round.net == -0.5 * state.last_round.stake
 
 
 def test_a_new_card_is_a_new_question_and_the_same_cards_are_not(play):
@@ -1365,6 +1491,59 @@ def test_a_new_card_is_a_new_question_and_the_same_cards_are_not(play):
     assert not state.hands[0].hidden and state.hands[0].guess.chosen is Action.HIT
     state = player.do(AddCard(3, Zone.OTHER))  # somebody else's changes the shoe, not the question
     assert not state.hands[0].hidden and state.score == (1, 1)
+
+
+def test_a_shuffle_that_was_missed_asks_nothing_twice(tested, home):
+    """ "Yes, shuffled" gives the round on the table another number, and the shoe as well."""
+    tested.sees(seen(1, "9"), seen(2, "7", Zone.DEALER), seen(3, "10"), seen(4, "10", Zone.DEALER))
+    tested.sees(NewRound(5.0), ShuffleSeen(6.0, needs_confirmation=True, reason="The cards were gathered."))
+    tested.sees(seen(7, "10"), seen(8, "10", Zone.DEALER), seen(9, "6"))
+    before = tested.do(AnswerMove(Action.DOUBLE))
+    state = tested.do(AnswerShuffle(True))
+    assert (before.shoe, state.shoe) == (1, 2)
+    (hand,) = state.hands
+    assert not hand.hidden and hand.guess.chosen is Action.DOUBLE and state.score == (0, 1)
+    assert not tested.do(Undo()).hands[0].hidden
+    tested.do(AnswerShuffle(True))
+    tested.sees(seen(11, "9", Zone.DEALER), NewRound(20.0))
+    tested.coach.close()
+    assert [(row["shoe"], row["cards"], row["chosen"]) for row in decisions(home)][-1] == (
+        2,
+        "10,6",
+        "double",
+    )
+
+
+def test_a_second_pair_is_a_new_question(play):
+    """Also one that cannot be split any more, although it has the same cards as the pair before."""
+    player = play(replace(TESTING, rules=Rules(max_split_hands=3)))
+    player.do(AddCard(8), AddCard(10), AddCard(8))
+    for score in (1, 2):
+        state = player.do(AnswerMove(Action.SPLIT))
+        assert state.score == (score, score)
+        state = player.do(AddCard(8))
+        assert state.hands[0].hidden
+    assert Action.SPLIT not in state.hands[0].advice.evs
+    player.do(AnswerMove(Action.HIT))
+    player.do(NextHand(), AddCard(10), NextHand())
+
+
+def test_a_card_that_was_typed_and_is_seen_later_asks_nothing_twice(tested):
+    tested.sees(seen(1, "10"), seen(2, "10", Zone.DEALER))
+    tested.do(AddCard(6, Zone.PLAYER))
+    assert tested.do(AnswerMove(Action.DOUBLE)).score == (0, 1)
+    (hand,) = tested.sees(seen(3, "6")).hands
+    assert [c.typed for c in hand.cards] == [False, False] and not hand.hidden
+
+
+def test_nor_does_choosing_the_table_again(tested):
+    deal(tested, ("10", "6"), "10")
+    tested.do(AnswerMove(Action.DOUBLE))
+    same = [replace(seen(n, label, zone), t=40.0 + n) for n, label, zone in (
+        (1, "10", Zone.PLAYER), (2, "10", Zone.DEALER), (3, "6", Zone.PLAYER),
+    )]  # fmt: skip
+    (hand,) = tested.sees(*same, first_look=True).hands
+    assert len(hand.cards) == 2 and not hand.hidden
 
 
 def test_every_split_hand_is_a_question_of_its_own(play):

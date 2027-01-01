@@ -142,12 +142,16 @@ def answer(record: DecisionRecord, guess: Guess) -> Call:
 
 
 def back_then(record: DecisionRecord, times: int) -> str:
-    """What the user did at the table."""
+    """What the user did at the table, or said when they were tested: the log does not tell these apart."""
     if is_insurance(record):
-        did = "took it" if record.chosen is Action.INSURANCE else "declined it"
+        move = "take it" if record.chosen is Action.INSURANCE else "decline it"
     else:
-        did = DONE[record.chosen]
-    return f"At the table you {did}, {f'on {day(record.t)}' if times == 1 else f'{often(times)} so far'}."
+        move = MOVE_NAMES[record.chosen].lower()
+    return (
+        f"On {day(record.t)} you chose to {move}."
+        if times == 1
+        else f"So far you chose to {move} {often(times)}."
+    )
 
 
 #: When the user says that the cards of a hand were read wrong.

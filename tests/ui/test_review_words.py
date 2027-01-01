@@ -185,11 +185,11 @@ class TestTheAnswer:
         assert words.guess(made(), H).right and not words.guess(made(), D).right
 
     def test_what_was_done_at_the_table(self):
-        assert words.back_then(made(), 1) == "At the table you stood, on 24 Dec."
-        assert words.back_then(made(), 5) == "At the table you stood, 5 times so far."
-        assert words.back_then(made(chosen=D), 2) == "At the table you doubled, twice so far."
-        assert words.back_then(insured(), 1) == "At the table you took it, on 24 Dec."
-        assert words.back_then(insured(S, ev=0.02), 3) == "At the table you declined it, 3 times so far."
+        assert words.back_then(made(), 1) == "On 24 Dec you chose to stand."
+        assert words.back_then(made(), 5) == "So far you chose to stand 5 times."
+        assert words.back_then(made(chosen=D), 2) == "So far you chose to double twice."
+        assert words.back_then(insured(), 1) == "On 24 Dec you chose to take it."
+        assert words.back_then(insured(S, ev=0.02), 3) == "So far you chose to decline it 3 times."
 
 
 class TestThePractice:

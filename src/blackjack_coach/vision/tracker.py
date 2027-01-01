@@ -123,6 +123,8 @@ _NOT_AT_ONCE = 1.0
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+#: How far a card slides at most from one picture to the next when its hand makes room, in card widths.
+_SLIDE = 0.5
 #: Farther apart than this, in card widths, the first two cards of a hand cannot be one hand.
 _SPREAD = 2.0
 #: The cosine of the angle by which the way from one card of a hand to another may turn while the hand keeps its
@@ -969,6 +971,8 @@ class Tracker:
             # Two split hands may have the same ranks. What lies there is the one that is complete.
             for hand in sorted(some, key=lambda h: self._would_miss(h, out)):
                 self._find_moved(hand, out, hands, alike)
+            for hand in some:
+                self._find_slid(hand, out, alike)
         for hand in hands:
             if not self._is_replaced(hand, out.seen):
                 self._find_misread(hand, out)
@@ -1115,6 +1119,45 @@ class Tracker:
             out.shifted |= {c: shift for c in missing if c not in found}
         out.seen |= found
         _take(out.rest, found.values())
+
+    def _find_slid(self, hand: _Hand, out: _Explained, alike: Alike | None) -> None:
+        """The last card of a hand, when it slides closer to the others to make room for the next one.
+
+        It may be the only one that can still be read. A new card is laid down to the right of it, not to the left. So
+        what lies in its row a little further left than a picture ago is this card, although it has not come to rest.
+        Otherwise the next card might cover it before that, and nobody would know where the hand lies.
+        """
+        card = max(hand.cards, key=lambda c: c.box.x)
+        if card in out.seen or card.hidden or card.buried:
+            return
+        width = self._width(card.box)
+
+        def has_slid_to(place: DetectedCard) -> bool:
+            left, down = card.box.x - place.box.x, place.box.y - card.box.y
+            return 0 < left <= _SLIDE * width and abs(down) <= _give(card.box)
+
+        near = [
+            d
+            for d in out.rest
+            if (d.label, d.zone) == (card.label, hand.zone)
+            and _lies_alike(card, d)
+            and has_slid_to(d)
+            and not _is_another_suit(card, d, alike)
+            and not self._was_on_its_way(d)
+        ]
+        if near:
+            out.seen[card] = min(near, key=lambda d: _distance(card.box, d.box))
+            _take(out.rest, [out.seen[card]])
+
+    def _was_on_its_way(self, place: DetectedCard) -> bool:
+        """Was something of this rank read near this place a picture ago, which does not belong to a known card?"""
+        near = _NEIGHBOURS * self._width(place.box)
+        return any(
+            not r.missed
+            and (r.latest.label, r.latest.zone) == (place.label, place.zone)
+            and _distance(r.latest.box, place.box) <= near
+            for r in self._readings
+        )
 
     def _would_miss(self, hand: _Hand, out: _Explained) -> tuple[int, int]:
         """How many of its cards would still not be found if it has moved? If two hands are equal in that, the longer
@@ -1642,6 +1685,12 @@ class Tracker:
             return False
         return abs(reading.start.center[1] - card.box.center[1]) > _room(card.box)
 
+    def _has_flown_into_the_row(self, reading: _Reading, card: _Card) -> bool:
+        """Has it come from off the row in which the card lies, to a place in that row? A card that only moves over in
+        its row does not leave it on the way."""
+        level = abs(reading.latest.box.center[1] - card.box.center[1]) <= _room(card.box)
+        return level and self._has_flown_in(reading, card)
+
     def _has_slid_from(self, reading: _Reading, card: _Card) -> bool:
         """Was it seen on its way from where the card lay? It set off in the same row, a short way from there."""
         if not reading.flown or reading.start is None:
@@ -1715,11 +1764,12 @@ class Tracker:
             taken = self._is_taken(card)
             for m, reading in enumerate(readings):
                 # What lay elsewhere while the card was still at its place is not the card that has moved there. Nor is
-                # what has another suit.
+                # what has another suit, or has flown in.
                 if (
                     self._reads_like(reading, card)
                     and card.seen_at - reading.since <= _AT_ONCE
                     and not self._is_new_one(card, reading.latest, alike)
+                    and not self._has_flown_into_the_row(reading, card)
                 ):
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)

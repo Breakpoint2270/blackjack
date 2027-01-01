@@ -3209,6 +3209,30 @@ def test_a_card_that_flies_in_is_a_new_one_even_where_a_covered_card_lay():
     assert not any(isinstance(e, CardRelabelled) for e in table.events)
 
 
+def test_a_card_that_flies_in_beside_a_covered_one_of_its_rank_is_a_new_one():
+    """The hand closes up for it, and that covers all but the last card. The new one lands a step to the right of where
+    the other two was seen last. That one would not have left its row to get there."""
+    table = Table(still_there=lambda place: place.label == "8")  # half of it can still be seen
+    table.show(f"{ROUND} Ao@279,300 4o@300,300 2so@321,300 8o@342,300", pictures=10)
+    for eight, two in ((332, "694,100"), (326, "505,218"), (326, "399,284"), (326, "353,310")):
+        table.show(f"{ROUND} 8o@{eight},300 2co@{two}")
+    events = table.show(f"{ROUND} 2co@342,300", pictures=10)
+    assert labels(events) == ["2"]
+
+
+def test_the_last_card_of_a_hand_is_followed_while_it_slides_closer_to_the_others():
+    """It is the only one of five that can still be read, and it has hardly come to rest when the next card covers it.
+    That one lands about where the last card lay before it slid: beside the hand, and not in the midst of it."""
+    table = Table(still_there=lambda place: False)
+    others = "5o@200,300 Qo@220,300 Jd@500,100"
+    table.show(f"{others} Ap@400,400 2p@426,400 2p@447,400 2p@468,400 Ap@489,400", pictures=10)
+    for ace, jack in ((487, "740,200"), (476, "630,290"), (472, "555,350"), (472, "510,385")):
+        table.show(f"{others} Ap@{ace},400 Jp@{jack}")
+    events = table.show(f"{others} Jp@496,398") + table.show(f"{others} Jp@492,400", pictures=10)
+    assert labels(events) == ["J"]
+    assert rounds(events) == 0
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

@@ -928,8 +928,17 @@ class _Replay:
         if action is Action.INSURANCE:
             if query is not None and query.dealer_up == 1 and len(hand.cards) == 2 and not hand.from_split:
                 self.insured = True
+                numbers = self.first_numbers(hand)
                 self.drafts.append(
-                    Draft(self.round, self.active, query, Action.INSURANCE, True, insurance=True)
+                    Draft(
+                        self.round,
+                        self.active,
+                        query,
+                        Action.INSURANCE,
+                        True,
+                        insurance=True,
+                        numbers=numbers,
+                    )
                 )
             return
         fits = (
@@ -1154,7 +1163,8 @@ class _Replay:
         insured = [d for d in self.drafts if d.insurance]
         first = next((d for d in self.drafts if not d.insurance and not d.query.from_split), None)
         if first is not None and first.query.dealer_up == 1 and len(first.query.cards) == 2 and not insured:
-            self.drafts.insert(0, Draft(self.round, 0, first.query, None, False, insurance=True))
+            offer = Draft(self.round, 0, first.query, None, False, insurance=True, numbers=first.numbers)
+            self.drafts.insert(0, offer)
         self.finished[self.round] = self.drafts
         self.drafts = []
         if self.playing:

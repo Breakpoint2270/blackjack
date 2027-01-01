@@ -310,6 +310,11 @@ class Bankroll:
             for r in self._settled
         ]
 
+    def forget(self, shoe: int, number: int) -> None:
+        """What is known of my decisions in this round is wrong."""
+        moves, _, _, unjudged = self._judged.get((shoe, number), (0, 0, 0.0, 0))
+        self.judge(shoe, number, unjudged=moves + unjudged)
+
     def table_was_empty(self) -> None:
         """A table without a card was seen. A round that was counted before can only come back as a whole, when
         what hid it is gone. Cards that arrive one by one belong to a new round, however alike."""

@@ -1965,6 +1965,42 @@ def test_a_misread_round_is_taken_out_of_everything_that_is_known_of_mistakes(pl
     assert player.states[-1].decisions_logged == 0
 
 
+def test_it_goes_also_when_it_was_put_right_while_the_review_showed_it(play):
+    """The log has it under another time by now."""
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    third = player.states[-1].past[0].hands[0][2]
+    player.do(CorrectCard(third.card_id, "3"))
+    assert review(player).everything.decisions == 2
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).everything.decisions == 0
+    assert player.coach.money.played[0].unjudged == 2
+
+
+def test_or_when_it_has_become_a_round_of_the_next_shoe(play):
+    player = play(AppConfig(rules=Rules(decks=1, penetration=1.0)))
+    player.do(SetTarget(Zone.OTHER), *[AddCard(5)] * 4, StartNewRound())
+    player.do(AddCard(10), AddCard(5), AddCard(6), AddCard(4), StartNewRound(), AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    assert (shown.shoe, shown.round) == (1, 2)
+    player.do(AnswerShuffle(True))
+    assert [(hand.shoe, hand.round) for hand in review(player).session.worst] == [(2, 1)]
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).everything.decisions == 0
+
+
+def test_but_not_a_round_that_was_entered_in_its_place(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (shown,) = review(player).session.worst
+    player.do(*[Undo()] * len(A_LUCKY_MISTAKE), *A_LUCKY_MISTAKE)
+    (again,) = review(player).session.worst
+    assert (again.shoe, again.round) == (shown.shoe, shown.round) and again.t != shown.t
+    player.do(ForgetDecisions(shown.t, shown.shoe, shown.round))
+    assert review(player).session.worst == (again,)
+
+
 def test_a_misread_round_of_an_earlier_session_goes_alone(play):
     """Shoes and rounds are counted from every start of the app, so this session has a round of the same number."""
     player = play()

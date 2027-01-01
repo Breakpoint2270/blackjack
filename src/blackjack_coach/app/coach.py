@@ -139,6 +139,16 @@ def saved_order() -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class _Written:
+    """What the log holds of a round."""
+
+    t: float  # the time that it was recorded with
+    moves: int
+    ev_lost: float
+    cards: frozenset[int]  # mine, see ``Draft.numbers``
+
+
+@dataclass(frozen=True, slots=True)
 class Retrain:
     """Train the card recogniser with the user's corrections. Takes about a minute."""
 
@@ -217,9 +227,10 @@ class Coach(QObject):
         self._word: tuple[Question, HandQuery, Action] | None = None
         self._drafts: list[tuple[int, Draft]] = []  # decisions whose cost is being worked out
         self._logged, self._lost = 0, 0.0
-        #: What is on file for each round, to be taken out again if the round turns out otherwise: the time it was
-        #: recorded with, how many decisions, and what they cost.
-        self._written: dict[tuple[int, int], tuple[float, int, float]] = {}
+        #: What is on file for each round, to be taken out again if the round turns out otherwise.
+        self._written: dict[tuple[int, int], _Written] = {}
+        #: The cards of each round that was taken out, by the time and the numbers it was on file with.
+        self._replaced: dict[tuple[float, int, int], frozenset[int]] = {}
         self._edge: EdgeEstimate | None = None
         self._version = 0
         self._due = self._in_dialog = self._closed = False
@@ -643,6 +654,7 @@ class Coach(QObject):
         self._drafts += self.session.collect_decisions()
         for shoe, number, drafts in self.session.take_rewrites():
             self._unwrite(shoe, number)
+            self.money.judge(shoe, number)
             self._drafts += [(shoe, d) for d in drafts]
         waiting = []
         for shoe, number in dict.fromkeys((shoe, d.round) for shoe, d in self._drafts):
@@ -680,32 +692,42 @@ class Coach(QObject):
                 self._lost += record.ev_loss
             if records:
                 self._log_changes += 1
-                self._written[shoe, number] = records[0].t, len(records), sum(r.ev_loss for r in records)
+                lost, cards = sum(r.ev_loss for r in records), frozenset(n for d in drafts for n in d.numbers)
+                self._written[shoe, number] = _Written(records[0].t, len(records), lost, cards)
         self._drafts = waiting
 
     def _unwrite(self, shoe: int, number: int) -> None:
-        """A round has turned out otherwise: what is known of it so far is to be replaced."""
+        """What the log knows of this round so far is wrong."""
         self._drafts = [(s, d) for s, d in self._drafts if (s, d.round) != (shoe, number)]
-        self.money.judge(shoe, number)
         if written := self._written.pop((shoe, number), None):
-            t, count, lost = written
-            self._decisions.forget(t, shoe, number)
+            self._replaced[written.t, shoe, number] = written.cards
+            self._decisions.forget(written.t, shoe, number)
             self._log_changes += 1
-            self._logged -= count
-            self._lost = max(0.0, self._lost - lost)
+            self._logged -= written.moves
+            self._lost = max(0.0, self._lost - written.ev_lost)
 
     def _forget_decisions(self, t: float, shoe: int, number: int) -> None:
         """The cards of this round were read wrong, says the review. It may be one of an earlier session: shoes and
         rounds are counted anew in each, but no two rounds were recorded at the same time."""
-        if (shoe, number) in self._written and self._written[shoe, number][0] == t:
-            _, count, _ = self._written[shoe, number]
-            self._unwrite(shoe, number)
-            self.money.judge(shoe, number, unjudged=count)
-            self._keep_money()
+        written, cards = self._written.get((shoe, number)), self._replaced.get((t, shoe, number))
+        if written is not None and written.t == t:
+            self._take_out(shoe, number)
+        elif (
+            cards is not None
+        ):  # it was put right since the review has shown it, and may have other numbers now
+            known = [(key, other.cards) for key, other in self._written.items()]
+            known += [((s, d.round), frozenset(d.numbers)) for s, d in self._drafts]
+            for key in {key for key, others in known if cards & others}:
+                self._take_out(*key)
         elif self._decisions is not None:
             self._decisions.forget(t, shoe, number)
             self._log_changes += 1
         self.refresh_soon()
+
+    def _take_out(self, shoe: int, number: int) -> None:
+        self._unwrite(shoe, number)
+        self.money.forget(shoe, number)
+        self._keep_money()
 
     @property
     def _unwritten(self) -> tuple[int, float]:

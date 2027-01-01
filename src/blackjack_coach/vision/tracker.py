@@ -194,6 +194,14 @@ class _Reading:
         if len(self.lately) == enough and self.earlier and _likeliest(self.earlier)[0][0] != card.label:
             self.since = self.turned
 
+    def go_on_from(self, before: _Reading) -> None:
+        """It is the same card that lay still there, which has only been pushed aside. So it does not start over."""
+        self.since, self.turned, self.flown = before.since, before.turned, before.flown
+        self.pictures += before.pictures
+        self.earlier, self.lately = before.earlier, before.lately + self.lately
+        if before.clearest is not None and before.clearest.confidence > self.latest.confidence:
+            self.clearest = before.clearest
+
     def chances(self, enough: int) -> list[tuple[str, float]]:
         """The likely labels, the likeliest first. After ``enough`` equal readings the ones before are forgotten."""
         return _likeliest(self.lately if len(self.lately) >= enough else self.earlier + self.lately)
@@ -1130,18 +1138,12 @@ class Tracker:
         card = max(hand.cards, key=lambda c: c.box.x)
         if card in out.seen or card.hidden or card.buried:
             return
-        width = self._width(card.box)
-
-        def has_slid_to(place: DetectedCard) -> bool:
-            left, down = card.box.x - place.box.x, place.box.y - card.box.y
-            return 0 < left <= _SLIDE * width and abs(down) <= _give(card.box)
-
         near = [
             d
             for d in out.rest
             if (d.label, d.zone) == (card.label, hand.zone)
             and _lies_alike(card, d)
-            and has_slid_to(d)
+            and self._has_slid(card.box, d.box)
             and not _is_another_suit(card, d, alike)
             and not self._was_on_its_way(d)
         ]
@@ -1489,12 +1491,35 @@ class Tracker:
                 reading.start, reading.number, reading.leaving = before.start, before.number, before.leaving
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
+                elif self._was_pushed_aside(before, card):
+                    reading.go_on_from(before)
             else:
                 out_of_nowhere.append(reading)
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
         self._hand_on_flights(out_of_nowhere, t)
         self._follow_off_the_table(out_of_nowhere, t, still_there, alike)
+
+    def _was_pushed_aside(self, before: _Reading, now: DetectedCard) -> bool:
+        """Did a card lie still beside the others of its hand, until that made room for the next one?
+
+        One that only stops on its way goes on further than that, and not along a hand.
+        """
+        lay = before.latest.box
+        beside = _NEIGHBOURS * self._width(lay)
+        return (
+            before.pictures > 1
+            and self._has_slid(lay, now.box)
+            and any(
+                abs(c.box.y - lay.y) <= _room(lay) and 0 < lay.x - c.box.x <= beside
+                for c in self._cards(now.zone)
+            )
+        )
+
+    def _has_slid(self, before: Rect, now: Rect) -> bool:
+        """Has a card gone a short way to the left in its row, as one does whose hand makes room for the next one?"""
+        left, down = before.x - now.x, now.y - before.y
+        return 0 < left <= _SLIDE * self._width(before) and abs(down) <= _give(before)
 
     def _hand_on_flights(self, turned_up: list[_Reading], t: float) -> None:
         """A card that has flown in lies on top. If an equal one is read on top of it a moment later, out of nowhere,

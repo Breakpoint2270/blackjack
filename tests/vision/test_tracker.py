@@ -3233,6 +3233,22 @@ def test_the_last_card_of_a_hand_is_followed_while_it_slides_closer_to_the_other
     assert rounds(events) == 0
 
 
+@pytest.mark.parametrize("new", ["Q", "3"])
+def test_a_card_that_is_pushed_aside_right_after_it_landed_does_not_start_over(new):
+    """It lay still for two pictures, then its hand made room for the next card, which covers it soon after. So it never
+    lies at one place for three pictures. The one that covered it was the same rank, or was not."""
+    table = Table()
+    table.show(f"{ROUND} 6o@300,300 3o@321,300", pictures=10)
+    for place in ("700,100", "520,210", "400,270"):
+        table.show(f"{ROUND} 6o@300,300 3o@321,300 {new}o@{place}")
+    table.show(f"{ROUND} 6o@300,300 3o@321,300 {new}o@342,300", pictures=2)
+    for x, five in ((336, "700,120"), (330, "500,220"), (326, "390,275"), (326, "350,296")):
+        table.show(f"{ROUND} {new}o@{x},300 5o@{five}")
+    table.show(f"{ROUND} 5o@343,300", pictures=10)
+    assert labels(table.events)[-2:] == [new, "5"]
+    assert len(labels(table.events)) == 7
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

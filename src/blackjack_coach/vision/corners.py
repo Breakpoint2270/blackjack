@@ -74,6 +74,11 @@ class Corner:
     #: It is only sure because there is more paper on its right than on its left.
     leaning: bool = False
 
+    @property
+    def endless(self) -> bool:
+        """No end of the paper was found on the right. A table can be so pale that it passes for paper itself."""
+        return self.face.w >= FAR
+
 
 def find_corners(
     frame: np.ndarray,

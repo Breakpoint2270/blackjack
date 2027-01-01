@@ -114,7 +114,9 @@ class Recogniser:
             for find in found
         ]
         clear = [find for find in found if find.chance >= _DOUBTFUL]
-        doubtful = [find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL]
+        doubtful = [
+            find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL and not find.symbol.endless
+        ]
         overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
         found = _without_repeats(clear + _likelier(doubtful, overlooked))
         turned = self._turned(frame, frozenset((find.symbol.face.h, find.symbol.box.h) for find in found))

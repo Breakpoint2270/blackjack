@@ -32,6 +32,13 @@ def changed(card: ReadCard, change) -> ReadCard:
     return replace(card, whole=change(card.whole.astype(np.float32)).clip(0, 255).astype(np.uint8))
 
 
+def further(picture: np.ndarray, right: float, down: float) -> np.ndarray:
+    """What is in the picture, by parts of a pixel further on."""
+    height, width = picture.shape[:2]
+    way = np.array([[1, 0, right], [0, 1, down]], np.float32)
+    return cv2.warpAffine(picture, way, (width, height), borderMode=cv2.BORDER_REPLICATE)
+
+
 @pytest.mark.parametrize("style", STYLES)
 @pytest.mark.parametrize("rank", ["7", "10", "K"])
 def test_red_and_black_are_told_apart(rank, style):
@@ -48,6 +55,18 @@ def test_the_same_card_stays_the_same(rank, style):
         card = read(rank + suit, **style)
         for other in (read(rank + suit, 341, 402, **style), read(rank + suit, dim=0.45, **style)):
             assert alike(card, other) is True, suit
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("height", [60, 70, 85, 100])
+def test_a_small_card_that_lies_half_a_pixel_further_is_the_same(height, style):
+    """Its small suit is only a few pixels wide, and they are shared out in another way there."""
+    for suit in "shdc":
+        card = read("7" + suit, height=height, **style)
+        for right, down in ((0.5, 0), (0, 0.5), (0.5, 0.5), (0.7, 0.3), (0.3, 0.7)):
+            moved = changed(card, lambda p, x=right, y=down: further(p, x, y))
+            assert alike(card, moved) is not False, (suit, right, down)
+            assert alike(moved, card) is not False, (suit, right, down)
 
 
 @pytest.mark.parametrize("height", [70, 120, 170, 240])

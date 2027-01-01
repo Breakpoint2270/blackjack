@@ -59,6 +59,7 @@ class Table:
     def __init__(self, still_there=None, every=1 / 15, **config) -> None:
         self.tracker = Tracker(VisionConfig(**config))
         self.still_there = still_there
+        self.unchanged = None
         self.covered = None
         self.every = every
         self.t = 100.0
@@ -72,9 +73,8 @@ class Table:
         new = []
         for _ in range(pictures):
             self.t += self.every
-            new += self.tracker.update(
-                FrameObservation(self.t, tuple(cards)), self.still_there, None, Eyes().alike, self.covered
-            )
+            picture = FrameObservation(self.t, tuple(cards))
+            new += self.tracker.update(picture, self.still_there, self.unchanged, Eyes().alike, self.covered)
         self.events += new
         return new
 
@@ -278,6 +278,119 @@ def test_an_equal_card_of_the_next_deal_is_a_second_card_although_the_old_one_ha
     table.show("5d@520,100", pictures=40)
     assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
     assert rounds(table.events) == 1
+
+
+# Every card of the round slides to the corner of the table when it is over, and lies all the closer to the others.
+OLD_ROUND = ("10p@500,400", "6p@520,400", "9d@500,100", "Kd@520,100")
+NEXT_ROUND = "4p@500,400 7d@500,100 2p@520,400"
+
+
+def on_the_way_off(cards: Sequence[str], part: float) -> str:
+    """Where they are after a part of the way. Only what lies in my box or the dealer's is taken for ours."""
+    places = []
+    for text in cards:
+        rank, x, y = re.fullmatch(r"(\w+)[pdo]@(\d+),(\d+)", text).groups()
+        x, y = (round(int(side) * (1 - part) + 10 * part) for side in (x, y))
+        zone = "o" if x < 400 else "d" if y < 250 else "p"
+        places.append(f"{rank}{zone}@{x},{y}")
+    return " ".join(places)
+
+
+@pytest.mark.parametrize("every", [1 / 15, 0.1])
+@pytest.mark.parametrize("seconds", [0.3, 0.6, 0.9])
+@pytest.mark.parametrize("stops_after", [0.3, 0.6, 0.85])
+@pytest.mark.parametrize("first", ["everybody", "dealer", "me"])
+def test_cards_that_stop_on_their_way_off_the_table_are_no_new_ones(first, stops_after, seconds, every):
+    """The simulator stutters while it clears the table."""
+    table = Felt(every=every)
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    mine, dealers = OLD_ROUND[:2], OLD_ROUND[2:]
+    turns = {"everybody": [OLD_ROUND], "dealer": [dealers, mine], "me": [mine, dealers]}[first]
+    for n, going in enumerate(turns):
+        waiting = " ".join(card for cards in turns[n + 1 :] for card in cards)
+        for part in (0.3, 0.6, 0.85):
+            pictures = round(seconds / every) if part == stops_after else 1
+            table.show(f"{on_the_way_off(going, part)} {waiting}", pictures=pictures)
+    table.show("", pictures=round(1 / every))
+    assert sorted(labels(table.events)) == ["10", "6", "9", "K"]
+    assert rounds(table.events) == 1
+    assert sorted(labels(table.show(NEXT_ROUND, pictures=4))) == ["2", "4", "7"]
+
+
+def test_cards_that_stop_more_than_once_on_their_way_off_the_table_are_no_new_ones():
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    for part in (0.3, 0.45, 0.6, 0.75, 0.9):
+        table.show(on_the_way_off(OLD_ROUND, part), pictures=6)
+        table.show("")  # now and then nothing can be read
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "6", "9", "K"]
+    assert rounds(table.events) == 1
+
+
+def test_a_card_that_reads_otherwise_at_the_edge_of_the_table_is_no_new_one():
+    """It was seen on its way there."""
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    for place in ("Ko@300,60", "Ko@120,30"):
+        table.show(f"{' '.join(OLD_ROUND[:2])} {place}")
+    table.show(f"{' '.join(OLD_ROUND[:2])} 5o@80,8", pictures=8)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "6", "9", "K"]
+    assert rounds(table.events) == 1
+
+
+def test_a_bust_hand_that_stops_on_its_way_off_the_table_is_not_counted_again():
+    """Another player's, while the round goes on."""
+    table = Felt()
+    table.covered = lambda place: False
+    theirs = ("8o@350,300", "5o@370,300", "Ko@390,300")
+    table.show(f"{ROUND} {' '.join(theirs)}", pictures=15)
+    for part, pictures in ((0.3, 1), (0.6, 8), (0.9, 1)):
+        table.show(f"{ROUND} {on_the_way_off(theirs, part)}", pictures=pictures)
+    table.show(ROUND, pictures=15)
+    assert sorted(labels(table.events)) == ["10", "5", "6", "8", "9", "K"]
+    assert rounds(table.events) == 0
+
+
+@pytest.mark.parametrize("stops_after", [0.2, 0.3, 0.4])
+def test_a_hand_that_stops_half_outside_the_dealers_place_is_not_counted_again(stops_after):
+    """What is still inside is known to have moved, and what is outside has turned up where the other players sit."""
+    table = Felt()
+    table.covered = lambda place: False
+    mine, dealers = "10p@500,400 9p@520,400", ("6d@460,100", "7d@540,100", "Ad@620,100", "Qd@700,100")
+    table.show(f"{mine} {' '.join(dealers)}", pictures=15)
+    halfway = on_the_way_off(dealers, stops_after)
+    assert {"o", "d"} == {place.split("@")[0][-1] for place in halfway.split()}
+    table.show(f"{mine} {halfway}", pictures=5)
+    table.show(f"{mine} {on_the_way_off(dealers, 0.9)}")
+    table.show(mine, pictures=3)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "6", "7", "9", "A", "Q"]
+    assert rounds(table.events) == 1
+
+
+def test_a_card_that_lands_on_an_equal_one_is_counted_at_once():
+    """It hides the rank of that one, but a part of it still shows, so that one is not on its way off the table."""
+    table = Table(still_there=lambda place: True)
+    table.covered = lambda place: False
+    table.show("Kp@500,400 9d@500,100", pictures=10)
+    assert labels(table.show("Kp@515,430 9d@500,100", pictures=4)) == ["K"]
+
+
+@pytest.mark.parametrize("more", ["", " 7d@500,100"])
+def test_a_new_deal_does_not_wait_long_for_cards_that_lay_there_before(more):
+    """My first card has the rank of one that was taken away just then. That it may be on its way off the table is
+    only thought until another one comes, or for a second."""
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    new = table.show(f"Kp@500,400{more}", pictures=4 if more else 20)
+    assert sorted(labels(new)) == (["7", "K"] if more else ["K"])
+    assert rounds(new) == 1
 
 
 def test_cards_dealt_together_are_all_reported_in_their_zones():
@@ -2557,6 +2670,39 @@ def test_a_card_where_a_moved_and_covered_one_was_last_seen_is_a_new_card():
     table.show("3p@460,507 4p@504,507 9d@500,100", pictures=30)
     assert labels(table.events) == ["10", "9", "3", "4"]
     assert not any(isinstance(e, CardRelabelled) for e in table.events)
+
+
+# Two cards of another player, and a banner that covers their ranks. What it leaves of the picture of the king looks like
+# a seven.
+WITH_KING, LEFT_OF_KING = f"{ROUND} Ko@100,300 Jo@124,300", f"{ROUND} 7o@108,340"
+
+
+def test_what_looks_like_a_rank_on_the_face_of_a_covered_card_is_no_card():
+    table = Table()
+    table.show(WITH_KING, pictures=10)
+    table.covered = lambda place: place.box.y == 300
+    table.unchanged = lambda card, place: place.y == 340
+    assert table.show(LEFT_OF_KING, pictures=15) == []
+    assert table.show(WITH_KING, pictures=15) == []
+
+
+def test_a_card_dealt_onto_a_covered_one_is_counted():
+    """The place on which it lies has changed since."""
+    table = Table()
+    table.show(WITH_KING, pictures=10)
+    table.covered = lambda place: place.box.y == 300
+    table.unchanged = lambda card, place: False
+    assert labels(table.show(LEFT_OF_KING, pictures=5)) == ["7"]
+
+
+def test_a_card_that_lay_on_another_when_that_was_covered_is_counted():
+    """It had just landed, so the picture of the card below shows it."""
+    table = Table()
+    table.show(WITH_KING, pictures=10)
+    table.show(f"{WITH_KING} 7o@108,340")
+    table.covered = lambda place: place.box.y == 300
+    table.unchanged = lambda card, place: True
+    assert labels(table.show(LEFT_OF_KING, pictures=5)) == ["7"]
 
 
 def test_what_is_left_to_see_of_a_covered_last_card_is_not_another_card():

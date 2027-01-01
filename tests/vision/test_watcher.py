@@ -266,6 +266,31 @@ def test_a_banner_over_a_part_of_the_cards_makes_no_new_ones(style):
             assert show.show(ranks_in_a_row(**style), 0.3) == []
 
 
+@pytest.mark.parametrize(
+    ("court", "high", "first", "aside", "edge"),
+    [
+        ("picture", 67, "Kd", 24, 27),
+        ("picture", 64, "6s", 20, 34),
+        ("picture", 70, "Kd", 22, 30),
+        ("crown", 70, "Jc", 26, 28),
+        ("crown", 70, "Kd", 28, 28),
+    ],
+)
+def test_what_a_banner_leaves_of_a_card_below_another_one_is_no_new_one(court, high, first, aside, edge):
+    """Together with the edge of the banner, the strip that still shows looks like a seven."""
+    style = {"court": court, "rank_height": 0.13, "suit_place": "below", "margin": (0.026, 0.027)}
+    style |= {"font": "P052", "face": "big suit"}
+
+    def hand() -> Felt:
+        return Felt(**style).card(first, 300, 380, high).card("Js", 300 + aside, 380, high)
+
+    show = Show()
+    show.show(Felt(**style))
+    assert count(show.show(hand())) == sorted([first[0], "J"])
+    assert show.show(hand().panel("", 200, 290 + edge, 300, 90, fill=(120, 16, 32)), 1) == []
+    assert show.show(hand(), 1) == []
+
+
 # -- Pictures of any kind. --
 
 

@@ -106,6 +106,8 @@ _AT_REST, _REST_TIME = 2, 0.15
 #: A card that left its place this soon after it got there, and that turns up further on within this time, had not
 #: arrived yet.
 _HITCH, _FLIGHT = 0.75, 1.0
+#: A card that is on its way off the table may come to a stop there for so many seconds, when the simulator stutters.
+_STUTTER = 1.0
 #: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
 _PATIENCE = 5
 #: A card and a reading that were both there for longer than this, at the same time, are two things. One or two
@@ -158,6 +160,8 @@ class _Reading:
     turned: float = 0.0
     #: The card has been counted already, under this number, but as one of the last round.
     number: int | None = None
+    #: The counted card that may be on its way here: it was lost from sight when this turned up. See ``_is_leaving``.
+    leaving: _Card | None = None
 
     @classmethod
     def of(cls, card: DetectedCard, t: float, enough: int, appeared: float | None = None) -> _Reading:
@@ -239,8 +243,9 @@ class _Card:
     under: bool = False
     #: It went under something while it moved, so where it lies now is not known. See ``_parted_unseen``.
     buried: bool = False
-    #: When it was last seen to move.
+    #: When it was last seen to move, and when what may be this card was last read on its way off the table.
     moved_at: float = -math.inf
+    left_at: float = -math.inf
     #: The highest that its rank has been read, and how wide the card was then. See ``full_height``.
     tallest: int = 0
     width_then: int = 0
@@ -552,6 +557,8 @@ class Tracker:
         new = [r for r in ready if r not in moves.values() and r not in unclear]
         if self._table_vanished:
             new = ready  # nothing of it is back, so what comes now is not one of the old cards that has moved
+        if all(self._is_leaving(r, t, still_there, alike) for r in new):
+            new = []
         misread = [c for c in explained.doubted if c not in replaced]
         if self._is_new_deal(new, misread, replaced, still_there, alike):
             gone = max((c.seen_at for c in self._cards() if c.gone), default=t)
@@ -1159,7 +1166,8 @@ class Tracker:
     def _leave_out_parts(self, explained: _Explained, unchanged: Unchanged) -> None:
         """Forgets readings that belong to a card whose rank is covered.
 
-        What is left of an 8 may look like a Q. And many court cards show their letter again in the middle.
+        What is left of an 8 may look like a Q. And many court cards show their letter again in the middle. Where a
+        banner covers the upper half of a card, what it leaves of the picture may look like any rank.
         """
         for card in [c for h in (*self._hands, *self._leftovers) for c in h.cards if c not in explained.seen]:
 
@@ -1168,7 +1176,13 @@ class Tracker:
                     piece = found.box.w * found.box.h <= 0.85 * card.box.w * card.box.h
                     return piece and unchanged(card.latest, found.box)
                 # Another card may lie on it by now, so what counts is how it looked at first.
-                return found.label == card.label and unchanged(replace(card.look, box=card.box), found.box)
+                if found.label == card.label and unchanged(replace(card.look, box=card.box), found.box):
+                    return True
+                # As long as the card could be seen, nothing was read here, although the place looked the same.
+                was_read = any(
+                    r.since <= card.seen_at and _is_still(r.latest.box, found.box) for r in self._readings
+                )
+                return not was_read and unchanged(card.latest, found.box)
 
             _take(explained.rest, [d for d in explained.rest if is_part(d)])
             if card in explained.doubted and is_part(explained.doubted[card]):
@@ -1344,7 +1358,7 @@ class Tracker:
             reading = _Reading.of(card, t, self._confirm, before.appeared if before else None)
             if before is not None:
                 # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
-                reading.start, reading.number = before.start, before.number
+                reading.start, reading.number, reading.leaving = before.start, before.number, before.leaving
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
             else:
@@ -1352,6 +1366,7 @@ class Tracker:
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
         self._hand_on_flights(out_of_nowhere, t)
+        self._follow_off_the_table(out_of_nowhere, t)
 
     def _hand_on_flights(self, turned_up: list[_Reading], t: float) -> None:
         """A card that has flown in lies on top. If an equal one is read on top of it a moment later, out of nowhere,
@@ -1373,6 +1388,65 @@ class Tracker:
                 under = min(beneath, key=lambda r: _distance(r.latest.box, top.box))
                 reading.flown, reading.start, reading.appeared = under.flown, under.start, under.appeared
                 under.flown, under.start, under.appeared = 0, under.first.box, under.since
+
+    def _follow_off_the_table(self, turned_up: list[_Reading], t: float) -> None:
+        """Notes which of the counted cards may be on its way where something turns up: one of this rank that was lost
+        from sight a moment ago. On the way off the table, cards pass through the places of others and lie closer and
+        closer together, so one may also read as something else near the place where it was read a picture ago.
+        """
+        followed = [r.leaving for r in self._readings if r.leaving is not None and not r.missed]
+        hands = (*self._hands, *self._leftovers, *self._last_round)
+        lost = [
+            card
+            for card in dict.fromkeys(c for h in hands for c in h.cards)
+            if card.hidden and not card.under and t - max(card.seen_at, card.left_at) <= _TOGETHER
+        ]
+        pairs = [
+            (False, _distance(card.box, reading.latest.box), n, card)
+            for n, reading in enumerate(turned_up)
+            for card in lost
+            if card.label == reading.latest.label
+        ]
+        pairs += [
+            (True, _distance(before.latest.box, reading.latest.box), n, before.leaving)
+            for n, reading in enumerate(turned_up)
+            for before in self._readings
+            if before.leaving is not None
+            and before.missed
+            and _distance(before.latest.box, reading.latest.box)
+            <= _NEIGHBOURS * self._width(reading.latest.box)
+        ]
+        for _, _, n, card in sorted(pairs, key=lambda pair: pair[:3]):
+            if turned_up[n].leaving is None and not any(card is other for other in followed):
+                turned_up[n].leaving = card
+                followed.append(card)
+        for card in followed:
+            card.left_at = t
+
+    def _is_leaving(
+        self, reading: _Reading, t: float, still_there: StillThere | None, alike: Alike | None
+    ) -> bool:
+        """Is this a counted card on its way off the table, which has only come to a stop there for a moment?
+
+        Cards leave the table by whole hands, so neither this one nor any of the others has stayed where it was. What
+        is still there after a while is something else, and so is what lies on a hand that has stayed.
+        """
+        card, place = reading.leaving, reading.latest
+        if card is None or t - reading.since >= _STUTTER:
+            return False
+        if alike is not None and card.label == place.label and alike(card.latest, place) is False:
+            return False
+        if any(not c.hidden and self._lies_on(place.box, c.box) for c in self._cards(place.zone)):
+            return False
+        hands = (*self._hands, *self._last_round, *self._leftovers)
+        hand = next((h.cards for h in hands if any(c is card for c in h.cards)), [])
+
+        def has_stayed(other: _Card) -> bool:
+            if not other.hidden:
+                return other.moved_at < card.seen_at
+            return other.under or (still_there is not None and still_there(other.latest))
+
+        return bool(hand) and not any(has_stayed(c) for c in hand)
 
     def _lies_on(self, upper: Rect, lower: Rect) -> bool:
         """Cards are laid on each other from the left to the right."""

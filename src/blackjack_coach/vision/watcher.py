@@ -44,8 +44,8 @@ _LEAST_SIDE = 48
 #: Something of a hidden card is still there if this share of its printed details looks as before. Colours may
 #: differ by so much, because a soft shadow may fall on it.
 _LEAST_LEFT, _SAME_COLOUR = 0.25, 14
-#: A place looks as before if the two pictures agree so well, 1.0 being the best.
-_LEAST_ALIKE = 0.93
+#: A place looks as before if the two pictures agree so well, 1.0 being the best, or do so a few pixels aside.
+_LEAST_ALIKE, _ASIDE = 0.93, 2
 #: Details are compared in squares of this many pixels.
 _SQUARE = 4
 
@@ -186,14 +186,17 @@ class TableWatcher:
         return left_over > 0 and left_over >= _LEAST_LEFT * np.count_nonzero(details)
 
     def _unchanged(self, card: DetectedCard, place: Rect) -> bool:
-        """Did this place look the same when the card was read? One or two pixels aside are all right."""
+        """Did this place look the same when the card was read? One or two pixels aside are all right, and as many may
+        lie beyond the edge of what could be seen of the card.
+        """
         if not isinstance(card, ReadCard) or card.whole is None or self._frame is None:
             return False
         x, y = place.x - card.box.x + card.inset[0], place.y - card.box.y + card.inset[1]
-        before = card.whole[max(0, y - 2) : y + place.h + 2, max(0, x - 2) : x + place.w + 2]
-        now = self._frame[place.y : place.bottom, place.x : place.right]
-        if min(x, y) < 0 or before.shape[0] < now.shape[0] or before.shape[1] < now.shape[1]:
+        high, wide = min(place.h, card.whole.shape[0] - y), min(place.w, card.whole.shape[1] - x)
+        if min(x, y) < 0 or high < place.h - _ASIDE or wide < place.w - _ASIDE:
             return False
+        before = card.whole[max(0, y - _ASIDE) : y + high + _ASIDE, max(0, x - _ASIDE) : x + wide + _ASIDE]
+        now = self._frame[place.y : place.y + high, place.x : place.x + wide]
         return cv2.matchTemplate(before, now, cv2.TM_CCOEFF_NORMED).max() >= _LEAST_ALIKE
 
 

@@ -200,6 +200,15 @@ def test_a_covered_card_in_a_column_is_not_read_as_one_on_its_side():
     assert mine == [("2", False), ("9", False)]
 
 
+def test_a_badge_on_a_table_as_pale_as_paper_is_no_card():
+    """It is a black disc with the total "20", which is much like a Q. But the paper around it has no end."""
+    scene = mock_scene(4_900_032, seats=2, size=(1100, 720), rounds=4, animated=True, decision_delay=1.0)
+    scene.timeline.advance(42.0)
+    seen = Recogniser(calibration_of(scene), built_in()).observe(scene.frame(42.0), 42.0)
+    assert len(seen.cards) == 7
+    assert compare(seen, scene.cards_at(42.0), 0.9).notes == []
+
+
 def mistakes_at(
     seed: int,
     moment: float,

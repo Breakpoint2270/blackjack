@@ -497,6 +497,17 @@ class TestTheLeftHandIsSplitAgainAfterTheRightOneWasPlayed:
             (2, (8, 3), Action.DOUBLE),
         ]
 
+    def test_without_advice_every_hand_is_read_in_the_way_that_gives_up_less(self):
+        """A card on 11 and then no more is a double, or a hit and a stand, also on the hand that was split."""
+        s = play(screen(AGAIN), *self.SPLIT, seen(4, "3", joins=1), seen(5, "5", joins=1))
+        play(s, seen(6, "3", joins=3), seen(7, "5", joins=3), *self.END)
+        evs = {Action.STAND: -0.5, Action.HIT: 0.1, Action.DOUBLE: 0.5, Action.SPLIT: 0.6}
+        assert [(r.hand, r.cards, r.chosen) for r in priced(s, evs, AGAIN)] == [
+            (0, (8, 8), Action.SPLIT),
+            (0, (8, 3), Action.DOUBLE),
+            (1, (8, 3), Action.DOUBLE),
+        ]
+
     def test_a_card_beats_my_word_about_the_hand_that_gets_it_only(self):
         s = play(screen(AGAIN), *self.SPLIT, seen(4, "9", joins=3), ReportAction(Action.STAND))
         play(s, seen(6, "8", joins=1), ReportAction(Action.SPLIT), HandsLayout(((1,), (6,), (3, 4))))

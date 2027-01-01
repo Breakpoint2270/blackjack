@@ -2617,7 +2617,9 @@ def price_decisions(
     records = []
     for number in sorted({d.hand for d in drafts if not d.insurance}):
         hand = [d for d in drafts if d.hand == number and not d.insurance]
-        for d in _double_or_hit(hand, advice):
+        split = [d for d in hand if d.chosen is Action.SPLIT]  # comes first
+        played = [d for d in hand if d.chosen is not Action.SPLIT]
+        for d in (*split, *_double_or_hit(played, advice)):
             records.append(_record(d, advice(d.query), rules, shoe, now))
     for d in drafts:
         if d.insurance:

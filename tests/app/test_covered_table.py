@@ -244,13 +244,13 @@ def uncover(watched: Watched, table: str, way: Callable[[str], int] | None, pict
     watched.show(table, 20)
 
 
-@pytest.mark.parametrize("pictures", [5, 15])
-@pytest.mark.parametrize("way", WAYS)
+@pytest.mark.parametrize(
+    ("way", "pictures"), [("at once", 0), *((way, n) for way in WAYS if way != "at once" for n in (5, 15))]
+)
 @pytest.mark.parametrize("name", GAMES)
 def test_a_window_changes_nothing(name, way, pictures):
+    """A step of the way takes so many pictures."""
     game = GAMES[name]
-    if way == "at once" and pictures != 5:
-        pytest.skip("there are no steps")
     covered, free = play(game), play(game)
     free.show(game.table, 20)
     before = free.known()

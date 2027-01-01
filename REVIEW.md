@@ -113,7 +113,13 @@ work out which was which. Every repair left another gap. So it was built differe
 long as the table is watched, and the card reader says when a round goes on. The reviewer has not seen this last change.
 It was tested with random games that are played twice, once with windows passing over the table and once without, while
 cards are corrected, moves and bets named and steps undone. The panel, the log and the balance have to be the same after
-every step. Of the last @@GAMES@@ such games, @@DIFFER@@. Forty of them run with all tests. The version before differed in 33 of these 40.
+every step. Of the last 6,000 such games two differed. In one the older of two bets that had been named for a round held
+after many steps back, which is fixed. In the other I had taken back all of my cards before the window came, and the bet
+that was taken for granted was the one suggested meanwhile. Forty of these games run with all tests. The version before
+differed in 33 of these 40.
+
+Without windows nothing was to change, and that was compared as well: 1,500 random games go step by step as before, but
+for ten in which a repair of this version shows, and 750 whole shoes are read exactly as by version 1.2.0.
 
 They also showed faults that were there before, in version 1.2.0 as well, and are fixed:
 
@@ -126,7 +132,6 @@ They also showed faults that were there before, in version 1.2.0 as well, and ar
 * A pair that is split under it: its cards count twice, as a round of their own.
 * If nothing but one card of another player lies there, it counts twice.
 * If part of the cards had been cleared away before, and the others come to light one after the other, those count twice.
-* A bet that you name for the next round meanwhile can become that of the present one.
 
 ## Not covered by the review
 

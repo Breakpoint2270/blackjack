@@ -321,7 +321,9 @@ class Bankroll:
             if named and played.open:
                 if self._said is None:
                     self._said = self._stake(played)  # theirs, so it goes to the next round that is entered
-            elif not goes_on:  # else it was a part of the round before, which is not over after all
+            elif not (goes_on or played.open):
+                # Else it was a part of the round before, which is not over after all, or it has not been played yet:
+                # then what was suggested last holds.
                 self._taken_back = self._stake(played), _cards_of(played), named
 
     def _take_stake(self, played: MyRound) -> None:

@@ -474,6 +474,19 @@ def test_a_round_that_went_on_leaves_no_bet_behind_even_if_none_of_its_cards_cou
     assert money.stake == 25
 
 
+def test_the_next_round_does_not_get_the_bet_of_a_card_that_was_never_its_own() -> None:
+    """The same again, and a second window covered the table before the next picture: the old round went on and seemed
+    to be over at once."""
+    money = money_with(offer=10)
+    money.follow([dealing(1)], S17)
+    over = MyRound((1, 2), one(10, 6), (10,))
+    money.follow([over, MyRound((9,), one(10), (), open=True)], S17)
+    money.follow([over], S17)
+    money.offer(25)
+    money.follow([over, MyRound((11,), one(10), (), open=True)], S17)
+    assert money.stake == 25
+
+
 def test_a_round_that_turns_out_to_be_two_leaves_the_later_one_the_bet_that_was_suggested() -> None:
     """The table was chosen again, its cards seemed to be the same ones, and I say that they are not."""
     money = Bankroll(1000, min_bet=10)

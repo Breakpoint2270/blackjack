@@ -635,14 +635,49 @@ def test_two_cards_seen_at_the_same_time_are_not_one_that_has_moved():
     assert len(count(table.events)) == 3
 
 
-def test_the_next_deal_with_the_same_ranks_is_another_round():
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("10hp@500,400 6sp@520,400", "10hp@500,400 6hp@520,400"),
+        ("6hp@500,400 6sp@520,400", "6cp@500,400 6sp@520,400"),
+    ],
+)
+def test_the_next_deal_with_the_same_ranks_is_another_round(before, after):
     """All of them at the same places. But one has another suit, so these are not the same cards."""
     table = Table()
-    table.show("10hp@500,400 6sp@520,400 9cd@500,100", pictures=5)
+    table.show(f"{before} 9cd@500,100", pictures=5)
     table.seconds(2)
-    table.seconds(1, "10hp@500,400")
-    table.seconds(2, "10hp@500,400 6hp@520,400 9cd@500,100")
-    assert count(table.events) == ["10", "10", "6", "6", "9", "9"]
+    table.seconds(1, after.split()[0])
+    table.seconds(2, f"{after} 9cd@500,100")
+    assert count(table.events) == sorted([*"6699", *(["10", "10"] if "10" in before else "66")])
+
+
+def test_the_next_deal_brings_all_ranks_of_the_last_one_and_another():
+    """An 8 lies where one lay. It is a red one, and that the black one lies there, too, does not make it the old one."""
+    table = Table()
+    table.show("8cp@500,400 6sp@520,400 9cd@500,100 7sd@520,100", pictures=5)
+    table.seconds(2)
+    deal = ["8dp@500,400", "9cd@500,100", "6sp@520,400", "8cp@540,400", "7sd@520,100"]
+    for n in range(1, len(deal) + 1):
+        table.show(" ".join(deal[:n]), pictures=8)
+    assert count(table.events) == sorted("8697" + "89687")
+
+
+@pytest.mark.parametrize("upcard", ["10h", "10s", "4s"])
+def test_old_cards_that_come_to_light_once_more_before_the_next_deal(upcard):
+    """A banner covered the table until one of my two had been taken away. The next deal begins with cards of the same
+    ranks at their places, but those are not the cards that came to light."""
+    table = Table()
+    table.show("8dp@490,400 10hp@510,400 10cd@490,80 8hd@510,80", pictures=20)
+    table.show(pictures=15)
+    table.show("8dp@500,400 10cd@490,80 8hd@510,80", pictures=6)
+    table.show("10cd@490,80 8hd@510,80", pictures=6)
+    table.show("10cd@500,80", pictures=6)
+    table.show(pictures=8)
+    table.show("8dp@500,400", pictures=12)
+    table.show(f"8dp@500,400 {upcard}d@500,80", pictures=16)
+    table.show(f"8dp@490,400 8cp@510,400 {upcard}d@500,80", pictures=20)
+    assert count(table.events) == sorted(["8", "10", "10", "8", "8", upcard[:-1], "8"])
 
 
 def test_the_round_is_over_when_nothing_lies_there_any_more():
@@ -1105,6 +1140,7 @@ def test_the_next_deal_repeats_three_ranks_of_the_last_one():
         # All three ranks once more, but not the suits.
         ("Jsp@308,373 Ahp@365,373 4cd@405,80", "Jhp@308,373 Ahp@365,373 4cd@405,80"),
         ("8sp@308,373 8hp@365,373 4cd@405,80", "8sp@308,373 8hp@365,373 4dd@405,80"),
+        ("8sp@308,373 8hp@365,373 4cd@405,80", "8sp@308,373 8cp@365,373 4cd@405,80"),  # two black ones
     ],
 )
 def test_the_same_ranks_after_the_table_was_empty(before, after):
@@ -1204,6 +1240,13 @@ def test_a_new_deal_takes_the_place_of_the_old_one_from_one_picture_to_the_next(
         ("10hp@500,400 6sp@520,400 9hd@455,100 8sd@545,100", "10hp@500,400 6hp@520,400 9hd@500,100"),
         # I had too many. The dealer did not draw any more.
         ("10hp@490,400 6sp@510,400 9cp@530,400 5hd@500,100", "10sp@500,400 6hp@520,400 5cd@500,100"),
+        # Of a pair one card looks as before. There was no black king, or only one.
+        ("Khp@500,400 Kdp@520,400 9hd@455,100 8sd@545,100", "Khp@500,400 Kcp@520,400 9hd@500,100"),
+        ("Khp@500,400 Ksp@520,400 9hd@455,100 8sd@545,100", "Ksp@500,400 Kcp@520,400 9hd@500,100"),
+        (
+            "10sp@500,400 10hp@520,400 8cd@410,100 8sd@500,100 8sd@590,100",
+            "10cp@500,400 10hp@520,400 8cd@455,100 8dd@545,100",
+        ),
     ],
 )
 def test_a_new_deal_with_nothing_but_ranks_that_lay_there_before(before, after):
@@ -1293,6 +1336,43 @@ def test_a_split_hand_whose_eight_was_mixed_up_with_the_other_one_takes_the_midd
     dealt = [*(c.split("@")[0][:-2] for c in first.split()), "8", "4", "5", "9"]
     assert sorted(labels(table.events)) == sorted(dealt)
     assert rounds(table.events) == 0
+
+
+def three_tens(table: Table) -> str:
+    """I split 10s of two colours, and the third one goes to the red one. What lies there then."""
+    table.show("10dp@460,400 Kcd@500,100", pictures=20)
+    table.show("10dp@460,400 10cp@500,400 Kcd@500,100", pictures=20)
+    cards = ["10dp@20,400", "10cp@560,400", "Kcd@500,100", "4hp@60,400", "8hp@600,400", "10dp@100,400"]
+    for n in range(3, len(cards) + 1):
+        table.show(" ".join(cards[:n]), pictures=20)
+    assert sorted(labels(table.events)) == ["10", "10", "10", "4", "8", "K"]
+    return " ".join(cards)
+
+
+@pytest.mark.parametrize("side", [1, -1], ids=["from the left", "from the right"])
+def test_a_third_card_of_the_rank_of_my_split_pair_comes_to_light_again(side):
+    """Nobody knows which of the two went to which side. Nevertheless all three are known."""
+    table = Table()
+    cards = sorted(three_tens(table).split(), key=lambda c: side * card(c).box.x)
+    numbers = [e.card_id for e in table.events if isinstance(e, CardSeen)]
+    table.show(pictures=90)
+    for n in range(1, len(cards) + 1):
+        table.show(" ".join(cards[:n]), pictures=15)
+    assert sorted(count(table.events)) == ["10", "10", "10", "4", "8", "K"]
+    assert sorted(table.tracker.places) == numbers
+
+
+def test_a_word_in_front_of_the_dealers_cards_when_i_have_split():
+    """A letter of it is taken for a card that I seem to get after the dealer has drawn. But mine look as ever, even if
+    nobody knows which of my split pair went to which side."""
+    table = Table()
+    everything = f"{three_tens(table)} 7sd@590,100"
+    table.show(everything, pictures=20)
+    mine = " ".join(c for c in everything.split() if "p@" in c)
+    events = table.show(f"{mine} Jsp@330,402", pictures=20)
+    events += table.show(everything, pictures=20)
+    assert rounds(events) == 0
+    assert labels(events) == ["J"]
 
 
 @pytest.mark.parametrize("more", ["4cd@359,100", ""])

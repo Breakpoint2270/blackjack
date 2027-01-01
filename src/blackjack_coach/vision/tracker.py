@@ -199,6 +199,9 @@ class _Card:
     #: As it was read when it was counted, and as it was last read, at the place where it is believed to lie.
     first: DetectedCard
     latest: DetectedCard
+    #: A reading that shows how it looks, for telling it from others of its rank. At first as it was counted, but which
+    #: of them is which may only turn out later: see ``_tell_apart``.
+    look: DetectedCard
     #: Counted before or after which shuffle.
     shoe: int
     unsure: bool
@@ -674,6 +677,7 @@ class Tracker:
         self._sizes[zone].append(height)
         card.first = replace(card.first, zone=zone, small=small)
         card.latest = replace(card.latest, zone=zone, small=small)
+        card.look = replace(card.look, zone=zone, small=small)
         card.zone, card.odd = zone, False
         card.unsure = card.confidence < self._ask_below
         neighbour = self._join(card)
@@ -870,13 +874,8 @@ class Tracker:
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
             if len(whole) == len(hand.cards):
                 found, shift = whole, way
-        incomplete = len(found) < len(hand.cards)
-        if (
-            takes_a_place
-            and incomplete
-            and alike
-            and all(alike(c.first, d) is False for c, d in found.items())
-        ):
+        # As it was read last: that is what lay there until now, whichever of two equal ranks it was.
+        if takes_a_place and alike and any(alike(c.latest, d) is False for c, d in found.items()):
             return  # both hands were taken away, and this is the next deal
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
@@ -1029,7 +1028,7 @@ class Tracker:
                     piece = found.box.w * found.box.h <= 0.85 * card.box.w * card.box.h
                     return piece and unchanged(card.latest, found.box)
                 # Another card may lie on it by now, so what counts is how it looked at first.
-                return found.label == card.label and unchanged(replace(card.first, box=card.box), found.box)
+                return found.label == card.label and unchanged(replace(card.look, box=card.box), found.box)
 
             _take(explained.rest, [d for d in explained.rest if is_part(d)])
             if card in explained.doubted and is_part(explained.doubted[card]):
@@ -1426,15 +1425,13 @@ class Tracker:
         return moves, [r for r in unclear if r not in moves.values()]
 
     def _is_new_one(self, card: _Card, place: DetectedCard, alike: Alike | None) -> bool:
-        """Is the card at this place surely another one of the same rank, while the known one can be seen nowhere?
+        """Is the card at this place surely another one of the same rank?"""
+        like = {c: c.latest for c in self._cards(card.zone) if c.label == card.label and not c.hidden}
+        return card in self._surely_others({**like, card: place}, alike)
 
-        If that one lies elsewhere, the two may have been taken for one another. That does not matter for the count.
-        """
-        if not _is_another(card, place, self._cards(), alike):
-            return False
-        there = [c.latest for c in self._cards(card.zone) if not c.hidden]
-        there += [r.latest for r in self._readings if not r.missed and r.latest.zone is card.zone]
-        return all(alike(card.first, d) is False for d in there if d.label == card.label)
+    def _surely_others(self, there: Mapping[_Card, DetectedCard], alike: Alike | None) -> list[_Card]:
+        """See ``_strangers``. For cards of this round."""
+        return _strangers(there, self._cards(), alike, [r.latest for r in self._readings if not r.missed])
 
     @staticmethod
     def _was_over(hand: _Hand, other: _Hand) -> bool:
@@ -1806,6 +1803,7 @@ class Tracker:
             zone=latest.zone,
             first=latest,
             latest=latest,
+            look=latest,
             shoe=self._shoe,
             unsure=odd or confidence < self._ask_below,
             odd=odd,
@@ -1814,15 +1812,8 @@ class Tracker:
             there_since=reading.since,
             still=len(reading.lately) - 1,
         )
-        for other in self._cards(card.zone) if alike is not None else ():
-            # Of two equal ranks the new one may have been taken for the old one, and now that one seems to be new.
-            if (
-                other.label == label
-                and alike(other.first, other.latest) is False
-                and alike(other.first, latest) is not False
-            ):
-                other.first = other.latest
         neighbour = self._join(card)
+        self._tell_apart(card, alike)
         clearest = reading.clearest or reading.latest
         return CardSeen(
             card.id,
@@ -1837,6 +1828,32 @@ class Tracker:
             picture=clearest.picture,
             turned=card.latest.turned,
         )
+
+    def _tell_apart(self, new: _Card, alike: Alike | None) -> None:
+        """Which of the equal ranks is which, now that another one has been counted? Their suits may tell.
+
+        The new one may have been taken for an old one when it landed, and the old one for the new one. Or two old ones
+        have been mixed up, when a pair was split. Then each gets the look of what lies at its place.
+        """
+        old = [c for c in self._cards(new.zone) if c.label == new.label and c is not new]
+        in_sight, away = [c for c in old if not c.hidden], [c for c in old if c.hidden]
+        if alike is None or all(alike(c.look, c.latest) is not False for c in in_sight):
+            return
+        looks = [c.look for c in (*in_sight, *away)]
+        for there in (in_sight, [*in_sight, new]):
+            places = [c.latest for c in there]
+            found = _pairs(looks, places, lambda look, place: alike(look, place) is not False)
+            if len(found) == len(in_sight):
+                break
+        else:
+            return  # some of them are surely others
+        for m, card in enumerate(there):
+            card.look = looks[found[m]] if m in found else places[m]
+        # Those that are out of sight share what is left.
+        left = [look for n, look in enumerate(looks) if n not in found.values()]
+        without = [c for c in away if not _is_in(c.look, left)]
+        for card, look in zip(without, [x for x in left if not any(x is c.look for c in away)], strict=True):
+            card.look = look
 
     def _has_odd_size(self, reading: _Reading) -> bool:
         sizes = self._sizes[reading.latest.zone]
@@ -2055,7 +2072,7 @@ class Tracker:
 
         def as_ever() -> bool:
             # Something in front of the cards may be taken for one. But then those beside it look the same as before.
-            return alike is not None and bool(there) and all(alike(c.first, d) for c, d in there.items())
+            return alike is not None and bool(there) and not _strangers(there, there, alike, sure=True)
 
         late = self._come_after_the_dealer(new, there)
         if (len(late) > 1 or (late and not others_stay)) and not as_ever():
@@ -2106,9 +2123,10 @@ class Tracker:
         gone = [c for c in cards if c not in there]
         if not gone or any(0 < c.hidden < pictures for c in cards):
             return False
+        others = self._surely_others({c: there[c] for c in cards if c in there}, alike)
         for card in cards:
             if card in there:
-                card.strange = card.strange + 1 if self._is_new_one(card, there[card], alike) else 0
+                card.strange = card.strange + 1 if card in others else 0
         strange = [c for c in cards if c in there and c.strange >= pictures]
         dealers = [c for c in cards if c.zone is Zone.DEALER]
         known = [c for c in dealers if c in there and c not in strange]
@@ -2165,8 +2183,7 @@ class Tracker:
             beside = _nearest(card, hand.cards)
             by_itself = card.there_since <= beside.seen_at and abs(beside.seen_at - end) > _TOGETHER
             # Another suit tells, unless a card of the same rank has moved over to where this one was.
-            same_rank = [c for c in hand.cards if c.label == card.label]
-            if alike is not None and all(alike(c.first, card.latest) is False for c in same_rank):
+            if card in _strangers({c: c.latest for c in hand.cards if not c.hidden}, hand.cards, alike):
                 return False
             return card not in gone and (beside not in gone or by_itself)
 
@@ -2212,7 +2229,7 @@ class Tracker:
         first = {next(c for c in cards if c.latest is place): old for old, place in found.items()}
         if not cards or len(first) < len(cards):
             return []
-        if any(_is_another(old, new.latest, hidden, alike) for new, old in first.items()):
+        if _strangers({old: new.look for new, old in first.items()}, hidden, alike):
             return []
         self._hands = self._last_round
         return self._says_it_goes_on(first)
@@ -2261,12 +2278,12 @@ class Tracker:
             or (len(back) < 2 and not alone)
             or len(strange) > max(1, len(explained.seen) // 2)
             or exchanged
-            or any(_is_another(c, explained.seen[c], old, alike) for c in back)
+            or any(c in back for c in _strangers(explained.seen, old, alike))
         ):
             for card, pictures in zip(old, hidden, strict=True):
                 card.hidden = pictures
             return None
-        return self._go_on(explained, seen.t, {})
+        return self._go_on(explained, seen.t, {}, alike)
 
     def _was_the_same(self, seen: FrameObservation, alike: Alike | None) -> list[TableEvent]:
         """All cards of the last round lie there once more. So it was not over, and they have been counted twice.
@@ -2291,14 +2308,16 @@ class Tracker:
         if (
             sum(c in again for c in old) < _LEAST_ROUND
             or any(c not in again and not c.under for c in old)
-            or any(_is_another(c, new.latest, hidden, alike) for c, new in again.items())
+            or _strangers({c: new.look for c, new in again.items()}, hidden, alike)
         ):
             for card, pictures in hidden.items():
                 card.hidden = pictures
             return []
-        return self._go_on(explained, seen.t, again)
+        return self._go_on(explained, seen.t, again, alike)
 
-    def _go_on(self, explained: _Explained, t: float, again: Mapping[_Card, _Card]) -> list[TableEvent]:
+    def _go_on(
+        self, explained: _Explained, t: float, again: Mapping[_Card, _Card], alike: Alike | None
+    ) -> list[TableEvent]:
         """The last round is not over, and its cards are the ones that lie there. ``again``: as which cards they have
         been counted a second time.
         """
@@ -2323,6 +2342,7 @@ class Tracker:
             if card.neighbour is not None:
                 card.neighbour = first.get(card.neighbour, card.neighbour)
             self._join(card)
+            self._tell_apart(card, alike)
         if any(c.zone is Zone.PLAYER for c in new) and len(self._my_hands()) > 1:
             events.append(self._layout())
         return events
@@ -2468,12 +2488,63 @@ def _lies_alike(card: _Card, place: DetectedCard) -> bool:
     return card.latest.turned == place.turned
 
 
-def _is_another(card: _Card, place: DetectedCard, known: Iterable[_Card], alike: Alike | None) -> bool:
-    """Is the card at this place surely another one of the same rank?
+def _strangers(
+    there: Mapping[_Card, DetectedCard],
+    known: Iterable[_Card],
+    alike: Alike | None,
+    seen: Iterable[DetectedCard] = (),
+    *,
+    sure: bool = False,
+) -> list[_Card]:
+    """The cards at whose places surely others of the same rank lie, by their suits.
 
-    Of equal ranks nobody knows which card is which. So it must look different from all that are known.
+    ``there`` says where the ``known`` cards seem to lie. Of equal ranks nobody knows which card is which: each may have
+    been taken for another one, for one that is out of sight, or for one of those that are ``seen`` but not counted
+    yet. So it is only sure if the suits of the known ones do not go with as many places as seem to be theirs.
+
+    With ``sure`` also those that cannot be told from others. Then the rest are surely the ones that they seem to be.
     """
-    return alike is not None and all(alike(c.first, place) is False for c in known if c.label == card.label)
+    if alike is None:
+        return []
+
+    def fits(card: _Card, place: DetectedCard) -> bool:
+        same = alike(card.look, place)
+        return bool(same) if sure else same is not False
+
+    known, seen = list(known), list(seen)
+    found = []
+    for zone, label in dict.fromkeys((c.zone, c.label) for c in there):
+        here = {c: d for c, d in there.items() if (c.zone, c.label) == (zone, label)}
+        doubtful = [c for c, d in here.items() if not fits(c, d)]
+        if not doubtful:
+            continue
+        places = list(here.values())
+        places += [d for d in seen if (d.zone, d.label) == (zone, label) and not _is_in(d, places)]
+        cards = [c for c in known if (c.zone, c.label) == (zone, label)]
+        if len(_pairs(cards, places, fits)) < len(here):
+            found += doubtful
+    return found
+
+
+def _pairs[A, B](some: Sequence[A], others: Sequence[B], fit: Callable[[A, B], bool]) -> dict[int, int]:
+    """As many pairs as possible of one of each, if only those that fit go together: for the numbers of the others,
+    those of their partners. What stands at the same place in both goes together if that makes no fewer pairs."""
+    go_together = [[fit(one, other) for one in some] for other in others]
+    partner: dict[int, int] = {}
+
+    def finds_one(m: int, asked: set[int]) -> bool:
+        for n in sorted(range(len(some)), key=lambda n: n != m):
+            if go_together[m][n] and n not in asked:
+                asked.add(n)
+                taken = next((other for other, one in partner.items() if one == n), None)
+                if taken is None or finds_one(taken, asked):
+                    partner[m] = n
+                    return True
+        return False
+
+    for m in sorted(range(len(others)), key=lambda m: not (m < len(some) and go_together[m][m])):
+        finds_one(m, set())
+    return partner
 
 
 def _is_in(card: DetectedCard, cards: Iterable[DetectedCard]) -> bool:

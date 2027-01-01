@@ -146,9 +146,10 @@ class Bankroll:
     ``counted``: the round that was counted last before the app was closed. It may still lie on the table when the
     app starts to watch again, and it must not be counted a second time.
 
-    A round is told apart from all others by the ids of my cards in it. These change when cards are taken back and
-    entered again, so the bet of a round that is gone is held ready for the one that takes its place. And a round may
-    turn out to be the one before it, which a window had only covered. Then that one has the ids of both.
+    A round is told apart from all others by the ids of my cards in it, of which no two rounds share one. These change
+    when cards are taken back and entered again, so the bet of a round that is gone is held ready for the one that takes
+    its place. And a round may turn out to be the one before it, which a window had only covered. Then that one has the
+    ids of both.
     """
 
     def __init__(self, balance: float, *, min_bet: float, counted: Cards | None = None) -> None:
@@ -248,6 +249,7 @@ class Bankroll:
         """
         self._rules = rules
         self._look_for_the_old_round(rounds)
+        self._part_the_bets((*forgotten, *rounds))
         self._free_the_bet_for_the_next_round((*forgotten, *rounds))
         self._hold_the_bets_of_rounds_gone((*forgotten, *rounds))
         for played in (*forgotten, *rounds):
@@ -271,6 +273,15 @@ class Bankroll:
             self._loaded = None
         self._after_empty = False
 
+    def _part_the_bets(self, known: Sequence[MyRound]) -> None:
+        """A round may turn out to be two, when the user says that another one lay on the table. What is known of it holds
+        for the first. The other gets a bet like any round that begins."""
+        for played in self._rounds:
+            of_it = [r for r in known if not set(r.ids).isdisjoint(played.ids)]
+            for i in (i for other in of_it[1:] for i in other.ids):
+                for what in (self._stakes, self._named, self._rules_of):
+                    what.pop(i, None)
+
     def _free_the_bet_for_the_next_round(self, known: Sequence[MyRound]) -> None:
         """A round may turn out to be a part of the one before. What was named before it seemed to begin is still for the
         next one."""
@@ -283,7 +294,7 @@ class Bankroll:
                     self._said = self._stake(part)
                 for i in part.ids:
                     self._named.pop(i, None)
-                    del self._stakes[i]
+                    self._stakes.pop(i, None)
 
     def _hold_the_bets_of_rounds_gone(self, known: Sequence[MyRound]) -> None:
         """A wrong card was taken back, or the user has entered the round anew."""

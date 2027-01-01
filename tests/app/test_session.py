@@ -2092,6 +2092,47 @@ class TestACoveredTable:
         assert now.ids == before.ids + ((101, 103) if way == BIT_BY_BIT else ())
 
 
+class TestEveryRoundHasNumbersOfItsOwn:
+    """The money tells the rounds apart by the numbers of my cards, so no two rounds may share one."""
+
+    THREE = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6", joins=1))
+    TABLE = (*THREE, seen(4, "8", Zone.DEALER))
+    ANOTHER = (*THREE[:2], seen(3, "5", joins=1))
+
+    def has_rounds_of_its_own(self, s, number):
+        rounds = [set(r.ids) for r in s.my_rounds()]
+        return len(rounds) == number == len(s.my_rounds()) and sum(map(len, rounds)) == len(
+            set().union(*rounds)
+        )
+
+    def test_a_new_watch_uses_none_that_cards_had_while_a_window_went_away(self):
+        s = over_and_back(play(screen(), *self.TABLE), *self.TABLE, way=BIT_BY_BIT, second=4)
+        play(s, NewRound(70.0))
+        s.first_look([])
+        play(s, *self.ANOTHER)
+        assert self.has_rounds_of_its_own(s, 2)
+
+    def test_nor_any_of_a_round_that_i_have_taken_back(self):
+        s = play(screen(), *self.TABLE, NewRound(5.0), seen(5, "8"))
+        gone = s.my_rounds()[-1]
+        play(s, Undo())
+        s.first_look([])
+        play(s, *self.ANOTHER)
+        assert set(gone.ids).isdisjoint(s.my_rounds()[-1].ids)
+
+    @pytest.mark.parametrize(
+        ("before", "now", "guess"), [((), ANOTHER, True), ((NewRound(5.0),), THREE, False)]
+    )
+    def test_whatever_i_say_about_the_round_and_take_back_again(self, before, now, guess):
+        s = play(screen(), *self.TABLE, *before)
+        s.first_look(now)
+        assert isinstance(s.questions()[0], RoundQuestion)
+        assert self.has_rounds_of_its_own(s, 1 if guess else 2)
+        for same in (False, True, False):
+            assert self.has_rounds_of_its_own(play(s, AnswerRound(same)), 1 if same else 2)
+            play(s, Undo())
+
+
 class TestWhatIsSaidOfACardThatIsCountedTwice:
     TABLE = (seen(1, "10"), seen(2, "10", Zone.DEALER), seen(3, "6", joins=1))
     TWICE = ((11, 1), (13, 3), (12, 2))

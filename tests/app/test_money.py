@@ -428,6 +428,21 @@ def test_a_round_that_went_on_leaves_no_bet_behind_even_if_none_of_its_cards_cou
     assert money.stake == 25
 
 
+def test_a_round_that_turns_out_to_be_two_leaves_the_later_one_the_bet_that_was_suggested() -> None:
+    """The table was chosen again, its cards seemed to be the same ones, and I say that they are not."""
+    money = Bankroll(1000, min_bet=10)
+    money.offer(20)
+    money.follow([MyRound((1, 2), one(10, 6), (9,), open=True)], S17)
+    money.say(50)
+    money.follow([MyRound((1, 2, 11, 12), one(10, 5), (9,), open=True)], S17)
+    assert money.stake == 50
+    first = MyRound((1, 2), one(10, 6), (9, 8))
+    money.follow([first, MyRound((11, 12), one(10, 5), (9,), open=True)], S17)
+    assert money.stake == 20 and money.last == LastRound(-50, 50)
+    money.follow([first, MyRound((11, 12), one(10, 5), (9, 8))], S17)
+    assert money.balance == 930
+
+
 def test_the_bet_of_a_round_that_was_never_mine_is_not_carried_to_another_one() -> None:
     money = money_with()
     money.follow([won(1)], S17)

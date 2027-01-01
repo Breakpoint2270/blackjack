@@ -43,6 +43,7 @@ from blackjack_coach.interfaces import (
     PanelState,
     Rect,
     ReportAction,
+    RoundQuestion,
     Rules,
     SameCardQuestion,
     SayMove,
@@ -1086,6 +1087,40 @@ def test_a_named_bet_stays_when_the_table_is_looked_at_anew(play, how):
     state = player.sees(seen(4, "8", Zone.DEALER))
 
     assert state.last_round == LastRound(100.0, 100.0) and state.balance == 10_100
+
+
+def test_a_round_that_is_another_one_after_all_has_a_bet_of_its_own(play):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN, ask_amount=told(50.0), choose_table=lambda panel: TABLE)
+    player.do(AppCommand.CHANGE_BET)  # for the round that comes now
+    player.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6"), seen(4, "8", Zone.DEALER))
+    player.do(AppCommand.CALIBRATE)
+    state = player.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"), first_look=True)
+    assert isinstance(state.question, RoundQuestion)
+    state = player.do(AnswerRound(False))
+    assert state.stake == 10 and state.last_round == LastRound(-50.0, 50.0) and state.balance == 9_950
+    state = player.sees(seen(4, "3"), seen(5, "10", Zone.DEALER), NewRound(6.0))
+    assert state.last_round == LastRound(-10.0, 10.0) and state.balance == 9_940
+    assert player.sees(seen(7, "7"), seen(8, "6", Zone.DEALER), seen(9, "2")).stake == 10
+
+
+@pytest.mark.parametrize("again", [(AppCommand.CALIBRATE,), (AppCommand.MODE_MANUAL, AppCommand.MODE_SCREEN)])
+def test_a_named_bet_finds_its_round_on_a_table_that_a_window_had_covered_and_that_is_watched_anew(
+    play, again
+):
+    config = AppConfig(vision=VisionConfig(calibration=TABLE))
+    player = play(config, Mode.SCREEN, ask_amount=told(50.0), choose_table=lambda panel: TABLE)
+    lost = (seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "6"), seen(4, "8", Zone.DEALER))
+    player.sees(*lost)
+    player.sees(*a_window_passes(*lost, way=BIT_BY_BIT, second=4), NewRound(70.0))
+    player.do(*again)
+    player.sees(first_look=True)
+    assert player.do(AppCommand.CHANGE_BET).stake == 50
+    state = player.sees(seen(1, "5"), seen(2, "10", Zone.DEALER), seen(3, "K"))
+    assert state.stake == 50 and state.last_round == LastRound(-10.0, 10.0)
+    state = player.sees(seen(4, "9", Zone.DEALER), NewRound(80.0))
+    assert state.last_round == LastRound(-50.0, 50.0) and state.balance == 9_940
+    assert player.sees(seen(5, "7"), seen(6, "6", Zone.DEALER), seen(7, "2")).stake == 10
 
 
 def test_an_answer_given_after_the_next_round_is_dealt_still_goes_to_its_own_round(play):

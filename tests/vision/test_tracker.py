@@ -3287,6 +3287,16 @@ def test_an_ace_that_lands_beside_others_has_not_moved_over_with_them(seen):
     assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A"])
 
 
+def test_a_card_that_lands_while_the_last_one_is_covered_is_not_an_old_one_that_closed_up():
+    """Of my five, two, four and ace, only the two and the ace can still be read. The next four lands on the ace, so that it
+    looks as if the ace had been taken away and the old four had moved over."""
+    table = Table(still_there=lambda place: True)
+    table.show("5p@400,400 2p@421,400 4p@441,400 Ap@460,400 3d@400,100", pictures=10)
+    table.show("2p@421,400 Ap@460,400 4p@493,392 3d@400,100")
+    events = table.show("2p@421,400 4p@482,400 3d@400,100", pictures=10)
+    assert labels(events) == ["4"]
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

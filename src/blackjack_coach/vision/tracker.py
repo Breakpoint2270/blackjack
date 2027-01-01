@@ -412,6 +412,8 @@ class _Explained:
     #: Hidden cards whose hand was moved.
     shifted: dict[_Card, tuple[float, float]] = field(default_factory=dict)
     rest: list[DetectedCard] = field(default_factory=list)
+    #: Those of the rest that are still flying in, so that they are no known cards. See ``_is_arriving``.
+    arriving: list[DetectedCard] = field(default_factory=list)
 
 
 class Tracker:
@@ -969,7 +971,7 @@ class Tracker:
     ) -> _Explained:
         """Finds the known cards in a picture."""
         arriving = [d for d in cards if self._is_arriving(d, cards)]
-        out = _Explained(rest=[d for d in cards if not _is_in(d, arriving)])
+        out = _Explained(rest=[d for d in cards if not _is_in(d, arriving)], arriving=arriving)
         # A hand that lay there until now is more likely to have moved than one that has been away for a while is
         # to be back.
         for some in ([h for h in hands if not h.away], [h for h in hands if h.away]):
@@ -1000,9 +1002,9 @@ class Tracker:
         known = [c.box for c in self._cards(place.zone) if c.label == place.label and not c.hidden]
         if any(_is_still(box, place.box) for box in known):
             return False
-        row, room = place.box.center[1], _room(place.box)
+        row, give = place.box.center[1], _give(place.box)
         read = [r.latest.box for r in self._readings if not r.missed and r.latest.label == place.label]
-        come = nearest(box for box in read if abs(box.center[1] - row) > room)
+        come = nearest(box for box in read if abs(box.center[1] - row) > give)
         return come < nearest(known) and come <= _NEIGHBOURS * self._width(place.box)
 
     def _in_place(self, hand: _Hand, places: Sequence[DetectedCard]) -> dict[_Card, DetectedCard]:
@@ -1362,7 +1364,8 @@ class Tracker:
         new = [
             d
             for d in (*explained.rest, *explained.doubted.values())
-            if not any(
+            if not _is_in(d, explained.arriving)
+            and not any(
                 r.pictures > 1
                 and not r.missed
                 and r.latest.label == d.label

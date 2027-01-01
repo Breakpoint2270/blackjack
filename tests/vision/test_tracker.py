@@ -3302,6 +3302,51 @@ def test_an_ace_that_is_pushed_aside_is_not_the_one_before_it_that_has_moved_ove
     assert count(table.events) == sorted(["10", "6", "9", "A", "A", "A", "A", "J"])
 
 
+@pytest.mark.parametrize("before", [("7o@700,150", "7o@540,202"), ("7o@540,202",), ()])
+def test_a_card_that_flies_over_one_of_its_rank_has_not_landed_there(before):
+    """In one picture it covers the seven that lies there. In the next one both can be read again."""
+    table = Table(still_there=lambda place: True)
+    known = f"{ROUND} 6o@200,300 2o@221,300 5o@360,300"
+    table.show(f"{known} 7o@381,300", pictures=10)
+    for place in before:
+        table.show(f"{known} 7o@381,300 {place}")
+    table.show(f"{known} 7o@370,258")
+    for place in ("310,278", "275,289", "255,296", "245,299"):
+        table.show(f"{known} 7o@381,300 7o@{place}")
+    table.show(f"{known} 7o@381,300 7o@242,300", pictures=15)
+    assert count(table.events) == sorted(["10", "6", "9", "6", "2", "5", "7", "7"])
+
+
+def test_a_card_that_flies_past_above_a_covered_one_does_not_show_that_its_hand_has_moved():
+    """Only the last card of that hand can be read. A hand may close up, but its cards stay in one row."""
+    table = Table(still_there=lambda place: True)
+    table.show(f"{ROUND} Ko@200,300 5o@300,300 Ao@330,300 6o@360,300 8o@390,300", pictures=5)
+    table.show(f"{ROUND} Ko@200,300 8o@390,300", pictures=10)
+    for place in ("700,100", "480,192", "285,273", "262,283", "243,291", "232,295", "224,299"):
+        table.show(f"{ROUND} Ko@200,300 8o@390,300 5o@{place}")
+    table.show(f"{ROUND} Ko@200,300 8o@390,300 5o@221,300", pictures=15)
+    assert count(table.events) == sorted(["10", "6", "9", "K", "5", "A", "6", "8", "5"])
+
+
+def test_the_last_card_of_a_covered_hand_is_followed_when_all_hands_are_laid_out_anew():
+    """Only the last card of my second hand can be read. Then I split the other one again, and all of them move over.
+    Where the eight lay, another card of its hand lies now."""
+    table = Table(still_there=lambda place: True)
+    table.show("10p@300,400 9d@500,100", pictures=5)
+    table.show("10p@300,400 Jp@320,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 Jp@400,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 Jp@400,400 3p@420,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 Jp@400,400 3p@420,400 2p@440,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 Jp@400,400 3p@420,400 2p@440,400 8p@460,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 8p@460,400 9d@500,100", pictures=5)
+    table.show("10p@200,400 Kp@220,400 8p@460,400 9d@500,100", pictures=10)
+    table.show("10p@195,400 Kp@225,400 8p@466,400 9d@500,100")
+    table.show("10p@165,400 Kp@250,400 8p@495,400 9d@500,100")
+    table.show("10p@150,400 Kp@262,400 8p@508,400 9d@500,100")
+    table.show("10p@149,400 Kp@263,400 8p@509,400 9d@500,100", pictures=15)
+    assert count(table.events) == sorted(["10", "J", "9", "3", "2", "8", "K"])
+
+
 def test_a_card_that_lands_while_the_last_one_is_covered_is_not_an_old_one_that_closed_up():
     """Of my five, two, four and ace, only the two and the ace can still be read. The next four lands on the ace, so that it
     looks as if the ace had been taken away and the old four had moved over."""

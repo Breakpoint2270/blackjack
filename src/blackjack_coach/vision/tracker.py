@@ -123,6 +123,8 @@ _NOT_AT_ONCE = 1.0
 #: Distances in card widths: how far a card may shift when its hand is laid out anew, how far apart
 #: neighbours in one hand may lie, how far another player's cards may move at all, and how far mine may.
 _SMALL_SHIFT, _NEIGHBOURS, _ONE_SEAT, _FARTHEST = 0.75, 1.4, 1.2, 3.0
+#: For how many pictures a card that flies past covers another one.
+_FLOWN_OVER = 3
 #: How far a card slides at most from one picture to the next when its hand makes room, in card widths.
 _SLIDE = 0.5
 #: Farther apart than this, in card widths, the first two cards of a hand cannot be one hand.
@@ -997,9 +999,10 @@ class Tracker:
         It was read off this row a picture ago, or beside its hand, and nothing else of its rank that has gone from its
         place since was nearer.
         """
-        known = [c.box for c in self._cards(place.zone) if c.label == place.label and not c.hidden]
-        if any(_is_still(box, place.box) for box in known):
-            return False
+        alike = [c for c in self._cards(place.zone) if c.label == place.label]
+        if any(c.hidden <= _FLOWN_OVER and _is_still(c.box, place.box) for c in alike):
+            return False  # something has only flown over it
+        known = [c.box for c in alike if not c.hidden]
         same = [d.box for d in cards if d.label == place.label]
 
         def nearest(places: Iterable[Rect]) -> float:
@@ -1009,7 +1012,7 @@ class Tracker:
         def has_come(reading: _Reading) -> bool:
             before = reading.latest.box
             off = abs(before.center[1] - place.box.center[1]) > _give(place.box)
-            return off or self._was_pushed_aside(reading, place)
+            return (off and _lies_ahead(reading, place.box)) or self._was_pushed_aside(reading, place)
 
         read = [r for r in self._readings if not r.missed and r.latest.label == place.label]
         come = nearest(r.latest.box for r in read if has_come(r))
@@ -2002,6 +2005,8 @@ class Tracker:
         place, width = reading.latest.box, self._width(card.box)
         far = _distance(card.box, place)
         hand = self._hand_of(card)
+        if self._has_slid_from(reading, card) and far > _distance(card.box, reading.start):
+            return True  # whatever can be seen at its old place is another one
         if still_there is not None and still_there(card.latest):
             # A third card would lie next to my pair. So the pair was split, and the next card is already there.
             split = len(hand.cards) == 2 and card in hand.pair and not all(c.gone for c in hand.cards)
@@ -2917,6 +2922,16 @@ def _touch(a: Rect, b: Rect) -> bool:
     return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
 
+def _lies_ahead(reading: _Reading, place: Rect) -> bool:
+    """Does what was read on its way fly straight to this place? That cannot be told if it was read only once."""
+    now = reading.latest.box
+    (x, y), (dx, dy) = _shift(reading.start or now, now), _shift(now, place)
+    far = math.hypot(x, y)
+    if far <= _give(now):
+        return True
+    return x * dx + y * dy > 0 and abs(x * dy - y * dx) / far <= _room(place)
+
+
 def _give(box: Rect) -> float:
     """How far the rank of a card that lies still may seem to move from picture to picture."""
     return max(3.0, 0.1 * box.h)
@@ -2947,15 +2962,17 @@ def _moved_along(
         if other is card:
             continue
         box = _moved(other.box, shift)
-        # Cards may also move closer together, the more the farther they are apart.
-        slack = _tolerance(other.box) + 0.35 * _distance(other.box, card.box)
         near = [
             d
             for d in rest
             if d.label == other.label and _lies_alike(other, d) and not _is_in(d, found.values())
         ]
         best = min(near, key=lambda d: _distance(box, d.box), default=None)
-        if best is not None and _distance(box, best.box) <= slack:
+        # Cards may also move closer together, the more the farther they are apart. But a row stays a row.
+        apart = zip(_shift(box, best.box), _shift(other.box, card.box), strict=True) if best else ()
+        if best is not None and all(
+            abs(off) <= _tolerance(other.box) + 0.35 * abs(space) for off, space in apart
+        ):
             found[other] = best
     return found
 

@@ -1772,7 +1772,7 @@ def cleared_card_by_card(
     return table
 
 
-@pytest.mark.parametrize("pictures", [1, 3, 6, 25])
+@pytest.mark.parametrize("pictures", [1, 3, 6, 15, 25])
 @pytest.mark.parametrize("step", [20, 40, 90])
 @pytest.mark.parametrize(("centred", "taken"), [(True, -1), (True, 0), (False, 0)])
 @pytest.mark.parametrize(
@@ -1784,8 +1784,10 @@ def cleared_card_by_card(
         {"p": ["2h", "4c", "7s", "5d"], "d": ["4s", "2h", "7d", "Ah", "3s"]},
         {"p": ["9h", "Jc"], "d": ["5s", "10d"], "o": ["7d", "4h", "Qc"]},
         {"o": ["Js", "9h"], "p": ["9h", "Jc"], "d": ["5s", "10d"]},
+        {"p": ["9h", "Jc"], "d": ["5s", "10d"], "o": ["3d", "3c"]},
+        {"p": ["9h", "Jc"], "d": ["5s", "10d"], "o": ["3d", "3c", "3h"]},
     ],
-    ids=lambda hands: " ".join(f"{zone}{len(cards)}" for zone, cards in hands.items()),
+    ids=lambda hands: " ".join(f"{zone}{'.'.join(cards)}" for zone, cards in hands.items()),
 )
 def test_cards_that_move_over_while_others_are_taken_away_are_no_new_ones(
     hands, centred, taken, step, pictures

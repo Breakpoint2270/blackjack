@@ -2133,7 +2133,9 @@ class Tracker:
             When all cards go at once, and one of them seems to be back, it is a new one."""
             beside = _nearest(card, hand.cards)
             by_itself = card.there_since <= beside.seen_at and abs(beside.seen_at - end) > _TOGETHER
-            if alike is not None and alike(card.first, card.latest) is False:
+            # Another suit tells, unless a card of the same rank has moved over to where this one was.
+            same_rank = [c for c in hand.cards if c.label == card.label]
+            if alike is not None and all(alike(c.first, card.latest) is False for c in same_rank):
                 return False
             return card not in gone and (beside not in gone or by_itself)
 

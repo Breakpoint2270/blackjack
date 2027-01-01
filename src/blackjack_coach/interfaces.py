@@ -82,6 +82,14 @@ def hand_total(cards: Iterable[int]) -> tuple[int, bool]:
     return hard, False
 
 
+def describe_hand(cards: tuple[int, ...]) -> str:
+    """What a player would call this hand: "hard 16", "soft 18", "pair of 8s"."""
+    if len(cards) == 2 and cards[0] == cards[1]:
+        return "pair of " + {1: "aces", 10: "tens"}.get(cards[0], f"{cards[0]}s")
+    total, soft = hand_total(cards)
+    return f"{'soft' if soft else 'hard'} {total}"
+
+
 # --------------------------------------------------------------------------------------------------
 # Rules and money
 # --------------------------------------------------------------------------------------------------
@@ -582,6 +590,15 @@ class SayMove:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgetDecisions:
+    """The cards of a round were read wrong, so what is in the log about it was never decided."""
+
+    t: float  # as in the DecisionRecord, like the other two
+    shoe: int
+    round: int
+
+
+@dataclass(frozen=True, slots=True)
 class CorrectCard:
     """The user names a card already on the table; label None means "that is not a card"."""
 
@@ -621,6 +638,7 @@ class AppCommand(StrEnum):
     RETRAIN = "retrain"
     CORRECT_BALANCE = "correct_balance"  # ask what there is to bet with
     CHANGE_BET = "change_bet"  # ask what was put on the round
+    REVIEW = "review"  # open the review of the mistakes
     REPORT = "report"  # open the session report
     QUIT = "quit"
 
@@ -637,6 +655,7 @@ type UserCommand = (
     | ReportAction
     | AnswerMove
     | SayMove
+    | ForgetDecisions
     | CorrectCard
     | AnswerShuffle
     | AnswerRound
@@ -953,6 +972,47 @@ class DecisionRecord:
     hands_in_play: int = 1
     advice_source: str = "engine"
     rules: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Habit:
+    """One kind of mistake, made once or again and again, and what it has cost so far."""
+
+    hand: str  # as ``describe_hand`` says it, or "insurance"
+    dealer_up: int
+    chosen: Action
+    best: Action
+    times: int
+    #: EV given up in all, in bets.
+    ev_lost: float
+    #: The time it cost most.
+    example: DecisionRecord
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    """How well the user has decided, and the mistakes that cost most. From the decision log."""
+
+    decisions: int = 0
+    #: How many of them were the best move, or one exactly as good.
+    best: int = 0
+    #: EV given up, in bets.
+    ev_lost: float = 0.0
+    #: The costliest first, in both lists.
+    habits: tuple[Habit, ...] = ()
+    worst: tuple[DecisionRecord, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewState:
+    """A complete snapshot of what the review window displays. None: the log has not answered yet."""
+
+    session: Review | None = None
+    everything: Review | None = None
+    #: Decisions are being logged.
+    logging: bool = True
+    #: There was an answer, but it was no.
+    unreadable: bool = False
 
 
 @runtime_checkable

@@ -21,6 +21,7 @@ from ..interfaces import (
     AnswerMove,
     AppCommand,
     CardView,
+    DecisionRecord,
     HandView,
     Level,
     Mode,
@@ -34,6 +35,7 @@ from ..interfaces import (
 from . import theme
 from .parts import CENTER, RIGHT, AddChip, CardChip, Icon, IconButton, Key, Looks, Text
 from .wording import (
+    DONE,
     MOVE_NAMES,
     UNKNOWN,
     AdviceMemory,
@@ -109,6 +111,7 @@ class Header(QWidget):
         self.test_me = self._add(menu, "Test me", AppCommand.TEST_ME)
         self.test_me.setCheckable(True)
         self.test_me.setToolTip("Say what you would do before the panel shows the best move")
+        self._add(menu, "Review my mistakes", AppCommand.REVIEW)
         self._add(menu, "Session report", AppCommand.REPORT)
         menu.addSeparator()
         self._add(menu, "Choose the table on the screen", AppCommand.CALIBRATE)
@@ -283,7 +286,7 @@ class OptionList(QWidget):
 
     def show_advice(
         self,
-        advice: Advice | None,
+        advice: Advice | DecisionRecord | None,
         *,
         pending: bool,
         stale: bool,
@@ -537,13 +540,6 @@ class TableView(QWidget):
         row.setGeometry(0, y, RIGHT_EDGE + LEFT_EDGE, height)
 
 
-#: What a move is called once it has been made.
-_DONE = {
-    Action.STAND: "stood",
-    Action.SURRENDER: "surrendered",
-    Action.HIT: "hit",
-    Action.DOUBLE: "doubled",
-}
 _OFFERED = {
     Action.STAND: "I stood",
     Action.SURRENDER: "I surrendered",
@@ -569,7 +565,7 @@ class MoveLine(QWidget):
     def show_move(self, round_: int, move: MoveView, hand: str) -> None:
         """``hand``: the name of the hand, if I have more than one."""
         self._say = SayMove(round_, move.hand, move.other)
-        self.text.setText(f"{'Counted as' if move.assumed else 'You'} {_DONE[move.counted]}")
+        self.text.setText(f"{'Counted as' if move.assumed else 'You'} {DONE[move.counted]}")
         self.text.put(LEFT_EDGE, 15, 160)
         self.key.setText(_OFFERED[move.other])
         self.key.setAccessibleName(f"{hand}: {self.key.text()}" if hand else self.key.text())

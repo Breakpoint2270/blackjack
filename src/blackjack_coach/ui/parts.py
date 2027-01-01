@@ -6,6 +6,7 @@ as such; only the painting is ours.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 
@@ -345,6 +346,48 @@ def _paint_icon(painter: QPainter, icon: Icon, ink: QColor) -> None:
             painter.drawLine(QPointF(-4, 4), QPointF(4, -4))
 
 
+def paint_card(painter: QPainter, box: QRectF, label: str, *, face: str = theme.PAPER, size: int = 0) -> None:
+    """A card on card stock. Its edge separates it from others that it lies on."""
+    painter.setBrush(theme.color(face))
+    painter.setPen(QPen(theme.color(theme.RAIL), 1))
+    painter.drawRoundedRect(box.adjusted(0.75, 0.75, -0.75, -0.75), 3, 3)
+    painter.setPen(theme.color(theme.INK))
+    painter.setFont(theme.font(size or _card_print(box.height()), theme.STRONG))
+    painter.drawText(box, CENTER | _MIDDLE, label)
+
+
+def _card_print(height: float) -> int:
+    return max(12, round(height * 0.58))
+
+
+class Cards(QWidget):
+    """Cards to look at, side by side. Where there is no room for that, they overlap."""
+
+    GAP = 2
+
+    def __init__(self, parent: QWidget, card: tuple[int, int]) -> None:
+        super().__init__(parent)
+        self._card = card
+        self._labels: tuple[str, ...] = ()
+
+    def show_cards(self, labels: Sequence[str], x: int, y: int, room: int) -> int:
+        """Lay them out from (x, y) in at most ``room`` pixels. Return where they end."""
+        self._labels = tuple(labels)
+        self.setAccessibleName(", ".join(labels))
+        wide, high = self._card
+        self.setGeometry(x, y, min(room, len(labels) * (wide + self.GAP) - self.GAP), high)
+        self.update()
+        return x + self.width()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        wide, high = self._card
+        step = (self.width() - wide) / max(1, len(self._labels) - 1)
+        for n, label in enumerate(self._labels):
+            paint_card(painter, QRectF(n * step, 0, wide, high), label)
+
+
 class CardChip(Button):
     """One card on the table, small. A click offers to correct it.
 
@@ -378,26 +421,22 @@ class CardChip(Button):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         box = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
-        ink = theme.INK
+        ringed = self._chosen or self.hasFocus()
+        size = _card_print(self.height()) - (2 if ringed and self._label == "10" else 0)
         if self._unsure:
-            ink = theme.CHALK
             painter.setBrush(theme.color(theme.CUSHION))
             painter.setPen(QPen(theme.color(theme.PAPER), 1.5, Qt.PenStyle.CustomDashLine))
             pen = painter.pen()
             pen.setDashPattern([2.2, 1.8])
             painter.setPen(pen)
+            painter.drawRoundedRect(box, 3, 3)
+            painter.setPen(theme.color(theme.CHALK))
+            painter.setFont(theme.font(size, theme.STRONG))
+            painter.drawText(QRectF(self.rect()), CENTER | _MIDDLE, f"{self._label}?")
         else:
             lit = self.underMouse() or self._chosen
-            painter.setBrush(theme.color(theme.PAPER_SHADE if lit else theme.PAPER))
-            # The edge separates cards that overlap in a long hand.
-            painter.setPen(QPen(theme.color(theme.RAIL), 1))
-        painter.drawRoundedRect(box, 3, 3)
-        ringed = self._chosen or self.hasFocus()
-        size = max(12, round(self.height() * 0.58)) - (2 if ringed and self._label == "10" else 0)
-        painter.setPen(theme.color(ink))
-        painter.setFont(theme.font(size, theme.STRONG))
-        text = f"{self._label}?" if self._unsure else self._label
-        painter.drawText(QRectF(self.rect()), CENTER | _MIDDLE, text)
+            face = theme.PAPER_SHADE if lit else theme.PAPER
+            paint_card(painter, QRectF(self.rect()), self._label, face=face, size=size)
         if ringed:
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(theme.color(theme.CHALK if self._unsure else theme.INK), 1.5))

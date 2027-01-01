@@ -18,6 +18,7 @@ from ..interfaces import (
     Action,
     Advice,
     BetAdvice,
+    DecisionRecord,
     Guess,
     HandView,
     Level,
@@ -38,6 +39,15 @@ MOVE_NAMES: dict[Action, str] = {
     Action.SPLIT: "Split",
     Action.SURRENDER: "Surrender",
     Action.INSURANCE: "Insurance",
+}
+
+#: What a move is called once it has been made.
+DONE: dict[Action, str] = {
+    Action.HIT: "hit",
+    Action.STAND: "stood",
+    Action.DOUBLE: "doubled",
+    Action.SPLIT: "split",
+    Action.SURRENDER: "surrendered",
 }
 
 
@@ -80,7 +90,7 @@ class Option:
     loss_text: str
 
 
-def options(advice: Advice) -> tuple[Option, ...]:
+def options(advice: Advice | DecisionRecord) -> tuple[Option, ...]:
     """All legal moves, best first."""
     top = advice.evs[advice.best]
     ranked = sorted(advice.evs.items(), key=lambda item: (item[0] is not advice.best, -item[1]))
@@ -296,11 +306,17 @@ def _missing_card(number: int | None, state: PanelState) -> str:
 
 
 def _situation_text(hand: HandView, state: PanelState) -> str:
-    total = f"Soft {hand.total}" if hand.soft else str(hand.total)
-    if not state.dealer:
-        return total
-    up = LABEL_TO_VALUE[state.dealer[0].label]
-    return f"{total} against {'an ace' if up == 1 else up}"
+    return situation(hand.total, hand.soft, LABEL_TO_VALUE[state.dealer[0].label] if state.dealer else None)
+
+
+def situation(total: int, soft: bool, up: int | None) -> str:
+    """A hand, and the dealer's card if there is one yet: "Soft 18 against an ace"."""
+    mine = f"Soft {total}" if soft else str(total)
+    return mine if up is None else f"{mine} against {dealers(up)}"
+
+
+def dealers(up: int) -> str:
+    return "an ace" if up == 1 else str(up)
 
 
 # -- Everything else --

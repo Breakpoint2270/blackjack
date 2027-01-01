@@ -1,4 +1,4 @@
-"""Example states: one for everything the panel, the pad and the report can look like.
+"""Example states: one for everything the panel, the pad, the report and the review can look like.
 
 They serve the preview pictures (``python -m blackjack_coach.ui.preview``) and the tests, so a state that is
 drawn in the README is also a state that is tested.
@@ -27,8 +27,10 @@ from ..interfaces import (
     CardView,
     Counts,
     DealerOdds,
+    DecisionRecord,
     EdgeEstimate,
     Guess,
+    Habit,
     HandQuery,
     HandView,
     LastRound,
@@ -37,11 +39,14 @@ from ..interfaces import (
     PanelState,
     PlayedRound,
     ReportState,
+    Review,
+    ReviewState,
     RoundQuestion,
     RoundView,
     SameCardQuestion,
     ShuffleQuestion,
     Zone,
+    describe_hand,
     full_shoe,
     hand_total,
     remove_cards,
@@ -420,5 +425,100 @@ def report_samples() -> dict[str, ReportState]:
         "long": state(
             _rounds(1, 400, bets=(25.0, 100.0, 400.0)),
             *(_rounds(20 + n, 500, bets=(25.0, 100.0, 400.0)) for n in range(40)),
+        ),
+    }
+
+
+# -- The review of the mistakes --
+
+
+def _mistake(
+    cards: str,
+    up: str,
+    shoe: Counts,
+    chosen: Action,
+    evs: Mapping[Action, float],
+    *,
+    days_ago: int = 0,
+    decks: int = DECKS,
+    hit_soft_17: bool = False,
+    from_split: bool = False,
+) -> DecisionRecord:
+    mine, dealer = tuple(LABEL_TO_VALUE[c] for c in cards.split()), LABEL_TO_VALUE[up]
+    unseen = remove_cards(shoe, (*mine, dealer))
+    best = max(evs, key=evs.__getitem__)
+    return DecisionRecord(
+        t=_MORNING + (30 - days_ago) * _DAY,
+        shoe=1 + len(mine),
+        round=40 - days_ago,
+        hand=0,
+        cards=mine,
+        dealer_up=dealer,
+        unseen=unseen,
+        evs=evs,
+        best=best,
+        chosen=chosen,
+        ev_loss=evs[best] - evs[chosen],
+        chosen_from="reported",
+        true_count=true_count(unseen, decks),
+        from_split=from_split,
+        rules={"decks": decks, "hit_soft_17": hit_soft_17},
+    )
+
+
+def _habit(example: DecisionRecord, times: int) -> Habit:
+    what = "insurance" if Action.INSURANCE in example.evs else describe_hand(example.cards)
+    lost = times * example.ev_loss
+    return Habit(what, example.dealer_up, example.chosen, example.best, times, lost, example)
+
+
+def review_samples() -> dict[str, ReviewState]:
+    """Name -> state, for every kind of thing the review can look like."""
+    insurance = Action.INSURANCE
+    sixteen = _mistake("10 6", "K", POOR, S, {S: -0.540166, H: -0.522417, D: -1.044835})
+    eighteen = _mistake("A 7", "9", RICH, S, {S: -0.193306, H: -0.116101, D: -0.312109}, days_ago=3)
+    eleven = _mistake("6 5", "6", RICH, H, {S: -0.136093, H: 0.368473, D: 0.736946}, days_ago=8)
+    aces = _mistake("A A", "6", FRESH, H, {S: -0.147712, H: 0.187459, D: 0.187954, P: 0.678612}, days_ago=12)
+    both_aces = {S: -0.666586, H: -0.021787, D: -0.621280, P: 0.122585}
+    worst_case = _mistake("A A", "A", FRESH, S, both_aces, days_ago=14)
+    nine = _mistake("5 4", "5", FRESH, H, {S: -0.158799, H: 0.168199, D: 0.262734}, days_ago=5)
+    insured = _mistake("10 9", "A", RICH, insurance, {insurance: -0.035124, S: 0.0}, days_ago=1)
+    declined = _mistake("10 9", "A", TENS, S, {insurance: 0.043668, S: 0.0}, days_ago=29)
+    many = _mistake("2 A 3 2 4 4", "A", FRESH, S, {S: -0.665628, H: -0.527917}, days_ago=2)
+    most = _mistake("A 2 A 3 A 2 2 4", "Q", RICH, H, {S: -0.559001, H: -0.581488}, days_ago=20)
+    table = {"decks": 6, "hit_soft_17": True}
+    shoe = tuple(f - s for f, s in zip(full_shoe(6), (10, 14, 15, 13, 16, 14, 13, 12, 12, 52), strict=True))
+    given = {S: -0.566579, H: -0.577980, D: -1.155960, R: -0.5}
+    surrender = _mistake("10 6", "J", shoe, H, given, days_ago=4, **table)
+    gave_up = _mistake("6 5", "6", RICH, R, {**eleven.evs, R: -0.5}, days_ago=9, **table)
+    after_split = replace(eighteen, from_split=True, t=eighteen.t + 3600, round=3)
+
+    def lost(*habits: Habit) -> float:
+        return sum(habit.ev_lost for habit in habits)
+
+    today = _habit(sixteen, 2), _habit(insured, 1)
+    ever = (
+        _habit(aces, 1), _habit(eleven, 1), _habit(insured, 9), _habit(eighteen, 4), _habit(sixteen, 11),
+    )  # fmt: skip
+    longest = (
+        _habit(gave_up, 1_204), _habit(worst_case, 318), _habit(insured, 412),
+        _habit(declined, 207), _habit(surrender, 96),
+    )  # fmt: skip
+    nothing = Review()
+    one = Review(1, 0, eleven.ev_loss, (_habit(eleven, 1),), (eleven,))
+    return {
+        "reading": ReviewState(),
+        "unreadable": ReviewState(unreadable=True),
+        "empty": ReviewState(nothing, nothing),
+        "not-logged": ReviewState(nothing, nothing, logging=False),
+        "no-mistake": ReviewState(Review(30, 30), Review(412, 412)),
+        "first-mistake": ReviewState(one, one),
+        "normal": ReviewState(
+            Review(61, 58, lost(*today), today, (insured, sixteen)),
+            Review(1_284, 1_251, lost(*ever) + 0.41, ever, (aces, eleven, many, nine, after_split)),
+        ),
+        "long": ReviewState(
+            Review(1, 0, surrender.ev_loss, (_habit(surrender, 1),), (surrender,)),
+            Review(83_412, 78_004, lost(*longest) + 91.3, longest, (gave_up, many, eighteen, declined, most)),
         ),
     }

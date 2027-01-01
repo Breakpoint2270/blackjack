@@ -40,6 +40,7 @@ from ..interfaces import (
     CardQuestion,
     CorrectCard,
     EdgeEstimate,
+    ForgetDecisions,
     HandQuery,
     HandView,
     Level,
@@ -51,13 +52,23 @@ from ..interfaces import (
     Report,
     ReportAction,
     ReportState,
+    ReviewState,
     Shuffle,
     ShuffleSeen,
     TableEvent,
     UserCommand,
 )
 from ..reckoning import reckon
-from ..ui import GlobalHotkeys, ManualPad, ReportWindow, SettingsDialog, SidePanel, calibrate
+from ..ui import (
+    GlobalHotkeys,
+    ManualPad,
+    ReportWindow,
+    ReviewWindow,
+    SettingsDialog,
+    SidePanel,
+    calibrate,
+)
+from ..ui.windows import ToolWindow
 from ..vision.rows import look_at
 from .brain import Brain
 from .diary import Diary
@@ -145,11 +156,12 @@ class Coach(QObject):
 
     #: Every state of the panel, right after it has been handed to the windows.
     shown = Signal(object)
-    #: From the thread for files: a sentence about what went wrong, that everything is written, and the sessions before
-    #: this one, each with what came of it, together with what came of them all.
+    #: From the thread for files: a sentence about what went wrong, that everything is written, the sessions before
+    #: this one, each with what came of it, together with what came of them all, and what the log says of the mistakes.
     _file_trouble = Signal(str)
     _files_written = Signal()
     _diary_read = Signal(object, object)
+    _log_read = Signal(object)
 
     def __init__(
         self,
@@ -170,6 +182,7 @@ class Coach(QObject):
         self.eyes = eyes or Eyes(self)
         self.panel, self.pad = SidePanel(), ManualPad()
         self.report: ReportWindow | None = None  # until somebody wants to see it
+        self.review: ReviewWindow | None = None  # the same
         self.hotkeys = GlobalHotkeys(self.handle, self)
         self._choose_table = choose_table
         self._ask_amount = ask_amount
@@ -186,6 +199,8 @@ class Coach(QObject):
         self._noted: tuple[PlayedRound, ...] = ()  # the rounds as last written there
         self._earlier: tuple[tuple[tuple[float, Report], ...], Report] = (), Report()
         self._reported: object = None  # what the report shows
+        self._log_changes = 0  # so many times something was written there, or taken out
+        self._reviewed: object = None  # how the log was when it was last read for the review
 
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
@@ -223,6 +238,7 @@ class Coach(QObject):
         self._file_trouble.connect(self._warn, Qt.ConnectionType.QueuedConnection)
         self._files_written.connect(self._teach, Qt.ConnectionType.QueuedConnection)
         self._diary_read.connect(self._know_earlier, Qt.ConnectionType.QueuedConnection)
+        self._log_read.connect(self._show_review, Qt.ConnectionType.QueuedConnection)
         self._fading = QTimer(self, singleShot=True)
         self._fading.timeout.connect(self._cover_windows)
         self._clock = QTimer(self, interval=500)
@@ -275,8 +291,8 @@ class Coach(QObject):
             self._decisions.close()
 
     @property
-    def _windows(self) -> list[SidePanel | ManualPad | ReportWindow]:
-        return [window for window in (self.panel, self.pad, self.report) if window is not None]
+    def _windows(self) -> list[ToolWindow]:
+        return [window for window in (self.panel, self.pad, self.report, self.review) if window is not None]
 
     # .. what the user does ..
 
@@ -297,6 +313,9 @@ class Coach(QObject):
             case AnswerMove(action=action):
                 self._take_answer(action)
                 self.refresh_soon()
+                return
+            case ForgetDecisions(t=t, shoe=shoe, round=number):
+                self._forget_decisions(t, shoe, number)
                 return
             case ReportAction(action=action):
                 self._take_answer(action)
@@ -327,6 +346,8 @@ class Coach(QObject):
                 self._type_cards()
             case AppCommand.TEST_ME:
                 self._remember(test_me=not self.config.ui.test_me)
+            case AppCommand.REVIEW:
+                self._open_review()
             case AppCommand.REPORT:
                 self._open_report()
             case AppCommand.MODE_SCREEN if self.mode is Mode.SCREEN:
@@ -614,6 +635,7 @@ class Coach(QObject):
                 self._logged += 1
                 self._lost += record.ev_loss
             if records:
+                self._log_changes += 1
                 self._written[shoe, number] = records[0].t, len(records), sum(r.ev_loss for r in records)
         self._drafts = waiting
 
@@ -624,8 +646,20 @@ class Coach(QObject):
         if written := self._written.pop((shoe, number), None):
             t, count, lost = written
             self._decisions.forget(t, shoe, number)
+            self._log_changes += 1
             self._logged -= count
             self._lost = max(0.0, self._lost - lost)
+
+    def _forget_decisions(self, t: float, shoe: int, number: int) -> None:
+        """The cards of this round were read wrong, says the review. It may be one of an earlier session: shoes and
+        rounds are counted anew in each, but no two rounds were recorded at the same time."""
+        if (shoe, number) in self._written and self._written[shoe, number][0] == t:
+            self._unwrite(shoe, number)
+            self._keep_money()
+        elif self._decisions is not None:
+            self._decisions.forget(t, shoe, number)
+            self._log_changes += 1
+        self.refresh_soon()
 
     @property
     def _unwritten(self) -> tuple[int, float]:
@@ -690,13 +724,17 @@ class Coach(QObject):
 
     def _open_report(self) -> None:
         if self.report is None:
-            self.report = ReportWindow()
-            self.report.setWindowOpacity(self.config.ui.opacity)
-            self.report.place(None)
+            self.report = self._place(ReportWindow())
             self._with_files("The earlier sessions could not be read", self._read_diary)
         self._fill_report()
         self.report.show()
         self.report.raise_()
+
+    def _place[T: ToolWindow](self, window: T) -> T:
+        """A window that is opened for the first time."""
+        window.setWindowOpacity(self.config.ui.opacity)
+        window.place(None)
+        return window
 
     def _fill_report(self) -> None:
         played, judged = self.money.played, self.config.learning.log_decisions
@@ -718,6 +756,39 @@ class Coach(QObject):
     def _know_earlier(self, sessions: tuple[tuple[float, Report], ...], of_them: Report) -> None:
         self._earlier = sessions, of_them
         self.refresh_soon()
+
+    # .. the review of the mistakes ..
+
+    def _open_review(self) -> None:
+        if self.review is None:
+            self.review = self._place(ReviewWindow())
+            self.review.command.connect(self.handle)
+        self._reviewed = None
+        self.review.show()
+        self.review.raise_()
+
+    def _read_log(self) -> None:
+        """Ask the log for the mistakes, if it holds something else than last time. It may take a moment."""
+        logging = self.config.learning.log_decisions
+        now = self._log_changes, logging
+        if now == self._reviewed:
+            return
+        self._reviewed = now
+        decisions, started = self._decisions, self._started
+
+        def read() -> None:
+            try:
+                session, everything = decisions.review(since=started), decisions.review()
+            except Exception:
+                self._log_read.emit(ReviewState(logging=logging, unreadable=True))
+                raise
+            self._log_read.emit(ReviewState(session, everything, logging))
+
+        self._with_files("The log could not be read", read)
+
+    def _show_review(self, state: ReviewState) -> None:
+        if self.review is not None and not self._closed:
+            self.review.render(state)
 
     # .. showing ..
 
@@ -763,6 +834,8 @@ class Coach(QObject):
         self.pad.render(state)
         if self.report is not None and self.report.isVisible():
             self._fill_report()
+        if self.review is not None and self.review.isVisible():
+            self._read_log()
         self.shown.emit(state)
 
     def _state(self) -> PanelState:

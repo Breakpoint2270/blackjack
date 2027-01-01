@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..interfaces import NOTHING, Action, DecisionRecord, hand_total
+from ..interfaces import NOTHING, Action, DecisionRecord, Habit, Review, describe_hand
 
 log = logging.getLogger(__name__)
 
@@ -108,24 +108,12 @@ class DecisionSummary(Tally):
     inferred: Tally = field(default_factory=Tally)
 
 
-@dataclass(frozen=True, slots=True)
-class Leak:
-    """One kind of mistake and what it has cost so far."""
-
-    hand: str
-    dealer_up: int
-    chosen: Action
-    best: Action
-    times: int
-    ev_lost: float
-
-
-def summarise(db: sqlite3.Connection) -> DecisionSummary:
+def summarise(db: sqlite3.Connection, since: float = 0.0) -> DecisionSummary:
     groups = {
         chosen_from: Tally(decisions, best, ev_lost)
         for chosen_from, decisions, best, ev_lost in db.execute(
-            "SELECT chosen_from, COUNT(*), SUM(ev_loss <= ?), SUM(ev_loss) FROM decisions GROUP BY 1",
-            (NOTHING,),
+            "SELECT chosen_from, COUNT(*), SUM(ev_loss <= ?), SUM(ev_loss) FROM decisions WHERE t >= ? GROUP BY 1",
+            (NOTHING, since),
         )
     }
     both = groups.values()
@@ -138,23 +126,46 @@ def summarise(db: sqlite3.Connection) -> DecisionSummary:
     )
 
 
-def worst(db: sqlite3.Connection, n: int) -> list[DecisionRecord]:
+def worst(db: sqlite3.Connection, n: int, since: float = 0.0) -> list[DecisionRecord]:
     """The ``n`` most expensive single decisions."""
     found = db.execute(
-        f"SELECT {', '.join(_COLUMNS)} FROM decisions WHERE ev_loss > ? ORDER BY ev_loss DESC, id LIMIT ?",
-        (NOTHING, n),
+        f"SELECT {', '.join(_COLUMNS)} FROM decisions WHERE ev_loss > ? AND t >= ?"
+        " ORDER BY ev_loss DESC, id LIMIT ?",
+        (NOTHING, since, n),
     )
     return [_to_record(dict(zip(_COLUMNS, row, strict=True))) for row in found]
 
 
-def leaks(db: sqlite3.Connection, n: int) -> list[Leak]:
+def leaks(db: sqlite3.Connection, n: int, since: float = 0.0) -> list[Habit]:
     """The ``n`` situations that have cost most in total: habits, not single slips."""
     found = db.execute(
-        "SELECT situation, dealer_up, chosen, best, COUNT(*), SUM(ev_loss) AS total FROM decisions"
-        " WHERE ev_loss > ? GROUP BY 1, 2, 3, 4 ORDER BY total DESC, 1, 2 LIMIT ?",
-        (NOTHING, n),
+        # With a single MAX in the query, SQLite takes the plain columns from the row that has the maximum.
+        f"SELECT COUNT(*), SUM(ev_loss) AS total, MAX(ev_loss), {', '.join(_COLUMNS)} FROM decisions"
+        " WHERE ev_loss > ? AND t >= ? GROUP BY situation, dealer_up, chosen, best"
+        " ORDER BY total DESC, situation, dealer_up LIMIT ?",
+        (NOTHING, since, n),
     )
-    return [Leak(hand, up, Action(chosen), Action(best), k, ev) for hand, up, chosen, best, k, ev in found]
+    habits = []
+    for times, ev_lost, _, *row in found:
+        known = dict(zip(_COLUMNS, row, strict=True))
+        example = _to_record(known)
+        habits.append(
+            Habit(
+                known["situation"], example.dealer_up, example.chosen, example.best, times, ev_lost, example
+            )
+        )
+    return habits
+
+
+def review(db: sqlite3.Connection, n: int, since: float = 0.0) -> Review:
+    summary = summarise(db, since)
+    return Review(
+        decisions=summary.decisions,
+        best=summary.best,
+        ev_lost=summary.ev_lost,
+        habits=tuple(leaks(db, n, since)),
+        worst=tuple(worst(db, n, since)),
+    )
 
 
 def write_csv(db: sqlite3.Connection, path: Path) -> None:
@@ -182,7 +193,7 @@ def write_csv(db: sqlite3.Connection, path: Path) -> None:
 class DecisionLog:
     """Record decisions from any thread without ever waiting; ask for the results when needed.
 
-    The questions (``summary``, ``worst``, ``leaks``, ``export_csv``) are answered after everything recorded
+    The questions (``summary``, ``worst``, ``leaks``, ``review``, ``export_csv``) are answered after everything recorded
     before them has been written, so they do wait for the disk: do not ask from the window's thread.
     """
 
@@ -213,8 +224,12 @@ class DecisionLog:
     def worst(self, n: int = 10) -> list[DecisionRecord]:
         return self._ask(lambda db: worst(db, n))
 
-    def leaks(self, n: int = 10) -> list[Leak]:
+    def leaks(self, n: int = 10) -> list[Habit]:
         return self._ask(lambda db: leaks(db, n))
+
+    def review(self, n: int = 5, *, since: float = 0.0) -> Review:
+        """The totals, and the ``n`` costliest habits and single decisions, of what was decided ``since`` then."""
+        return self._ask(lambda db: review(db, n, since))
 
     def export_csv(self, path: Path) -> None:
         self._ask(lambda db: write_csv(db, path))
@@ -431,14 +446,6 @@ def _free_name(path: Path, why: str) -> Path:
 
 
 # -- Decisions as rows --
-
-
-def describe_hand(cards: tuple[int, ...]) -> str:
-    """What a player would call this hand: "hard 16", "soft 18", "pair of 8s"."""
-    if len(cards) == 2 and cards[0] == cards[1]:
-        return "pair of " + {1: "aces", 10: "tens"}.get(cards[0], f"{cards[0]}s")
-    total, soft = hand_total(cards)
-    return f"{'soft' if soft else 'hard'} {total}"
 
 
 def _to_row(d: DecisionRecord) -> _Row:

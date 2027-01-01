@@ -35,6 +35,7 @@ from blackjack_coach.interfaces import (
     CardSeen,
     CorrectCard,
     CountCard,
+    ForgetDecisions,
     Guess,
     HandQuery,
     LastRound,
@@ -47,6 +48,7 @@ from blackjack_coach.interfaces import (
     Rect,
     ReportAction,
     ReportState,
+    ReviewState,
     RoundQuestion,
     Rules,
     SameCardQuestion,
@@ -1600,3 +1602,145 @@ def test_the_report_goes_when_the_app_does(play):
     player.do(AppCommand.REPORT)
     player.coach.close()
     assert not player.coach.report.isVisible()
+
+
+# -- the review of the mistakes ----------------------------------------------------------------------
+
+
+def review(player) -> ReviewState:
+    """What the review shows once the log has answered."""
+    player.settled()
+    player.files_written()
+    player.settled()
+    return player.coach.review.state
+
+
+def test_the_review_opens_and_follows_the_game(play):
+    player = play()
+    assert player.coach.review is None
+    player.coach.pad.hide()
+    player.coach.panel.move(490, 10)  # there is room for the review on the left
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    window = player.coach.review
+    assert window.isVisible() and not window.frameGeometry().intersects(player.coach.panel.frameGeometry())
+    first = review(player)
+    assert first.everything == first.session and first.logging and not first.unreadable
+    assert (first.session.decisions, first.session.best) == (2, 1)
+    (habit,), (hand,) = first.session.habits, first.session.worst
+    assert (habit.hand, habit.dealer_up, habit.chosen, habit.best, habit.times) == (
+        "hard 16", 6, Action.HIT, Action.STAND, 1,
+    )  # fmt: skip
+    assert hand.cards == (10, 6) and hand.ev_loss == habit.ev_lost == player.states[-1].ev_lost
+    player.do(*A_LUCKY_MISTAKE)
+    (habit,) = review(player).session.habits
+    assert habit.times == 2
+
+
+def test_the_log_is_only_read_while_somebody_looks_and_only_when_it_has_changed(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    asked, ask = [], player.coach._decisions.review
+    player.coach._decisions.review = lambda *a, **k: (asked.append(k), ask(*a, **k))[1]
+    player.do(AddCard(5, Zone.OTHER))
+    player.files_written()
+    assert asked == []
+    player.do(AppCommand.REVIEW)
+    assert review(player).session.decisions == 2 and len(asked) == 2
+    player.do(AddCard(5, Zone.OTHER))
+    player.files_written()
+    assert len(asked) == 2
+    player.coach.review.close()
+    player.do(StartNewRound(), *A_LUCKY_MISTAKE)
+    player.files_written()
+    assert len(asked) == 2
+    player.do(AppCommand.REVIEW)
+    assert review(player).session.decisions == 4 and len(asked) == 4
+
+
+def test_mistakes_of_the_sessions_before_are_in_the_review_too(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    again = play()
+    again.do(AppCommand.REVIEW)
+    state = review(again)
+    assert state.session.decisions == 0 and state.session.habits == ()
+    assert state.everything.decisions == 2 and len(state.everything.habits) == 1
+
+
+def test_a_misread_round_is_taken_out_of_everything_that_is_known_of_mistakes(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    (hand,) = review(player).session.worst
+    state = player.do(ForgetDecisions(hand.t, hand.shoe, hand.round))
+    assert (state.decisions_logged, state.ev_lost) == (0, 0.0)
+    after = review(player)
+    assert after.everything.decisions == after.session.decisions == 0
+    (played,) = player.coach.money.played
+    assert (played.moves, played.mistakes, played.ev_lost, played.net) == (0, 0, 0.0, 10.0)
+    ((row,),) = (session["rounds"] for session in sessions_on_file(player))
+    assert row[:4] == [1, 1, 10.0, 10.0] and not any(row[6:])
+    player.do(ForgetDecisions(hand.t, hand.shoe, hand.round))  # once more changes nothing
+    assert player.states[-1].decisions_logged == 0
+
+
+def test_a_misread_round_of_an_earlier_session_goes_alone(play):
+    """Shoes and rounds are counted from every start of the app, so this session has a round of the same number."""
+    player = play()
+    player.do(*A_LUCKY_MISTAKE)
+    player.coach.close()
+    again = play()
+    again.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    state = review(again)
+    (old,) = (hand for hand in state.everything.worst if hand.t != state.session.worst[0].t)
+    assert (old.shoe, old.round) == (state.session.worst[0].shoe, state.session.worst[0].round)
+    shown = again.do(ForgetDecisions(old.t, old.shoe, old.round))
+    assert shown.decisions_logged == 2
+    after = review(again)
+    assert after.session == state.session and after.everything == state.session
+    assert again.coach.money.played[0].mistakes == 1
+
+
+def test_the_window_itself_says_what_was_misread(play):
+    player = play()
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    review(player)
+    window = player.coach.review
+    window.mistakes.habits[0].retry.click()
+    window.practice.answer(Action.STAND)
+    window.practice.say_misread()
+    window.practice.say_misread()
+    assert review(player).everything.decisions == 0
+
+
+def test_without_a_log_the_review_says_so(play):
+    player = play(AppConfig(learning=LearningConfig(log_decisions=False)))
+    player.do(*A_LUCKY_MISTAKE, AppCommand.REVIEW)
+    state = review(player)
+    assert not state.logging and state.everything.decisions == 0
+    player.coach.apply(AppConfig())
+    assert review(player).logging
+
+
+def test_a_log_that_cannot_be_read_is_mentioned_once(play):
+    def damaged(*_, **__):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    player = play()
+    read, player.coach._decisions.review = player.coach._decisions.review, damaged
+    player.do(AppCommand.REVIEW)
+    assert review(player).unreadable
+    assert player.states[-1].status == "The log could not be read: disk I/O error"
+    player.coach._notice = None
+    review(player)
+    assert player.states[-1].status == ""  # it is not tried over and over
+    player.coach._decisions.review = read
+    player.do(AppCommand.REVIEW)
+    assert not review(player).unreadable
+
+
+def test_the_review_goes_when_the_app_does(play):
+    player = play()
+    player.do(AppCommand.REVIEW)
+    player.coach.close()
+    assert not player.coach.review.isVisible()

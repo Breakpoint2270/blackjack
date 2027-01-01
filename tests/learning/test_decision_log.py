@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pytest
 
-from blackjack_coach.interfaces import Action, DecisionRecord, full_shoe, remove_cards
+from blackjack_coach.interfaces import Action, DecisionRecord, Review, full_shoe, remove_cards
 from blackjack_coach.learning import decision_log
 from blackjack_coach.learning.decision_log import DecisionLog
 
@@ -172,6 +172,45 @@ class TestWhatItKnows:
         assert (float(second["ev_hit"]), second["ev_double"], second["chosen_from"]) == (-0.1, "", "inferred")
         assert first["time"].startswith("2025-12-24T")
         assert sorted(p.name for p in tmp_path.glob("*.csv*")) == ["decisions.csv"]
+
+
+class TestReview:
+    """What the window "Review my mistakes" asks for, in one go."""
+
+    def test_the_totals_the_habits_and_the_worst_hands(self, log):
+        for cards in ((10, 6), (9, 7)):
+            log.record(costing(0.06, cards=cards, up=10))
+        log.record(costing(0.25, cards=(10, 2), up=4))
+        log.record(decision(chosen=H))
+        got = log.review(n=5)
+        assert (got.decisions, got.best, got.ev_lost) == (4, 1, pytest.approx(0.37))
+        assert got.habits == tuple(log.leaks(5)) and [k.times for k in got.habits] == [1, 2]
+        assert got.worst == tuple(log.worst(5)) and got.worst[0].cards == (10, 2)
+
+    def test_it_lists_no_more_than_asked_for(self, log):
+        for total in range(2, 9):
+            log.record(costing(0.1, cards=(10, total)))
+        got = log.review(n=3)
+        assert (len(got.habits), len(got.worst), got.decisions) == (3, 3, 7)
+
+    def test_only_what_was_decided_since(self, log):
+        log.record(costing(0.30, t=100.0, cards=(10, 2)))
+        log.record(costing(0.06, t=200.0))
+        log.record(decision(t=300.0, chosen=H))
+        got = log.review(since=200.0)
+        assert (got.decisions, got.best, got.ev_lost) == (2, 1, pytest.approx(0.06))
+        assert [k.hand for k in got.habits] == ["hard 16"] and [d.t for d in got.worst] == [200.0]
+
+    def test_nothing_on_file(self, log):
+        assert log.review() == Review()
+
+    def test_a_habit_comes_with_the_time_it_cost_most(self, log):
+        for cards, loss in (((10, 6), 0.05), ((9, 7), 0.11), ((6, 10), 0.02)):
+            log.record(costing(loss, cards=cards, t=1000 * loss))
+        dearest = costing(0.11, cards=(9, 7), t=110.0)
+        [habit] = log.leaks(5)
+        assert habit.example == dearest
+        assert (habit.times, habit.ev_lost) == (3, pytest.approx(0.18))
 
 
 class TestItNeverKnowsWhoWon:

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .corrections import CorrectionStore
-    from .decision_log import DecisionLog, DecisionSummary, Leak
+    from .decision_log import DecisionLog, DecisionSummary
     from .gate import GateReport, evaluate_challenger, load_advisor
     from .retraining import RetrainReport, retrain, use_built_in_model
     from .strategy_model import Challenger
@@ -30,7 +30,6 @@ _HOMES = {
     "DecisionLog": "decision_log",
     "DecisionSummary": "decision_log",
     "GateReport": "gate",
-    "Leak": "decision_log",
     "RetrainReport": "retraining",
     "evaluate_challenger": "gate",
     "load_advisor": "gate",
@@ -45,7 +44,6 @@ __all__ = [
     "DecisionLog",
     "DecisionSummary",
     "GateReport",
-    "Leak",
     "RetrainReport",
     "evaluate_challenger",
     "load_advisor",

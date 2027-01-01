@@ -317,6 +317,7 @@ class TestHeader:
             AppCommand.MODE_SCREEN,
             AppCommand.MODE_MANUAL,
             AppCommand.TEST_ME,
+            AppCommand.REVIEW,
             AppCommand.REPORT,
             AppCommand.CALIBRATE,
             AppCommand.RETRAIN,

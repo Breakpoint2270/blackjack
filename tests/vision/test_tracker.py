@@ -1858,6 +1858,30 @@ def test_split_hands_that_are_taken_away_card_by_card(first, second, taken, cent
     assert rounds(table.events) == 1
 
 
+@pytest.mark.parametrize("pictures", [3, 6, 9, 20])
+@pytest.mark.parametrize("bare", [0, 3, 20])
+def test_a_card_of_another_suit_is_not_one_of_the_split_hand_that_was_taken_away_last(pictures, bare):
+    """It would have moved to the middle, where there is only one hand. All the ranks that are dealt first lay there
+    in the last round, too."""
+    table, dealer = Table(), "7hd@460,80 6hd@480,80 10cd@500,80"
+    one, other = "Kdp@260,400 Jcp@280,400", "Kcp@680,400 Qsp@700,400"
+    table.show("Kdp@460,400 Kcp@480,400 7hd@460,80", pictures=10)
+    table.show("Kdp@260,400 Kcp@680,400 7hd@460,80", pictures=10)
+    table.show(f"{one} {other} 7hd@460,80", pictures=10)
+    table.show(f"{one} {other} {dealer}", pictures=10)
+    for left in (f"{one} {other}", one, ""):
+        table.show(left, pictures=pictures)
+    table.show("", pictures=bare)
+    dealt = ""
+    for c in ("Ksp@460,400", "6hd@460,80", "Khp@480,400", "10cd@480,80", "8dd@500,80"):
+        dealt += f" {c}"
+        table.show(dealt, pictures=10)
+    seen = labels(table.events)
+    assert sorted(seen[:7]) == ["10", "6", "7", "J", "K", "K", "Q"]
+    assert seen[7:] == ["K", "6", "K", "10", "8"]
+    assert rounds(table.events) == 1
+
+
 @pytest.mark.parametrize("pictures", range(3, 24, 2))
 @pytest.mark.parametrize("step", [20, 90])
 @pytest.mark.parametrize(("centred", "taken"), [(True, -1), (True, 0), (False, 0), (False, -1)])

@@ -870,6 +870,8 @@ class Tracker:
             whole, way = self._best_move(hand, hand.cards, out.rest, math.inf)
             if len(whole) == len(hand.cards):
                 found, shift = whole, way
+        if takes_a_place and alike and any(alike(c.first, d) is False for c, d in found.items()):
+            return  # both hands were taken away, and this is the next deal
         if len(found) < (1 if takes_a_place else 2) or 2 * len(found) < len(missing):
             return
         if self._leaves_one_behind(hand, found, out.rest):

@@ -1,0 +1,69 @@
+# Runs the app on a real Mac of GitHub's, as the one who builds it has none.
+name: Mac
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/mac.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install with the tools for the tests
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet -e ".[dev]"
+      - name: All tests that need no virtual screen
+        run: |
+          set -o pipefail
+          .venv/bin/python -m pytest -q -p no:cacheprovider -n 3 -m "not display" --tb=short tests 2>&1 | tee tests.txt | tail -400
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tests-mac
+          path: tests.txt
+
+  live:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install as the README says
+        run: |
+          python3.13 -m venv .venv
+          .venv/bin/python -m pip install .
+          .venv/bin/blackjack-coach --version
+      - name: The screen
+        run: |
+          sw_vers
+          system_profiler SPDisplaysDataType | tail -20
+          .venv/bin/python -c "import mss; print(mss.mss().monitors)"
+      - name: With the pad alone
+        run: .venv/bin/python -m blackjack_coach.verify.end_to_end --mode manual --rounds 15
+      - name: On the screen
+        if: always()
+        run: .venv/bin/python -m blackjack_coach.verify.end_to_end --mode screen --rounds 15
+      - name: On the screen, as the trainer looks, with two other players
+        if: always()
+        run: .venv/bin/python -m blackjack_coach.verify.end_to_end --mode screen --rounds 12 --theme trainer --seats 2
+      - name: Pictures of the windows
+        if: always()
+        run: .venv/bin/python -m blackjack_coach.ui.preview --out pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-mac
+          path: pictures

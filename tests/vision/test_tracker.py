@@ -3116,6 +3116,53 @@ def test_a_card_that_stops_on_its_way_to_my_hand_does_not_show_where_that_lies()
     assert on_the_table(table.events) == [("10", Zone.PLAYER), ("9", Zone.DEALER), ("8", Zone.PLAYER)]
 
 
+def cards(text: str) -> list[SeenCard]:
+    """A card with a "!" is read almost surely, but not as surely as one that is read right."""
+    chances = {"!": 0.955, "": 0.98}
+    read = []
+    for c in text.split():
+        plain = card(c.removesuffix("!"))
+        sure = chances["!" if c.endswith("!") else ""]
+        read.append(replace(plain, confidence=sure, candidates=((plain.label, sure), ("Q", 1 - sure))))
+    return read
+
+
+@pytest.mark.parametrize("zone", ["d", "p"])
+@pytest.mark.parametrize("wrongly", [4, 6, 10, 15])
+def test_a_hit_card_that_is_misread_at_first_is_one_card(zone, wrongly):
+    """The hand has made room for this very card, so that is no sign of another one on it."""
+    table = Table()
+    others = {"d": "10p@500,400 6p@520,400", "p": "9d@500,100"}[zone]
+    table.show(f"{others} 8{zone}@300,507 2{zone}@321,507", pictures=10)
+    for x, place in ((295, "700,300"), (290, "520,400"), (288, "330,507")):
+        table.look(cards(f"{others} 8{zone}@{x},507 2{zone}@{x + 21},507 A{zone}@{place}!"))
+    table.look(cards(f"{others} 8{zone}@288,507 2{zone}@309,507 A{zone}@330,507!"), pictures=wrongly)
+    table.show(f"{others} 8{zone}@288,507 2{zone}@309,507 4{zone}@330,507", pictures=30)
+    assert sorted(label for label, where in on_the_table(table.events) if where is ZONES[zone]) == [
+        "2",
+        "8",
+        "A",
+    ]
+    assert [e.label for e in table.events if isinstance(e, CardRelabelled)] == ["4"]
+
+
+@pytest.mark.parametrize("rightly", [0, 1, 2, 5, 9])
+def test_a_hit_card_that_is_misread_until_the_next_one_comes_is_one_card(rightly):
+    """The dealer draws two cards. The first one is read right just before the hand makes room for the second one, or as
+    it does."""
+    table = Table()
+    mine = "10p@500,400 6p@520,400"
+    table.show(f"{mine} 9d@300,100 2d@321,100", pictures=10)
+    table.look(cards(f"{mine} 9d@288,100 2d@309,100 Ad@330,100!"), pictures=8)
+    table.show(f"{mine} 9d@288,100 2d@309,100 4d@330,100", pictures=rightly)
+    for x, place in ((283, "700,40"), (279, "520,70"), (277, "350,97")):
+        table.show(f"{mine} 9d@{x},100 2d@{x + 21},100 4d@{x + 42},100 Jd@{place}")
+    table.show(f"{mine} 9d@277,100 2d@298,100 4d@319,100 Jd@340,100", pictures=30)
+    assert len(on_the_table(table.events)) == 6
+    assert [e.label for e in table.events if isinstance(e, CardRelabelled)] == ["4"]
+    assert rounds(table.events) == 0
+
+
 def test_a_last_card_that_reads_as_another_one_when_something_covers_the_others_is_the_same():
     """A banner lies over my hand, and leaves a piece of its last card."""
     table = Partly()

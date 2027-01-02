@@ -193,6 +193,8 @@ class _Reading:
     number: int | None = None
     #: The counted card that may be on its way here: it was lost from sight when this turned up. See ``_is_leaving``.
     leaving: _Card | None = None
+    #: The counted card in whose place this is read, so that it may have been misread before.
+    doubts: _Card | None = None
 
     @classmethod
     def of(cls, card: DetectedCard, t: float, enough: int, appeared: float | None = None) -> _Reading:
@@ -595,6 +597,8 @@ class Tracker:
             elif not self._has_flown_in(reading, card):
                 continue
             del explained.doubted[card]  # it is another one, which lies on that card
+        for reading in self._readings:
+            reading.doubts = next((c for c, d in explained.doubted.items() if d is reading.latest), None)
         self._note_vanished(seen)
         ready = [r for r in self._readings if self._is_ready(r)]
         taken_back, waiting = self._take_back_the_unarrived(ready, still_there, alike)
@@ -1052,7 +1056,8 @@ class Tracker:
         def has_come(reading: _Reading) -> bool:
             before = reading.latest.box
             off = abs(before.center[1] - place.box.center[1]) > _give(place.box)
-            return (off and _lies_ahead(reading, place.box)) or self._was_pushed_aside(reading, place)
+            aside = reading.doubts is None and self._was_pushed_aside(reading, place)
+            return aside or (off and _lies_ahead(reading, place.box))
 
         read = [r for r in self._readings if not r.missed and r.latest.label == place.label]
         come = nearest(r.latest.box for r in read if has_come(r))
@@ -1862,9 +1867,14 @@ class Tracker:
         made_room = any(c.hidden or c.moved_at >= reading.since - _MAKING_ROOM for c in others)
         if len(others) < 2 or not (last and at_once and made_room):
             return False
-        # It lies further right than a card that lies still may seem to move, or it is surely not the same.
-        shifted = place.box.x - card.box.x > _give(card.box)
-        return shifted or (self._are_both_sure(card, reading) and not any(c.under for c in others))
+        # It lies further right than a card that lies still may seem to move.
+        if place.box.x - card.box.x > _give(card.box):
+            return True
+        # Or it is surely not the same. But a card can also be misread for a moment after it has landed, and its hand may
+        # move in that time. So the hand must lie so much closer together now that the card beside it is covered, too.
+        beside = _nearest(card, others)
+        covered = 0 < beside.hidden <= reading.pictures + 1
+        return covered and self._are_both_sure(card, reading) and not any(c.under for c in others)
 
     def _are_both_sure(self, card: _Card, reading: _Reading) -> bool:
         """Was it read for certain, and is something else read there now as certainly? No card changes its rank."""

@@ -417,6 +417,21 @@ def test_cards_that_stop_more_than_once_on_their_way_off_the_table_are_no_new_on
     assert rounds(table.events) == 1
 
 
+def test_the_last_card_on_its_way_off_the_table_is_no_new_one_if_it_flies_over_where_another_one_was_seen_last():
+    """That one is not under it: it had gone before."""
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    table.show(on_the_way_off(OLD_ROUND, 0.3), pictures=6)
+    table.show(on_the_way_off(OLD_ROUND[3:], 0.6), pictures=6)
+    table.covered = lambda place: place.label == "9"
+    table.show(on_the_way_off(OLD_ROUND[3:], 0.75), pictures=6)
+    table.covered = lambda place: False
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "6", "9", "K"]
+    assert rounds(table.events) == 1
+
+
 def test_a_card_that_reads_otherwise_at_the_edge_of_the_table_is_no_new_one():
     """It was seen on its way there."""
     table = Felt()

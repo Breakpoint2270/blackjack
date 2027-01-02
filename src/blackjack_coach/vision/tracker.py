@@ -272,6 +272,8 @@ class _Card:
     #: Something else lies at its place now, so if it is not found, it may be under it. And when that was so last.
     under: bool = False
     under_at: float = -math.inf
+    #: When its place was last looked at, and nothing lay there, neither this card nor anything else.
+    bare_at: float = -math.inf
     #: It went under something while it moved, so where it lies now is not known. See ``_parted_unseen``.
     buried: bool = False
     #: When it was last seen to move, and when what may be this card was last read on its way off the table.
@@ -680,6 +682,8 @@ class Tracker:
             card.under = covered is not None and covered(card.latest)
             if card.under:
                 card.under_at = t
+            elif card.gone:
+                card.bare_at = t
 
     # .. whose cards ..
 
@@ -1771,7 +1775,9 @@ class Tracker:
         def has_stayed(other: _Card) -> bool:
             if not other.hidden:
                 return other.moved_at < card.seen_at
-            return other.under or (still_there is not None and still_there(other.latest))
+            # What flies over the place of a card that had gone before does not hide it.
+            under = other.under and other.bare_at < other.seen_at
+            return under or (still_there is not None and still_there(other.latest))
 
         return bool(hand) and not any(has_stayed(c) for c in hand)
 

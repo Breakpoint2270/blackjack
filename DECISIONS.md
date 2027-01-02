@@ -210,29 +210,29 @@ cards, because near zero the difference comes from which cards are left, not fro
   or as soon as one comes that cannot be an old card. Cards that lie face up elsewhere for longer than a second, such
   as on a discard pile, can still be counted again. A message such as "You win!" may cover some of them until they
   leave. They count as just lost from sight then, not as lost long ago.
-* **Where a card comes from tells whether it is new.** A card is followed from one picture to the next while it flies. No
-  card of a hand leaves its row and comes back to it, so one that comes from elsewhere is a new one. Before, a 2 that
+* **Where a card comes from tells whether it is new.** A card is followed from one picture to the next while it flies.
+  No card of a hand leaves its row and comes back to it, so one that comes from elsewhere is a new one. Before, a 2 that
   flew into a hand was sometimes taken for the 2 that lay covered there, and it was never counted.
-* **A hand closes up, it never spreads.** It makes room for the next card by moving to the left, and its cards come closer
-  together in the same row. So the last card is followed while it slides, and the covered ones go with it. What turns up
-  farther out, or above the row, is none of them. The one exception is a pair that is split.
+* **A hand closes up, it never spreads.** It makes room for the next card by moving to the left, and its cards come
+  closer together in the same row. So the last card is followed while it slides, and the covered ones go with it. What
+  turns up farther out, or above the row, is none of them. The one exception is a pair that is split.
 * **A card that is pushed aside at once counts, too.** At your trainer's table another player gets a card every 0.45
   seconds, and the hand makes room for the next one. At 7 pictures a second the card then lay at each place for one
-  picture only, and the wait for three equal ones began anew each time, until the next card covered it. Now what was seen
-  before such a step counts as well.
-* **A hit card that is misread for a moment is one card.** Just after it has landed it may read as something else, and the
-  hand moves on below it. Both looked like a second card there. In 289 made-up games with 32,000 cards, most of them too
-  fast, stuttering or watched too slowly, 207 cards were missed and 201 counted twice before this rule and the last one,
-  and 175 and 57 after them. At normal speed there was no mistake before or after.
+  picture only, and the wait for three equal ones began anew each time, until the next card covered it. Now what was
+  seen before such a step counts as well.
+* **A hit card that is misread for a moment is one card.** Just after it has landed it may read as something else, and
+  the hand moves on below it. Both looked like a second card there. In 289 made-up games with 32,000 cards, most of them
+  too fast, stuttering or watched too slowly, 207 cards were missed and 201 counted twice before this rule and the last
+  one, and 175 and 57 after them. At normal speed there was no mistake before or after.
 * **Two cards read for certain are two cards.** A fan with no room left closes up so far that the next card lies exactly
   where the last one lay. It was taken for a misreading of that one. But no card changes its rank, so if both were read
   beyond doubt, the second one is new.
-* **What something lies on is still there, what had gone before is not.** A card that flies over an equal one hides it for a
-  picture or two, and what shows there again is the one that lay there. But when the cards leave the table one behind the
-  other, they also fly over places from which others have gone. Those are not under anything.
-* **What is still wrong now and then.** If one of my hands is split again while the first card of another one is covered,
-  and that hand has a double on its side with the same rank as its neighbour, the double can be counted twice. That was
-  about one in 50,000 rounds of a simulation with up to four hands.
+* **What something lies on is still there, what had gone before is not.** A card that flies over an equal one hides it
+  for a picture or two, and what shows there again is the one that lay there. But when the cards leave the table one
+  behind the other, they also fly over places from which others have gone. Those are not under anything.
+* **What is still wrong now and then.** If one of my hands is split again while the first card of another one is
+  covered, and that hand has a double on its side with the same rank as its neighbour, the double can be counted twice.
+  That was about one in 50,000 rounds of a simulation with up to four hands.
 * **Small suits are compared one pixel aside, too.** Whether two equal ranks are the same card is told by the suit. A
   small one is only five or six pixels wide, and if its card lies half a pixel further on, its print falls on them in
   another way. Of 12,414 pairs of the same suit 19 were taken for two suits, which can make a card count twice. Now none
@@ -243,26 +243,27 @@ cards, because near zero the difference comes from which cards are left, not fro
   otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
-  overlooked. Below every letter the white of a card begins again, like another card lying there, and the large letter in the middle of a king or jack was
-  counted as an extra 10. So the second look takes a corner only if something shows around it: the table, or a line or
-  shadow on the card below. A window over the table has
-  straight edges like a card, so the second look leaves out what starts a word. The size of a card is taken only from
-  cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
-  on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
-  no longer known to be covered, and were counted again.
-* **Only the paper that has changed is searched.** While a card flies to its place, all the others lie still, and to find
-  their ranks takes much longer than to see that nothing has happened to them. So each picture is taken apart into its
-  pieces of paper, and only those that look different now are searched. What was found on the others is known. At the copy
-  of your trainer's table, a picture in which something moves now takes @@NEW@@ milliseconds instead of @@OLD@@, so a fast
-  table is seen twice as often. On 8,419 pictures of 36 games, with 48,489 cards, nothing was read differently. A felt as
-  pale as paper is one single piece, so nothing is gained there.
+  overlooked. Below every letter the white of a card begins again, like another card lying there, and the large letter
+  in the middle of a king or jack was counted as an extra 10. So the second look takes a corner only if something shows
+  around it: the table, or a line or shadow on the card below. A window over the table has straight edges like a card,
+  so the second look leaves out what starts a word. The size of a card is taken only from cards that can be seen as a
+  whole, and not from one that looks far larger than the rest: the white of a card can go on into the white of a window
+  that lies on it. Once that was taken for the size, the cards under a text window were no longer known to be covered,
+  and were counted again.
+* **Only the paper that has changed is searched.** While a card flies to its place, all the others lie still, and to
+  find their ranks takes much longer than to see that nothing has happened to them. So each picture is taken apart into
+  its pieces of paper, and only those that look different now are searched. What was found on the others is known. At
+  the copy of your trainer's table, a picture in which something moves took about 140 milliseconds on our computer, so
+  there were 7 of them a second at most. Now it takes about 45, and the app keeps up with the 15 that it takes. On 8,419
+  pictures of 36 games, with 48,489 cards, nothing was read differently. A felt as pale as paper is one single piece, so
+  nothing is gained there.
 * **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
   reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
   below its number. So what goes on for 16 times the height of its number and shows no such edge and no suit is not
   taken for a card.
-* **What a banner leaves of a card is no new card.** The foot of a crown and half a diamond below a banner were read as a
-  7. If that place looks as it did when the card could still be read, and nothing was read there then, it is left out.
+* **What a banner leaves of a card is no new card.** The foot of a crown and half a diamond below a banner were read as
+  a 7. If that place looks as it did when the card could still be read, and nothing was read there then, it is left out.
 * **A 10 that lies partly under the next card is made whole.** In the hands of other players the next card can hide a
   part of the 0, and what is left looks like no rank. At the copy of your trainer's table it hides a quarter of the 10.
   Of 76 such tens none could be read at first sight. But a 0 is the same on both sides of its middle, so as long as that
@@ -272,8 +273,8 @@ cards, because near zero the difference comes from which cards are left, not fro
   not count as another card. Of two 9s in a tight hand the second one was left out for that reason, although all of it
   could be seen. Its own white tells the two apart: that of a card that lies on another one goes on beyond its end.
 * **The white of a card has an end.** A table can be so pale that it passes for paper, and there a black disc with the
-  total 20 was read as a doubtful Q. The white of a real card ended somewhere in all of 27,946 readings at 300 tables. So
-  a doubtful rank on white that has no end is left out.
+  total 20 was read as a doubtful Q. The white of a real card ended somewhere in all of 27,946 readings at 300 tables.
+  So a doubtful rank on white that has no end is left out.
 * **Large windows** (screens with a high resolution) are read in a smaller copy, but only as small as the cards on
   it allow.
 * **The app knows what the table looks like.** It remembers up to 300 fine details in each of 24 parts of the table,
@@ -286,9 +287,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **The table is found anywhere, and at any zoom.** Until version 1.5 a table that had moved farther, or had another
   size, had to be chosen again, and so it was every day if the browser opened somewhere else. Now all screens are
   searched for it. The comparison pixel by pixel stays the first choice, because it is exact and takes a few
-  milliseconds. It works only near the old place and at the same size. Patches that can be told at any size (SIFT, which is
-  part of OpenCV) find the rest in one to two seconds. A trained network was not needed: of 78 practice tables, 76 to 78
-  were found at each zoom from 60% to 150%. In 1,320 pictures of other tables nothing was taken for the known one but
+  milliseconds. It works only near the old place and at the same size. Patches that can be told at any size (SIFT, which
+  is part of OpenCV) find the rest in one to two seconds. A trained network was not needed: of 78 practice tables, 76 to
+  78 were found at each zoom from 60% to 150%. In 1,320 pictures of other tables nothing was taken for the known one but
   tables of the same make. Where print is missing there is nothing to compare, and the user has to choose the table.
 * **Every part of the screen has its share in that search.** At first the 6,000 clearest patches of a whole screen were
   compared. Beside a window full of text nearly all of those were letters, and a table was found in only 20 of 36 tries.
@@ -297,21 +298,21 @@ cards, because near zero the difference comes from which cards are left, not fro
   not gone through again, so that a search every 10 seconds costs little while somebody reads a page.
 * **A message across the table does not hide it.** When the browser is zoomed at the end of a round, a banner such as
   "DEALER WINS" lies over the printed words, and other cards and totals lie where the last ones were. So less than half
-  of what was known could be seen, and the table was overlooked. Now it is enough if patches from all over the table fit,
-  at least three in each of four parts. Nothing else came close to that in 1,200 pictures of other tables.
-* **The table cannot be turned.** Hands grow out of step with the table when it is zoomed, because the gaps between their
-  cards are rounded. A table turned by one degree then fitted more of the cards, and was ruled out as impossible. Now
-  only the size and the place are looked for.
+  of what was known could be seen, and the table was overlooked. Now it is enough if patches from all over the table
+  fit, at least three in each of four parts. Nothing else came close to that in 1,200 pictures of other tables.
+* **The table cannot be turned.** Hands grow out of step with the table when it is zoomed, because the gaps between
+  their cards are rounded. A table turned by one degree then fitted more of the cards, and was ruled out as impossible.
+  Now only the size and the place are looked for.
 * **A new zoom is not new print.** On a table with few words, all of them are somewhere else after a zoom, while the
   felt has the same colour. That was taken for the same table with other words on it, and the cards were read at the old
   place. Now the app first searches all screens, and only if the table is nowhere else it believes that the words have
   changed.
 * **It starts with yesterday's table.** One picture of the table without cards is kept in the data folder. With it, the
   app knows on the next day what to look for, and reads nothing until it is there. Before, print on the desktop at that
-  place could be taken for cards. The picture is written at most once a minute, and deleted when another table is chosen.
-  The screens are photographed only while the table is out of sight, and those pictures are never saved or sent. What
-  lies over an edge of the chosen part from the beginning, and never moves, cannot be told from the table itself. A chat
-  there would be in the picture as well. To leave out all that does not look like felt would cost many tables the
+  place could be taken for cards. The picture is written at most once a minute, and deleted when another table is
+  chosen. The screens are photographed only while the table is out of sight, and those pictures are never saved or sent.
+  What lies over an edge of the chosen part from the beginning, and never moves, cannot be told from the table itself. A
+  chat there would be in the picture as well. To leave out all that does not look like felt would cost many tables the
   print by which they are found. So the README and the chooser say that no other window should lie over the table.
 * **Screens are looked up again before they are searched.** What takes the pictures remembers the screens as they were
   when it was made. A table that was moved to a screen plugged in since then was not found.
@@ -321,9 +322,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A card that was cleared away is gone.** After a zoom the app compares the cards on the table with those it has
   counted. One that it did not see there could be hidden, so the next card of its rank was taken for it. But a hand of
   another player who has gone bust is often cleared at once, and then a new card was not counted. Now the app remembers
-  which hands it has seen go. And a card that could not be found again after the table had changed its size or place comes back
-  only in the hand where it lay, unless the others turned up in other hands as well. Otherwise the dealer's hole card was
-  taken for a card of a hand that had been cleared meanwhile.
+  which hands it has seen go. And a card that could not be found again after the table had changed its size or place
+  comes back only in the hand where it lay, unless the others turned up in other hands as well. Otherwise the dealer's
+  hole card was taken for a card of a hand that had been cleared meanwhile.
 * **A whole round makes the table known.** The app is only sure of a table once it has seen cards of the dealer's and
   of yours on it. With a box that does not fit, yours count as other players', and a minimised simulator went
   unnoticed. Now three cards at once, wherever they lie, are enough too.
@@ -354,20 +355,21 @@ cards, because near zero the difference comes from which cards are left, not fro
   details some lie at the same places. Of 986 pairs of made-up tables about 130 were taken for one another, often as the
   same table in the dark. Now a detail counts only where the colour around it is right as well, and if a message darkens
   the table, all its colours have to be darker by one and the same factor. Six of the 986 pairs are left.
-* **Another game on the very same felt is told by its cards.** A second page of the same site can have the same felt, the
-  same buttons and the same chips. But another whole round of cards cannot lie there a moment after mine. So if half of
-  the print goes from one picture to the next, at least two of my cards, and at least half of them, have to be there.
-  The search of the whole screen also looks for what is missing: my own table never lacked more than 15.4% of its print in
-  286 games, and 88% of the others lacked more than 16%. What is not noticed is another game on the same felt that has
-  no cards yet when you open it, or that you open between two rounds.
+* **Another game on the very same felt is told by its cards.** A second page of the same site can have the same felt,
+  the same buttons and the same chips. But another whole round of cards cannot lie there a moment after mine. So if half
+  of the print goes from one picture to the next, at least two of my cards, and at least half of them, have to be there.
+  The search of the whole screen also looks for what is missing: my own table never lacked more than 15.4% of its print
+  in 286 games, and 88% of the others lacked more than 16%. What is not noticed is another game on the same felt that
+  has no cards yet when you open it, or that you open between two rounds.
 * **Another felt is not something that lies on the table.** If the table had another colour than yesterday, or a player
   chose another felt, all of it seemed to be covered, and the end of a round was not noticed. Now its look is learned
   anew if the outlines of its print are still where they were, or if cards lie on it and it ends where it always has. A
   table that stays dark for longer than any message is learned as it is.
-* **The first page of a game may darken the table.** If you chose the table while a start page lay over it, hardly any of
-  the learned picture was left when that page went away. The table counted as out of sight for 3 to 9 seconds, and the
-  first round could be missed. What has nothing to do with the page gets brighter by one and the same factor then. If
-  that is so for a fifth of the print, it is the same table. Of another table, or a page of text, it was a tenth at most.
+* **The first page of a game may darken the table.** If you chose the table while a start page lay over it, hardly any
+  of the learned picture was left when that page went away. The table counted as out of sight for 3 to 9 seconds, and
+  the first round could be missed. What has nothing to do with the page gets brighter by one and the same factor then.
+  If that is so for a fifth of the print, it is the same table. Of another table, or a page of text, it was a tenth at
+  most.
 * **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
   bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
   the table, and later windows like it were not seen to lie there.
@@ -378,17 +380,18 @@ cards, because near zero the difference comes from which cards are left, not fro
   was a window, so the new picture is the table. Where nobody has seen the table yet, it is expected to look like what
   is around it.
 * **Cards prove where the table is.** A large dark window on a dark table can hide the edge of the felt, and then the
-  window itself was taken for the table. Cards lie on the table, though. So where a hand has even felt all around it, that
-  is the table for certain, and nothing that differs from it is taken for the table later.
+  window itself was taken for the table. Cards lie on the table, though. So where a hand has even felt all around it,
+  that is the table for certain, and nothing that differs from it is taken for the table later.
 * **The mouse pointer on a card does not make it a new one.** A pointer on the corner of a queen made it read as a 10
   for a moment, just while the card left of it was counted. Each card of yours lies right of those before it, so a card
-  out of sight that lay right of a new one counts as gone, and the queen was counted once more when the pointer had left.
-  Now it only counts as gone if the new card did not lie left of it all along.
+  out of sight that lay right of a new one counts as gone, and the queen was counted once more when the pointer had
+  left. Now it only counts as gone if the new card did not lie left of it all along.
 * **A half covered card is known by its picture.** When the next card of a hand lies on a 10, what is left to see may
-  read as a K. That did no harm while the hand lay still. But when it moved over, as centred hands do with each new card,
-  the "K" was taken for one more card. So when something near a known card reads as another rank, the app looks whether
-  the left part of that card's own picture is there, with the blank margin of the next card right behind it. Then it is
-  that card. Ranks narrower than 10 pixels are left alone, because the left halves of a tiny 6, 8 and Q are the same.
+  read as a K. That did no harm while the hand lay still. But when it moved over, as centred hands do with each new
+  card, the "K" was taken for one more card. So when something near a known card reads as another rank, the app looks
+  whether the left part of that card's own picture is there, with the blank margin of the next card right behind it.
+  Then it is that card. Ranks narrower than 10 pixels are left alone, because the left halves of a tiny 6, 8 and Q are
+  the same.
 * **A card does not change its mind under a window.** If a known card reads as another rank for good, the app corrects
   it. Not while something covers most of the table: then what reads differently may be a card of the next round already.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
@@ -398,10 +401,10 @@ cards, because near zero the difference comes from which cards are left, not fro
   window was once taken for a shuffle.
 * **Which cards belong together** is worked out from where they lie and in which order they came. Two groups
   count as a split only if the first two cards were a pair.
-* **A split hand has not moved if something lies over the table.** When one of my split hands is over and taken away, some
-  tables move the other one to its place. A window that goes from one hand to the other looks the same, above all when both
-  begin with an equal card. So it counts as a move only if nothing speaks for a window: no card of the dealer or of
-  another player went at the same moment, and there are not more cards at that place than the other hand can have.
+* **A split hand has not moved if something lies over the table.** When one of my split hands is over and taken away,
+  some tables move the other one to its place. A window that goes from one hand to the other looks the same, above all
+  when both begin with an equal card. So it counts as a move only if nothing speaks for a window: no card of the dealer
+  or of another player went at the same moment, and there are not more cards at that place than the other hand can have.
 * **A new deal can look like the last one.** On a table without animation, about one deal in a thousand brings the same
   ranks to the same places, from one picture to the next. Suits do not matter for the count, but there they are
   compared: another colour or another shape means other cards. The order of dealing helps as well: nobody gets a card
@@ -411,11 +414,11 @@ cards, because near zero the difference comes from which cards are left, not fro
   the count, but then a card seems to have changed its suit. So the app does not ask that of a single card. It asks
   whether the suits of all known cards of the rank go with as many places as seem to be theirs. Three rules that each
   looked at one card were replaced by this one: each of them took a few deals for another one, or missed one.
-* **Tables are cleared in different ways:** everything at once, hand by hand, or card by card, with what is left of a hand
-  laid out anew each time. What is left is not the next deal: since the picture before, one card has gone, and the others
-  are the same ones in the same order. A new deal takes the place of all cards at once. Another player's card that stays
-  longer than mine and the dealer's belongs to the old round, wherever it moves. When a new card is dealt beside it, it
-  was a new one as well, for an old hand gets no more cards.
+* **Tables are cleared in different ways:** everything at once, hand by hand, or card by card, with what is left of a
+  hand laid out anew each time. What is left is not the next deal: since the picture before, one card has gone, and the
+  others are the same ones in the same order. A new deal takes the place of all cards at once. Another player's card
+  that stays longer than mine and the dealer's belongs to the old round, wherever it moves. When a new card is dealt
+  beside it, it was a new one as well, for an old hand gets no more cards.
 * **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.
@@ -429,32 +432,33 @@ cards, because near zero the difference comes from which cards are left, not fro
   "Stand-off" were taken for a jack, which the app asked about. Undo, or a click on the card, puts it right.
 
 * **The totals that the table prints are a second witness.** A 3 taken for a 5 cannot be told from the card alone, or it
-  would not have been misread. But a table that says 13 beside a 10 and a 5 settles it. So the app reads the numbers near
-  the hands with a small network of its own, trained on numbers in many fonts, on badges and on the bare cloth.
-* **Nobody has to say where the totals are.** Tables print them above, below, beside or on top of the cards, next to bets
-  and payouts. A place is trusted once the number there has been right for four hands that made three different totals, and
-  for half of the latest hands. Until then nothing is concluded from it. My hands, the dealer's and the other players'
-  have places of their own. At first it had to be right for three quarters. But a total seems to be wrong whenever a card
-  is missed, and so the check fell silent after every third hand with a missed card, just when it was needed most.
+  would not have been misread. But a table that says 13 beside a 10 and a 5 settles it. So the app reads the numbers
+  near the hands with a small network of its own, trained on numbers in many fonts, on badges and on the bare cloth.
+* **Nobody has to say where the totals are.** Tables print them above, below, beside or on top of the cards, next to
+  bets and payouts. A place is trusted once the number there has been right for four hands that made three different
+  totals, and for half of the latest hands. Until then nothing is concluded from it. My hands, the dealer's and the
+  other players' have places of their own. At first it had to be right for three quarters. But a total seems to be wrong
+  whenever a card is missed, and so the check fell silent after every third hand with a missed card, just when it was
+  needed most.
 * **A total corrects a card only if there is one good explanation.** For every card the recogniser says how likely each
-  rank is, and the total leaves only some combinations. If one of them has at least 95% the card is changed, also one that
-  the app was not sure about, and the question about it goes away. Otherwise the panel asks. Two misread cards in one
-  hand, a card that was missed and one that was counted twice are possible explanations as well, so a misread is never
-  invented to make a sum fit.
+  rank is, and the total leaves only some combinations. If one of them has at least 95% the card is changed, also one
+  that the app was not sure about, and the question about it goes away. Otherwise the panel asks. Two misread cards in
+  one hand, a card that was missed and one that was counted twice are possible explanations as well, so a misread is
+  never invented to make a sum fit.
 * **What you said about a card stands.** A total never changes a card that you typed, corrected or confirmed. If it does
   not fit then, the panel asks once, and **Leave it** ends that. Undo takes the **Leave it** back. A card that you have
   typed in may be in the total already or not yet, so it is only held against a total that fits neither way. Then the
   question is about that card, because a wrong key is hit more often than a clear card is misread.
 * **Cards that have made a total are not blamed for the next one.** They were right a moment ago, so another card was
   missed. That card stays the proposal until you have added it or the total fits.
-* **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment after
-  the card has landed, and many replace the total by the result at the end of the round.
-* **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had been
-  right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a card
-  while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before the
-  latest card, or that of the pair that has just been split, it always gets 2.5 seconds to catch up. And if exactly one more
-  card explains the new number, it is proposed even if the number stood there for a second only, because the dealer began
-  to draw.
+* **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment
+  after the card has landed, and many replace the total by the result at the end of the round.
+* **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had
+  been right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a
+  card while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before
+  the latest card, or that of the pair that has just been split, it always gets 2.5 seconds to catch up. And if exactly
+  one more card explains the new number, it is proposed even if the number stood there for a second only, because the
+  dealer began to draw.
 * **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
   that is right for the cards without the ten, too.
 * **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures
@@ -462,9 +466,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **The table's own count is not used,** although your trainer prints one (**RC**). It hides the count in some of its
   modes, counts a card at another moment than the app does, and comes from nowhere near a hand, so that one wrong digit
   could not be told from a missed card. The totals beside the hands say which card is wrong.
-* **The number reader has seen digits that few fonts have:** a 3 with a flat top, and a 1 that is only a bar with a short
-  flag. In the third training, such a 1 was added. In fonts that the reader had never seen, 98.5% of the characters were
-  then right instead of 97.0%.
+* **The number reader has seen digits that few fonts have:** a 3 with a flat top, and a 1 that is only a bar with a
+  short flag. In the third training, such a 1 was added. In fonts that the reader had never seen, 98.5% of the
+  characters were then right instead of 97.0%.
 * **One odd picture does not change how large a card is.** When a table fades its cards out, something beside a rank can
   be taken for a part of it for a picture or two, and the card then looked like one of another player. So its height is
   the middle one of the last five readings in which the card was as wide as it is now.

@@ -178,8 +178,10 @@ searches are compared with that one and thrown away at once. Like everything els
 
 **Another game is not counted.** If you open another blackjack game where your table was, in another tab of the
 browser say, the panel tells you that another table lies there, and waits. Go back to yours, and it goes on where it
-stopped. If it is your table, and only its colours have changed, choose it again in the menu. What the app cannot tell
-apart is the same game opened twice, so open it only once.
+stopped. A second page of the same site can look just like your table. The app notices that if it opens in the middle of
+your round and other cards lie there. It cannot notice it between two rounds, or if that page is still empty. So keep
+only one game open. If you choose another felt in your simulator, the app gets used to the new colour. Should it take
+your table for another one, choose it again in the menu.
 
 **Not every table can be found.** The app goes by what is printed on it, such as words, lines and signs. If there is
 hardly anything printed on yours, or if the page is laid out differently now and not just larger or smaller, choose the

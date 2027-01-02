@@ -239,6 +239,12 @@ symbol that looks like no rank, it is tried as a 10 whose 0 is partly covered (`
 lets both looks work on pictures of any size: a high one is read in a copy that is a whole number of times smaller,
 never lower than 720 pixels and never so small that ranks have fewer than 11.
 
+Only what has changed is searched. `sheets.py` takes each picture apart into its pieces of paper, each with four blocks
+of 4 pixels of the table around it. A piece that looks the same as in the picture before is the same object, and what
+was found on it is kept: by the upright search, by the two searches of the turned picture for cards on their side, and
+by the search for corners of the second look. The turned picture is searched only where paper with blank space is left
+beside the upright cards, no farther from my box than the height of a card.
+
 **Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,
 dropped frames, a mid-round redraw, tables cleared hand by hand or card by card, a misread that later corrects
@@ -256,11 +262,19 @@ picture reaches the `TableWatcher`, `app/eyes.py` asks its `TableMemory` whether
 not, it is searched for in a wider picture. If it is found, the app follows it, and the round goes on. If it is not,
 the panel says that the table is out of sight, and nothing changes until it is back.
 
+`TableMemory` compares up to 300 details in each of 24 parts of the table. A detail of the print counts only where the
+colour around it is right as well. If the table is darkened for a message, all its colours have to be darker by the same
+factor; if it gets brighter that way when a start page goes away, a fifth of the print is enough. With another felt, or
+when a dark table stays dark, its look is learned anew if the outlines of its print are still there, or if cards lie on
+it and it ends where it always has. When half of the print goes from one picture to the next, the cards decide: two of
+mine that are at least half of them have to be there, or it is another game.
+
 In the meantime all screens are searched, at once and then after 2, 3, 5, 8 and every 10 seconds (`finder.py`). Small
 patches of print that can be told at any size (SIFT) are compared with those of the table, and every square of 128
 pixels gives up to 60 of them. What is found has to have the shape of the table, at 0.4 to 2.6 times its size and not
 turned. And either three patches or more fit in each of four parts, spread over at least half of its width and height,
-or most parts of the table that have print on them look right there. A search takes one to two seconds on the
+or most parts of the table that have print on them look right there. But no more than 16% of the print may be missing
+where the bare table can be seen. A search takes one to two seconds on the
 recognising thread, and a third of that if most of the screen has stayed as it was. The pictures are thrown away after
 it. A table found elsewhere or in another size is looked at afresh: new calibration, new watcher, a first look, and the
 session sorts out which cards it knows. A table with other print but the same colours is believed to be the same one

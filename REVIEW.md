@@ -252,6 +252,87 @@ These rare things are left as they are:
   hit. **Last round** has the key that puts it right.
 * A question "Same card?" that nobody answers keeps the first version of a covered round in the log.
 
+## Version 1.5.0: finding the table, the check by totals, the small panel, and cards that move
+
+Two reviewers that had written none of it tried to break it, one everything from the screen to the list of cards, the
+other all the rest. They found one critical fault, 14 important ones and 15 small ones. What you would have seen:
+
+**Critical**
+
+* With other players at your trainer's table, about one of their cards in 900 was never counted, and the panel did not say
+  so. Such a card lies still only for a moment before the hand makes room for the next one. (Also in 1.4.0.)
+
+**Important**
+
+* Another blackjack game at the place of your table was counted, and your own round once more when you came back. (Also in
+  1.4.0.)
+* Without dealing animation, or when the cards fly fast, a new card of yours could stay uncounted, or a new round began in
+  the middle of yours. (Also in 1.4.0.)
+* A screen that you plug in while the app runs was never searched for the table.
+* If a chat lay over an edge of the part that you chose, its text was kept in the picture of the table.
+* A card that you added with **+** was called "counted twice", and the first key took the right card out.
+* Most missed hit cards were not noticed, although the table printed the total that shows them.
+* Version 1.4.0 refused the settings of 1.5.0.
+* The small panel hid every message while there was a question or the keys of **Test me**.
+* A total that did not fit was not mentioned while another question waited.
+* On a Mac with a sharp screen the app moved its panel onto the cards. (Seen in a simulation.)
+* **Leave it** could not be undone. **Undo** took out a right card instead.
+* If the desktop could not be written to, the report of a problem was lost, with your words in it.
+* A right card that one total had confirmed was changed by the next total, if another card had been missed.
+* A user name with letters such as Ł or é could stay in the problem file.
+
+**Small points**
+
+* Two of the checks that are shown as evidence passed even if every card was given to the wrong person.
+* A search for the table took up to 2 GB of memory on a large screen.
+* With a narrow box for the dealer, one of his cards was counted twice.
+* A card that kept reading as something else made the app slower and slower.
+* A table that was chosen while it was empty, and then moved to another screen, was not looked for.
+* A half covered card that is already there when you choose the table is not counted, and nothing said so.
+* The voice said one more word after you had switched it off.
+* The small panel said "click it above" where there is nothing to click.
+* The place that you had given the panel was forgotten once the table had lain under it.
+* **Leave it** was asked again after the table had been found again.
+* The place of the problem file was cut off in the message.
+* After **Undo** of a correction, the message about it stayed.
+* The README left out some of what is in the problem file.
+* Two that only the maker meets: a prepared problem file could stop the tool that opens it, and the test that the app never
+  clicks or types was easily got round.
+
+All are repaired, each with a test that failed without it, but for two: a chat over the table and half covered cards. The app
+cannot tell these from the table, so the README and the chooser tell you about them.
+
+### The second look
+
+Then both went over the repairs. At normal speed they played 6,755 cards at the copy of your trainer's table and 7,848 at
+made-up ones, and not one was wrong. In 445 rounds at tables that print totals no right card was changed or asked about, and
+all 58 cards that a total had changed were right then. They found four more important faults and seven small ones.
+
+**Important**
+
+* If the felt had another colour than the day before, or you chose another one, the app believed that something lay over the
+  table. It did not notice the ends of rounds, and the cards of two rounds stood in one hand.
+* Another game at the place of your table was still counted in about one of six pairs of made-up tables.
+* A hit card that was misread for a moment after it had landed could be counted twice. One of the repairs had made this.
+* The check by totals fell silent just when many cards were missed.
+
+**Small points**
+
+* If you chose the table while its start page was still there, it was out of sight for some seconds when that page went.
+  One of the repairs had made this, too.
+* At tables that print the total 2 seconds after the card, the panel asked about right hands.
+* A card that you had mistyped was never in question itself.
+* In the small panel the longest line lost its last words.
+
+These are repaired in the same way. Three are left as they are:
+
+* At tables that are much faster than your trainer's, or that stutter, a card can still be missed or counted twice. The
+  README says how often.
+* A ten in a soft hand that is misread without a doubt is not corrected by the total.
+* "The card you added?" stays until you answer it, even if the total has answered it meanwhile.
+
+@@THIRD@@
+
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are

@@ -271,7 +271,7 @@ def test_it_hardly_looks_for_them_among_the_cards_of_the_dealer_and_of_other_pla
     parts, _ = searches(4_000_102, 3, True, 1512)
     something_new = [each for each in parts if each]
     assert len(something_new) > 150
-    assert sum(len(each) > 1 for each in something_new) < 0.06 * len(something_new)
+    assert sum(len(each) > 1 for each in something_new) < 0.08 * len(something_new)
 
 
 def test_a_card_on_its_side_is_read_although_something_on_it_looks_like_an_upright_one():

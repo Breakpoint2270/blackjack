@@ -67,8 +67,8 @@ _LEAST_LEFT, _LEAST_BLANK = 3, 9
 #: Next to an upright card it is this long and this high, as shares of how high that one is, and its rank is this
 #: large as a share of the other's rank.
 _LONG, _HIGH, _SAME_PRINT = (0.85, 1.15), (0.55, 0.85), (0.75, 1.3)
-#: Of the cards in my box, those are mine that are at least so large as a share of the largest. It is laid right beside
-#: one of them: no more than so many blocks are between what that one leaves of its paper and that one itself.
+#: A card that is smaller than this share of the largest one belongs to another player. Mine is laid right beside one
+#: that is not: no more than so many blocks are between what that one leaves of its paper and that one itself.
 _AS_LARGE, _BESIDE = 0.9, 4
 
 
@@ -245,23 +245,21 @@ class Recogniser:
         return Rect(x, y, math.ceil(right * width) - x, math.ceil(bottom * height) - y)
 
     def _as_large_as_mine(self, found: list[Find], shape: tuple[int, int]) -> tuple[list[Rect], list[Rect]]:
-        """Which of these cards can be mine, and which are surely not, by where they lie and how large they are?
+        """Which of these cards can be mine, by how large they are, and which are surely not?
 
-        What has not the shape of an upright card is neither: a card on its side may read as something, too.
+        Mine are the largest ones, or all are of one size. Where they lie says less: the box that the user has drawn may
+        end anywhere between them. What has not the shape of an upright card is neither: a card on its side may read as
+        something, too.
         """
         height, width = shape
-        in_my_box = [
-            find.symbol.face
-            for find in found
-            if self._calibration.zone_at(
-                find.symbol.box.center[0] / width, find.symbol.box.center[1] / height
-            )
-            is Zone.PLAYER
-        ]
-        high = _AS_LARGE * max((face.h for face in in_my_box), default=0)
-        mine = [face for face in in_my_box if face.h >= high]
-        others = [face for face in (find.symbol.face for find in found) if face not in mine]
-        return mine, [face for face in others if face.w <= _HIGH[1] * face.h]
+        dealers, rest = [], []
+        for box, face in ((find.symbol.box, find.symbol.face) for find in found):
+            zone = self._calibration.zone_at(box.center[0] / width, box.center[1] / height)
+            (dealers if zone is Zone.DEALER else rest).append(face)
+        whole = [face for face in rest if _HIGH[0] * face.h <= face.w <= _HIGH[1] * face.h]
+        high = _AS_LARGE * max((face.h for face in whole or rest), default=0)
+        others = [*dealers, *(face for face in rest if face.h < high)]
+        return [face for face in rest if face.h >= high], [f for f in others if f.w <= _HIGH[1] * f.h]
 
     def _can_be_mine(self, place: Rect, far: int, shape: tuple[int, int]) -> bool:
         """Can this be a part of a card with its rank in my box, if that is no ``far``ther away?"""

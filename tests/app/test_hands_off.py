@@ -1,11 +1,14 @@
 """The app advises and never acts: nothing in it can click, type, bet, start a program or use the network.
 
-This reads the source code. If it fails because of something new, that thing does not belong in this app.
+This reads the source code. Everything that the app takes from Python and from other packages has to stand in the lists
+below, so that something new is noticed even if nobody has thought of it. If this fails because of something new, look at
+what that can do before you add it. Whatever can act for the user does not belong in this app.
 """
 
 import ast
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -18,41 +21,82 @@ ROOT = Path(blackjack_coach.__file__).parent
 CHECKS_ONLY = {ROOT / "verify" / "end_to_end.py", ROOT / "verify" / "checklist.py"}
 FILES = sorted(set(ROOT.rglob("*.py")) - CHECKS_ONLY)
 
-#: Modules that send input, start other programs, reach into the system or talk to other computers.
-FORBIDDEN = {
-    *(
-        "pyautogui",
-        "pydirectinput",
-        "pywinauto",
-        "keyboard",
-        "mouse",
-        "uinput",
-        "evdev",
-        "Xlib",
-        "xcffib",
-        "autopy",
-    ),
-    *("win32api", "win32gui", "win32con", "win32com", "Quartz", "AppKit", "selenium", "playwright"),
-    *("ctypes", "cffi", "subprocess", "pty", "pexpect"),
-    *(
-        "socket",
-        "ssl",
-        "http",
-        "urllib",
-        "urllib3",
-        "requests",
-        "httpx",
-        "aiohttp",
-        "ftplib",
-        "smtplib",
-        "telnetlib",
-    ),
-    *("PySide6.QtNetwork", "PySide6.QtTest", "PySide6.QtWebSockets", "PySide6.QtWebEngineCore"),
+#: Of these it may use everything: nothing in them acts on anything outside the app but files.
+HARMLESS = set(
+    [
+        "__future__",
+        "argparse",
+        "atexit",
+        "collections",
+        "concurrent.futures",
+        "contextlib",
+        "csv",
+        "dataclasses",
+        "datetime",
+        "enum",
+        "functools",
+        "hashlib",
+        "heapq",
+        "io",
+        "itertools",
+        "json",
+        "logging",
+        "math",
+        "numbers",
+        "pathlib",
+        "platform",
+        "platformdirs",
+        "queue",
+        "random",
+        "re",
+        "sqlite3",
+        "statistics",
+        "struct",
+        "tempfile",
+        "textwrap",
+        "threading",
+        "threadpoolctl",
+        "time",
+        "traceback",
+        "types",
+        "typing",
+        "unicodedata",
+        "warnings",
+        "zipfile",
+        "zlib",
+        "numba",
+        "numpy",
+        "scipy.stats",
+        "sklearn",
+        "cv2",
+        "PySide6.QtCore",
+        "PySide6.QtGui",
+        "PySide6.QtWidgets",
+    ]
+)
+#: And of these only what is named here.
+ONLY = {
+    "importlib": "import_module metadata",
+    "logging.handlers": "QueueHandler QueueListener RotatingFileHandler",
+    "mss": "MSS",
+    "multiprocessing": "freeze_support get_context",
+    "multiprocessing.connection": "Connection",
+    "multiprocessing.pool": "Pool",
+    "os": "SEEK_END cpu_count environ fdopen fsync replace",
+    "pynput.keyboard": "Listener Key",  # only what listens: its Controller is what could press keys
+    "signal": "SIGINT SIG_IGN signal",
+    "sys": "argv excepthook executable exit platform stderr",
+    "winsound": "PlaySound SND_FILENAME SND_NODEFAULT",
 }
-#: What such libraries, Qt and Windows call the functions that press a key or a button for the user.
-FORBIDDEN_CALLS = {
-    *("SendInput", "mouse_event", "keybd_event", "SetCursorPos", "PostMessage", "SendMessage"),
-    *(
+#: What Qt, Windows and others call what presses a key or a button, moves the pointer, or starts or fetches something.
+NEVER = set(
+    [
+        "SendInput",
+        "mouse_event",
+        "keybd_event",
+        "SetCursorPos",
+        "PostMessage",
+        "SendMessage",
         "click",
         "animateClick",
         "doubleClick",
@@ -62,47 +106,96 @@ FORBIDDEN_CALLS = {
         "sendKeys",
         "keyClick",
         "mouseClick",
-    ),
-    *("fake_input", "sendEvent", "postEvent", "system", "popen", "startfile", "execv", "spawnv"),
-    *("openUrl", "startDetached", "QProcess"),
-}
-#: From pynput, only what listens. Its ``Controller`` is what could press keys.
-LISTENING = {"Listener", "Key", "KeyCode"}
+        "fake_input",
+        "sendEvent",
+        "postEvent",
+        "QCursor",
+        "setPos",
+        "system",
+        "popen",
+        "startfile",
+        "execv",
+        "spawnv",
+        "QProcess",
+        "startDetached",
+        "QDesktopServices",
+        "openUrl",
+        "QLibrary",
+        "QPluginLoader",
+        "VideoCapture",
+    ]
+)
+#: With these any text can become code.
+ANY_CODE = {"exec", "eval", "compile", "__import__", "globals", "vars"}
 
 
-def imports(tree: ast.AST) -> set[str]:
-    names = set()
+def misdeeds(code: str) -> Iterator[str]:
+    """Everything in it that does not stand in the lists."""
+    tree = ast.parse(code)
+    known: dict[str, str] = {}  # what the names in this file stand for
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            names |= {f"{node.module}.{alias.name}" for alias in node.names}
-    return names
+            for alias in node.names:
+                known[alias.asname or alias.name.partition(".")[0]] = (
+                    alias.name if alias.asname else alias.name.partition(".")[0]
+                )
+                yield from not_allowed(alias.name, node)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            for alias in node.names:
+                known[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                yield from not_allowed(f"{node.module}.{alias.name}", node)
+    inner = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if node.attr in NEVER:
+                yield f"line {node.lineno}: .{node.attr}"
+            if (path := written_out(node, known)) is not None and id(node) not in inner:
+                yield from not_allowed(path, node)
+        elif isinstance(node, ast.Name):
+            if node.id in ANY_CODE:
+                yield f"line {node.lineno}: {node.id}"
+            if known.get(node.id) in ONLY and id(node) not in inner:
+                yield f"line {node.lineno}: {node.id} itself is handed on"
+        elif isinstance(node, ast.Call) and written_out(node.func, known) == "importlib.import_module":
+            wanted = ast.unparse(node.args[0])
+            if not wanted.startswith("f'."):  # only parts of this package
+                yield f"line {node.lineno}: imports {wanted}"
 
 
-def within(name: str, module: str) -> bool:
-    return name == module or name.startswith(module + ".")
+def written_out(node: ast.AST, known: dict[str, str]) -> str | None:
+    """With the full name of the module, if it comes from one."""
+    if isinstance(node, ast.Name):
+        return known.get(node.id)
+    if isinstance(node, ast.Attribute) and (before := written_out(node.value, known)) is not None:
+        return f"{before}.{node.attr}"
+    return None
+
+
+def not_allowed(path: str, node: ast.stmt | ast.expr) -> Iterator[str]:
+    parts = path.split(".")
+    complaint = f"line {node.lineno}: {path}"
+    if NEVER & set(parts):
+        yield complaint
+    for n in range(len(parts), 0, -1):
+        module, used = ".".join(parts[:n]), parts[n : n + 1]
+        if module in ONLY:
+            if used and used[0] not in ONLY[module].split() and not any(m.startswith(path) for m in ONLY):
+                yield complaint
+            return
+        if module in HARMLESS:
+            return
+    if not any(module.startswith(f"{path}.") for module in HARMLESS | {*ONLY}):
+        yield complaint
 
 
 @pytest.mark.parametrize("file", FILES, ids=lambda f: str(f.relative_to(ROOT)))
 def test_nothing_can_act_for_the_user(file):
-    tree = ast.parse(file.read_text(encoding="utf-8"))
-    imported = imports(tree)
-    assert not {name for name in imported if any(within(name, module) for module in FORBIDDEN)}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            assert called not in FORBIDDEN_CALLS, f"line {node.lineno}: {called}()"
-            if called in ("import_module", "__import__"):  # only for parts of this package
-                assert ast.unparse(node.args[0]).startswith("f'."), f"line {node.lineno}"
-        if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "keyboard"
-        ):
-            assert node.attr in LISTENING, f"line {node.lineno}: keyboard.{node.attr}"
-    pynput = {name for name in imported if within(name, "pynput")}
-    assert pynput <= ({"pynput.keyboard"} if file.name == "hotkeys.py" else set())
+    assert not [*misdeeds(file.read_text(encoding="utf-8"))]
+
+
+def test_only_the_hotkeys_hear_the_keyboard():
+    for file in FILES:
+        assert "pynput" not in file.read_text(encoding="utf-8") or file.name == "hotkeys.py", file
 
 
 def test_the_app_does_not_load_what_only_the_checks_need():
@@ -130,14 +223,43 @@ print(*sorted(name for name in sys.modules if name.startswith("blackjack_coach."
     assert not {f"blackjack_coach.verify.{check.stem}" for check in CHECKS_ONLY} & set(loaded)
 
 
-def test_this_test_would_notice():
-    for code in (
+@pytest.mark.parametrize(
+    "code",
+    [
         "import pyautogui",
         "from pynput.mouse import Controller",
+        "from pynput import keyboard\nkeyboard.Controller().press('h')",
+        "from pynput.keyboard import Controller as Listener",
         "from PySide6 import QtTest",
+        "from PySide6.QtNetwork import QTcpSocket",
+        "from PySide6.QtGui import QCursor\nQCursor.setPos(1, 1)",
+        "self.cursor().setPos(1, 1)",
+        "from PySide6.QtGui import QDesktopServices\ngo = QDesktopServices.openUrl\ngo('https://example.org')",
+        "button.click()",
+        "press = button.animateClick",
         "import urllib.request",
-    ):
-        names = imports(ast.parse(code))
-        assert any(within(n, module) for n in names for module in FORBIDDEN) or any(
-            within(n, "pynput") and n != "pynput.keyboard" for n in names
-        ), code
+        "import webbrowser",
+        "import xmlrpc.client",
+        "import imaplib",
+        "import asyncio\nasyncio.open_connection('example.org', 80)",
+        "from logging.handlers import HTTPHandler",
+        "import logging.handlers\nlogging.handlers.HTTPHandler('example.org', '/')",
+        "from multiprocessing.connection import Client",
+        "import cv2\ncv2.VideoCapture('http://example.org/a.mp4')",
+        "import subprocess",
+        "import os\nos.posix_spawn('/bin/true', ['true'], {})",
+        "import os\nos.execl('/bin/true', 'true')",
+        "import os as quiet\nquiet.spawnl(0, '/bin/true', 'true')",
+        "from os import system as quiet",
+        "import os\ngetattr(os, 'sys' + 'tem')('true')",
+        "import sys\nsys.modules['subprocess'].run('true')",
+        "import mss\nmss.windows.ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0)",
+        "import mss.windows",
+        "from importlib import import_module as load\nload('subprocess').run('true')",
+        "import importlib\nimportlib.import_module('subprocess')",
+        "__import__('subprocess')",
+        "exec('import subprocess')",
+    ],
+)
+def test_this_test_would_notice(code):
+    assert [*misdeeds(code)]

@@ -1,0 +1,42 @@
+T = "vision/tracker.py"
+K = "printed_low or still_small or does_not_look or small_card or small_one or tail or another_players or other_players"
+TESTS = ["tests/vision/test_tracker.py", "-k", K]
+TESTS2 = ["tests/vision/test_tracker.py", "-n", "2"]
+HL = "return height / (self._how_low or (_HOW_LOW if looks_low else 1.0))"
+M = {
+ "thin ones get no doubt": ("1.66}, 0.77, 0.87", "1.66}, 0.77, 1.0"),
+ "thin ones get all doubt": ("1.66}, 0.77, 0.87", "1.66}, 0.77, 0.77"),
+ "wide 2 later": ('{"2": 0.79,', '{"2": 0.89,'),
+ "wide 2 sooner": ('{"2": 0.79,', '{"2": 0.74,'),
+ "wide 10 later": ('"10": 1.66}', '"10": 1.80}'),
+ "wide 10 sooner": ('"10": 1.66}', '"10": 1.1}'),
+ "not as low": ("1.66}, 0.77, 0.87", "1.66}, 0.90, 0.87"),
+ "no pixel allowed": ("wide - 1 >= _LOW[label] * high", "wide >= _LOW[label] * high"),
+ "turned as upright": ("wide = card.box.h if card.turned else card.box.w", "wide = card.box.w"),
+ "all ranks look low": ("label in _LOW and wide - 1 >= _LOW[label] * high", "label in _LOW"),
+ "one is enough": ("_LOW_ONES, _AS_HIGH = 2, 0.9", "_LOW_ONES, _AS_HIGH = 1, 0.9"),
+ "three are needed": ("_LOW_ONES, _AS_HIGH = 2, 0.9", "_LOW_ONES, _AS_HIGH = 3, 0.9"),
+ "as high sooner": ("_LOW_ONES, _AS_HIGH = 2, 0.9", "_LOW_ONES, _AS_HIGH = 2, 0.7"),
+ "as high never": ("return share if share < _AS_HIGH else 1.0", "return share"),
+ "learned from mine": ("if share >= _AS_HIGH or hand.zone is not Zone.PLAYER:", "if True:"),
+ "learned from mine never": ("if share >= _AS_HIGH or hand.zone is not Zone.PLAYER:", "if hand.zone is not Zone.PLAYER:"),
+ "learned from as high ones only": ("if share >= _AS_HIGH or hand.zone is not Zone.PLAYER:", "if share >= _AS_HIGH:"),
+ "odd ones teach": ("elif usual and card.label in _LOW and not card.odd:", "elif usual and card.label in _LOW:"),
+ "compared with low ones too": ("if not (c.odd or c.label in _TAILED or c.label in _LOW)]", "if not (c.odd or c.label in _TAILED)]"),
+ "compared with tails too": ("if not (c.odd or c.label in _TAILED or c.label in _LOW)]", "if not (c.odd or c.label in _LOW)]"),
+ "as read last": ("share = card.full_height / median(usual)", "share = card.height / median(usual)"),
+ "looks do not count for the level": (HL, "return height / (self._how_low or 1.0)"),
+ "what is known does not count": (HL, "return height / (_HOW_LOW if looks_low else 1.0)"),
+ "told height plain": ("return height / (self._how_low or 1.0)\n        dealers", "return height\n        dealers"),
+ "told height as wide": ("return height / (self._how_low or 1.0)\n        dealers", "return self._level(rank)\n        dealers"),
+ "wide ones tell sizes": ("if not (rank.looks_low and self._how_low is None)]", "]"),
+ "plain heights of the usual": ("return [self._level(rank) for rank in ranks if not", "return [rank.height for rank in ranks if not"),
+ "no range beside": ("            if rank.looks_low and self._how_low is None:\n                return rank.height, self._level(rank)\n", ""),
+ "high ones are left open": ("if rank.label not in _TAILED and not self._is_much_lower(rank.height, mine):", "if rank.label not in {*_TAILED, *_LOW}:"),
+ "never mislead": ("return rank.label in _TAILED or (rank.label in _LOW and self._is_small(rank) is None)", "return rank.label in _TAILED"),
+ "always mislead": ("return rank.label in _TAILED or (rank.label in _LOW and self._is_small(rank) is None)", "return rank.label in _TAILED or rank.label in _LOW"),
+ "two sizes by low ones": ("self._is_much_lower(min(map(self._highest, ranks)), high)", "self._is_much_lower(min(r.height for r in ranks), high)"),
+ "over the box by plain height": ("self._is_much_lower(self._highest(_Rank.of(card, card.label)), max(c.height for c in held))", "self._is_much_lower(card.rank_height, max(c.height for c in held))"),
+ "odd by plain height": ("odd = mine is not None and self._level(_Rank.of(latest, label)) < _TINY * mine", "odd = mine is not None and latest.rank_height < _TINY * mine"),
+ "dealer outside by plain height": ("if self._is_much_lower(self._level(_Rank.of(card, card.label)), self._dealer_size()):", "if self._is_much_lower(card.rank_height, self._dealer_size()):"),
+}

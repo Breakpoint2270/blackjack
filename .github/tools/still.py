@@ -15,10 +15,12 @@ def one(job):
     cal = mc.Calibration(mc.Rect(0, 0, *scene.pixels), line.dealer_zone, line.player_zone)
     watcher = mc.TableWatcher(cal, mc.VisionConfig(fps=fps)); session = mc.GameSession(table.rules, manual=False)
     dealt, zone_of, t, last = {}, {}, 0.0, None; rounds = {}; frame_last = None
+    lay = {}  # all that lay there face up, even if another card covered most of it at once
     while line.finished_at is None or t < line.finished_at + 2.0:
         line.advance(t)
         frame = scene.frame(t)
         for card in scene.cards_at(t):
+            if card.flat and card.resting and card.label: lay[card.number] = mc.LABEL_TO_VALUE[card.label]
             if card.flat and card.resting and card.clear >= 0.85: dealt[card.number] = (mc.LABEL_TO_VALUE[card.label], card.round); zone_of[card.number] = card.zone
         for event in watcher.process(frame, t): session.handle(event)
         now = max((r for _, r in dealt.values()), default=None)
@@ -26,7 +28,7 @@ def one(job):
             pass
         last = now
         want = Counter(v for v, _ in dealt.values()); got = mc._counted(session, table.rules)
-        rounds[now] = ((want - got).total(), (got - want).total(), len(dealt))
+        rounds[now] = ((want - got).total(), (got - Counter(lay.values())).total(), len(dealt))
         t += 1 / fps
     return seed, rounds, len(dealt), Counter(zone_of.values())
 if __name__ == "__main__":

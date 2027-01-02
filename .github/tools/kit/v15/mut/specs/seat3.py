@@ -1,0 +1,46 @@
+T = "vision/tracker.py"
+K = "joined_with_something or first_looked_like_one_of_mine or landed_under_the_pointer or two_sure_pictures or makes_room_later or read_for_a_moment_is_a_second or cut_short_at_first or upper_one_of_two or stays_what_it_was or something_covers_a_part or come_to_lie_where_another or table_turns_dark or misread or stands_still or stopped or remnant or closed_up or closes_up or new_round or new_deal"
+TESTS = ["tests/vision/test_tracker.py", "-k", K]
+TESTS2 = ["tests/vision/test_tracker.py"]
+S = "if _shared(known.box, card.box) >= 0.5 and not has_gone(known, hand)"
+G = "return still_there is not None and not still_there(known.latest)"
+M = {
+ "share 0.9": (S, S.replace("0.5", "0.9")),
+ "share 0.1": (S, S.replace("0.5", "0.1")),
+ "share of the larger": ("return wide * high / min(a.w * a.h, b.w * b.h)", "return wide * high / max(a.w * a.h, b.w * b.h)"),
+ "the first and not the best": ("return max(here, key=lambda known: here[known], default=None)", "return next(iter(here), None)"),
+ "without leftovers": ("for hand in (*self._hands, *self._leftovers)\n            for known in hand.cards", "for hand in self._hands\n            for known in hand.cards"),
+ "taken away, too": (G, "return False"),
+ "no eyes, no card": (G, "return still_there is None or not still_there(known.latest)"),
+ "asked each time": ("            if known.hidden:\n                return still_there", "            if True:\n                return still_there"),
+ "hand not asked": ("return bool(beside) and next(left, None) is None", "return False"),
+ "alone has gone": ("return bool(beside) and next(left, None) is None", "return next(left, None) is None"),
+ "covered ones beside count": ("beside = [c for c in hand.cards if c is not known and not c.hidden]", "beside = [c for c in hand.cards if c is not known]"),
+ "any rank beside will do": ("for d in picture if d.label == c.label and _is_still(c.box, d.box))\n            return bool", "for d in picture if _is_still(c.box, d.box))\n            return bool"),
+ "newest not cleared": ("            self.newest.clear()\n", ""),
+ "mean of all": ("        confidence = sum(reading.newest) / _NEWEST\n", "        confidence = self._best(reading)[1]\n"),
+ "the last one only": ("sum(reading.newest) / _NEWEST", "reading.newest[-1]"),
+ "the surest of them": ("sum(reading.newest) / _NEWEST", "max(reading.newest)"),
+ "of fewer, too": ("sum(reading.newest) / _NEWEST", "sum(reading.newest) / len(reading.newest)"),
+ "ten pictures": ("_NEWEST = 3", "_NEWEST = 10"),
+ "label as on the whole": ("        label = reading.latest.label\n        confidence", "        label = self._best(reading)[0]\n        confidence"),
+ "nothing afresh": ("        card.start_afresh(reading.latest)\n", ""),
+ "first stays": ("self.first = self.look = self.latest = place", "self.look = self.latest = place"),
+ "look stays": ("self.first = self.look = self.latest = place", "self.first = self.latest = place"),
+ "latest stays": ("self.first = self.look = self.latest = place", "self.first = self.look = place"),
+ "before stays": ("        self.before.clear()\n        self.tallest", "        self.tallest"),
+ "tallest stays": ("        self.before.clear()\n        self.tallest = self.width_then = 0\n", "        self.before.clear()\n"),
+ "moves later": ("abs(c.moved_at - reading.since) <= _MAKING_ROOM", "c.moved_at >= reading.since - _MAKING_ROOM"),
+ "moved before": ("abs(c.moved_at - reading.since) <= _MAKING_ROOM", "c.moved_at <= reading.since + _MAKING_ROOM"),
+ "covered later": ("c.hidden and c.seen_at - reading.since <= _MAKING_ROOM", "c.hidden"),
+ "covered is no sign": ("        soon += [c for c in others if c.hidden and c.seen_at - reading.since <= _MAKING_ROOM]\n", ""),
+ "moving is no sign": ("        soon = [c for c in others if abs(c.moved_at - reading.since) <= _MAKING_ROOM]\n        soon += ", "        soon = "),
+ "beside at any time": ("covered = beside in soon and 0 <", "covered = 0 <"),
+ "amidst at any time": ("return sum(r.since >= gone - _AT_ONCE for r in lie)", "return len(lie)"),
+ "gone of all": ("gone = max((c.seen_at for c in cards if c not in there), default=-math.inf)", "gone = max((c.seen_at for c in cards), default=-math.inf)"),
+ "not at once": ("r.since >= gone - _AT_ONCE for r in lie", "r.since >= gone for r in lie"),
+ "a second earlier": ("r.since >= gone - _AT_ONCE for r in lie", "r.since >= gone - 1 for r in lie"),
+ "cards on it do not count": ("        if any(\n            c.counted_at > card.counted_at and self._lies_on(c.box, card.box)\n            for c in self._hand_of(card).cards\n        ):\n            return False\n", ""),
+ "cards under it count, too": ("c.counted_at > card.counted_at and self._lies_on(c.box, card.box)", "self._lies_on(c.box, card.box)"),
+ "later ones anywhere": ("c.counted_at > card.counted_at and self._lies_on(c.box, card.box)", "c.counted_at > card.counted_at"),
+}

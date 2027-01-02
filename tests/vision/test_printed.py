@@ -172,7 +172,35 @@ def test_a_number_that_does_not_fit_gets_time_to_change():
     assert game.show(("10h", "7s"), "17", seconds=1.0) == [HandTotal(game.cards, "17")]
     assert game.show(("10h", "7s"), "10", seconds=1.0) == []
     assert game.show(("10h", "7s"), "10", then="17", seconds=1.0) == [HandTotal(game.cards, "17")]
-    assert game.show(("10h", "7s"), "10", seconds=2.0) == [HandTotal(game.cards, "10")]
+    assert game.show(("10h", "7s"), "15", seconds=2.0) == [HandTotal(game.cards, "15")]
+
+
+@pytest.mark.parametrize(
+    "cards, before, total",
+    [
+        (("Qh", "3s"), "10", "13"),  # the first card alone
+        (("As", "6h"), "11", "17"),
+        (("10h", "3s", "5d"), "13", "18"),
+        (("8h", "3s"), "16", "11"),  # the pair that has just been split
+        (("As", "9h"), "12", "20"),
+        (("8h",), "16", "8"),
+    ],
+)
+def test_a_table_that_is_slow_from_the_first_card_on_is_not_contradicted(cards, before, total):
+    """It said "The table says 10. Was the 3 counted twice?" of a right hand, and the first key took the card out."""
+    game = Game()
+    game.learn()
+    assert game.show(cards, before, then=total, seconds=2.2) == [HandTotal(game.cards, total)]
+    assert game.show(cards, before, seconds=3.5) == [HandTotal(game.cards, before)]
+
+
+def test_the_place_is_still_known_when_every_third_hand_misses_a_card():
+    """It was no longer trusted after some of them, just when it was needed most."""
+    game = Game()
+    game.learn()
+    for n, (cards, text) in zip(range(24), itertools.cycle(ROUNDS), strict=False):
+        seen = cards[:1] if n % 3 == 2 else cards
+        assert game.show(seen, text, seconds=3.0) == [HandTotal(game.cards, text)], n
 
 
 @pytest.mark.parametrize("won", ["15", "20", "18"])
@@ -223,8 +251,8 @@ def test_a_number_that_has_changed_since_the_last_picture_has_only_been_there_un
     game = Game()
     game.learn()
     game.every = 0.5
-    assert game.show(("10h", "7s"), "10", then="17", seconds=1.0) == [HandTotal(game.cards, "17")]
-    assert game.show(("10h", "7s"), "10", seconds=1.5) == [HandTotal(game.cards, "10")]
+    assert game.show(("10h", "7s"), "15", then="17", seconds=1.0) == [HandTotal(game.cards, "17")]
+    assert game.show(("10h", "7s"), "15", seconds=1.5) == [HandTotal(game.cards, "15")]
 
 
 @pytest.mark.parametrize("before", [0.0, 0.3, 1.0])
@@ -281,7 +309,8 @@ def test_a_total_is_not_carried_on_once_its_place_is_no_longer_known():
     """Two hands at once whose numbers do not fit. Then these may as well be something else."""
     game = Game()
     game.learn(4)
-    game.show(("9d", "3c"), "12", known=("9d", "5c"))
+    for _ in range(4):
+        game.show(("9d", "3c"), "12", known=("9d", "5c"))
 
     def go_on(first, second, seconds):
         table, hands = Felt(900, 600), []

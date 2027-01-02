@@ -27,7 +27,7 @@ from .tracker import HandThere
 #: a moment after the card has landed.
 _AT_REST, _SAME, _LONGER = 0.4, 0.3, 0.9
 #: If it was right for these cards until now, there is another card. Tables count that one while it flies in, and the
-#: camera needs a moment to read it. And if it is still what was right without the latest card, the table may be slow.
+#: camera needs a moment to read it. And if it is what the hand made without its latest card, the table may be slow.
 _ANOTHER, _BEHIND = 1.5, 2.5
 #: If a number changes the next look comes after so many seconds. If nothing was found it does, too, and each time after
 #: twice as many, but not more often than that.
@@ -41,8 +41,9 @@ _AS_HIGH = 1.45
 #: What lies deeper in a card than this share of its height is printed on the card.
 _INSIDE = 0.1
 #: A place is trusted if the number there has been right for so many hands, with so many different totals, and for such
-#: a share of the latest hands.
-_HITS, _DIFFERENT, _SHARE, _LATEST = 4, 3, 0.75, 16
+#: a share of the latest hands. No other number beside a hand is right half the time. But if many cards are missed, the
+#: total seems to be wrong as often as that, and that is when it is needed most.
+_HITS, _DIFFERENT, _SHARE, _LATEST = 4, 3, 0.5, 16
 #: So many places are kept in mind for each kind of hand, most of which had a number only once. And of so many hands
 #: it is known what was said about them.
 _SPOTS, _KEPT = 40, 60
@@ -196,7 +197,7 @@ class Totals:
             patience = _SAME
         elif last and not may_grow:
             return False  # what comes there now is something else, such as what the hand has won
-        elif self._said.get(hand.cards[:-1]) == (look.total, True):
+        elif _fits_without_the_latest(look.total, hand):
             patience = _BEHIND
         else:
             patience = _ANOTHER if agreed else _LONGER
@@ -312,6 +313,13 @@ def _fits(number: Number, hand: HandThere) -> bool:
 def _fits_with_another(total: str, hand: HandThere) -> bool:
     """Is this what it makes together with one more card?"""
     return any(fits(numbers_in(total) or (), (*hand.values, value)) for value in range(1, 11))
+
+
+def _fits_without_the_latest(total: str, hand: HandThere) -> bool:
+    """Is this what it made before its latest card came? If it is from a split, that was a pair."""
+    numbers = numbers_in(total) or ()
+    may_be_from_a_split = len(hand.values) <= 2 and hand.zone is not Zone.DEALER
+    return fits(numbers, hand.values[:-1]) or (may_be_from_a_split and fits(numbers, hand.values[:1] * 2))
 
 
 def _measures(number: Number, hand: HandThere, from_top: bool) -> tuple[float, float]:

@@ -402,8 +402,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   the hands with a small network of its own, trained on numbers in many fonts, on badges and on the bare cloth.
 * **Nobody has to say where the totals are.** Tables print them above, below, beside or on top of the cards, next to bets
   and payouts. A place is trusted once the number there has been right for four hands that made three different totals, and
-  for three quarters of the latest hands. Until then nothing is concluded from it. My hands, the dealer's and the other
-  players' have places of their own.
+  for half of the latest hands. Until then nothing is concluded from it. My hands, the dealer's and the other players'
+  have places of their own. At first it had to be right for three quarters. But a total seems to be wrong whenever a card
+  is missed, and so the check fell silent after every third hand with a missed card, just when it was needed most.
 * **A total corrects a card only if there is one good explanation.** For every card the recogniser says how likely each
   rank is, and the total leaves only some combinations. If one of them has at least 95% the card is changed, also one that
   the app was not sure about, and the question about it goes away. Otherwise the panel asks. Two misread cards in one
@@ -419,8 +420,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had been
   right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a card
   while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before the
-  latest card, it gets 2.5 seconds to catch up. And if exactly one more card explains the new number, it is proposed even
-  if the number stood there for a second only, because the dealer began to draw.
+  latest card, or that of the pair that has just been split, it gets 2.5 seconds to catch up. And if exactly one more
+  card explains the new number, it is proposed even if the number stood there for a second only, because the dealer began
+  to draw.
 * **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
   that is right for the cards without the ten, too.
 * **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures

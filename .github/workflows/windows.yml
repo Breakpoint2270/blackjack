@@ -1,0 +1,76 @@
+# Runs the app on a real Windows computer of GitHub's, as the one who builds it has none: the install steps of the
+# README, all tests that need no virtual screen, and whole games with the real windows on a real screen.
+name: Windows
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install with the tools for the tests
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --quiet -e ".[dev]"
+      - name: All tests that need no virtual screen
+        env:
+          PYTHONUTF8: "0"
+        run: .venv\Scripts\python -m pytest -q -p no:cacheprovider -n 4 -m "not display" --tb=short --junitxml=tests.xml tests 2>&1 | Tee-Object tests.txt | Select-Object -Last 400
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tests
+          path: |
+            tests.txt
+            tests.xml
+
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install as the README says
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install .
+          .venv\Scripts\blackjack-coach --version
+      - name: The screen
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep 3
+          .venv\Scripts\python -c "import mss; print(mss.mss().monitors)"
+          Get-ComputerInfo OsName, OsVersion | Format-List
+      - name: With the pad alone
+        run: .venv\Scripts\python -m blackjack_coach.verify.end_to_end --mode manual --rounds 15
+      - name: On the screen
+        if: always()
+        run: .venv\Scripts\python -m blackjack_coach.verify.end_to_end --mode screen --rounds 15
+      - name: On the screen, as the trainer looks, with two other players
+        if: always()
+        run: .venv\Scripts\python -m blackjack_coach.verify.end_to_end --mode screen --rounds 12 --theme trainer --seats 2
+      - name: Pictures of the windows
+        if: always()
+        run: .venv\Scripts\python -m blackjack_coach.ui.preview --out pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures

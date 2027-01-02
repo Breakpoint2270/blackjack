@@ -509,6 +509,39 @@ def test_cards_that_a_message_covered_until_they_left_are_no_new_ones_when_they_
     assert rounds(table.events) == 1
 
 
+@pytest.mark.parametrize("stops_after", [0.3, 0.6])
+@pytest.mark.parametrize("unread", ["one", "mine", "all"])
+def test_cards_that_could_not_be_read_until_they_left_are_no_new_ones_when_they_stop_on_their_way(
+    unread, stops_after
+):
+    """ "Dealer wins" lay right below their ranks. That covered nothing of them, but they could not be read."""
+    table = Partly()
+    table.covered = lambda place: False
+    mine, dealers = ("Ap@500,400", "9p@520,400"), ("9d@500,100", "5d@540,100", "3d@580,100")
+    everything = (*mine, *dealers)
+    table.show(" ".join(everything), pictures=15)
+    hidden = {"one": dealers[1:2], "mine": mine, "all": everything}[unread]
+    table.show(" ".join(c for c in everything if c not in hidden), under=" ".join(hidden), pictures=15)
+    table.show(on_the_way_off(everything, stops_after), pictures=6)
+    table.show(on_the_way_off(everything, 0.95))
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["3", "5", "9", "9", "A"]
+    assert rounds(table.events) == 1
+
+
+def test_cards_on_their_way_off_the_table_are_told_apart_again_once_their_suits_can_be_seen():
+    """At first only one of the dealer's two kings can be read, and not which one it is."""
+    table = Felt()
+    table.covered = lambda place: False
+    cards = ("6hp@500,400", "9sp@520,400", "Ksd@500,100", "Khd@520,100")
+    table.show(" ".join(cards), pictures=15)
+    table.show(on_the_way_off((*cards[:2], "Kd@520,100"), 0.3))
+    table.show(on_the_way_off(cards, 0.45), pictures=8)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["6", "9", "K", "K"]
+    assert rounds(table.events) == 1
+
+
 @pytest.mark.parametrize("part", [0.4, 0.5, 0.6, 0.7])
 def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(part):
     """My king comes by where another player's lay, who has one of another suit."""

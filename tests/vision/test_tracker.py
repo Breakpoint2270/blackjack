@@ -2190,6 +2190,35 @@ def test_my_next_hand_lies_in_the_midst_of_a_long_one():
     assert sorted(labels(events)) == ["2", "3", "A"]
 
 
+@pytest.mark.parametrize(
+    "beside", ["", "Jho@900,300~ Ko@930,300~", "Jo@900,300~ Kso@930,300~ 4ho@100,300~ 8co@130,300~"]
+)
+@pytest.mark.parametrize("dealers", ["8hd@400,100", "8d@400,100"])
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("lands", [550, 547, 553])
+@pytest.mark.parametrize("slides", [True, False])
+def test_my_long_hand_of_which_only_the_new_card_can_be_read_is_no_new_deal(
+    beside, dealers, first, lands, slides
+):
+    """At my trainer's table seven cards lie so close together that only the last one can be read. Without animation all
+    of them move from one picture to the next. Not all suits can be seen, as where a card lies on another one."""
+    table = Table()
+    table.still_there = lambda old: old.zone is not Zone.PLAYER or (old.box.x == 400 and first)
+    mine = ("2h", "2s", "2c", "5h", "2d", "3d")
+    for count in range(2, 7):
+        step = 88 if count == 2 else 150 / (count - 1)
+        places = [f"{label}p@{400 + round(n * step)},400" for n, label in enumerate(mine[:count])]
+        hand = " ".join(places if count < 6 else [places[0], places[-1]])
+        table.show(f"{hand} {dealers} {beside}", pictures=15)
+    assert counts(table.events, Zone.PLAYER) == ["2", "2", "2", "2", "3", "5"]
+    for label in ("A", "4"):  # and then there is an eighth one
+        assert labels(table.show(f"{label}sp@{lands},400 {dealers} {beside}", pictures=20)) == [label]
+    if slides:  # before the next one covers it
+        table.show(f"4sp@{lands - 22},400 Ksp@{lands + 12},370 {dealers} {beside}")
+    assert labels(table.show(f"Ksp@{lands - 8},400 {dealers} {beside}", pictures=20)) == ["K"]
+    assert rounds(table.events) == 0
+
+
 @pytest.mark.parametrize("left", ["10hp@460,400", "6sp@500,400", "Kdp@540,400"])
 def test_a_word_in_front_of_my_long_hand_is_no_new_deal(left):
     """Only one of my cards can still be seen, and a letter is taken for another. But that one looks as ever."""

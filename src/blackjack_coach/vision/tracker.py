@@ -457,6 +457,11 @@ class _Hand:
         return first if same and self.zone is Zone.PLAYER else []
 
     @property
+    def last(self) -> _Card | None:
+        """The card at its end, as far as it is known where they lie."""
+        return max((c for c in self.cards if not c.buried), key=lambda c: c.box.x, default=None)
+
+    @property
     def away(self) -> bool:
         """Several cards that are all gone at once: the hand was taken off the table, not covered."""
         return len(self.cards) >= 2 and all(c.gone and not c.under for c in self.cards)
@@ -1382,8 +1387,8 @@ class Tracker:
 
         When a hand closes up, its last card slides to about where an equal one before it lay, and covers it.
         """
-        last = max(hand.cards, key=lambda c: c.box.x)
-        if card is last or last.hidden or last.label != place.label:
+        last = hand.last
+        if last is None or card is last or last.hidden or last.label != place.label:
             return False
         if not card.hidden and _is_still(card.box, place.box):
             return False
@@ -1514,8 +1519,8 @@ class Tracker:
         what lies in its row a little further left than a picture ago is this card, although it has not come to rest.
         Otherwise the next card might cover it before that, and nobody would know where the hand lies.
         """
-        card = max(hand.cards, key=lambda c: c.box.x)
-        if card in out.seen or card.hidden or card.buried:
+        card = hand.last
+        if card is None or card in out.seen or card.hidden or card.buried:
             return
         near = [
             d
@@ -1671,7 +1676,6 @@ class Tracker:
 
     def _find_misread(self, hand: _Hand, out: _Explained) -> None:
         """Something else is read exactly where a known card must be."""
-        last = max(hand.cards, key=lambda c: c.box.x, default=None)
         for card in hand.cards:
             if (
                 card in out.seen
@@ -1681,7 +1685,7 @@ class Tracker:
                 continue
             box = _moved(card.box, out.shifted.get(card, (0.0, 0.0)))
             near = [d for d in out.rest if d.zone is hand.zone and _distance(box, d.box) <= _room(box)]
-            if card is last and card.gone:
+            if card is hand.last and card.gone:
                 # A new card is laid on the last one, a little further on. In a long hand that has moved closer
                 # together for it, that is almost the same place.
                 near = [d for d in near if d.box.x - box.x <= _tolerance(box)]
@@ -2150,22 +2154,25 @@ class Tracker:
         # one gives way, from one picture to the next. And to make room, the others move over or go out of sight: in a
         # hand that has not stirred, nothing was dealt.
         hand = self._hand_of(card)
-        last = card is max(hand.cards, key=lambda c: c.box.x)
+        last = card is hand.last
         others = [c for c in hand.cards if c is not card]
         at_once = card.hidden <= reading.pictures + 1
         # What is read there had no part in what the hand does later: that is for yet another card.
         soon = [c for c in others if abs(c.moved_at - reading.since) <= _MAKING_ROOM]
         soon += [c for c in others if c.hidden and c.seen_at - reading.since <= _MAKING_ROOM]
-        if len(others) < 2 or not (last and at_once and soon):
+        # Or they lie so close together that only the last one could be read since it came. Then they cannot tell.
+        buried = all(c.seen_at <= card.counted_at for c in others)
+        if len(others) < 2 or not (last and at_once and (soon or buried)):
             return False
         # It lies further right than a card that lies still may seem to move.
         if place.box.x - card.box.x > _give(card.box):
             return True
         # Or it is surely not the same. But a card can also be misread for a moment after it has landed, and its hand may
-        # move in that time. So the hand must lie so much closer together now that the card beside it is covered, too.
-        beside = _nearest(card, others)
-        covered = beside in soon and 0 < beside.hidden <= reading.pictures + 1
-        return covered and self._are_both_sure(card, reading) and not any(c.under for c in others)
+        # move in that time. So the hand must lie so much closer together now that the card beside it is covered, too: the
+        # nearest one of those that could still be read.
+        beside = _nearest(card, [c for c in others if c.hidden <= reading.pictures + 1])
+        covered = beside in soon and beside.hidden > 0 and not any(c.under for c in others)
+        return (buried or covered) and self._are_both_sure(card, reading)
 
     def _are_both_sure(self, card: _Card, reading: _Reading) -> bool:
         """Was it read for certain, and is something else read there now as certainly? No card changes its rank."""
@@ -2833,7 +2840,9 @@ class Tracker:
             # its place is counted later than the one that lies still.
             stale = card.zone is Zone.PLAYER and _is_right_of(under.box, card.box)
             lay_left = card.appeared <= under.seen_at and _is_right_of(under.box, card.start)
-            if under.hidden and stale and not lay_left:
+            # A fan that has no room left puts each card where the last one lay, and pushes that one aside.
+            taken = _is_still(under.box, card.box)
+            if under.hidden and (taken or (stale and not lay_left)):
                 under.buried = True
             # Covered before anything lay beside it, it goes where this card goes from now on.
             elif under.hidden and under.neighbour is None and _distance(under.box, card.box) <= near:
@@ -3012,7 +3021,14 @@ class Tracker:
             are gone now could still be seen is one of them."""
             cards = list(self._cards(zone))
             gone = max((c.seen_at for c in cards if c not in there), default=-math.inf)
+            # What lies further right than the last one is the next card of this hand.
+            last = max(
+                (h.last for h in self._hands if h.zone is zone and h.last),
+                key=lambda c: c.box.x,
+                default=None,
+            )
             lie = [r for r in new if r.latest.zone is zone and _is_among(r.latest.box, cards)]
+            lie = [r for r in lie if last is None or r.latest.box.x - last.box.x <= _give(last.box)]
             return sum(r.since >= gone - _AT_ONCE for r in lie)
 
         late = self._come_after_the_dealer(new, there)

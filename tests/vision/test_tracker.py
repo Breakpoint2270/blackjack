@@ -4346,6 +4346,29 @@ def test_a_card_that_is_followed_from_its_place_is_not_a_covered_one_of_another_
     assert sorted(my_hands(table)) == [["5"], ["5"], ["5", "A", "3", "2"]]
 
 
+def test_a_covered_card_of_another_player_that_my_hands_push_aside_is_no_new_one():
+    """Both cards of the next player lie under my bust hand, and nothing of them can be seen. I split my other hand
+    again, and all of them move over. Mine closes up, so that its king is covered, and just then his king comes to
+    light, farther to the right."""
+    table, hand, theirs = Felt(), "2p@680,400", "Kdo@812,389~ Kco@840,389~"
+    table.show(f"9d@500,100 2p@440,400 {hand} {theirs}", pictures=5)
+    for new, his in (("Kcp@724,400", theirs), ("3p@768,400", "Kco@840,389~"), ("Jp@812,400", "")):
+        hand += f" {new}"
+        table.show(f"9d@500,100 2p@440,400 {hand} {his}", pictures=5)
+    table.show(f"9d@500,100 2p@440,400 2p@484,400 {hand}", pictures=5)
+    before = count(table.events)
+    table.show("9d@500,100 2p@430,400 2p@495,400 2p@690,400 3p@769,400 Jp@809,400")
+    for left, right, x, his in ((400, 540, 802, 883), (390, 555, 800, 892)):
+        table.show(f"9d@500,100 2p@{left},400 2p@{right},400 Jp@{x},400 Kco@{his},389~")
+    table.show("9d@500,100 2p@390,400 2p@555,400 Jp@800,400 Kco@893,389~", pictures=10)
+    table.show("9d@500,100 2p@390,400 2p@555,400 5p@599,400 Jp@800,400 Kco@893,389~", pictures=15)
+    assert (
+        count(table.events)
+        == sorted([*before, "5"])
+        == sorted(["9", "2", "2", "2", "K", "3", "J", "K", "K", "5"])
+    )
+
+
 def test_a_card_joins_the_hand_that_it_covers_and_not_one_whose_covered_cards_may_lie_there():
     """Of my last hand only the deuce can be seen. Where its other cards lie is a guess, and that reaches as far as the
     hand before it. That one closes up under its new ace, so that nothing else of it can be read."""

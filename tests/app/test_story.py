@@ -16,12 +16,21 @@ from blackjack_coach.interfaces import (
     CorrectCard,
     HandsLayout,
     NewRound,
+    Rect,
     Rules,
     Undo,
     Zone,
 )
 
-FIVE = CardSeen(1, "5", Zone.PLAYER, 1.0, confidence=0.6, candidates=(("5", 0.6), ("3", 0.4)))
+FIVE = CardSeen(
+    1,
+    "5",
+    Zone.PLAYER,
+    1.0,
+    confidence=0.6,
+    candidates=(("5", 0.6), ("3", 0.4)),
+    place=Rect(667, 507, 30, 47),
+)
 
 
 def told(session: GameSession) -> list[tuple[str, object]]:
@@ -97,6 +106,7 @@ def test_a_line_of_it_names_what_came_and_everything_about_it():
             "needs_confirmation": False,
             "candidates": [["5", 0.6], ["3", 0.4]],
             "turned": False,
+            "place": {"is": "Rect", "x": 667, "y": 507, "w": 30, "h": 47},
         },
     }
 

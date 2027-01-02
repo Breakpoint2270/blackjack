@@ -79,7 +79,7 @@ def doubt(seen: Mapping[tuple[int, int], Signs], rules: Rules, shoe: int) -> str
         both = (
             f"in rounds {first[1]} and {last[1]}"
             if first[0] == last[0] == shoe
-            else "twice, the last time in " + where(last).lower()
+            else "twice, last in " + where(last).lower()
         )
         return f"The dealer stood on a soft 17 {both}. Your settings say the dealer hits it."
     if not rules.double_after_split and (found := rounds_with(lambda s: s.doubled_after_split)):

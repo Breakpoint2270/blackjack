@@ -1373,12 +1373,15 @@ class Tracker:
 
     @staticmethod
     def _comes_from_another(reading: _Reading, card: _Card) -> bool:
-        """Was it followed from the place of an equal card that was lost from sight later than this one?"""
+        """Was it followed from the place of an equal card that was lost from sight later than this one?
+
+        No card goes to another player. So one of mine that was covered just now is not the one that lies there.
+        """
         other = reading.leaving
         return (
             other is not None
             and other is not card
-            and other.label == reading.latest.label
+            and (other.label, other.zone) == (reading.latest.label, reading.latest.zone)
             and other.hidden > 0
             and other.seen_at > card.seen_at + _AT_ONCE
         )

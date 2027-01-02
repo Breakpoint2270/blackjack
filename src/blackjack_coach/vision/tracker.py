@@ -2287,6 +2287,8 @@ class Tracker:
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
                     if moved and (taken is None or self._is_nearer(card, reading)):
                         moved = None
+                    if self._has_closed_the_gap(card, reading.latest.box):
+                        moved = True
                     if moved is not False:
                         turns = not _lies_alike(card, reading.latest)
                         pairs.append((moved is None, turns, _distance(card.box, reading.latest.box), n, m))
@@ -2455,9 +2457,7 @@ class Tracker:
             # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place. And
             # one that is buried has not come to its place yet when it was last seen.
             short = len(hand.cards) > 2 and not card.buried and not self._has_slid_from(reading, card)
-            return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width or self._has_closed_the_gap(
-                card, place
-            )
+            return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
         # The cards that came later, and only just now, say nothing about its place. It may make room for them.
         before = card.seen_at - _MAKING_ROOM
         makes_room = [c for c in hand.cards if before < c.counted_at <= card.moved_at]
@@ -2514,11 +2514,14 @@ class Tracker:
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
 
     def _has_closed_the_gap(self, card: _Card, place: Rect) -> bool:
-        """Was this card pushed right beside the one that lay to the left of it?
+        """Was this card of another player pushed right beside the one that lay to the left of it?
 
-        The first two cards of another player can lie side by side until the third one comes. Then the second one is
-        pushed towards the first, and that is farther than a card moves otherwise.
+        The first two cards of a hand can lie side by side until the third one comes. Then the second one is pushed
+        towards the first, and that is farther than a card moves otherwise. No new one is ever dealt between the two,
+        whatever lies at its old place now.
         """
+        if card.zone is not Zone.OTHER:
+            return False
         there = [
             c
             for c in self._cards(card.zone)
@@ -2762,7 +2765,8 @@ class Tracker:
         have been mixed up, when a pair was split. Then each gets the look of what lies at its place.
         """
         old = [c for c in self._cards(new.zone) if c.label == new.label and c is not new]
-        in_sight, away = [c for c in old if not c.hidden], [c for c in old if c.hidden]
+        in_sight = [c for c in old if c.seen_at >= new.counted_at]  # together with the new one
+        away = [c for c in old if c not in in_sight]
         if alike is None or all(alike(c.look, c.latest) is not False for c in in_sight):
             return
         looks = [c.look for c in (*in_sight, *away)]

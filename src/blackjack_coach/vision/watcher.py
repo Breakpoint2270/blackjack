@@ -51,6 +51,8 @@ _LEAST_ALIKE, _ASIDE = 0.93, 2
 _SQUARE = 4
 #: Of a picture that may show something else, only cards count that are read as surely as this.
 _SURELY = 0.9
+#: The details of so many cards are remembered. Three other players and the dealer can have about as many.
+_KEPT = 40
 
 
 class TableWatcher:
@@ -73,6 +75,10 @@ class TableWatcher:
             self.complaints += (f"{self._shuffles.damaged[0].name}, the look of a shuffle, is damaged.",)
         self._frame: np.ndarray | None = None
         self._observation: FrameObservation | None = None
+        #: For cards that are not found, and by the number that Python gives them: whether a part of them can be seen in
+        #: this picture, and their details. Both are asked for many times, so they are found out only once.
+        self._parts: dict[int, tuple[DetectedCard, bool]] = {}
+        self._corners: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         #: What the table looks like. Before a picture is processed, it can be asked whether that shows the table.
         self.table = TableMemory()
 
@@ -102,6 +108,7 @@ class TableWatcher:
         picture = _usable(frame)
         if picture is None:
             return []
+        self._parts.clear()
         known = self._frame
         if known is not None and picture.shape != known.shape:
             known = None
@@ -179,6 +186,12 @@ class TableWatcher:
 
     def _still_there(self, card: DetectedCard) -> bool:
         """Can a part of this card still be seen at its place, although its rank is not found?"""
+        known = self._parts.get(id(card))
+        if known is None:  # the card is kept, too, so that no other one gets its number
+            known = self._parts[id(card)] = card, self._is_a_part_there(card)
+        return known[1]
+
+    def _is_a_part_there(self, card: DetectedCard) -> bool:
         if not isinstance(card, ReadCard) or card.whole is None or self._frame is None:
             return False
         height, width = np.minimum(card.picture.shape[:2], card.whole.shape[:2])  # its corner
@@ -189,12 +202,20 @@ class TableWatcher:
         now = self._frame[top : top + height, left : left + width]
         if now.shape != before.shape:
             return False
-        details = _details(before)
+        details = self._details_of(card.whole, before).copy()
         for x, y in card.laid_on:  # the other card may still be there when this one has gone
             details[max(0, y) // _SQUARE :, max(0, x) // _SQUARE :] = False
         same = _in_squares(cv2.absdiff(now, before).max(axis=2)) <= _SAME_COLOUR
         left_over = np.count_nonzero(details & same)
         return left_over > 0 and left_over >= _LEAST_LEFT * np.count_nonzero(details)
+
+    def _details_of(self, whole: np.ndarray, corner: np.ndarray) -> np.ndarray:
+        """What can be recognised in this corner of a card."""
+        if id(whole) not in self._corners:
+            self._corners[id(whole)] = whole, _details(corner)
+            while len(self._corners) > _KEPT:
+                del self._corners[next(iter(self._corners))]
+        return self._corners[id(whole)][1]
 
     def _unchanged(self, card: DetectedCard, place: Rect) -> bool:
         """Did this place look the same when the card was read? One or two pixels aside are all right, and as many may

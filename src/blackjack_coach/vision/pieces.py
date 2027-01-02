@@ -7,6 +7,7 @@ again in the picture, wherever its hand has moved.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 
 import cv2
@@ -30,8 +31,9 @@ _LEAST_INK = 0.05
 #: What is read may begin so much further right than the rank, and lie so much higher or lower, compared with the size of
 #: the rank. A little paper around it is compared as well, in pixels.
 _CUT_OFF, _HIGHER, _EDGE = 0.5, 0.25, 2
-#: A hand that moves seldom stops on whole pixels. Then the print is shared out among them in another way.
-_BETWEEN = (0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)
+#: A hand that moves seldom stops on whole pixels. Then the print is shared out among them in another way. That has made
+#: no left part agree better by more than 0.15, so what agrees less than this on whole pixels is something else.
+_BETWEEN, _ALIKE_AT_ALL = ((0.5, 0.0), (0.0, 0.5), (0.5, 0.5)), 0.7
 
 
 def piece_of(frame: np.ndarray, card: DetectedCard, place: DetectedCard) -> DetectedCard | None:
@@ -60,12 +62,13 @@ def piece_of(frame: np.ndarray, card: DetectedCard, place: DetectedCard) -> Dete
     if rank.shape[1] < left + w or there.shape[0] < rank.shape[0] or there.shape[1] < across or across < part:
         return None
     best, found = 0.0, None
-    for right, down in _BETWEEN:
-        for mine, seen in ((_further(rank, right, down), there), (rank, _further(there, right, down))):
-            fits = cv2.matchTemplate(seen[:, :across], mine[:, :part], cv2.TM_CCOEFF_NORMED)
-            _, fit, _, (dx, dy) = cv2.minMaxLoc(fits)
-            if fit > best:
-                best, found = fit, (dx, dy, mine, seen[dy : dy + rank.shape[0], dx : dx + rank.shape[1]])
+    for mine, seen in _shared_out(rank, there):
+        fits = cv2.matchTemplate(seen[:, :across], mine[:, :part], cv2.TM_CCOEFF_NORMED)
+        _, fit, _, (dx, dy) = cv2.minMaxLoc(fits)
+        if fit > best:
+            best, found = fit, (dx, dy, mine, seen[dy : dy + rank.shape[0], dx : dx + rank.shape[1]])
+        if best < _ALIKE_AT_ALL:
+            return None
     if found is None or best < _LEAST_ALIKE:
         return None
     dx, dy, mine, seen = found
@@ -100,9 +103,15 @@ def _ink(picture: np.ndarray) -> np.ndarray:
     return (paper - light) / paper
 
 
+def _shared_out(rank: np.ndarray, there: np.ndarray) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+    """Both as they are, and then the one or the other by parts of a pixel further on."""
+    yield rank, there
+    for right, down in _BETWEEN:
+        yield _further(rank, right, down), there
+        yield rank, _further(there, right, down)
+
+
 def _further(picture: np.ndarray, right: float, down: float) -> np.ndarray:
     """What is in the picture, by parts of a pixel further on."""
-    if not (right or down):
-        return picture
     way = np.array([[1, 0, right], [0, 1, down]], np.float32)
     return cv2.warpAffine(picture, way, picture.shape[1::-1], borderMode=cv2.BORDER_REPLICATE)

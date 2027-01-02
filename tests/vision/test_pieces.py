@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -97,6 +98,24 @@ def test_nor_is_what_lies_beside_it(rank, style):
     felt = Felt(**style).card(f"{rank}h", 262, 380).card(f"{other}h", 262 + step, 380)
     beside = replace(read(f"{other}h", **style), box=read(f"{other}h", 262 + step, **style).box)
     assert piece_of(felt.picture(), card, beside) is None
+
+
+def test_what_is_nothing_like_it_is_given_up_after_the_first_look(monkeypatch):
+    """Seven more looks, between the pixels, would take much of the time while the hands of others move."""
+    looks, look = [], cv2.matchTemplate
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *given: looks.append(given) or look(*given))
+    pairs = 0
+    for rank in RANKS:
+        card = read(f"{rank}h")
+        for other in RANKS:
+            if other != rank:
+                like = read(f"{other}h")
+                picture, there = half_covered(like, f"{other}h", 0.7, 262, 384)
+                looks.clear()
+                assert piece_of(picture, card, reading(there, other, like)) is None
+                assert looks
+                pairs += len(looks) == 1
+    assert pairs >= 0.7 * len(RANKS) * (len(RANKS) - 1)
 
 
 @pytest.mark.parametrize("right", [0.25, 0.5])

@@ -20,9 +20,11 @@ from blackjack_coach.interfaces import (
     Zone,
 )
 from blackjack_coach.vision import TableWatcher, load_rank_model
+from blackjack_coach.vision import watcher as watcher_module
 from blackjack_coach.vision.ranks import LABELS
 
 from .felt import BLACK, WHITE, Felt
+from .test_sheets import moments_of
 
 TABLE = Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 0.6, 1))
 
@@ -306,6 +308,25 @@ def test_an_unchanged_picture_costs_almost_nothing():
     changed = np.median([seconds(pictures[n % 2]) for n in range(12)])
     same = np.median([seconds(pictures[1]) for _ in range(30)])
     assert same < changed / 8
+
+
+def test_it_looks_for_a_part_of_a_card_only_once_in_a_picture(monkeypatch):
+    """When a round ends at a full table, the tracker asks up to 65 times in one picture whether a part of a card can still
+    be seen. On a slow computer that made the app miss the next cards."""
+    corners, looks = [], []
+    details, look = watcher_module._details, TableWatcher._is_a_part_there
+    monkeypatch.setattr(watcher_module, "_details", lambda corner: corners.append(corner) or details(corner))
+    monkeypatch.setattr(
+        TableWatcher, "_is_a_part_there", lambda self, card: looks.append((t, id(card))) or look(self, card)
+    )
+    watcher = None
+    for zones, t, frame in moments_of(4_000_200, 3, True, 1512, step=1 / 15):
+        watcher = watcher or TableWatcher(zones, VisionConfig())
+        watcher.process(frame, t)
+        if t > 13:
+            break
+    assert len(looks) == len(set(looks)) > 50
+    assert len(corners) == len({corner.ctypes.data for corner in corners}) < 30
 
 
 def test_the_caller_may_use_the_same_memory_for_every_picture():

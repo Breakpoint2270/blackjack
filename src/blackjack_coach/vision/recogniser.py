@@ -18,7 +18,7 @@ What this overlooks is found by a second look, as soon as it is known how the ca
 
 from __future__ import annotations
 
-import math
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 import cv2
@@ -26,9 +26,10 @@ import numpy as np
 
 from ..interfaces import FACE_LABELS, Calibration, DetectedCard, FrameObservation, RankModel, Rect, Zone
 from .corners import Corner, find_corners
-from .familiar import Familiar, Find, Read, same_place
+from .familiar import Familiar, Find, same_place
 from .patches import cut_patches
-from .symbols import darkness_image
+from .sheets import Finds, Sheet, Sheets
+from .symbols import BLOCK, MIN_PAPER, darkest_in_blocks, darkness_image
 from .tens import made_whole
 
 #: Finds that are less likely a rank than this are left out.
@@ -56,6 +57,9 @@ _CERTAIN, _DOUBTFUL = 0.97, 0.9
 _TEN = FACE_LABELS.index("10")
 #: A card that lies on its side is at least so much wider than high.
 _ON_ITS_SIDE = 1.15
+#: It is looked for where the upright cards leave at least so many blocks of paper in both directions, and so many of
+#: the blocks there are blank. Of digits and letters none is.
+_LEAST_LEFT, _LEAST_BLANK = 3, 9
 #: Next to an upright card it is this long and this high, as shares of how high that one is, and its rank is this
 #: large as a share of the other's rank.
 _LONG, _HIGH, _SAME_PRINT = (0.85, 1.15), (0.55, 0.85), (0.75, 1.3)
@@ -75,16 +79,32 @@ class ReadCard(DetectedCard):
     laid_on: tuple[tuple[int, int], ...] = field(default=(), compare=False)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _Shape:
+    """Something in the corner of a piece of paper, and how it reads."""
+
+    symbol: Corner
+    patch: np.ndarray
+    #: How likely it is each of the ranks, in the order of ``FACE_LABELS``.
+    chances: np.ndarray
+    #: The next card hides a part of it, and that was filled in for the reading.
+    made_whole: bool
+    #: Beside it there is something solid that is no rank.
+    with_suit: bool
+
+    def moved(self, x: int, y: int) -> _Shape:
+        """The same shape so many pixels farther to the right and down."""
+        return replace(self, symbol=self.symbol.moved(x, y))
+
+
 class Recogniser:
-    """Cards in single pictures. From one to the next it remembers only how the cards are printed."""
+    """Cards in single pictures. From one to the next it remembers only how the cards are printed, and what was found
+    where nothing has happened since."""
 
     def __init__(self, calibration: Calibration, model: RankModel) -> None:
         self._calibration = calibration
         self._model = model
-        self._familiar = Familiar()
-        #: The part of the last picture that was read sideways, the sizes of the upright cards then, and the cards
-        #: that lay on their side in it.
-        self._sideways: tuple[np.ndarray, frozenset[tuple[int, int]], list[ReadCard]] | None = None
+        self.forget()
 
     @property
     def model(self) -> RankModel:
@@ -98,16 +118,26 @@ class Recogniser:
     def forget(self) -> None:
         """Another table may come now."""
         self._familiar = Familiar()
-        self._sideways = None
+        self._sheets = Sheets()
+        self._upright: Finds[_Shape] = Finds()
+        #: For each way in which a card can lie on its side.
+        self._sideways: tuple[Finds[_Shape], ...] = tuple(Finds() for _ in _TURNS)
 
     def observe(self, frame: np.ndarray, t: float) -> FrameObservation:
         """All face-up cards in a BGR picture, from left to right."""
         dark = darkness_image(frame)
+        self._sheets.show(frame, dark)
 
         def read(shapes: list[tuple[Rect, float]]) -> tuple[np.ndarray, np.ndarray]:
             return self._read(dark, shapes)
 
-        found = self._first_look(frame, dark, read)
+        def search(sheets: list[Sheet]) -> Iterator[tuple[Rect, _Shape]]:
+            part, where = self._sheets.together(sheets)
+            for shape in self._shapes(part, len(frame)):
+                shape = shape.moved(where.x, where.y)
+                yield shape.symbol.box, shape
+
+        found = self._first_look(self._upright.on(self._sheets, self._sheets.all, search))
         for find in found:
             if find.symbol.sure and find.chance >= _CERTAIN and not find.made_whole:
                 self._familiar.learn(dark, find)
@@ -119,51 +149,41 @@ class Recogniser:
         doubtful = [
             find for find in found if LEAST_CHANCE <= find.chance < _DOUBTFUL and not find.symbol.endless
         ]
-        overlooked = self._familiar.overlooked(frame, dark, [find.symbol for find in clear], read)
+        known = [find.symbol for find in clear]
+        overlooked = self._familiar.overlooked(frame, dark, self._sheets, known, read)
         found = _without_repeats(clear + _likelier(doubtful, overlooked))
-        turned = self._turned(frame, frozenset((find.symbol.face.h, find.symbol.box.h) for find in found))
         # What shows of a card under the next one of a column has the shape of a card that lies down, and turned,
         # its rank may read as another one. A rank that is read clearly as it stands is not on its side.
-        turned = [card for card in turned if not _reads_upright(card, found)]
+        turned = [card for card in self._turned(frame, dark, found) if not _reads_upright(card, found)]
         faces = [find.symbol.face for find in found] + [card.face for card in turned]
         cards = [self._card(frame, find, faces) for find in found]
         cards = [card for card in cards if not any(_meet(card.box, other.box) for other in turned)]
         return FrameObservation(t, tuple(sorted(cards + turned, key=lambda c: (c.box.x, c.box.y))))
 
-    def _turned(self, frame: np.ndarray, upright: frozenset[tuple[int, int]]) -> list[ReadCard]:
-        """The cards in my box that lie on their side.
+    def _turned(self, frame: np.ndarray, dark: np.ndarray, found: list[Find]) -> list[ReadCard]:
+        """The cards in my box that lie on their side, if these were ``found`` upright.
 
-        ``upright`` holds how high each upright card of the picture is, and how high its rank. A card is only laid
-        sideways beside others, so without an upright card there is none.
+        A card is only laid sideways beside others, so without an upright card there is none.
         """
-        if not upright:
+        if not found:
+            return []
+        upright = frozenset((find.symbol.face.h, find.symbol.box.h) for find in found)
+        places = self._left_over(dark, found)
+        if not places:
             return []
         height, width = frame.shape[:2]
-        left, top, right, bottom = self._calibration.player_zone
-        # Such a card reaches less than the height of an upright card beyond its rank.
-        reach = max(high for high, _ in upright)
-        x0, y0 = max(0, int(left * width - reach)), max(0, int(top * height - reach))
-        x1, y1 = min(width, math.ceil(right * width + reach)), min(height, math.ceil(bottom * height + reach))
-        around = frame[y0:y1, x0:x1]
-        if min(around.shape[:2]) < 2 * _LEAST_SUIT:
-            return []
-        if self._sideways is not None:
-            last, sizes, cards = self._sideways
-            if sizes == upright and np.array_equal(last, around):
-                return cards  # nothing has happened
         cards: list[ReadCard] = []
-        for way, back in _TURNS:
-            turned = cv2.rotate(around, way)
-            dark = darkness_image(turned)
+        for turn, finds in zip(_TURNS, self._sideways, strict=True):
 
-            def read(
-                shapes: list[tuple[Rect, float]], dark: np.ndarray = dark
-            ) -> tuple[np.ndarray, np.ndarray]:
-                return self._read(dark, shapes)
+            def search(sheets: list[Sheet], turn: _Turn = turn) -> Iterator[tuple[Rect, _Shape]]:
+                part, where = self._sheets.together(sheets)
+                there = turn.there(where, frame.shape)
+                for shape in self._shapes(cv2.rotate(part, turn.way), height):
+                    shape = shape.moved(there.x, there.y)
+                    yield turn.back(shape.symbol.box, frame.shape), shape
 
-            for find in self._first_look(turned, dark, read):
-                parts = (back(part, around.shape) for part in (find.symbol.box, find.symbol.face))
-                box, face = (Rect(part.x + x0, part.y + y0, part.w, part.h) for part in parts)
+            for find in self._first_look(finds.on(self._sheets, places, search)):
+                box, face = (turn.back(part, frame.shape) for part in (find.symbol.box, find.symbol.face))
                 if not find.symbol.sure or not _lies_down(face, find.symbol.box.h, upright):
                     continue
                 chances = find.chances * self._familiar.plausible(find.symbol.box.h)
@@ -175,8 +195,42 @@ class Recogniser:
                 same = [c for c in cards if _meet(c.box, card.box)]
                 if all(card.confidence > c.confidence for c in same):
                     cards = [c for c in cards if c not in same] + [card]
-        self._sideways = around.copy(), upright, cards
         return cards
+
+    def _left_over(self, dark: np.ndarray, found: list[Find]) -> list[Sheet]:
+        """The pieces of paper on which there is so much more than these upright cards that one of mine can lie there
+        on its side."""
+        paper = self._sheets.paper.astype(np.uint8)
+        for face in (find.symbol.face for find in found):
+            # It can seem too wide: the paper of a card that lies on it goes on where its own ends.
+            right = face.x + min(face.w, round(_HIGH[1] * face.h))
+            top, left = max(0, face.y // BLOCK - 1), max(0, face.x // BLOCK - 1)
+            paper[top : face.bottom // BLOCK + 2, left : right // BLOCK + 2] = 0
+        paper = cv2.erode(paper, np.ones((_LEAST_LEFT, _LEAST_LEFT), np.uint8))
+        number, parts, boxes, _ = cv2.connectedComponentsWithStats(paper, connectivity=8)
+        blank = np.bincount(parts[darkest_in_blocks(dark) >= MIN_PAPER], minlength=number)
+        high = max(find.symbol.face.h for find in found)
+        places = [
+            place
+            for n, box in enumerate(boxes[1:, :4].tolist(), start=1)
+            if blank[n] >= _LEAST_BLANK
+            and self._can_be_mine(place := Rect(*(BLOCK * v for v in box)), high, dark.shape)
+        ]
+        return [sheet for sheet in self._sheets.all if any(sheet.reaches(place) for place in places)]
+
+    def _can_be_mine(self, place: Rect, far: int, shape: tuple[int, int]) -> bool:
+        """Can this be a part of a card with its rank in my box, if that is no ``far``ther away?"""
+        height, width = shape
+        corners = [(x / width, y / height) for x in (place.x, place.right) for y in (place.y, place.bottom)]
+        if all(self._calibration.zone_at(*corner) is Zone.DEALER for corner in corners):
+            return False  # such as the back of the dealer's other card
+        left, top, right, bottom = self._calibration.player_zone
+        return (
+            place.x - far <= right * width
+            and place.right + far >= left * width
+            and place.y - far <= bottom * height
+            and place.bottom + far >= top * height
+        )
 
     def _turned_card(
         self, frame: np.ndarray, box: Rect, face: Rect, chances: np.ndarray, patch: np.ndarray
@@ -198,18 +252,35 @@ class Recogniser:
             turned=True,
         )
 
-    def _first_look(self, frame: np.ndarray, dark: np.ndarray, read: Read) -> list[Find]:
+    def _first_look(self, shapes: list[_Shape]) -> list[Find]:
         """The cards that can be found without knowing the table."""
-        symbols = find_corners(frame, dark, lambda shapes: read(shapes)[1].max(axis=1) >= LEAST_CHANCE)
-        if not symbols:
+        if not shapes:
             return []
-        patches, chances = read([(s.box, s.paper) for s in symbols])
-        tens = self._covered_tens(dark, symbols, patches, chances)
+        symbols, chances = [shape.symbol for shape in shapes], np.stack([shape.chances for shape in shapes])
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _without_pictures(symbols, chosen)
-        chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
-        return [Find(symbols[n], patches[n], chances[n], made_whole=n in tens) for n in chosen]
+        beside_suits = [shape.symbol.box for shape in shapes if shape.with_suit]
+        with_suit = {n for n in chosen if any(_same_symbol(box, symbols[n].box) for box in beside_suits)}
+        chosen = _with_neighbours(symbols, chosen, with_suit)
+        return [
+            Find(symbols[n], shapes[n].patch, chances[n], made_whole=shapes[n].made_whole) for n in chosen
+        ]
+
+    def _shapes(self, frame: np.ndarray, height: int) -> list[_Shape]:
+        """Everything in the corners of cards, in a part of a picture of this height."""
+        dark = darkness_image(frame)
+        symbols = find_corners(
+            frame, dark, lambda some: self._read(dark, some)[1].max(axis=1) >= LEAST_CHANCE, height
+        )
+        if not symbols:
+            return []
+        patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
+        tens, with_suit = self._covered_tens(dark, symbols, patches, chances), self._with_suit(dark, symbols)
+        return [
+            _Shape(symbol, patches[n], chances[n], made_whole=n in tens, with_suit=n in with_suit)
+            for n, symbol in enumerate(symbols)
+        ]
 
     def _covered_tens(
         self, dark: np.ndarray, symbols: list[Corner], patches: np.ndarray, chances: np.ndarray
@@ -249,24 +320,22 @@ class Recogniser:
         numbers = [different[symbol] for symbol in symbols]
         return patches[numbers], chances[numbers]
 
-    def _with_suit(self, dark: np.ndarray, symbols: list[Corner], chosen: list[int]) -> set[int]:
-        """Those of the chosen finds beside which there is a suit: something solid that is no rank.
+    def _with_suit(self, dark: np.ndarray, symbols: list[Corner]) -> set[int]:
+        """Those beside which there is a suit: something solid that is no rank.
 
         If the paper ends right behind it, it can as well be half a digit, cut off by the edge of a chip.
         """
-        beside = [
-            (n, s)
-            for n in chosen
-            for s in symbols
+        suits = [
+            (n, (s.beside, s.paper))
+            for n, s in enumerate(symbols)
             if s.beside is not None
             and s.beside.h >= _LEAST_SUIT
             and s.face.right >= s.beside.right + 0.2 * s.beside.w
-            and _same_symbol(s.box, symbols[n].box)
         ]
-        if not beside:
+        if not suits:
             return set()
-        _, chances = self._read(dark, [(s.beside, s.paper) for _, s in beside])
-        return {n for (n, _), chance in zip(beside, chances.sum(axis=1), strict=True) if chance < 0.1}
+        _, chances = self._read(dark, [suit for _, suit in suits])
+        return {n for (n, _), chance in zip(suits, chances.sum(axis=1), strict=True) if chance < 0.1}
 
     def _card(self, frame: np.ndarray, find: Find, faces: list[Rect]) -> ReadCard:
         symbol, chances = find.symbol, find.chances
@@ -300,18 +369,27 @@ def _reads_upright(card: ReadCard, found: list[Find]) -> bool:
     return any(find.chance >= enough and _meet(card.box, find.symbol.box) for find in found)
 
 
-def _from_clockwise(part: Rect, shape: tuple[int, ...]) -> Rect:
-    """Where a part of a picture that was turned clockwise is in the picture of this ``shape`` itself."""
-    return Rect(part.y, shape[0] - part.x - part.w, part.h, part.w)
+@dataclass(frozen=True, slots=True)
+class _Turn:
+    """A way to turn the picture, so that cards on their side stand upright in it."""
 
-
-def _from_counterclockwise(part: Rect, shape: tuple[int, ...]) -> Rect:
-    return Rect(shape[1] - part.y - part.h, part.x, part.h, part.w)
+    way: int
+    #: Where a part of the turned picture is in the picture of this shape itself, and the other way round.
+    back: Callable[[Rect, tuple[int, ...]], Rect]
+    there: Callable[[Rect, tuple[int, ...]], Rect]
 
 
 _TURNS = (
-    (cv2.ROTATE_90_CLOCKWISE, _from_clockwise),
-    (cv2.ROTATE_90_COUNTERCLOCKWISE, _from_counterclockwise),
+    _Turn(
+        cv2.ROTATE_90_CLOCKWISE,
+        back=lambda part, shape: Rect(part.y, shape[0] - part.right, part.h, part.w),
+        there=lambda part, shape: Rect(shape[0] - part.bottom, part.x, part.h, part.w),
+    ),
+    _Turn(
+        cv2.ROTATE_90_COUNTERCLOCKWISE,
+        back=lambda part, shape: Rect(shape[1] - part.bottom, part.x, part.h, part.w),
+        there=lambda part, shape: Rect(part.y, shape[1] - part.right, part.h, part.w),
+    ),
 )
 
 

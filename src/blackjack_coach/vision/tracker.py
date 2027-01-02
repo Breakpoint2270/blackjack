@@ -293,6 +293,8 @@ class _Card:
     adrift: bool = False
     #: How it read before ``latest``.
     before: deque[DetectedCard] = field(default_factory=lambda: deque(maxlen=_BEFORE))
+    #: ``height``, as found out with this reading as the latest, and that one as the last before it.
+    _height: tuple[DetectedCard | None, DetectedCard | None, int] = (None, None, 0)
 
     @property
     def gone(self) -> bool:
@@ -333,8 +335,11 @@ class _Card:
         """Of the rank, as it was last read. One or two pictures in which it looks much higher or lower are an accident:
         something beside it was taken for a part of it, as happens when a table fades out. Where it was drawn larger
         or smaller than it is now says nothing."""
-        now = self.latest
-        return median_low([now.rank_height, *(c.rank_height for c in self.before if _is_as_wide(c, now))])
+        now, last = self.latest, self.before[-1] if self.before else None
+        if self._height[0] is not now or self._height[1] is not last:
+            heights = [now.rank_height, *(c.rank_height for c in self.before if _is_as_wide(c, now))]
+            self._height = now, last, median_low(heights)
+        return self._height[2]
 
     @property
     def full_height(self) -> int:

@@ -10,7 +10,7 @@ another one above, and at the usual distance from both something that looks like
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from statistics import median_low
@@ -20,6 +20,7 @@ import numpy as np
 
 from ..interfaces import FACE_LABELS, Rect
 from .corners import Corner, on_white, starts_a_word
+from .sheets import Finds, Sheet, Sheets
 from .symbols import thin_places
 
 #: Gives the standard patch of each symbol (box and brightness of the paper), and the chance of each rank.
@@ -163,6 +164,10 @@ class Familiar:
     _faces: list[tuple[int, int]] = field(default_factory=list)
     _paper: float = 0.0
     _print: _Print | None = None
+    #: Where the corners of cards could be, the brightness of the paper and the print with which they were found.
+    _corners: tuple[Finds[tuple[int, int]], float, _Print | None] = field(
+        default_factory=lambda: (Finds(), 0.0, None)
+    )
     #: What was found at which corner last time, and what it looked like there.
     _before: dict[tuple[int, int], tuple[np.ndarray, Find | None]] = field(default_factory=dict)
 
@@ -220,14 +225,14 @@ class Familiar:
     # .. looking for cards ..
 
     def overlooked(
-        self, frame: np.ndarray, dark: np.ndarray, known: Sequence[Corner], read: Read
+        self, frame: np.ndarray, dark: np.ndarray, sheets: Sheets, known: Sequence[Corner], read: Read
     ) -> list[Find]:
         """The cards in a BGR picture that are not among the known ones."""
         if not self.ready or self._print is None:
             return []
         now: dict[tuple[int, int], tuple[np.ndarray, Find | None]] = {}
         wide, high = self._print.right + 3 * self._print.high, self._print.bottom + 2 * self._print.high
-        for x, y in _corners(dark, self._paper, self._print):
+        for x, y in self._possible(dark, sheets, self._print):
             if any(_is_explained(x, y, card) for card in known):
                 continue
             # Everything that is looked at. While it stays the same, the result does, too.
@@ -243,6 +248,23 @@ class Familiar:
             if not any(same_place(card.symbol, other) for other in (*known, *(f.symbol for f in found))):
                 found.append(card)
         return found
+
+    def _possible(self, dark: np.ndarray, sheets: Sheets, size: _Print) -> list[tuple[int, int]]:
+        """Every place where the corner of a card could be."""
+        found, paper, usual = self._corners
+        if (paper, usual) != (self._paper, size):
+            found = Finds()
+            self._corners = found, self._paper, size
+
+        def search(pieces: list[Sheet]) -> Iterator[tuple[Rect, tuple[int, int]]]:
+            # An edge of a card is followed beyond the end of its paper.
+            end, foot = size.left + 3 * size.beside_edge.w + 6, size.top + size.down + 6
+            for place in (piece.place for piece in pieces):
+                around = dark[place.y : place.bottom + foot, place.x : place.right + end]
+                for x, y in _corners(around, self._paper, size):
+                    yield Rect(place.x + x, place.y + y, 1, 1), (place.x + x, place.y + y)
+
+        return sorted(set(found.on(sheets, sheets.all, search)))
 
     def _look_at(
         self,

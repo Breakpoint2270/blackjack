@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -81,18 +81,26 @@ class Corner:
         """No end of the paper was found on the right. A table can be so pale that it passes for paper itself."""
         return self.face.w >= FAR
 
+    def moved(self, x: int, y: int) -> Corner:
+        """The same corner so many pixels farther to the right and down."""
+        box, face = (Rect(part.x + x, part.y + y, part.w, part.h) for part in (self.box, self.face))
+        suit = self.beside
+        suit = suit and Rect(suit.x + x, suit.y + y, suit.w, suit.h)
+        return replace(self, box=box, face=face, beside=suit)
+
 
 def find_corners(
     frame: np.ndarray,
     dark: np.ndarray,
     like_ranks: Callable[[list[tuple[Rect, float]]], np.ndarray] | None = None,
+    height: int | None = None,
 ) -> list[Corner]:
     """Everything that could be the rank of a card in a BGR picture; ``dark`` is its ``darkness_image``.
 
     ``like_ranks`` tells which of some symbols, given with the brightness of their paper, look like a rank. It
-    only saves time.
+    only saves time. If this is only a part of a picture, ``height`` is that of the whole one.
     """
-    symbols, canvas = symbols_on_paper(dark), _Canvas(dark)
+    symbols, canvas = symbols_on_paper(dark), _Canvas(dark, height=height)
     paper = canvas.paper_level(symbols.boxes)
     possible = ~symbols.centred & (paper >= MIN_PAPER) & on_white(frame, symbols.boxes, paper)
     corners = _corners_in(canvas, symbols, possible, paper)
@@ -111,7 +119,7 @@ def find_corners(
         if not left_over.any():
             break
         picture = dark if channel is None else cv2.extractChannel(frame, channel)
-        corners += _corners_in(_Canvas(picture, edge), symbols, left_over, paper)
+        corners += _corners_in(_Canvas(picture, edge, height), symbols, left_over, paper)
     return corners
 
 
@@ -249,10 +257,10 @@ def _overlap(a: Rect, b: Rect) -> bool:
 class _Canvas:
     """The picture with a wide black rim, so that walks may run over its border without any special care."""
 
-    def __init__(self, picture: np.ndarray, edge: float = _EDGE) -> None:
+    def __init__(self, picture: np.ndarray, edge: float = _EDGE, height: int | None = None) -> None:
         self.picture = picture
         self._edge = edge
-        self.far = max(_FAR_REACH, round(_FAR_SHARE * picture.shape[0]))
+        self.far = max(_FAR_REACH, round(_FAR_SHARE * (height or picture.shape[0])))
         rim = self.far + 4
         padded = cv2.copyMakeBorder(picture, rim, rim, rim, rim, cv2.BORDER_CONSTANT, value=0)
         self._pixels = padded.ravel()

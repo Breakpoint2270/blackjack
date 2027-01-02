@@ -204,6 +204,44 @@ def test_cards_that_lie_on_their_side_are_read(seed):
     assert len(set(read)) >= 3
 
 
+@pytest.mark.parametrize(
+    ("seed", "policy", "zoom"),
+    [(3, doubling, 1), (6, doubling, 1), (66, g.basic_strategy, 1), (66, g.basic_strategy, 0.5)],
+)
+def test_a_card_on_its_side_is_read_wherever_my_box_ends(seed, policy, zoom):
+    """Most of it can lie outside of my box. And the other card can seem to go on under it: an ace that was split does."""
+    scene = scene_of(seed, policy, seats=1, times=zoom)
+    line, (width, height) = scene.timeline, scene.pixels
+    read = {}
+    for t in moments(scene, 100):
+        cards = scene.cards_at(t)
+        lying = [c for c in cards if c.zone == "player" and c.face[2] > c.face[3] and c.number not in read]
+        if not lying or lying[0].clear < 0.95 or not all(c.resting and c.flat for c in cards):
+            continue
+        frame, card = scene.frame(t), lying[0]
+        x, y, w, h = card.rank
+        left, top, right, bottom = line.player_zone
+        ends = [  # a little beyond the middle of the rank
+            (left, top, (x + 0.55 * w) / width, bottom),
+            (left, top, right, (y + 0.55 * h) / height),
+            ((x + 0.45 * w) / width, top, right, bottom),
+            (left, (y + 0.45 * h) / height, right, bottom),
+        ]
+        for zone in ends:
+            reader = Recogniser(
+                Calibration(Rect(0, 0, width, height), line.dealer_zone, zone), load_rank_model()
+            )
+            found = [d for d in reader.observe(frame, t).cards if overlap(d.box, card.rank) > 0.5]
+            assert [(d.label, d.zone, d.turned) for d in found] == [(card.label, Zone.PLAYER, True)], (
+                t,
+                zone,
+            )
+        read[card.number] = t
+        if len(read) >= 2:
+            break
+    assert len(read) >= 2
+
+
 def test_upright_cards_are_never_taken_for_cards_on_their_side():
     scene = scene_of(4, g.basic_strategy, seats=3, rounds=30)
     reader = reader_of(scene)

@@ -453,6 +453,12 @@ cards, because near zero the difference comes from which cards are left, not fro
   missed. That card stays the proposal until you have added it or the total fits.
 * **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment
   after the card has landed, and many replace the total by the result at the end of the round.
+* **Half a total is none.** The mouse pointer lay on the second digit of a "22" when it was read for the first time, so
+  the app read "2", and as the 2 looked the same later on, it asked why the cards make 22. Now the space beside a number
+  belongs to its look, so that it is read again when the pointer has gone. While the pointer stays there, a number that
+  is only one end of what the cards make does not count, unless it stands free: a whole number lies in the middle of
+  some space, half a one has something close to it on one side. That tells 97 of 100 half numbers at random tables. A
+  ten that was counted although it is not there makes 15 out of a 5, too. Then the 5 stands free, and the app asks.
 * **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had
   been right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a
   card while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before

@@ -52,6 +52,9 @@ _SPOTS, _KEPT = 40, 60
 _IN_VAIN, _NOW_AND_THEN = 12, 4
 #: A pixel that differs by more than this has changed.
 _CHANGED = 40
+#: The space beside a number that is looked at as well, in heights of the number. A whole number has at least so much free
+#: space on both sides, and hardly more on one than on the other.
+_BESIDE, _FREE, _ASKEW = 1.0, 0.35, 0.18
 
 
 @dataclass(slots=True)
@@ -92,7 +95,7 @@ class _Look:
 
     t: float
     numbers: list[Number]
-    #: What the places of these numbers looked like.
+    #: What these numbers looked like, with the space beside them.
     pictures: list[np.ndarray]
     looks: int
     #: There was a number where one was to be expected. If that is not known: one that fits.
@@ -214,7 +217,8 @@ class Totals:
     def _is_due(self, t: float, hand: HandThere, look: _Look, same: bool, agreed: bool) -> bool:
         """Is this the time to read what is printed beside a hand once more?
 
-        ``same``: what was read there looks the same. ``agreed``: it was the right total.
+        ``same``: what was read there looks the same, and nothing beside it has changed either, such as the mouse
+        pointer that covered the rest of the number. ``agreed``: it was the right total.
         """
         if t - look.t < _AGAIN or self._in_vain[hand.zone] >= _IN_VAIN:
             return False
@@ -247,7 +251,8 @@ class Totals:
             ):
                 numbers.append(number)
         expected = (_fits(n, hand) if spot is None else spot.is_at(n, hand) for n in numbers)
-        look = _Look(t, numbers, [_cut(picture, n.box).copy() for n in numbers], 1, any(expected))
+        pictures = [_cut(picture, _with_sides(n.box, picture)).copy() for n in numbers]
+        look = _Look(t, numbers, pictures, 1, any(expected))
         if before is not None:
             look.looks, look.before = before.looks + 1, (before.total, before.since, before.until)
         return look
@@ -257,14 +262,17 @@ class Totals:
         if look.looks == 1 and look.weighed is None:
             self._in_vain[hand.zone] += 1
         look.weighed, look.total, look.right = hand.values, "", False
-        if any(_fits(n, hand) for n in look.numbers):
+        numbers = [
+            n for n, seen in zip(look.numbers, look.pictures, strict=True) if not _is_half(n, seen, hand)
+        ]
+        if any(_fits(n, hand) for n in numbers):
             self._in_vain[hand.zone] = 0
         trusted = self._trusted(hand)
-        there = [n for n in look.numbers if trusted is not None and trusted.is_at(n, hand)]
-        right = {id(n): _fits(n, hand) for n in look.numbers}
+        there = [n for n in numbers if trusted is not None and trusted.is_at(n, hand)]
+        right = {id(n): _fits(n, hand) for n in numbers}
         for from_top in (True, False):
             by_spot: dict[int, tuple[_Spot, list[Number]]] = {}
-            for number in look.numbers:
+            for number in numbers:
                 spot = self._spot_of(number, hand, from_top)
                 by_spot.setdefault(id(spot), (spot, []))[1].append(number)
             for spot, some in by_spot.values():
@@ -349,12 +357,48 @@ def _cut(picture: np.ndarray, place: Rect) -> np.ndarray:
     return picture[place.y : place.bottom, place.x : place.right]
 
 
+def _with_sides(number: Rect, picture: np.ndarray) -> Rect:
+    """The place of a number with the space on both sides of it."""
+    more = round(_BESIDE * number.h)
+    return _within(Rect(number.x - more, number.y, number.w + 2 * more, number.h), picture)
+
+
 def _looks_the_same(picture: np.ndarray, look: _Look) -> bool:
-    """Are these numbers still there?"""
+    """Are these numbers still there, and the space beside them as it was?"""
     return all(
-        cv2.norm(_cut(picture, number.box), before, cv2.NORM_INF) <= _CHANGED
+        cv2.norm(_cut(picture, _with_sides(number.box, picture)), before, cv2.NORM_INF) <= _CHANGED
         for number, before in zip(look.numbers, look.pictures, strict=True)
     )
+
+
+def _is_half(number: Number, seen: np.ndarray, hand: HandThere) -> bool:
+    """Is this one end of what the cards make, while the mouse pointer or something else covers the rest?
+
+    ``seen``: the number with the space on both sides of it.
+    """
+    hard = sum(hand.values)
+    makes = [str(total) for total in (hard, hard + 10) if total == hard or 1 in hand.values]
+    ends = any(total.startswith(number.text) or total.endswith(number.text) for total in makes)
+    return ends and not _fits(number, hand) and not _is_whole(number, seen)
+
+
+def _is_whole(number: Number, seen: np.ndarray) -> bool:
+    """A whole number lies in the middle of some free space, also on a small disc. If something covers a part of it, the
+    rest has that close to it, or more space on one side than on the other."""
+    left = min(number.box.x, round(_BESIDE * number.box.h))
+    spaces = [_free(seen[:, :left][:, ::-1]), _free(seen[:, left + number.box.w :])]
+    return min(spaces) >= _FREE * number.box.h and max(spaces) - min(spaces) <= _ASKEW * number.box.h
+
+
+def _free(side: np.ndarray) -> int:
+    """So many columns of this look like the first ones. They are next to a number, and the very first is blurred."""
+    rim = round(0.2 * side.shape[0])
+    rows = side[rim : side.shape[0] - rim].astype(np.int16)
+    if rows.shape[1] < 2:
+        return 0
+    other = np.abs(rows - np.median(rows[:, 1], axis=0)).max(axis=(0, 2)) > _CHANGED
+    there = np.flatnonzero(other[1:])
+    return int(there[0]) + 1 if len(there) else rows.shape[1]
 
 
 def _is_on_a_card(number: Rect, hand: HandThere) -> bool:

@@ -760,8 +760,8 @@ def _gone(known: _Print, squares: _Squares, table: np.ndarray) -> np.ndarray:
     same &= cv2.resize(as_it_was, _cells(table), interpolation=cv2.INTER_AREA) >= 255 * _UNCHANGED
     number, places = cv2.connectedComponents(strange.astype(np.uint8), connectivity=4)
     gone, come, neither = np.zeros((3, number), int)
-    for squares, then, now in _borders(known, colours, strange, same):
-        place = places.flat[squares]
+    for beside, then, now in _borders(known, colours, strange, same):
+        place = places.flat[beside]
         for count, chosen in ((gone, then & ~now), (come, now & ~then), (neither, ~then & ~now)):
             count += np.bincount(place[chosen], minlength=number)
     chosen = (gone >= _LEAST_OF_AN_EDGE) & (come <= _OTHER_EDGE * gone)
@@ -773,9 +773,9 @@ def _gone(known: _Print, squares: _Squares, table: np.ndarray) -> np.ndarray:
     _, together = cv2.connectedComponents((wrong | under).astype(np.uint8), connectivity=4)
     wrong |= under & np.isin(together, together[wrong])
     # Its edge may reach a little into the next squares.
-    squares = cv2.dilate(wrong.astype(np.uint8), np.ones((3, 3), np.uint8))
+    wider = cv2.dilate(wrong.astype(np.uint8), np.ones((3, 3), np.uint8))
     height, width = table.shape[:2]
-    return cv2.resize(squares, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)
+    return cv2.resize(wider, (width, height), interpolation=cv2.INTER_NEAREST).astype(bool)
 
 
 def _with_shadow(card: Rect) -> Rect:

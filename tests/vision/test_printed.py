@@ -38,6 +38,8 @@ class Game:
         self.every = 0.1  # seconds between two pictures
         self.ids = itertools.count(1)
         self.cards: tuple[int, ...] = ()
+        #: Where the tip of the mouse pointer is, from the middle of the number, if it is there, and whether it is black.
+        self.pointer: tuple[float, float, bool] | None = None
 
     def show(
         self,
@@ -85,6 +87,9 @@ class Game:
             table.panel(text, x, y, 60, 26, corner=13, **self.style)
         for words, dx, dy in self.extra:
             table.panel(words, LEFT + wide / 2 + dx, TOP + dy, 50, 24, fill=None, ink=WHITE)
+        if self.pointer is not None:
+            dx, dy, black = self.pointer
+            table.pointer(x + 30 + dx, y + 13 + dy, black=black)
         picture, start = table.picture(), self.t
         values = tuple(VALUES.get(c[:-1]) or int(c[:-1]) for c in (known or cards))
         place = Rect(LEFT, TOP, round(wide), HIGH)
@@ -409,6 +414,57 @@ def test_a_total_on_something_that_glows_is_read_as_well(every):
         game.style["fill"] = BLACK if n % 2 else (60, 90, 150)
         said += game.go_on(("10h", "2s"), "12" if n < 12 else "17", 0.5)
     assert said == [HandTotal(game.cards, t) for t in ("12", "17")]
+
+
+#: Hands with what they make, and where a pointer hides one of the digits.
+UNDER_THE_POINTER = [
+    (("2h", "Qc", "10s"), "22", (4, -6, False)),
+    (("2h", "Qc", "10s"), "22", (10, -4, True)),  # as much space on both sides, but hardly any
+    (("10h", "5s"), "15", (4, -6, False)),
+    (("10h", "5s"), "15", (-18, -10, False)),  # some space on both sides, but less where the 1 was
+    (("10h", "9s"), "19", (-18, -10, True)),
+    (("8d", "4s", "9c"), "21", (4, -6, False)),
+    (("10h", "3c", "7s"), "20", (-12, -4, False)),
+    (("As", "6h"), "17", (4, -6, False)),
+]
+
+
+@pytest.mark.parametrize(("cards", "text", "tip"), UNDER_THE_POINTER)
+def test_a_number_that_was_half_covered_is_read_again_once_it_can_be_seen(cards, text, tip):
+    """What could be read before looks the same then. The mouse pointer crosses the table again and again."""
+    game = Game()
+    game.learn()
+    game.pointer = tip
+    said = game.show(cards, text, seconds=0.5)
+    game.pointer = None
+    assert said + game.go_on(cards, text) == [HandTotal(game.cards, text)]
+
+
+@pytest.mark.parametrize(("cards", "text", "tip"), UNDER_THE_POINTER)
+def test_half_a_number_is_not_the_total(cards, text, tip):
+    """The mouse pointer can stay on it for as long as it likes."""
+    game = Game()
+    game.learn()
+    game.pointer = tip
+    for _ in range(4):
+        assert game.show(cards, text, seconds=4.0) in ([], [HandTotal(game.cards, text)])
+    game.pointer = None  # and that says nothing against the place
+    assert game.show(("9h", "Jc"), "19") == [HandTotal(game.cards, "19")]
+
+
+@pytest.mark.parametrize("text", ["15", "17"])
+def test_a_whole_number_counts_with_the_mouse_pointer_right_beside_it(text):
+    game = Game()
+    game.learn()
+    game.pointer = (11, -6, False)
+    assert game.show(("10h", "5s"), text) == [HandTotal(game.cards, text)]
+
+
+def test_a_ten_that_is_not_there_is_told_from_half_a_number():
+    """Then the whole number is 5, and nothing lies on it."""
+    game = Game()
+    game.learn()
+    assert game.show(("10h", "5s"), "5") == [HandTotal(game.cards, "5")]
 
 
 def test_a_total_that_is_gone_for_a_while_is_waited_for():

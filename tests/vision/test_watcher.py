@@ -20,7 +20,10 @@ from blackjack_coach.interfaces import (
     Zone,
 )
 from blackjack_coach.vision import TableWatcher, load_rank_model
+from blackjack_coach.vision import memory as memory_module
+from blackjack_coach.vision import shuffles as shuffles_module
 from blackjack_coach.vision import watcher as watcher_module
+from blackjack_coach.vision.printed import Totals
 from blackjack_coach.vision.ranks import LABELS
 
 from .felt import BLACK, WHITE, Felt
@@ -35,13 +38,14 @@ class Show:
     def __init__(self, **options) -> None:
         self.watcher = TableWatcher(TABLE, VisionConfig(), **options)
         self.t = 50.0
+        self.every = 1 / 15  # seconds from one picture to the next
 
     def show(self, what: Felt | np.ndarray, seconds: float = 0.4, covered: tuple[Rect, ...] = ()) -> list:
         """``covered`` are the places of the app's own windows."""
         picture = what.picture() if isinstance(what, Felt) else what
         events = []
-        for _ in range(round(15 * seconds)):
-            self.t += 1 / 15
+        for _ in range(round(seconds / self.every)):
+            self.t += self.every
             events += self.watcher.process(picture, self.t, covered)
         return events
 
@@ -301,9 +305,9 @@ def test_an_unchanged_picture_costs_almost_nothing():
     pictures = [first_deal().picture(), first_deal().card("5c", 368, 380).picture()]
 
     def seconds(picture) -> float:
-        start = time.perf_counter()
+        start = time.thread_time()  # whatever else this computer does
         show.show(picture, 1 / 15)
-        return time.perf_counter() - start
+        return time.thread_time() - start
 
     changed = np.median([seconds(pictures[n % 2]) for n in range(12)])
     same = np.median([seconds(pictures[1]) for _ in range(30)])
@@ -327,6 +331,54 @@ def test_it_looks_for_a_part_of_a_card_only_once_in_a_picture(monkeypatch):
             break
     assert len(looks) == len(set(looks)) > 50
     assert len(corners) == len({corner.ctypes.data for corner in corners}) < 30
+
+
+@pytest.fixture
+def what_can_wait(monkeypatch) -> list[str]:
+    """What is done besides reading cards, each time it is."""
+    done = []
+
+    def note(owner, name: str, what: str) -> None:
+        do = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda *given: done.append(what) or do(*given))
+
+    note(shuffles_module, "shuffle_phrases", "words")
+    note(Totals, "_look_at", "totals")
+    note(memory_module, "_compare", "table")
+    return done
+
+
+def test_on_a_slow_computer_the_cards_come_first(what_can_wait):
+    """Only the newest picture is read then. Each one in which a card moves or is new counts, and the words, the totals
+    and the looks of the table around the cards take as long to read as the cards."""
+    show, table = Show(), first_deal()
+    show.show(Felt(), 1)
+    show.show(table, 2)
+    assert {*what_can_wait} == {"words", "totals", "table"}
+    what_can_wait.clear()
+    show.every = 0.3
+    cards, events = [], []
+    for n, card in enumerate(("2s", "3d", "4c", "2h", "5s")):  # another player gets one card after the other
+        cards.append((card, 620 + 22 * n, 400))
+        more = first_deal()
+        for each in cards:
+            more.card(*each)
+        events += show.show(more, 0.3)
+        assert what_can_wait == [], n
+    assert told(events + show.show(more, 1.2)) == [f"{rank} other" for rank in "23425"]
+    assert {*what_can_wait} == {"words", "totals", "table"}
+
+
+def test_but_not_for_ever(what_can_wait):
+    """Something may go on moving, such as a badge that is taken for a card."""
+    show = Show()
+    show.show(Felt(), 1)
+    show.show(first_deal(), 2)
+    what_can_wait.clear()
+    show.every = 0.3
+    for n in range(10):
+        show.show(first_deal().card("2s", 560 + 30 * (n % 2), 420), 0.3)
+    assert {*what_can_wait} == {"words", "totals", "table"}
 
 
 def test_the_caller_may_use_the_same_memory_for_every_picture():

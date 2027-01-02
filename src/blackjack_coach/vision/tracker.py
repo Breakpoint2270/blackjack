@@ -112,6 +112,8 @@ _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
 #: A card that read clearly while it slid to its place has to lie still for only so many pictures, if they are at
 #: least this far apart. Two that follow closely look the same when a card only hitches on its way.
 _AT_REST, _REST_TIME = 2, 0.15
+#: After so many seconds at the same place that holds wherever it was before. A slow computer sees no more of it.
+_LONG_REST = 0.25
 #: A card that left its place this soon after it got there, and that turns up further on within this time, had not
 #: arrived yet.
 _HITCH, _FLIGHT = 0.75, 1.0
@@ -492,6 +494,11 @@ class Tracker:
         """How far the round is. The dealer draws last, so with two cards he is as good as done."""
         dealer = sum(len(h.cards) for h in self._hands if h.zone is Zone.DEALER)
         return Stage.EMPTY if not self._hands else Stage.PLAYING if dealer < 2 else Stage.OVER
+
+    @property
+    def is_about_to_count(self) -> bool:
+        """Was something read in the last picture that is none of the known cards, or not yet?"""
+        return any(not reading.missed for reading in self._readings)
 
     @property
     def places(self) -> dict[int, Rect]:
@@ -2011,9 +2018,10 @@ class Tracker:
             return False
         sure = self._best(reading)[1] >= self._ask_below
         # What was clear while the card slid to its place counts, too. At a quick table it may be taken away soon.
-        rest = self._confirm
-        if reading.until - reading.since >= _REST_TIME:
-            rest = max(min(_AT_REST, self._confirm), self._confirm - reading.flown)
+        rest, lain = self._confirm, reading.until - reading.since
+        if lain >= _REST_TIME:
+            least = min(_AT_REST, self._confirm)
+            rest = least if lain >= _LONG_REST else max(least, self._confirm - reading.flown)
         if sure and reading.lately.n >= rest:
             return True
         # Give an unclear one some more time. Perhaps something is just passing by.

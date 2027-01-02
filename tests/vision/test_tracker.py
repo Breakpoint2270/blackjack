@@ -187,6 +187,25 @@ def test_two_pictures_at_rest_are_not_enough_when_pictures_come_quickly():
     assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
 
 
+@pytest.mark.parametrize("on_the_way", ["", "5p@760,300", "5p@590,380?"])
+def test_two_pictures_at_rest_are_enough_when_they_are_far_apart(on_the_way):
+    """What looks the same after more than a quarter of a second has come to rest, wherever it was before."""
+    table = Table(every=0.27)
+    table.show(ROUND, pictures=10)
+    assert table.show(f"{ROUND} {on_the_way}") == []
+    assert table.show(f"{ROUND} 5p@540,400") == []
+    assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
+
+
+def test_so_they_are_when_its_hand_has_made_room_for_the_next_card_in_between():
+    """Another player gets one card after the other. Each can be seen for less than half a second."""
+    table = Table(every=0.27)
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300", pictures=10)
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@560,180")
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@342,300")
+    assert labels(table.show(f"{ROUND} 5o@279,300 Ao@300,300 6o@321,300 4o@370,285")) == ["6"]
+
+
 def test_a_card_that_never_rests_is_not_judged_while_it_moves():
     table = Table()
     table.show(ROUND, pictures=10)

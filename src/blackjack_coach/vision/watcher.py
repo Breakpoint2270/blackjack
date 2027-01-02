@@ -53,6 +53,9 @@ _SQUARE = 4
 _SURELY = 0.9
 #: The details of so many cards are remembered. Three other players and the dealer can have about as many.
 _KEPT = 40
+#: If the last picture was longer ago than so many of them take, some have been left out, because this computer is slow.
+#: Then whatever can wait has to until the cards lie still, but for no longer than so many seconds.
+_LEFT_OUT, _PATIENCE = 1.5, 2.0
 
 
 class TableWatcher:
@@ -81,6 +84,9 @@ class TableWatcher:
         self._corners: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         #: What the table looks like. Before a picture is processed, it can be asked whether that shows the table.
         self.table = TableMemory()
+        self._interval = 1 / vision.fps
+        #: Since when other work has been waiting for the cards.
+        self._waiting_since: float | None = None
 
     @property
     def last_observation(self) -> FrameObservation | None:
@@ -119,6 +125,7 @@ class TableWatcher:
         else:
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
             observation = self._reader.observe(self._frame, t)
+        picture = self._frame  # as long as nothing changes, it is always the same one
 
         cards = [_extent(card) for card in observation.cards]
         is_over = self.table.laid_over(picture, covered, cards)
@@ -131,6 +138,15 @@ class TableWatcher:
         in_the_dark = self.table.dark and all(c.zone is Zone.OTHER for c in observation.cards)
 
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
+        cards_first = self._tracker.update(
+            observation,
+            self._still_there,
+            self._unchanged,
+            alike,
+            (lambda card: True) if in_the_dark else under,
+            lambda card, place: piece_of(picture, card, place),
+        )
+        busy = self._is_busy(observation)
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
             t,
@@ -140,26 +156,34 @@ class TableWatcher:
             ],
             stage=stage,
             covered=any(under(card) for card in hidden),
-            events=self._tracker.update(
-                observation,
-                self._still_there,
-                self._unchanged,
-                alike,
-                (lambda card: True) if in_the_dark else under,
-                lambda card, place: piece_of(picture, card, place),
-            ),
+            events=cards_first,
+            busy=busy,
         )
-        self.table.remember(picture, t, cards, covered)
+        self.table.remember(picture, t, cards, covered, busy=busy)
         for event in events:
             if isinstance(event, ShuffleSeen):
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
                 if not event.needs_confirmation:
                     self._tracker.shuffled()
         playing = self._tracker.stage is Stage.PLAYING
-        for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing):
+        for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing, busy=busy):
             events += [*self._tracker.compare(total), total]
         self._observation = observation
         return events
+
+    def _is_busy(self, seen: FrameObservation) -> bool:
+        """Are cards on the move or not counted yet, while this computer is too slow to read every picture?"""
+        before, t = self._observation, seen.t
+        if before is None or t - before.t <= _LEFT_OUT * self._interval:
+            waits = False
+        else:
+            then, now = ([(card.label, card.box) for card in each.cards] for each in (before, seen))
+            waits = now != then or self._tracker.is_about_to_count
+        if not waits or t - (self._waiting_since or t) >= _PATIENCE:
+            self._waiting_since = None
+            return False
+        self._waiting_since = self._waiting_since or t
+        return True
 
     def set_model(self, model: RankModel) -> None:
         """Use another recogniser from the next picture on."""

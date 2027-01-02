@@ -217,16 +217,17 @@ class ShuffleSpotter:
         stage: Stage,
         events: Sequence[TableEvent],
         covered: bool = False,
+        busy: bool = False,
     ) -> list[TableEvent]:
         """The events of this picture, and among them the shuffle if one is announced.
 
         ``cards`` is where cards lie now, ``stage`` how far the round was before these events. Something may lie over
-        cards of the round, so that they are ``covered``.
+        cards of the round, so that they are ``covered``. ``busy``: what is new is only read later, as it takes time.
         """
         cleared = next((n + 1 for n, e in enumerate(events) if isinstance(e, NewRound)), None)
         if any(isinstance(e, CardSeen) for e in events) and (cleared or stage is Stage.EMPTY):
             self._round_began = t
-        cue = self._announced(frame, t, changed, cards)
+        cue = self._announced(frame, t, changed, cards, busy)
         if cue is None and cleared:
             cue, self._held = self._held, None
         elif cue is not None and stage is Stage.PLAYING and not cleared:
@@ -276,7 +277,9 @@ class ShuffleSpotter:
 
     # .. what the table says ..
 
-    def _announced(self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect]) -> _Cue | None:
+    def _announced(
+        self, frame: np.ndarray, t: float, changed: bool, cards: Sequence[Rect], busy: bool
+    ) -> _Cue | None:
         if self._areas is None or not self._areas.fits(frame):
             self._areas = Areas(frame)
             self._signs = [
@@ -291,7 +294,7 @@ class ShuffleSpotter:
             return None
         if changed:
             self._areas.see(frame, t)
-        news = self._areas.ready(t)
+        news = [] if busy else self._areas.ready(t)
         cues = [cue for new in news for cue in self._read(frame, new, cards)]
         if news and self._areas.quiet and not cards and all(sign.usual for sign in self._signs):
             self._areas.keep()

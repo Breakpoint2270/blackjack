@@ -2995,6 +2995,50 @@ def test_a_card_laid_exactly_on_the_last_one_of_a_closed_up_hand_is_a_new_card(b
     assert rounds(table.events) == 0
 
 
+def test_an_equal_card_right_of_the_last_one_is_not_the_one_that_is_covered_by_it():
+    """Without animation my ten moved to the left and went under the five. Since then nobody knows where exactly it lies,
+    but it is not to the right of the five."""
+    table = Partly()
+    table.show("10p@477,400 9d@500,100", pictures=10)
+    table.show("5p@437,400 9d@500,100", under="10p@397,400", pictures=10)
+    table.show("5p@430,400 10p@469,400 9d@500,100", under="10p@391,400", pictures=10)
+    assert labels(table.events) == ["10", "9", "5", "10"]
+    assert rounds(table.events) == 0
+
+
+@pytest.mark.parametrize("rank", ["Q", "5"])
+def test_a_covered_card_that_can_be_seen_in_part_lies_still_although_the_next_one_moves(rank):
+    """Another player's cards lie on the first of my split hands. In the second a queen lies on a queen, or a five on a
+    five, and a four on that one. When the three comes, the four moves a little to the left and covers a bit more.
+    Then my first hand gets such a card, too."""
+    table = Partly()
+    first, second = f"{rank}p@300,400", f"{rank}p@742,400"
+    table.show(f"{rank}p@400,400 9d@500,100", pictures=5)
+    table.show(f"{rank}p@400,400 {rank}p@420,400 9d@500,100", pictures=5)
+    table.show(f"{first} {rank}p@700,400 9d@500,100", pictures=10)
+    table.show(f"{rank}p@700,400 {second} 9d@500,100", under=first, pictures=10)
+    table.show(f"{rank}p@700,400 {second} 4p@780,400 9d@500,100", under=first, pictures=10)
+    there = f"{rank}p@700,400 4p@774,400 3p@814,400 9d@500,100"
+    table.show(there, under=f"{first} {second}", pictures=20)
+    table.show(f"{rank}p@340,400 {there}", under=f"{first} {second}", pictures=10)
+    assert labels(table.events) == [rank, "9", rank, rank, "4", "3", rank]
+    assert my_hands(table) == [[rank, rank], [rank, rank, "4", "3"]]
+
+
+def test_a_covered_card_has_not_gone_to_another_hand_while_the_cards_on_it_lie_still():
+    """Another player's cards lie on the ten of my first hand, and a four and a three on the queen of the second one.
+    Nothing can be seen of either. Then the first hand gets a queen, too."""
+    table = Partly()
+    table.show("10p@400,400 9d@500,100", pictures=5)
+    table.show("10p@400,400 Qp@420,400 9d@500,100", pictures=5)
+    table.show("10p@300,400 Qp@700,400 9d@500,100", pictures=10)
+    table.show("Qp@700,400 4p@740,400 9d@500,100", pictures=10)
+    table.show("4p@740,400 3p@780,400 9d@500,100", pictures=20)
+    table.show("Qp@340,400 4p@740,400 3p@780,400 9d@500,100", pictures=15)
+    assert labels(table.events) == ["10", "9", "Q", "4", "3", "Q"]
+    assert my_hands(table) == [["10", "Q"], ["Q", "4", "3"]]
+
+
 def test_a_last_card_that_reads_as_another_one_when_something_covers_the_others_is_the_same():
     """A banner lies over my hand, and leaves a piece of its last card."""
     table = Partly()

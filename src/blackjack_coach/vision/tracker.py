@@ -572,7 +572,7 @@ class Tracker:
         if unchanged is not None:
             self._leave_out_parts(explained, unchanged)
         self._find_closed_up(explained)
-        events = self._follow(explained, t)
+        events = self._follow(explained, t, still_there)
         self._read([*explained.rest, *explained.doubted.values()], t, still_there, alike)
         closed_up: list[_Card] = []
         for card, place in list(explained.doubted.items()):
@@ -618,7 +618,7 @@ class Tracker:
             for card, reading in moves.items():
                 self._found(card, reading.latest, t)
                 self._readings.remove(reading)
-            new = self._carried_along(moves, new)
+            new = self._carried_along(moves, new, still_there)
             if self._is_bare(seen, still_there):
                 events += self._clear_table(self._bare_since or t, alike)
         events += self._separated_pairs(new)
@@ -1332,11 +1332,26 @@ class Tracker:
             and in_reach(c, d.box)
             and not self._lay_there_with(d, c)
         ]
+
+        def is_another(card: _Card, place: DetectedCard, found: Mapping[_Card, DetectedCard]) -> bool:
+            lie = {c: d.box for c, d in found.items()}
+            return self._is_beyond_its_cover(card, place.box, lie) or self._is_another_one(
+                hand, card, place, places
+            )
+
         moves = [
-            ({c: d for c, d in found.items() if not self._is_another_one(hand, c, d, places)}, shift)
-            for found, shift in moves
+            ({c: d for c, d in found.items() if not is_another(c, d, found)}, shift) for found, shift in moves
         ]
         return max(moves, key=lambda m: (len(m[0]), -math.hypot(*m[1])), default=({}, (0.0, 0.0)))
+
+    def _is_beyond_its_cover(self, card: _Card, place: Rect, lie: Mapping[_Card, Rect]) -> bool:
+        """Does a later card of its hand, as they ``lie`` now, lie directly left of this place? It went under that one,
+        so it does not come out on the right of it."""
+        near = _NEIGHBOURS * self._width(place)
+        return card.buried and any(
+            c.counted_at > card.counted_at and _is_right_of(place, box) and _distance(place, box) <= near
+            for c, box in lie.items()
+        )
 
     def _lay_there_with(self, place: DetectedCard, card: _Card) -> bool:
         """Has something been read here while the card was still at its own place? Then that is not the card."""
@@ -1472,7 +1487,9 @@ class Tracker:
                 best, found = way, dict(there)
         return found
 
-    def _follow(self, explained: _Explained, t: float) -> list[TableEvent]:
+    def _follow(
+        self, explained: _Explained, t: float, still_there: StillThere | None = None
+    ) -> list[TableEvent]:
         """Notes where the known cards are now."""
         events: list[TableEvent] = []
         for hand in [*self._hands, *self._leftovers]:
@@ -1489,9 +1506,11 @@ class Tracker:
                     self._remember_place(card, before, explained.seen)
                 card.hidden += 1
                 card.clear = card.still = card.shown = 0
-                if card in explained.shifted:
-                    card.latest = replace(card.latest, box=_moved(card.box, explained.shifted[card]))
-            self._carry_along(hand)
+        for card, shift in explained.shifted.items():
+            if not self._lies_still(card, still_there):
+                card.latest = replace(card.latest, box=_moved(card.box, shift))
+        for hand in [*self._hands, *self._leftovers]:
+            self._carry_along(hand, still_there)
             if all(c.still >= 2 for c in hand.cards):
                 hand.layout = {c: c.box for c in hand.cards}
         self._leftovers = [h for h in self._leftovers if any(c.hidden < self._confirm for c in h.cards)]
@@ -1513,8 +1532,18 @@ class Tracker:
         if card.neighbour is not None:
             card.offset = _shift(places[card.neighbour], card.box)
 
-    def _carry_along(self, hand: _Hand) -> None:
-        """A hidden card moves with the card next to it, unless they are a pair that may be split.
+    def _lies_still(self, card: _Card, still_there: StillThere | None) -> bool:
+        """Can a part of this hidden card still be seen at its place? Not if another card lies there now."""
+        if still_there is None or self._is_taken(card) is not False:
+            return False
+        others = [c for c in self._cards() if c is not card and not c.hidden]
+        return not any(_distance(c.box, card.box) <= _room(card.box) for c in others) and still_there(
+            card.latest
+        )
+
+    def _carry_along(self, hand: _Hand, still_there: StillThere | None) -> None:
+        """A hidden card moves with the card next to it, unless they are a pair that may be split, or a part of it
+        can still be seen where it was.
 
         That one may be hidden, too, and go with a third one.
         """
@@ -1529,18 +1558,23 @@ class Tracker:
                 x, y = mate.box.center
                 box = Rect(0, 0, card.box.w, card.box.h)
                 place = _moved(box, (x + card.offset[0] - box.center[0], y + card.offset[1] - box.center[1]))
-                card.latest = replace(card.latest, box=place)
+                if place != card.box and self._lies_still(card, still_there):
+                    card.offset = _shift(mate.box, card.box)
+                else:
+                    card.latest = replace(card.latest, box=place)
                 card.adrift = False
                 known.append(card)
 
-    def _carried_along(self, moves: Iterable[_Card], new: list[_Reading]) -> list[_Reading]:
+    def _carried_along(
+        self, moves: Iterable[_Card], new: list[_Reading], still_there: StillThere | None
+    ) -> list[_Reading]:
         """The cards that are under one that has moved came with it. Returns the readings that are not one of them.
 
         Half covered, such a card may read as another one, but not of another value that counts.
         """
         hands = {id(hand): hand for hand in map(self._hand_of, moves)}.values()
         for hand in hands:
-            self._carry_along(hand)
+            self._carry_along(hand, still_there)
         under = [c for hand in hands for c in hand.cards if c.hidden]
         return [
             r
@@ -1900,6 +1934,7 @@ class Tracker:
         ]
         for n, card in enumerate(cards):
             taken = self._is_taken(card)
+            lie = {c: c.box for c in self._hand_of(card).cards if not c.hidden}
             for m, reading in enumerate(readings):
                 # What lay elsewhere while the card was still at its place is not the card that has moved there. Nor is
                 # what has another suit, or has flown in, or comes from where an equal one lay.
@@ -1909,6 +1944,7 @@ class Tracker:
                     and not self._is_new_one(card, reading.latest, alike)
                     and not self._has_flown_into_the_row(reading, card)
                     and not self._comes_from_another(reading, card)
+                    and not self._is_beyond_its_cover(card, reading.latest.box, lie)
                 ):
                     # Where another card lies now, what can still be seen belongs to that one.
                     moved = self._has_moved(card, reading, still_there if taken is False else None)
@@ -2082,6 +2118,11 @@ class Tracker:
             # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place.
             short = len(hand.cards) > 2 and not self._has_slid_from(reading, card)
             return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
+        # As long as others of its hand lie on the table, it lies with them. Only a pair is split.
+        there = [c.box for c in hand.cards if c is not card and not c.gone]
+        row = _NEIGHBOURS * width * (len(hand.cards) - 1)
+        if there and card not in hand.pair and min(_distance(box, place) for box in there) > row:
+            return False
         # The cards that came later, and only just now, say nothing about its place. It may make room for them.
         settled = max(card.counted_at, card.seen_at - _MAKING_ROOM)
         mates = [c for c in hand.cards if c is not card and c.counted_at <= settled]

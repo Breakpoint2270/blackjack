@@ -128,7 +128,7 @@ class TableWatcher:
         picture = self._frame  # as long as nothing changes, it is always the same one
 
         cards = [_extent(card) for card in observation.cards]
-        is_over = self.table.laid_over(picture, covered, cards)
+        is_over = self.table.laid_over(picture, covered, cards, same=same)
 
         def under(card: DetectedCard) -> bool:
             # One of our own windows is known for certain, whatever is known about the table under it.

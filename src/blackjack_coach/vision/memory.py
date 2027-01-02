@@ -473,22 +473,26 @@ class TableMemory:
                     x, y = round((left + column) * wide), round((top + row) * high)
                     yield Rect(x, y, round((left + column + 1) * wide) - x, round((top + row + 1) * high) - y)
 
-    def _colours_of(self, table: np.ndarray) -> np.ndarray:
+    def _colours_of(self, table: np.ndarray, same: bool) -> np.ndarray:
         """The mean colour of each square. While nothing moves, the same picture is given again and again."""
-        if self._table is not table:
+        if not same or self._table is not table:
             self._table, self._colours = table, _mean_colours(table)
         return self._colours
 
     def laid_over(
-        self, table: np.ndarray, covered: Iterable[Rect] = (), cards: Iterable[Rect] = ()
+        self,
+        table: np.ndarray,
+        covered: Iterable[Rect] = (),
+        cards: Iterable[Rect] = (),
+        *,
+        same: bool = False,
     ) -> Callable[[Rect], bool]:
         """Tells of a place, where a card was, whether something else lies there now, apart from the ``cards`` that
         are seen now. If not, it is bare. Where nobody has seen the table yet, it is taken to go on as it does around.
 
         Only what is larger than a card counts as lying over it, besides our own windows (``covered``). What is no
-        larger can be a card that lies face down there, such as the dealer's in the next round.
-
-        Of the ``table`` nothing may be changed afterwards."""
+        larger can be a card that lies face down there, such as the dealer's in the next round. ``same``: nothing in
+        this picture has changed since the last time it was given."""
         known = self._print
         if known is None or known.table.shape != table.shape or self._dark or not known.plain.any():
             return lambda place: False
@@ -501,7 +505,7 @@ class TableMemory:
         @cache  # for most pictures nobody asks
         def squares() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             """The colour of each, whether it is seen, and whether something strange is there."""
-            colours, seen = self._colours_of(table), _untouched(table, covered)
+            colours, seen = self._colours_of(table, same), _untouched(table, covered)
             strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
             return colours, seen, strange & _untouched(table, map(_with_shadow, cards))
 

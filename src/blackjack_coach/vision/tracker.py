@@ -114,6 +114,8 @@ _PHANTOM_SEEN, _PHANTOM_GONE = 1.0, 2.0
 _AT_REST, _REST_TIME = 2, 0.15
 #: After so many seconds at the same place that holds wherever it was before. A slow computer sees no more of it.
 _LONG_REST = 0.25
+#: So many cards are remembered that were seen in this round, but lost from sight before they could be counted.
+_GLIMPSES = 20
 #: A card that left its place this soon after it got there, and that turns up further on within this time, had not
 #: arrived yet.
 _HITCH, _FLIGHT = 0.75, 1.0
@@ -426,7 +428,7 @@ class _Hand:
 
 @dataclass(frozen=True, slots=True)
 class HandThere:
-    """A hand of which every card can be seen and lies still."""
+    """A hand that lies there as a whole."""
 
     zone: Zone
     #: The ids of its cards in the order in which they came, and what they are worth.
@@ -439,6 +441,8 @@ class HandThere:
     since: float
     #: Where the ranks of its cards are, and where the same are printed upside down.
     ranks: tuple[Rect, ...] = ()
+    #: What those are worth that were seen beside it for a moment, too short to be counted.
+    glimpsed: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -470,6 +474,8 @@ class Tracker:
         self.forget_sizes()
         self._hands: list[_Hand] = []
         self._readings: list[_Reading] = []
+        #: What was read clearly in this round, but lost from sight before it could be counted.
+        self._glimpsed: list[_Reading] = []
         #: Cards of the last round that still lie there, such as those of another player not yet cleared.
         self._leftovers: list[_Hand] = []
         #: The round before this one, in case it was not over but only covered.
@@ -528,11 +534,11 @@ class Tracker:
 
     @property
     def hands(self) -> list[HandThere]:
-        """The hands of this round that can be seen as a whole."""
+        """The hands of this round that lie there as a whole."""
         out = []
         for hand in self._hands:
             cards = hand.real_cards
-            if not cards or any(c.hidden for c in cards):
+            if not cards or not self._is_whole(cards):
                 continue
             high = max(max(c.face.w, c.face.h) for c in cards)
             wide = max(min(c.face.w, c.face.h) for c in cards)
@@ -544,9 +550,58 @@ class Tracker:
                 high,
                 max(max(c.counted_at, c.there_since, c.moved_at) for c in cards),
                 (*(c.box for c in cards), *(_upside_down(c, wide, high) for c in cards)),
+                tuple(self._value(r) for r in self._glimpsed_at(cards)),
             )
             out.append(there)
         return out
+
+    def _glimpsed_at(self, cards: Sequence[_Card]) -> list[_Reading]:
+        """What was seen for a moment beside these cards, which are a hand."""
+
+        def lay_there(reading: _Reading) -> bool:
+            card = self._seated(reading)
+            return any(
+                card.zone is c.zone
+                and abs(card.box.y - c.box.y) <= _room(c.box)
+                and _distance(card.box, c.box) <= _NEIGHBOURS * self._width(c.box)
+                for c in cards
+            )
+
+        return [r for r in self._glimpsed if lay_there(r) and not self._has_arrived(r)]
+
+    def _has_arrived(self, glimpse: _Reading) -> bool:
+        """Was a card of this rank counted near there just after that? Then it was seen on its way."""
+        box, label = glimpse.latest.box, self._best(glimpse)[0]
+        return any(
+            c.label == label
+            and c.counted_at > glimpse.turned
+            and c.appeared - glimpse.until <= _FLIGHT
+            and _distance(c.box, box) <= _NEIGHBOURS * self._width(box)
+            for c in self._cards()
+        )
+
+    def _value(self, reading: _Reading) -> int:
+        return LABEL_TO_VALUE[self._best(reading)[0]]
+
+    def _seated(self, reading: _Reading) -> DetectedCard:
+        """The card that is read there. One in my box can be another player's."""
+        card = reading.latest
+        if card.zone is Zone.PLAYER and self._is_anothers(card, self._best(reading)[0]):
+            return replace(card, zone=Zone.OTHER, small=True)
+        return card
+
+    def _is_whole(self, cards: Sequence[_Card]) -> bool:
+        """Is each card of this hand still there? Of another player's some may have been pushed so far under the newest
+        one that they cannot be read any more. Such a card went out of sight when a later one came."""
+        newest, missed = cards[-1], [r.appeared for r in self._glimpsed_at(cards)]
+
+        def lies_under(card: _Card, later: Sequence[_Card]) -> bool:
+            if card.zone is not Zone.OTHER or card.under or newest.hidden:
+                return False
+            came = [*(c.appeared for c in later), *missed]
+            return any(-_MAKING_ROOM <= card.seen_at - t <= _FLIGHT for t in came)
+
+        return all(not card.hidden or lies_under(card, cards[n:]) for n, card in enumerate(cards, start=1))
 
     # .. what is known for certain ..
 
@@ -577,8 +632,31 @@ class Tracker:
             if card.unsure or label != (card.truth or card.label):
                 events.append(CardRelabelled(card.id, label, total=said.total))
             self._make_certain(card, label)
-        hand.unexplained = not fits(numbers, [LABEL_TO_VALUE[c.truth or c.label] for c in cards])
+        events += [self._count_under(hand, missed) for missed in self._missed(numbers, cards)]
+        hand.unexplained = not fits(numbers, [c.value for c in hand.real_cards])
         return events
+
+    def _missed(self, numbers: Sequence[int], cards: Sequence[_Card]) -> Sequence[_Reading]:
+        """If a hand does not make this, but does together with one or two cards that were seen beside it for a moment,
+        these were missed."""
+        values, glimpsed = [c.value for c in cards], self._glimpsed_at(cards)
+        for number in range(3):
+            for some in combinations(glimpsed, number):
+                if fits(numbers, [*values, *map(self._value, some)]):
+                    return some
+        return ()
+
+    def _count_under(self, hand: _Hand, missed: _Reading) -> CardSeen:
+        """Counts a card that was missed. By now it lies under the ones that came after it in this hand, but it may have
+        been seen on its way, so where is not known."""
+        self._glimpsed.remove(missed)
+        seen = self._count(missed, missed.until, None, hand)
+        card = hand.cards.pop()
+        later = [n for n, c in enumerate(hand.cards) if c.counted_at > missed.turned]
+        hand.cards.insert(min(later, default=len(hand.cards)), card)
+        card.hidden, card.buried = self._confirm, True
+        card.truth, card.unsure = card.label, False
+        return replace(seen, needs_confirmation=False)
 
     def _make_certain(self, card: _Card, label: str) -> None:
         card.truth, card.unsure = label, False
@@ -1749,6 +1827,8 @@ class Tracker:
             near = [c for c in cards if _is_still(reading.first.box, c.box)]
             if near:
                 card = min(near, key=lambda c: _distance(reading.first.box, c.box))
+                if card.label != reading.latest.label:
+                    self._remember_glimpse(reading)  # another card may have come to lie on it
                 reading.add(card, t, self._confirm)
                 reading.until = t
                 _take(cards, [card])
@@ -1770,9 +1850,24 @@ class Tracker:
                     reading.flown = before.flown + 1
             self._readings.append(reading)
         # Where a card has gone on from, what is read next is another one.
+        for reading in self._readings:
+            if reading.missed > 1 and not reading.followed:
+                self._remember_glimpse(reading)
         self._readings = [r for r in self._readings if r.missed <= 1 and not r.followed]
         self._hand_on_flights(out_of_nowhere, t)
         self._follow_off_the_table(out_of_nowhere, t, still_there, alike)
+
+    def _remember_glimpse(self, lost: _Reading) -> None:
+        """This cannot be read there any more, and it has not been counted."""
+        known = (
+            r.latest.label == lost.latest.label
+            and _is_still(r.latest.box, lost.latest.box)
+            and lost.until - r.until <= _HITCH
+            for r in self._glimpsed
+        )
+        glimpse = replace(lost, earlier=_Pictures())  # what it was before that is another one
+        if self._best(glimpse)[1] >= self._ask_below and not any(known):
+            self._glimpsed = [*self._glimpsed, glimpse][-_GLIMPSES:]
 
     def _was_pushed_aside(self, before: _Reading, now: DetectedCard) -> bool:
         """Did a card lie still beside the others of its hand, until that made room for the next one?
@@ -2265,8 +2360,9 @@ class Tracker:
 
         if hand.zone is Zone.OTHER:
             # Other players do not change seats. Their hands may be mixed up here, so the rest of the hand says
-            # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place.
-            short = len(hand.cards) > 2 and not self._has_slid_from(reading, card)
+            # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place. And
+            # one that is buried has not come to its place yet when it was last seen.
+            short = len(hand.cards) > 2 and not card.buried and not self._has_slid_from(reading, card)
             return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
         # The cards that came later, and only just now, say nothing about its place. It may make room for them.
         before = card.seen_at - _MAKING_ROOM
@@ -2495,15 +2591,14 @@ class Tracker:
 
     # .. new cards ..
 
-    def _count(self, reading: _Reading, t: float, alike: Alike | None) -> CardSeen:
-        self._readings.remove(reading)
+    def _count(self, reading: _Reading, t: float, alike: Alike | None, hand: _Hand | None = None) -> CardSeen:
+        """Counts a card, in the ``hand`` where it lies if that is known."""
+        self._readings = [r for r in self._readings if r is not reading]
         label, confidence = self._best(reading)
         latest = reading.latest
         if latest.zone is Zone.PLAYER:
             self._notice_two_sizes((latest.rank_height, label))
-            if self._is_anothers(latest, label):
-                latest = replace(latest, zone=Zone.OTHER, small=True)
-        reading.latest = latest
+        reading.latest = latest = self._seated(reading)
         if latest.small:  # sizes of others vary, but one that is tiny may be no card
             mine = self._my_size()
             odd = mine is not None and self._level(latest.rank_height, label) < _TINY * mine
@@ -2529,7 +2624,7 @@ class Tracker:
             read_as={label: chance * reading.lately.n for label, chance in reading.chances(self._confirm)},
             still=reading.lately.n - 1,
         )
-        neighbour = self._join(card)
+        neighbour = self._join(card, hand)
         self._tell_apart(card, alike)
         clearest = reading.clearest or reading.latest
         return CardSeen(
@@ -2583,10 +2678,10 @@ class Tracker:
         self._next_id += 1
         return self._next_id - 1
 
-    def _join(self, card: _Card) -> _Card | None:
-        """Puts the card into the hand where it lies. Returns the card it was laid next to."""
-        hands = [h for h in self._hands if h.zone is card.zone]
-        if card.zone is Zone.OTHER:
+    def _join(self, card: _Card, known: _Hand | None = None) -> _Card | None:
+        """Puts the card into the hand where it lies. Returns the card it was laid next to. ``known``: that hand."""
+        hands = [h for h in self._hands if h.zone is card.zone] if known is None else [known]
+        if card.zone is Zone.OTHER and known is None:
             near = _NEIGHBOURS * self._width(card.box)
             hands = [h for h in hands if min(_distance(c.box, card.box) for c in h.cards) <= near]
 
@@ -2938,6 +3033,7 @@ class Tracker:
         events += self._was_a_part_of_the_last_round(alike)
         self._last_round = self._hands
         self._hands, self._bare_since, self._vanished, self._cleared = [], None, [], ()
+        self._glimpsed = []
         return [*events, NewRound(since)]
 
     def _was_a_part_of_the_last_round(self, alike: Alike | None) -> list[TableEvent]:

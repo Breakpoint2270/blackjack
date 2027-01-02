@@ -256,16 +256,17 @@ not, it is searched for in a wider picture. If it is found, the app follows it, 
 the panel says that the table is out of sight, and nothing changes until it is back.
 
 In the meantime all screens are searched, at once and then after 2, 3, 5, 8 and every 10 seconds (`finder.py`). Small
-patches of print that can be told at any size (SIFT) are compared with those of the table. What is found has to have
-the shape of the table, at 0.4 to 2.6 times its size and not turned. And either three patches or more fit in each of
-four parts, spread over at least half of its width and height, or most parts of the table that have print on them look
-right there. A search takes about 0.4 seconds on the recognising thread, and the pictures are thrown away after it. A
-table found elsewhere or in another size is looked at afresh: new calibration, new watcher, a first look, and the
+patches of print that can be told at any size (SIFT) are compared with those of the table, and every square of 128
+pixels gives up to 60 of them. What is found has to have the shape of the table, at 0.4 to 2.6 times its size and not
+turned. And either three patches or more fit in each of four parts, spread over at least half of its width and height,
+or most parts of the table that have print on them look right there. A search takes one to two seconds on the
+recognising thread, and a third of that if most of the screen has stayed as it was. The pictures are thrown away after
+it. A table found elsewhere or in another size is looked at afresh: new calibration, new watcher, a first look, and the
 session sorts out which cards it knows. A table with other print but the same colours is believed to be the same one
 only when the known one is nowhere else. One with other colours is not, even with a round on it: the panel says that
-another table lies there, and nothing is counted until the user chooses it or the known one is back. Only a table that is
-known from another day and has not been seen since the start gives way to it. `TableLook` is the picture of the table as
-far as it has been seen without cards. The app keeps it in `table.png` in its data folder, written at most once a
+another table lies there, and nothing is counted until the user chooses it or the known one is back. Only a table that
+is known from another day and has not been seen since the start gives way to it. `TableLook` is the picture of the table
+as far as it has been seen without cards. The app keeps it in `table.png` in its data folder, written at most once a
 minute, and starts with it the next day. Then nothing else is taken for the table. It is deleted when another table is
 chosen.
 

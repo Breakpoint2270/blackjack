@@ -1,6 +1,8 @@
 """Is the table found again anywhere on a screen, at any size, and is nothing else ever taken for it?"""
 
 import random
+import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -8,6 +10,7 @@ import pytest
 
 from blackjack_coach.interfaces import Rect
 from blackjack_coach.verify.moved_window import SCREEN, Desktop
+from blackjack_coach.vision import finder as finder_module
 from blackjack_coach.vision.finder import TableFinder
 from blackjack_coach.vision.memory import TableLook, TableMemory
 from blackjack_coach.vision.mock.looks import THEMES, themed_look
@@ -89,6 +92,57 @@ def test_a_table_is_found_with_a_message_over_its_words_and_other_cards(theme, s
     cv2.putText(now, "DEALER WINS", (wide // 3, int(0.44 * high)), 0, 1.4 * times, (240, 240, 240), 3)
     shown, place = screen(now, 300, 40)
     assert off(as_it_is(table(theme, since)[0]).find(shown), place) <= 4
+
+
+def page_of_text(wide: int, high: int) -> np.ndarray:
+    """Black on white, and nothing stands out more on a screen."""
+    page, letters = np.full((high, wide, 3), 250, np.uint8), random.Random(1)
+    for x in range(10, wide, 620):
+        for y in range(20, high, 22):
+            line = "".join(letters.choices("abcdefghijklmnopqrstuvwxyz     ", k=60))
+            cv2.putText(page, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (40, 40, 40))
+    return page
+
+
+def test_a_table_is_found_beside_a_window_full_of_text(theme, finder):
+    picture, _ = table(
+        theme, 9.0, 0.8 if theme == "mobile" else 0.6
+    )  # that one has less print than any other
+    shown, (high, wide) = page_of_text(*SCREEN), picture.shape[:2]
+    shown[300 : 300 + high, 700 : 700 + wide] = picture
+    assert off(finder.find(shown), Rect(700, 300, wide, high)) <= 3
+
+
+def test_what_has_not_changed_on_a_screen_is_not_gone_through_again(monkeypatch):
+    """While the table is away, somebody may read a page for an hour."""
+    gone_through = []
+    once = finder_module._clearest
+    monkeypatch.setattr(finder_module, "_clearest", lambda *tile: gone_through.append(1) or once(*tile))
+    shown, finder = page_of_text(*SCREEN), TableFinder(look_of("casino"))
+    assert finder.find(shown) is None
+    first = len(gone_through)
+    assert finder.find(shown.copy()) is None
+    assert len(gone_through) == first >= 4
+    shown[500:520, 300] = 0  # a cursor
+    picture, _ = table("casino", 9.0)
+    shown[40 : 40 + picture.shape[0], 900 : 900 + picture.shape[1]] = picture
+    assert off(finder.find(shown), Rect(900, 40, picture.shape[1], picture.shape[0])) <= 3
+
+
+def test_a_large_screen_does_not_take_up_the_memory():
+    """All at once, one of 3840 x 2160 pixels needed 1.8 GB."""
+    pytest.importorskip("resource")
+    code = """
+import resource, numpy as np
+from blackjack_coach.vision.finder import TableFinder
+from tests.vision.test_finder import look_of, page_of_text
+finder, screen = TableFinder(look_of("casino")), page_of_text(3840, 2160)
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+assert finder.find(screen) is None
+print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) / 1024)
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=100)
+    assert float(done.stdout or "nan") < 400, done.stderr
 
 
 @pytest.mark.parametrize(

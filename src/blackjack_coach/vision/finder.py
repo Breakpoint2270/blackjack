@@ -12,6 +12,9 @@ the table by then, and there may be a message across it. A table without print c
 
 from __future__ import annotations
 
+import hashlib
+import itertools
+import math
 from collections.abc import Iterable
 
 import cv2
@@ -21,10 +24,16 @@ from ..interfaces import Rect
 from .memory import TableLook
 
 #: Pictures are made smaller before they are compared, so that the table is not larger than this, but the screen need
-#: not be smaller than that.
-_TABLE_SIDE, _SCREEN_SIDE = 900, 1600
-#: At most so many patches of the table and of the screen are compared, and the paler the print may be, the lower this.
-_TABLE_PATCHES, _SCREEN_PATCHES, _PALE = 1500, 6000, 0.025
+#: not be smaller than that. All of the screen has no more pixels than the last one.
+_TABLE_SIDE, _SCREEN_SIDE, _SCREEN_AREA = 900, 1600, 3_500_000
+#: The screen is gone through in tiles that are no larger than this, for all at once would take up to 2 GB of memory. So
+#: much of what lies around a tile is looked at with it. What was found in so many tiles is kept: most of a screen that
+#: somebody reads stays as it is.
+_TILE, _AROUND, _KEPT = 1024, 48, 32
+#: At most so many patches of the table are compared, and so many of each square of the screen with such a side. The
+#: clearest of the whole screen would all be letters if a page of text lies beside the table. The paler the print may
+#: be, the lower the last one.
+_TABLE_PATCHES, _SQUARE_PATCHES, _SQUARE, _PALE = 1500, 60, 128, 0.025
 #: A patch is known again if it is so much more like one on the screen than like the second best.
 _CLEARLY = 0.75
 #: So many of them have to lie as on the table, to so many pixels.
@@ -52,6 +61,9 @@ _SAME_WAY, _FAINTEST, _FITS = 0.8, 0.25, 0.6
 _LEAST_PARTS, _HALF, _MOST_PRINT, _ACROSS = 3, 0.5, 0.6, 2
 
 
+_NOTHING = np.zeros((0, 2), np.float32), np.zeros((0, 128), np.float32)
+
+
 class TableFinder:
     """Looks for one table. To be used from one thread."""
 
@@ -61,6 +73,7 @@ class TableFinder:
         self._table = _grey(look.picture, self._shrink)
         self._known = _shrunk(look.known, self._table.shape)
         self._spots, self._patches = _patches(self._table, self._known, _TABLE_PATCHES)
+        self._tiles: dict[bytes, tuple[np.ndarray, np.ndarray]] = {}
 
     @property
     def can_be_found(self) -> bool:
@@ -71,12 +84,15 @@ class TableFinder:
         """Where the table is in this picture of a screen, which has ``covered`` places that show our own windows."""
         if not self.can_be_found:
             return None
-        shrink = min(1.0, max(self._shrink, _SCREEN_SIDE / max(screen.shape[:2])))
+        high, wide = screen.shape[:2]
+        shrink = min(
+            1.0, max(self._shrink, _SCREEN_SIDE / max(high, wide)), (_SCREEN_AREA / (high * wide)) ** 0.5
+        )
         grey, seen = _grey(screen, shrink), np.ones(screen.shape[:2], bool)
         for place in covered:
             seen[max(0, place.y) : max(0, place.bottom), max(0, place.x) : max(0, place.right)] = False
         seen = _shrunk(seen, grey.shape)
-        spots, patches = _patches(grey, seen, _SCREEN_PATCHES)
+        spots, patches = self._patches_on(grey, seen)
         found = self._shape(spots, patches)
         if found is None:
             return None
@@ -93,6 +109,27 @@ class TableFinder:
             y += (times - 1) * self._high / 2
             times = 1.0
         return Rect(round(x), round(y), round(times * self._wide), round(times * self._high))
+
+    def _patches_on(self, grey: np.ndarray, seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Places on the screen that can be told, and what each looks like."""
+        rows, columns = (np.linspace(0, side, 1 + math.ceil(side / _TILE)).astype(int) for side in grey.shape)
+        spots, patches = [], []
+        for (top, bottom), (left, right) in itertools.product(
+            itertools.pairwise(rows), itertools.pairwise(columns)
+        ):
+            y, x = max(0, top - _AROUND), max(0, left - _AROUND)
+            tile = np.s_[y : bottom + _AROUND, x : right + _AROUND]
+            known = np.zeros_like(seen[tile])
+            inner = np.s_[top - y : bottom - y, left - x : right - x]
+            known[inner] = seen[tile][inner]
+            shown = np.where(seen[tile], grey[tile], 0)
+            key = hashlib.blake2b(shown.tobytes() + np.packbits(known).tobytes()).digest()
+            there, like = self._tiles[key] = self._tiles.pop(key, None) or _clearest(grey[tile], known)
+            spots.append(there + np.float32((x, y)))
+            patches.append(like)
+        for key in list(self._tiles)[:-_KEPT]:
+            del self._tiles[key]
+        return np.concatenate(spots), np.concatenate(patches)
 
     def _shape(
         self, spots: np.ndarray, patches: np.ndarray
@@ -206,10 +243,23 @@ def _slopes(grey: np.ndarray) -> np.ndarray:
 
 
 def _patches(grey: np.ndarray, known: np.ndarray, most: int) -> tuple[np.ndarray, np.ndarray]:
-    """Places that can be told, and what each looks like."""
+    """The clearest places that can be told, and what each looks like."""
     spots, patches = cv2.SIFT_create(nfeatures=most, contrastThreshold=_PALE).detectAndCompute(
         grey, known.astype(np.uint8) * 255
     )
-    if patches is None:
-        return np.zeros((0, 2), np.float32), np.zeros((0, 128), np.float32)
-    return np.float32([spot.pt for spot in spots]), patches
+    return (cv2.KeyPoint_convert(spots), patches) if spots else _NOTHING
+
+
+def _clearest(grey: np.ndarray, known: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The same, but the clearest of every square."""
+    sift = cv2.SIFT_create(contrastThreshold=_PALE)
+    spots = sift.detect(grey, known.astype(np.uint8) * 255)
+    if not spots:
+        return _NOTHING
+    clear = np.float32([spot.response for spot in spots])
+    square = (cv2.KeyPoint_convert(spots) // _SQUARE).astype(int) @ (1, 1000)
+    order = np.lexsort((-clear, square))
+    _, first, of = np.unique(square[order], return_index=True, return_inverse=True)
+    best = order[np.arange(len(order)) - first[of] < _SQUARE_PATCHES]
+    chosen, patches = sift.compute(grey, [spots[n] for n in best])
+    return cv2.KeyPoint_convert(chosen), patches

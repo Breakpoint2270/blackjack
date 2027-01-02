@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..interfaces import PanelState
@@ -35,6 +36,18 @@ def system_player() -> Player | None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Hand:
+    """Something was said about it. A card that is corrected gets another label, and when the table was lost and is
+    found again, all of them get other numbers. It is the same hand all the same."""
+
+    ids: tuple[int, ...] = ()
+    looks: tuple[int | str, ...] = ()
+
+    def is_also(self, other: _Hand) -> bool:
+        return self.ids == other.ids or self.looks == other.looks
+
+
 class Voice:
     """Speaks on a thread of its own, so that nobody waits for it. What is new takes the place of everything that has
     not been said yet."""
@@ -43,7 +56,7 @@ class Voice:
         self._play, self._complain = play, complain
         self._complained = False
         self._memory = AdviceMemory()
-        self._about: tuple[int, ...] = ()  # the cards about which something was said last
+        self._about = _Hand()  # about which something was said last
         self._said: tuple[str, ...] = ()
         self._news = threading.Condition()
         self._words: tuple[str, ...] = ()  # still to be said
@@ -57,18 +70,18 @@ class Voice:
     def follow(self, state: PanelState) -> None:
         """Say what is new about the hand that is being played."""
         self._memory.update(state)
-        if not state.voice:
-            return
         call = call_for(state, self._memory)
-        if call.action is None:  # the hand is over, or there is another card
+        if (
+            not state.voice or call.action is None
+        ):  # switched off, or the hand is over, or there is another card
             if self._said:
-                self._about = self._said = ()
+                self._about, self._said = _Hand(), ()
                 self._say(())
             return
-        hand = state.hands[active_number(state)]
-        about = tuple(card.card_id for card in (*hand.cards, *state.dealer[:1]))
-        if about != self._about:
-            self._about, self._said = about, ()
+        about = _hand_of(state)
+        if not about.is_also(self._about):
+            self._said = ()
+        self._about = about
         words = _words(call, state)
         insure = _INSURANCE in words and _INSURANCE not in self._said
         if not call.stale and (insure or words[-1:] != self._said[-1:]):
@@ -77,7 +90,7 @@ class Voice:
 
     def hello(self) -> None:
         """It has been switched on. So everybody can hear that it works, and how loud it is."""
-        self._about = self._said = ()
+        self._about, self._said = _Hand(), ()
         self._complained = False
         self._say((_HELLO,))
 
@@ -120,6 +133,13 @@ class Voice:
                 if not self._complained:
                     self._complained = True
                     self._complain("The move cannot be said aloud. Is there a loudspeaker?")
+
+
+def _hand_of(state: PanelState) -> _Hand:
+    """The one that is being played."""
+    number, rounds = active_number(state), (state.past[0].number if state.past else 0)
+    cards = (*state.hands[number].cards, *state.dealer[:1])
+    return _Hand(tuple(card.card_id for card in cards), (rounds, number, *(card.label for card in cards)))
 
 
 def _words(call: Call, state: PanelState) -> tuple[str, ...]:

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from blackjack_coach.app.voice import RECORDINGS, Voice, system_player
-from blackjack_coach.interfaces import Action, CardView, PanelState
+from blackjack_coach.interfaces import Action, CardView, PanelState, RoundView
 from blackjack_coach.ui.samples import panel_samples
 
 SAMPLES = panel_samples()
@@ -107,6 +107,24 @@ def with_cards(state: PanelState, *cards: CardView, best: Action) -> PanelState:
     return replace(state, hands=(replace(hand, cards=cards, advice=replace(hand.advice, best=best)),))
 
 
+def test_a_table_that_was_found_again_is_no_news(voice, speaker):
+    """Its cards have new numbers then, and they are the same cards."""
+
+    def numbered(cards):
+        return tuple(replace(card, card_id=card.card_id + 100) for card in cards)
+
+    state = on("stand")
+    hands = tuple(replace(hand, cards=numbered(hand.cards)) for hand in state.hands)
+    found_again = replace(state, hands=hands, dealer=numbered(state.dealer))
+    voice.follow(state)
+    assert heard(voice, speaker) == ["stand"]
+    voice.follow(found_again)
+    assert heard(voice, speaker) == ["stand"]
+    over = RoundView(number=7, dealer=(), hands=(), others=())
+    voice.follow(replace(state, past=(over, *state.past)))
+    assert heard(voice, speaker) == ["stand", "stand"], "the next round, with cards that look the same"
+
+
 def test_another_card_is_another_question(voice, speaker):
     state = on("stand")
     one, two = state.hands[0].cards
@@ -160,6 +178,15 @@ def test_what_is_over_is_not_said_any_more(voice, speaker):
     voice.follow(on("bust"))
     speaker.may_end.set()
     assert heard(voice, speaker) == ["insurance", "double", "insurance"]
+
+
+def test_switched_off_it_is_silent_at_once(voice, speaker):
+    speaker.may_end.clear()
+    voice.follow(on("insurance-good"))
+    assert speaker.began.acquire(timeout=5)
+    voice.follow(replace(SAMPLES["insurance-good"], voice=False))
+    speaker.may_end.set()
+    assert heard(voice, speaker) == ["insurance"], "what has begun is said to its end"
 
 
 def test_nobody_waits_for_it(voice, speaker):

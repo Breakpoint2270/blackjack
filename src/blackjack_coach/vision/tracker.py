@@ -2436,7 +2436,9 @@ class Tracker:
             # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place. And
             # one that is buried has not come to its place yet when it was last seen.
             short = len(hand.cards) > 2 and not card.buried and not self._has_slid_from(reading, card)
-            return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
+            return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width or self._has_closed_the_gap(
+                card, place
+            )
         # The cards that came later, and only just now, say nothing about its place. It may make room for them.
         before = card.seen_at - _MAKING_ROOM
         makes_room = [c for c in hand.cards if before < c.counted_at <= card.moved_at]
@@ -2491,6 +2493,26 @@ class Tracker:
             return False
         # The upcard may make room for a hole card on its left.
         return True if backwards or hand.zone is Zone.DEALER or not patient else None
+
+    def _has_closed_the_gap(self, card: _Card, place: Rect) -> bool:
+        """Was this card pushed right beside the one that lay to the left of it?
+
+        The first two cards of another player can lie side by side until the third one comes. Then the second one is
+        pushed towards the first, and that is farther than a card moves otherwise.
+        """
+        there = [
+            c
+            for c in self._cards(card.zone)
+            if c is not card and not c.hidden and c.counted_at <= card.seen_at
+        ]
+        row = [c for c in there if c.box.x < card.box.x and abs(c.box.y - card.box.y) <= _room(card.box)]
+        if not row:
+            return False
+        first = max(row, key=lambda c: c.box.x)
+        if any(c in there for c in self._hand_of(first).cards if c is not first):
+            return False  # A larger hand lies close together already.
+        level = abs(first.box.y - place.y) <= _room(place)
+        return level and 0 < place.x - first.box.x <= _SLIDE * self._width(place)
 
     def _is_what_is_left(self, card: _Card, reading: _Reading) -> bool:
         """Was the last other card of its hand just taken away, and has this one moved over for that?

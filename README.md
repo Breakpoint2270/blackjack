@@ -311,6 +311,8 @@ that it has counted:
   says 13, so the 5 is a 3.*
 * **If a card seems to be missing, or it could be one card or another,** the panel asks, with what is most likely on the
   first key. One click adds the card, changes it or takes it out. **Leave it** if your cards are right as they are.
+* **If a card was seen only for a moment,** too short to be counted, and the total says that exactly this one is missing,
+  it is added by itself.
 
 You do not have to set up anything. If your table prints no totals, all works as before, only without this check.
 

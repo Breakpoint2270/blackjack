@@ -231,7 +231,7 @@ def test_the_second_card_of_a_pair_that_is_pushed_together_is_not_counted_again(
 
     def show(*cards: tuple[str, int, int], pictures: int = 1) -> None:
         theirs = (f"{label}{'p' if x >= 393 and y > 290 else 'o'}@{x},{y}~" for label, x, y in cards)
-        table.show(f"{ROUND} 7o@100,300~ 9o@130,300~ {' '.join(theirs)}", pictures=pictures)
+        table.show(f"{ROUND} 7o@100,300~ 9o@130,300~ 3o@660,300~ {' '.join(theirs)}", pictures=pictures)
 
     show((one, 300, 300), (two, 418, 300), pictures=10)
     if covered:  # by the new one, while that flies over it
@@ -241,7 +241,7 @@ def test_the_second_card_of_a_pair_that_is_pushed_together_is_not_counted_again(
     show((one, 285, 300), (two, 310, 300), (three, lands, 300))
     show((one, 281, 300), (two, 305, 300), (three, 403, 300), ("5", 459, 286))
     show((one, 281, 300), (two, 305, 300), (three, 403, 300), ("5", fourth, 300), pictures=4)
-    assert counts(table.events, Zone.OTHER) == sorted(["7", "9", *pair.split(), two[:-1], "5"])
+    assert counts(table.events, Zone.OTHER) == sorted(["7", "9", "3", *pair.split(), two[:-1], "5"])
 
 
 def test_the_second_card_of_a_pair_is_found_beside_the_first_even_after_the_third_was_counted():

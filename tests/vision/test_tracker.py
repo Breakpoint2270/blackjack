@@ -217,29 +217,31 @@ def test_so_they_are_when_its_hand_has_made_room_for_the_next_card_in_between():
     assert labels(table.show(f"{ROUND} 5o@279,300 Ao@300,300 6o@321,300 4o@370,285")) == ["6"]
 
 
+@pytest.mark.parametrize("fourth", [431, 424])
 @pytest.mark.parametrize("lands", [414, 418])
 @pytest.mark.parametrize("covered", [True, False])
 @pytest.mark.parametrize("pair", ["J 8", "2 Q", "10 10"])
-def test_the_second_card_of_a_pair_that_is_pushed_together_is_not_counted_again(pair, covered, lands):
+def test_the_second_card_of_a_pair_that_is_pushed_together_is_not_counted_again(pair, covered, lands, fourth):
     """At my trainer's table another player's first two cards lie side by side, and the second one of the player beside
     me in my box. With the third card they are pushed together, and it lands where the second one lay. On a slow computer
     all of that happens from one picture to the next. Here the third one is equal to the second."""
     table = Table(every=0.27)
-    one, two = pair.split()
+    one, two = (f"{label}h" for label in pair.split())
+    three = f"{two[:-1]}s"
 
     def show(*cards: tuple[str, int, int], pictures: int = 1) -> None:
         theirs = (f"{label}{'p' if x >= 393 and y > 290 else 'o'}@{x},{y}~" for label, x, y in cards)
-        table.show(f"{ROUND} {' '.join(theirs)}", pictures=pictures)
+        table.show(f"{ROUND} 7o@100,300~ 9o@130,300~ 3o@660,300~ {' '.join(theirs)}", pictures=pictures)
 
     show((one, 300, 300), (two, 418, 300), pictures=10)
     if covered:  # by the new one, while that flies over it
-        show((one, 285, 300), (two, 376, 271))
+        show((one, 285, 300), (three, 376, 271))
     else:
-        show((one, 285, 300), (two, 418, 300), (two, 470, 231))
-    show((one, 285, 300), (two, 310, 300), (two, lands, 300))
-    show((one, 281, 300), (two, 305, 300), (two, 403, 300), ("5", 459, 286))
-    show((one, 281, 300), (two, 305, 300), (two, 403, 300), ("5", 431, 300), pictures=4)
-    assert counts(table.events, Zone.OTHER) == sorted((one, two, two, "5"))
+        show((one, 285, 300), (two, 418, 300), (three, 470, 231))
+    show((one, 285, 300), (two, 310, 300), (three, lands, 300))
+    show((one, 281, 300), (two, 305, 300), (three, 403, 300), ("5", 459, 286))
+    show((one, 281, 300), (two, 305, 300), (three, 403, 300), ("5", fourth, 300), pictures=4)
+    assert counts(table.events, Zone.OTHER) == sorted(["7", "9", "3", *pair.split(), two[:-1], "5"])
 
 
 def test_the_second_card_of_a_pair_is_found_beside_the_first_even_after_the_third_was_counted():
@@ -262,6 +264,7 @@ def test_the_second_card_of_a_pair_is_found_beside_the_first_even_after_the_thir
         ("2o@300,300~", "Qo@328,330~"),  # a step to the right and down
         ("2o@300,270~", "Qo@328,270~"),  # in another row
         ("2o@300,300~", "Qo@300,328~"),  # one below the other
+        ("2o@300,300~", "Qo@200,300~"),  # the player farther to the left
     ],
 )
 def test_another_players_new_card_is_not_taken_for_his_neighbours(before, new):

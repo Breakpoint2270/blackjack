@@ -209,7 +209,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   a second later was dealt. Nothing waits if the suit is surely another one, if the card lies on a hand that has stayed,
   or as soon as one comes that cannot be an old card. Cards that lie face up elsewhere for longer than a second, such
   as on a discard pile, can still be counted again. A message such as "You win!" may cover some of them until they
-  leave. They count as just lost from sight then, not as lost long ago.
+  leave. They count as just lost from sight then, not as lost long ago. The same goes for cards of which too little shows
+  to read them, as long as that little is still there. And equal cards that pass each other on the way are told apart
+  again as soon as their suits can be seen.
 * **Where a card comes from tells whether it is new.** A card is followed from one picture to the next while it flies.
   No card of a hand leaves its row and comes back to it, so one that comes from elsewhere is a new one. Before, a 2 that
   flew into a hand was sometimes taken for the 2 that lay covered there, and it was never counted.
@@ -227,6 +229,16 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Two cards read for certain are two cards.** A fan with no room left closes up so far that the next card lies exactly
   where the last one lay. It was taken for a misreading of that one. But no card changes its rank, so if both were read
   beyond doubt, the second one is new.
+* **A hand of seven is known by its last card alone.** At your trainer's table a hand lies closer together with every
+  card, and from the seventh on only the last number can be read. Each new one comes to lie exactly on the last. Without
+  animation, or on a slow computer, nothing that was known of the hand could be seen any more from one picture to the
+  next. That looked like a new round, and everything on the table was counted again. Now the app remembers which cards
+  had to give way, and what lies at the end of a hand, or further right, belongs to that hand.
+* **Nobody deals a card between two others.** At your trainer's table the first two cards of another player lie side by
+  side. When the third one comes, the second is pushed close to the first, much farther than a card moves otherwise, and
+  the third one lands where the second lay. On a slow computer all of that happens from one picture to the next, and the
+  second card was counted twice. Now what turns up close beside the first is the second one, whatever lies at its old
+  place.
 * **What something lies on is still there, what had gone before is not.** A card that flies over an equal one hides it
   for a picture or two, and what shows there again is the one that lay there. But when the cards leave the table one
   behind the other, they also fly over places from which others have gone. Those are not under anything.
@@ -728,6 +740,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   last 14 in which something happened. If they take more than 16 MB, the oldest are left out, and the file can still be
   attached to a message. What was read in them is always there.
 * **Your user name is taken out of the texts,** as it is part of the path of every file that the log speaks of.
+* **A damaged file is put aside, not lost.** If a file of the app cannot be read, it gets another name, and the app goes
+  on without it. Such a file is now read as a whole before it is opened, because Windows lets nobody rename a file that
+  is still open. This came out only when the tests ran on Windows.
 * **One can go back to version 1.4.** It refuses a settings file with anything in it that it does not know, and then uses
   the usual settings: 8 decks instead of six, no table and the balance of the first day. So what is new since 1.5 is
   written into a second file (`settings-since-1.5.json`), and what cannot be read in that one is left out.

@@ -24,7 +24,15 @@ from blackjack_coach.app.coach import Coach, Retrain, on_screen
 from blackjack_coach.app.eyes import Sighting, Snapshot
 from blackjack_coach.app.voice import Voice
 from blackjack_coach.app.workers import Refusal
-from blackjack_coach.config import AppConfig, BettingConfig, LearningConfig, UiConfig, VisionConfig, load
+from blackjack_coach.config import (
+    AppConfig,
+    BettingConfig,
+    LearningConfig,
+    UiConfig,
+    VisionConfig,
+    load,
+    save,
+)
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
@@ -1152,6 +1160,91 @@ def test_put_on_the_cards_it_stays_there_when_the_table_moves_a_little(play):
     assert panel.pos() == QPoint(300, 20)
 
 
+#: My cards are in the middle, and there is room for others at both sides.
+AMONG_OTHERS = Calibration(Rect(0, 0, 700, 500), (0.35, 0.1, 0.6, 0.35), (0.35, 0.55, 0.6, 0.95))
+
+
+def among_others(**ui) -> AppConfig:
+    return AppConfig(ui=UiConfig(**ui), vision=VisionConfig(calibration=AMONG_OTHERS))
+
+
+def somebody_elses(card_id: int = 3, place: Rect = Rect(100, 300, 14, 20)) -> CardSeen:  # noqa: B008
+    return seen(card_id, "5", Zone.OTHER, place=place)
+
+
+def test_it_is_said_that_the_panel_may_hide_cards_of_other_players(play):
+    """They cannot be counted then. On a small screen there is no better place for it."""
+    player = play(among_others(panel_pos=(450, 10), compact_pos=(450, 10)), Mode.SCREEN)
+    assert player.sees(seen(1, "K"), seen(2, "7", Zone.DEALER)).status == "", "nobody else plays, it seems"
+    state = player.sees(somebody_elses())
+    assert (state.level, state.status) == (
+        Level.WARN,
+        "The panel may hide cards of other players. Move it, or make it small with the arrow at its top.",
+    )
+    assert player.do(AppCommand.COMPACT).status == "", "it ends above them"
+    player.coach.panel.move(450, 200)
+    assert (
+        player.settled().status == "One of my windows may hide cards of other players. Please move it aside."
+    )
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "says_so"),
+    [
+        (690, 240, False),
+        (670, 240, False),
+        (660, 240, True),
+        (440, 240, True),
+        (415, 240, True),
+        (-50, 240, True),
+        (-240, 240, True),
+        (-280, 240, False),
+        (440, 60, False),
+        (440, 80, True),
+        (440, 305, True),
+        (440, 315, False),
+    ],
+)
+def test_the_rim_of_the_table_and_other_rows_are_no_places_of_others(play, x, y, says_so):
+    player = play(among_others(compact=True, compact_pos=(10, 520)), Mode.SCREEN)
+    player.sees(somebody_elses())
+    assert player.states[-1].status == ""
+    player.coach.panel.move(x, y)
+    assert ("cards of other players" in player.settled().status) is says_so
+
+
+def test_all_rows_in_which_others_have_cards_are_known(play):
+    """Who sits farther out often has cards that lie higher."""
+    player = play(among_others(compact=True, compact_pos=(450, 5)), Mode.SCREEN)
+    assert player.sees(somebody_elses()).status == ""
+    assert "other players" in player.sees(somebody_elses(4, Rect(20, 180, 14, 20))).status
+    assert "other players" in player.sees(somebody_elses(5)).status
+
+
+def test_a_report_that_may_hide_cards_of_others_is_mentioned_as_long_as_it_is_open(play):
+    player = play(among_others(compact=True, compact_pos=(10, 520)), Mode.SCREEN)
+    player.do(AppCommand.REPORT)
+    player.coach.report.move(450, 20)
+    state = player.sees(somebody_elses())
+    assert state.status == "One of my windows may hide cards of other players. Please move it aside."
+    player.coach.report.close()
+    player.qtbot.waitUntil(lambda: player.settled().status == "", timeout=3000)
+
+
+@pytest.mark.parametrize("what", ["another shoe", "another table"])
+def test_who_was_there_may_have_gone(play, what):
+    player = play(among_others(panel_pos=(450, 10)), Mode.SCREEN, choose_table=lambda panel: AMONG_OTHERS)
+    assert "other players" in player.sees(somebody_elses()).status
+    if what == "another shoe":
+        player.sees(NewRound(9.0))
+        player.do(Shuffle())
+    else:
+        player.do(AppCommand.CALIBRATE)
+        player.coach.panel.move(450, 10)
+    assert "other players" not in player.settled().status
+    assert "other players" in player.sees(somebody_elses(4)).status
+
+
 def test_where_the_user_puts_it_it_stays(play):
     player = play(AppConfig(vision=VisionConfig(calibration=UNDER_THE_PANEL)), Mode.SCREEN)
     player.coach.panel.move(450, 30)
@@ -1352,10 +1445,117 @@ def test_another_bankroll_in_the_settings_starts_the_balance_afresh(play):
     assert player.settled().balance == 3_000
 
 
-def test_an_unreadable_balance_file_is_the_same_as_none(play, home):
-    paths.bankroll_file().write_text("{half a")
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{half a",
+        b"",
+        bytes(90),
+        b"[]",
+        b"{}",
+        b'{"balance": "much", "bankroll": 10000, "last": null}',
+        b"[" * 200_000,
+    ],
+)
+def test_it_is_said_that_the_balance_was_lost(play, home, content):
+    """The file is damaged, for example because the computer went off. Bets are sized from the balance."""
+    paths.bankroll_file().write_bytes(content)
+    state = play().states[-1]
 
-    assert play().states[-1].balance == 10_000
+    assert state.balance == 10_000
+    assert (state.level, state.status) == (Level.WARN, coach_module._BALANCE_LOST)
+
+
+def test_a_message_waits_until_the_maths_is_ready(play, monkeypatch):
+    """The first start after an update takes longer than any message stays."""
+    now = [1000.0]
+    monkeypatch.setattr(coach_module.time, "monotonic", lambda: now[0])
+    player = play()
+
+    def shown_after(seconds: float) -> tuple[Level, str]:
+        now[0] += seconds
+        player.coach._tick()
+        QApplication.processEvents()
+        return player.states[-1].level, player.states[-1].status
+
+    player.coach.brain.ready = False
+    player.coach.notice("The old file is settings.broken.json.", Level.WARN)
+    assert {shown_after(1.0)[0] for _ in range(60)} == {Level.BUSY}
+    player.coach.brain.ready = True
+    assert shown_after(0.5) == (Level.WARN, "The old file is settings.broken.json.")
+    assert shown_after(60.0) == (Level.OK, "")
+
+
+def test_nothing_is_said_about_the_balance_when_all_is_well(play):
+    player = play()
+    assert player.states[-1].status == ""
+    player.do(*A_WIN, StartNewRound())
+    player.coach.close()
+    again = play().states[-1]
+    assert again.balance == 10_010 and again.status == ""
+
+
+def saved(**kept) -> bytes:
+    """The balance on file."""
+    content = {"balance": 437.5, "bankroll": 500.0, "last": None, "right_first": False} | kept
+    paths.bankroll_file().write_text(json.dumps(content))
+    return paths.bankroll_file().read_bytes()
+
+
+def test_a_balance_that_cannot_be_read_now_is_not_written_over(play, home, held):
+    before = saved()
+    held.names = {"bankroll.json"}
+    player = play(AppConfig(betting=BettingConfig(bankroll=500.0)))
+    state = player.states[-1]
+    assert (state.level, state.status, state.balance) == (Level.WARN, coach_module._BALANCE_HELD, 500)
+    held.names = set()
+    player.do(*A_WIN, StartNewRound())
+    player.coach.close()
+    assert paths.bankroll_file().read_bytes() == before
+
+
+def test_a_balance_that_the_user_has_set_right_is_saved_in_any_case(play, home, held):
+    saved()
+    held.names = {"bankroll.json"}
+    player = play(AppConfig(betting=BettingConfig(bankroll=500.0)), ask_amount=told(437.5))
+    held.names = set()
+    state = player.do(AppCommand.CORRECT_BALANCE)
+    assert state.status == "" and state.balance == 437.5
+    player.do(*A_WIN, StartNewRound())
+    player.files_written()
+    assert json.loads(paths.bankroll_file().read_text())["balance"] == 447.5
+
+
+def test_nothing_is_saved_over_settings_that_could_not_be_read(play, home):
+    """All there is to save are the usual ones, and the balance would go with them."""
+    save(AppConfig(rules=Rules(decks=2)), paths.config_file())
+    before = {file: file.read_bytes() for file in home.glob("*.json")} | {paths.bankroll_file(): saved()}
+    player = play(settings_held=True, ask_amount=told(437.5))
+    state = player.states[-1]
+    assert (state.level, state.status) == (Level.WARN, coach_module._SETTINGS_HELD)
+    player.coach.apply(replace(player.coach.config, rules=Rules(decks=6)))
+    player.do(*A_WIN, StartNewRound(), AppCommand.COMPACT, AppCommand.CORRECT_BALANCE)
+    assert player.states[-1].status == coach_module._SETTINGS_HELD
+    player.coach.close()
+    assert {file: file.read_bytes() for file in home.glob("*.json")} == before
+
+
+def test_the_look_of_the_table_stays_with_settings_that_could_not_be_read(play, home):
+    paths.table_file().write_bytes(before := a_look().as_png())
+    player = play(settings_held=True, choose_table=lambda panel: ELSEWHERE)
+    player.do(AppCommand.CALIBRATE)
+    player.eyes.look = a_look(120)
+    player.coach.close()
+    assert paths.table_file().read_bytes() == before
+
+
+def test_another_bankroll_in_the_settings_is_an_answer_too(play, home):
+    """Nothing more is said about a balance that was lost."""
+    paths.bankroll_file().write_bytes(b"")
+    player = play()
+    config = player.coach.config
+    player.coach.apply(replace(config, betting=replace(config.betting, bankroll=3_000.0)))
+    assert player.settled().status == ""
 
 
 def test_a_round_left_on_the_table_is_not_counted_again_after_a_restart(play):

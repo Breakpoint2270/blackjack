@@ -20,6 +20,7 @@ import numpy as np
 from ..config import VisionConfig
 from ..interfaces import (
     Calibration,
+    CardSeen,
     DetectedCard,
     FrameObservation,
     RankModel,
@@ -65,8 +66,11 @@ class TableWatcher:
         self, calibration: Calibration, vision: VisionConfig, model: RankModel | None = None
     ) -> None:
         damaged: list[Path] = []
+        held: list[Path] = []
         self._calibration = calibration
-        self._reader = CardReader(calibration, load_rank_model(damaged=damaged) if model is None else model)
+        if model is None:
+            model = load_rank_model(damaged=damaged, held=held)
+        self._reader = CardReader(calibration, model)
         self._tracker = Tracker(vision)
         self._shuffles = ShuffleSpotter()
         self._totals = Totals()
@@ -76,6 +80,10 @@ class TableWatcher:
             self.complaints += (f"{damaged[0].name} is damaged. Please retrain the card recognition again.",)
         if self._shuffles.damaged:
             self.complaints += (f"{self._shuffles.damaged[0].name}, the look of a shuffle, is damaged.",)
+        for path in (*held, *self._shuffles.held):
+            self.complaints += (
+                f"{path.name} cannot be read now, so I go on without it. Please start me again.",
+            )
         self._frame: np.ndarray | None = None
         self._observation: FrameObservation | None = None
         #: For cards that are not found, and by the number that Python gives them: whether a part of them can be seen in
@@ -167,7 +175,9 @@ class TableWatcher:
                     self._tracker.shuffled()
         playing = self._tracker.stage is Stage.PLAYING
         for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing, busy=busy):
-            events += [*self._tracker.compare(total), total]
+            settled = self._tracker.compare(total)
+            missed = (e.card_id for e in settled if isinstance(e, CardSeen))  # it is the total with these
+            events += [*settled, replace(total, cards=(*total.cards, *missed))]
         self._observation = observation
         return events
 

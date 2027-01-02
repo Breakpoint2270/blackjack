@@ -1227,6 +1227,7 @@ class Tracker:
                 patch=card.latest.patch,
                 picture=card.latest.picture,
                 turned=card.latest.turned,
+                place=card.latest.box,
             ),
         ]
 
@@ -2786,6 +2787,7 @@ class Tracker:
             patch=clearest.patch,
             picture=clearest.picture,
             turned=card.latest.turned,
+            place=card.latest.box,
         )
 
     def _tell_apart(self, new: _Card, alike: Alike | None) -> None:

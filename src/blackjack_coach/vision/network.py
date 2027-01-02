@@ -22,6 +22,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .. import paths
+
 #: Edge directions, and the size in pixels of the fields in which their strength is averaged.
 _DIRECTIONS = 8
 _FIELD = 4
@@ -134,10 +136,12 @@ def save(network: Network, path: Path, kind: str) -> None:
 
 
 def load(path: Path, kind: str, labels: tuple[str, ...], size: tuple[int, int]) -> Network:
-    """Read a network of this kind. Raises ValueError if the file holds something else."""
+    """Read a network of this kind. Raises ValueError if the file holds something else, and PermissionError if another
+    program holds it.
+    """
     try:
         # Read as a whole first: numpy leaves a damaged file open, and then Windows would not let anybody move it.
-        with np.load(io.BytesIO(Path(path).read_bytes()), allow_pickle=False) as saved:
+        with np.load(io.BytesIO(paths.read_file(Path(path))), allow_pickle=False) as saved:
             if "format" not in saved or str(saved["format"]) != kind:
                 raise ValueError("it was not written by this version of Blackjack Coach")
             network = Network(
@@ -149,6 +153,8 @@ def load(path: Path, kind: str, labels: tuple[str, ...], size: tuple[int, int]) 
                 out_offset=saved["out_offset"],
                 temperature=float(saved["temperature"]),
             )
+    except PermissionError:
+        raise
     except Exception as error:  # what numpy raises depends on which byte is damaged
         raise ValueError(f"{path} cannot be used: {error}") from error
     numbers = (network.into, network.into_offset, network.out, network.out_offset)

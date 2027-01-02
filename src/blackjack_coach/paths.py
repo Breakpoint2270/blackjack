@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import os
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import platformdirs
+
+#: So long, in seconds, a file may be held by another program before that is a problem, and so often it is tried.
+_PATIENCE, _AGAIN = 1.0, 0.05
 
 
 def home() -> Path:
@@ -92,6 +97,24 @@ def desktop() -> Path | None:
         return None
 
 
+def patiently[T](job: Callable[[], T]) -> T:
+    """Do something with a file, and give what it gives. Windows refuses it with a ``PermissionError`` as long as another
+    program holds the file: one that looks for viruses, makes copies, or keeps a folder online.
+    """
+    until = time.monotonic() + _PATIENCE
+    while True:
+        try:
+            return job()
+        except PermissionError:
+            if time.monotonic() > until:
+                raise
+        time.sleep(_AGAIN)
+
+
+def read_file(path: Path) -> bytes:
+    return patiently(path.read_bytes)
+
+
 def replace_file(path: Path, content: str | bytes) -> None:
     """All of it or nothing, also when the computer goes off in the middle."""
     fresh = path.with_suffix(".new")
@@ -99,4 +122,4 @@ def replace_file(path: Path, content: str | bytes) -> None:
         fresh.write_bytes(content)
     else:
         fresh.write_text(content, encoding="utf-8")
-    fresh.replace(path)
+    patiently(lambda: fresh.replace(path))

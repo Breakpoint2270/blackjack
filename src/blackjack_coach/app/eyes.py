@@ -79,9 +79,7 @@ _FAILED = "Card recognition failed. Details are in the log file."
 _OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
-_ANOTHER_TABLE = (
-    "Another table lies where yours was. I am not counting it. If it is yours, choose it again in the menu."
-)
+_ANOTHER_TABLE = "Another table lies where yours was. I am not counting it. If it is yours, choose it again."
 #: Another table has gone when there have been no cards on it for so many seconds. It may be between two rounds.
 _GONE_FOR = 8.0
 #: After so many seconds out of sight there may be another round on the table.

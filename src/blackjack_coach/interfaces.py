@@ -450,6 +450,8 @@ class CardSeen:
     picture: np.ndarray | None = field(default=None, compare=False, repr=False)
     #: The card lies on its side, as the card of a double does at some tables.
     turned: bool = False
+    #: Where its rank was read, in pixels of the region. For where things are on the screen, not for the game.
+    place: Rect | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

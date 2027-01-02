@@ -141,6 +141,14 @@ def test_a_card_is_reported_once_after_three_equal_pictures():
     assert table.seconds(5, "7p@500,400") == []
 
 
+def test_a_card_says_where_it_lies():
+    seen = Table().show("7p@500,400 9d@500,100", pictures=4)
+    assert {e.label: e.place for e in seen if isinstance(e, CardSeen)} == {
+        "7": Rect(500, 400, 14, 20),
+        "9": Rect(500, 100, 14, 20),
+    }
+
+
 def test_the_number_of_pictures_is_a_setting():
     table = Table(confirm_frames=5)
     assert table.show("7p@500,400", pictures=4) == []

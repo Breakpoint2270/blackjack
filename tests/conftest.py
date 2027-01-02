@@ -25,6 +25,10 @@ if sys.platform == "win32":  # the practice tables are drawn with the fonts of t
 from PySide6.QtCore import QEvent  # noqa: E402  (Qt reads the settings above)
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from blackjack_coach import paths  # noqa: E402
+
+from .held import Held  # noqa: E402
+
 application = QApplication.instance() or QApplication(sys.argv[:1])
 
 if os.environ.get("PYTEST_XDIST_WORKER"):
@@ -35,6 +39,13 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
     import cv2
 
     cv2.setNumThreads(1)
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> Held:
+    """Give it the ``names`` of files. The app does not wait for them as long as it usually does."""
+    monkeypatch.setattr(paths, "_PATIENCE", 0.1)
+    return Held(monkeypatch)
 
 
 @pytest.fixture(scope="module", autouse=True)

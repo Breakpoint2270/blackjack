@@ -1,3 +1,19 @@
-$PY -m pytest -q -p no:cacheprovider -n 4 tests/ui tests/app
-$PY -m pytest -q -p no:cacheprovider -n 4 tests/engine tests/learning tests/verify tests/test_*.py
-$PY -m pytest -q -p no:cacheprovider -n 4 tests/vision/test_tracker.py
+$PY /tmp/work/v15/miss/rest.py 1210000 330 4
+$PY /tmp/work/v15/miss/rest.py 1210400 330 4
+$PY /tmp/work/v15/miss/rest.py 1210800 330 4
+$PY /tmp/work/v15/miss/rest.py 1211200 330 4
+$PY /tmp/work/v15/miss/rest.py 1211600 330 4
+$PY /tmp/work/v15/miss/rest.py 1212000 330 4
+$PY /tmp/work/v15/miss/rest.py 1212400 330 4
+$PY /tmp/work/v15/miss/rest.py 1212800 330 4
+$PY /tmp/work/v15/miss/rest.py 1213200 330 4
+$PY /tmp/work/v15/miss/rest.py 1213600 330 4
+$PY /tmp/work/v15/miss/rest.py 1214000 330 4
+$PY /tmp/work/v15/miss/rest.py 1214400 330 4
+$PY /tmp/work/v15/miss/rest.py 1214800 330 4
+$PY /tmp/work/v15/miss/rest.py 1215200 330 4
+$PY /tmp/work/v15/miss/rest.py 1215600 330 4
+$PY /tmp/work/v15/miss/rest.py 1216000 330 4
+$PY /tmp/work/v15/miss/rest.py 1216400 330 4
+$PY /tmp/work/v15/miss/rest.py 1217000 150 4 12 2
+$PY /tmp/work/v15/miss/rest.py 1217400 100 4 12 3

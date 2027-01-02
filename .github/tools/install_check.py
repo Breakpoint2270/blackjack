@@ -430,7 +430,8 @@ def updates():
     source = download("1.8.0") if not (DOWNLOADS / "1.8.0").exists() else DOWNLOADS / "1.8.0" / "blackjack-main"
     done = installer(source / "install.py", text="\n\n")
     check("installed again", done.returncode == 0 and python_of("1.8.0-2").exists())
-    check("and now the oldest ones have gone", versions() == ["1.8.0", "1.8.0-2"], versions())
+    # The way back leads to another version, not to the same one.
+    check("and only this one and the version before are left", versions() == ["1.7.0", "1.8.0-2"], versions())
     time.sleep(10)
     check("and started", process() != 0)
     show("installed-again", python_of("1.8.0-2"))

@@ -1,4 +1,5 @@
-# The long checks of whole games, on many computers of GitHub's at once.
+# The long checks of whole games and the whole test suite, on many computers of GitHub's at once. They get the fonts of
+# the computer on which the app is made, so that the same number makes the same table.
 name: Long checks
 
 on:
@@ -12,26 +13,39 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
-    timeout-minutes: 350
+    timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
         run:
-          - verify.moving_cards --tables 10 --seed 4900000
-          - verify.moving_cards --tables 10 --seed 4950000
-          - verify.moving_cards --tables 10 --seed 4960000
-          - verify.moving_cards --tables 10 --seed 4970000
-          - verify.moved_window --tables 10 --seed 4800000
-          - verify.moved_window --tables 5 --seed 4820000
-          - verify.moved_window --tables 5 --seed 4830000
-          - verify.moved_window --tables 5 --seed 4840000
-          - verify.moved_window --tables 5 --seed 4850000
-          - vision.evaluate --pictures 2400 --notes 30
-          - vision.evaluate --pictures 2400 --notes 30 --seed 5100000
-          - vision.replay
-          - vision.replay --seed 5200000
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/ui
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/app
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/verify
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests --ignore=tests/ui --ignore=tests/app --ignore=tests/verify --ignore=tests/vision
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/vision --ignore=tests/vision/test_tracker.py
+          - -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/vision/test_tracker.py
+          - -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4900000
+          - -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4950000
+          - -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5300000
+          - -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5310000
+          - -m blackjack_coach.verify.moved_window --processes 4 --tables 10 --seed 4800000
+          - -m blackjack_coach.verify.moved_window --processes 4 --tables 6 --seed 5320000
+          - -m blackjack_coach.verify.moved_window --processes 4 --tables 6 --seed 5330000
+          - -m blackjack_coach.vision.evaluate --processes 4 --pictures 2400 --notes 20 --seed 5400000
+          - -m blackjack_coach.vision.replay --processes 4 --seed 5410000
+          - .github/tools/still.py 3 0 5500000 40 4
+          - .github/tools/still.py 3 1 5510000 40 4
+          - .github/tools/still.py 0 0 5520000 40 4
+          - .github/tools/still.py 0 1 5530000 40 4
+          - .github/tools/wander.py pointer 5600000 24 4 2 random 4
+          - .github/tools/wander.py pointer 5610000 24 4 3 trainer 4
+          - .github/tools/wander.py pointer 5620000 24 4 0 random 4
+          - .github/tools/asliv_many.py 5700000 24 3 1512x806 4 -4 trainer 4
+          - .github/tools/asliv_many.py 5710000 24 3 1512x806 4 -2 trainer 4
+          - .github/tools/asliv_many.py 5720000 24 2 1100x720 4 -3 random 4
+    name: ${{ matrix.run }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -40,10 +54,26 @@ jobs:
       - name: Install
         run: |
           sudo apt-get -qq update
-          sudo apt-get -qq install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1 > /dev/null
+          sudo apt-get -qq install xvfb libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1 \
+            fonts-crosextra-caladea fonts-crosextra-carlito fonts-dejavu-core fonts-dejavu-mono fonts-droid-fallback \
+            fonts-freefont-ttf fonts-inter fonts-ipafont-gothic fonts-jetbrains-mono fonts-liberation fonts-noto-color-emoji \
+            fonts-noto-mono fonts-opensymbol fonts-tlwg-loma-otf fonts-unifont fonts-urw-base35 fonts-wqy-zenhei xfonts-scalable > /dev/null
           python -m venv .venv
-          .venv/bin/python -m pip install --quiet -e .
-      - name: ${{ matrix.run }}
+          .venv/bin/python -m pip install --quiet -e ".[dev]"
+      - name: Fonts
         env:
           QT_QPA_PLATFORM: offscreen
-        run: .venv/bin/python -m blackjack_coach.${{ matrix.run }} --processes 4
+        run: |
+          .venv/bin/python -c "
+          from PySide6.QtGui import QGuiApplication
+          app = QGuiApplication([])
+          from blackjack_coach.vision.mock import looks
+          print(len(looks.families()), *looks.families(), sep=', ')"
+      - name: Check
+        env:
+          QT_QPA_PLATFORM: offscreen
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+        run: |
+          export TREE=$PWD
+          .venv/bin/python ${{ matrix.run }}

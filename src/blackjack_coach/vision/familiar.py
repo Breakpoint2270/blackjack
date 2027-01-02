@@ -323,11 +323,13 @@ class Familiar:
             if odds[n].max() == 0:
                 break
             down = _visible(x, box, known)
-            if not _is_corner(dark, x, y, box, paper, down) or not _stands_free(dark, x, box, paper):
-                continue
-            if starts_a_word(dark, box, _INK * paper):  # a window has straight edges, too
-                continue
-            if not on_white(frame, np.array([[box.x, box.y, box.w, box.h]]), np.array([paper]))[0]:
+            if (
+                not _is_corner(dark, x, y, box, paper, down)
+                or not _stands_free(dark, x, box, paper)
+                or starts_a_word(dark, box, _INK * paper)  # a window has straight edges, too
+                or not on_white(frame, np.array([[box.x, box.y, box.w, box.h]]), np.array([paper]))[0]
+            ):
+                odds[n] = 0  # what cannot be a rank is no rival of the next best reading either
                 continue
             # What is likely is what was read, unless another rank fits about as well.
             rivals = odds[heights >= 0.87 * box.h].max(axis=0)

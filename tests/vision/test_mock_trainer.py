@@ -3,11 +3,13 @@
 The numbers are those of the trainer's own page script (CSS pixels, desktop width).
 """
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
 
-from blackjack_coach.interfaces import Action, Calibration, Rect, Rules, Zone
+from blackjack_coach.interfaces import Action, Calibration, Rect, Rules, SurrenderRule, Zone
 from blackjack_coach.vision.mock import game as g
 from blackjack_coach.vision.mock import trainer
 from blackjack_coach.vision.mock.looks import themed_look
@@ -68,10 +70,17 @@ def test_the_seats_move_out_when_my_hands_need_room():
     assert trainer.seat_gap([(1, None), (2, None)]) == 360
 
 
-def scene_of(seed, policy, seats=2, **kwargs):
+def scene_of(seed, policy, seats=2, *, rules=RULES, decision_delay=0.5, **kwargs):
     look = themed_look("trainer", seed=seed, seats=seats)
     return mock_scene(
-        seed, look=look, seats=seats, rules=RULES, size=SIZE, policy=policy, decision_delay=0.5, **kwargs
+        seed,
+        look=look,
+        seats=seats,
+        rules=rules,
+        size=SIZE,
+        policy=policy,
+        decision_delay=decision_delay,
+        **kwargs,
     )
 
 
@@ -262,6 +271,23 @@ def test_a_rank_ends_where_blank_paper_goes_right_across(light):
                     assert near[0].box.h == pytest.approx(high, rel=0.15)
                     sevens += card.label == "7" and card.clear < 1
     assert sevens > 5
+
+
+def test_a_card_whose_margin_lies_under_another_players_card_is_read_as_what_it_is():
+    """Four split hands need so much room that the left one lies partly under the cards of the player beside me. The
+    left part of its 9 looks like a Q. That reading was thrown out, and the whole 9 was found, but called a Q."""
+    rules = replace(
+        RULES, hit_soft_17=True, surrender=SurrenderRule.LATE, penetration=0.75, max_split_hands=4
+    )
+    scene = scene_of(71000, g.basic_strategy, seats=3, rules=rules, decision_delay=1.0)
+    reader = reader_of(scene)
+    for t in (3.0, 27.8):
+        scene.timeline.advance(t)
+        seen = reader.observe(scene.frame(t), t).cards
+    mine = [card for card in scene.cards_at(t) if card.zone is Zone.PLAYER and card.resting]
+    assert sorted(card.label for card in mine) == ["10", "3", "9", "9", "9", "9"]
+    for card in mine:
+        assert [c.label for c in seen if overlap(c.box, card.rank) > 0.5] == [card.label], card.rank
 
 
 def test_upright_cards_are_never_taken_for_cards_on_their_side():

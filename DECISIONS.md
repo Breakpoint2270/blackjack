@@ -399,6 +399,12 @@ cards, because near zero the difference comes from which cards are left, not fro
   yours, and was counted once more. So if a rank is found both with and without what is below it, and there is blank paper
   in between, it is taken without. At 60 darkened copies of your trainer's table, 20 of 2,254 cards looked too high
   before, and none does now.
+* **A reading that was thrown out has no say.** When you split to four hands at your trainer's table, the cards of the
+  player beside you cover the left margin of your first card. There the app looks for the rank in many places and sizes.
+  The left half of a 9 looked like a Q. That reading was thrown out, because a rank has blank paper on its right or
+  below it, and the whole 9 was found. But the Q still had its say about the name. So the 9 was called a Q, and
+  that was counted as a new card. Now only what can be a rank is compared. The 48,489 cards of 36 other games are all
+  read as before.
 * **What is read right where a known card lies is that card.** Whose a card is was told by the size of its rank alone.
   But the mouse pointer can join a rank with its suit, and something can cover a part of it. Then a small card of
   another player looked as large as yours, or yours as small as his. The same happened to cards beside the boxes that

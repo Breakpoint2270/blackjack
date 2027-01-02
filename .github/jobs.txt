@@ -1,6 +1,3 @@
-$PY .github/tools/still.py 3 1 5590000 40 4
-$PY .github/tools/still.py 2 1 5520000 40 4
-$PY .github/tools/still.py 1 1 5530000 40 4
-$PY .github/tools/still.py 3 0 5500000 40 4
-$PY .github/tools/still.py 2 0 5540000 40 4
-$PY .github/tools/still.py 1 0 5560000 40 4
+$PY -m pytest -q -p no:cacheprovider -n 4 tests/ui tests/app
+$PY -m pytest -q -p no:cacheprovider -n 4 tests/engine tests/learning tests/verify tests/test_*.py
+$PY -m pytest -q -p no:cacheprovider -n 4 tests/vision/test_tracker.py

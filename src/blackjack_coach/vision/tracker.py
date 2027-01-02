@@ -1650,8 +1650,7 @@ class Tracker:
                 reading.missed += 1
         out_of_nowhere = []
         for card, before in zip(cards, self._read_before(cards), strict=True):
-            # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
-            if before is not None and before.pictures > 1 and self._was_pushed_aside(before, card):
+            if before is not None and self._was_pushed_aside(before, card):
                 before.go_on_at(card, t, self._confirm)
                 continue
             # Another one that was here a moment ago has made room, too. It has to come to rest again, but it does not

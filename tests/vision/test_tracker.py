@@ -3625,6 +3625,22 @@ def test_a_card_that_lands_while_the_last_one_is_covered_is_not_an_old_one_that_
     assert labels(events) == ["4"]
 
 
+@pytest.mark.parametrize("new", ["A", "3"])
+def test_a_card_that_can_be_seen_only_once_before_it_is_pushed_aside_counts(new):
+    """At 7 pictures a second it is the rule: the card lands, is pushed aside, and lies under the next one. In a quick
+    game it happens at 15, too. One that is still on its way goes on further than that, and not along its hand."""
+    table = Table(every=1 / 7)
+    table.show(f"{ROUND} 4o@300,300 2o@321,300", pictures=10)
+    for place in ("520,180", "348,296"):
+        table.show(f"{ROUND} 4o@300,300 2o@321,300 {new}o@{place}")
+    table.show(f"{ROUND} 4o@300,300 2o@321,300 {new}o@342,300")
+    table.show(f"{ROUND} 4o@284,300 2o@305,300 {new}o@326,300 Jo@560,190")
+    table.show(f"{ROUND} 4o@282,300 2o@303,300 {new}o@324,300 Jo@372,292")
+    table.show(f"{ROUND} 4o@282,300 2o@303,300 Jo@345,300", pictures=10)
+    assert labels(table.events)[-2:] == [new, "J"]
+    assert len(labels(table.events)) == 7
+
+
 def test_a_split_is_seen_when_the_card_that_moved_is_covered_while_its_next_card_is_counted():
     """The second card of the other hand flies over it. So the move is not sure before both next cards lie there."""
     table = Table()

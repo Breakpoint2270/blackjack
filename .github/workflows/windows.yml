@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           # One after the other on the real screen: side by side they would take the keyboard from each other.
-          - part: windows
+          - part: ui, on the screen
             what: tests/ui
             options: -n 0
             platform: windows
@@ -47,6 +47,18 @@ jobs:
             what: tests/vision --ignore=tests/vision/test_tracker.py --ignore=tests/vision/test_detection.py --ignore=tests/vision/test_recognition.py --ignore=tests/vision/test_sheets.py --ignore=tests/vision/test_pieces.py --ignore=tests/vision/test_numbers.py --ignore=tests/vision/test_ranks.py
             options: -n 4
             platform: offscreen
+          - part: tracker, drawn by Windows
+            what: tests/vision/test_tracker.py
+            options: -n 4
+            platform: windows
+          - part: reading, drawn by Windows
+            what: tests/vision/test_detection.py tests/vision/test_recognition.py tests/vision/test_sheets.py tests/vision/test_pieces.py tests/vision/test_numbers.py tests/vision/test_ranks.py
+            options: -n 4
+            platform: windows
+          - part: vision, drawn by Windows
+            what: tests/vision --ignore=tests/vision/test_tracker.py --ignore=tests/vision/test_detection.py --ignore=tests/vision/test_recognition.py --ignore=tests/vision/test_sheets.py --ignore=tests/vision/test_pieces.py --ignore=tests/vision/test_numbers.py --ignore=tests/vision/test_ranks.py
+            options: -n 4
+            platform: windows
     name: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7

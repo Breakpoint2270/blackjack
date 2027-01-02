@@ -85,6 +85,9 @@ def color(name: str) -> QColor:
 
 def apply_theme(app: QApplication) -> None:
     """Dark look for everything the widgets do not paint themselves: dialogs, menus, tooltips."""
+    from .icon import app_icon  # it needs the colours from here
+
+    app.setWindowIcon(app_icon())
     app.setStyle("Fusion")
     hints = app.styleHints()
     if hasattr(hints, "setColorScheme"):  # Qt 6.8; makes the title bars of dialogs dark as well

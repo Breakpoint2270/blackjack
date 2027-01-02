@@ -300,8 +300,8 @@ decisions stays as it was written, unless you [say what you did](#surrender-and-
 <img src="docs/images/total-question.png" width="300" align="right" alt="The table says 17. Your 10 and 2 make 12. Was a 5 missed? Keys: Add a 5, Leave it">
 
 Most tables print what a hand makes, such as **17**, **7/17** or **9+** for the dealer's open card. The app finds out by
-itself where yours prints it. That takes about four rounds. From then on it compares every total with the cards that it
-has counted:
+itself where yours prints it. That takes about four rounds. From then on it compares what the table prints with the cards
+that it has counted:
 
 * **If it is clear which card was read wrong,** the app puts it right and says so at the bottom of the panel: *The table
   says 13, so the 5 is a 3.*
@@ -582,14 +582,22 @@ that is not there, click it and pick **Not a card** (**Remove** for a card that 
 
 Did the panel get something wrong? Choose **···** → **Report a problem**, if you can while that round is still on the
 table. Write a few words, such as "the 3 was read as a 5", and press **OK**. The app then puts one file on your desktop,
-named `problem-` and the date. Attach that file where you tell about the problem. With it the whole game can be played
-again card by card, so that the cause can be found.
+named `problem-` and the date. If it may not write there, the file goes into the folder `problems` of the
+[data folder](#the-data-folder), and the panel says so. Attach that file where you tell about the problem. With it the
+whole game can be played again card by card, so that the cause can be found.
 
-In it are the last pictures of the part of the screen that you chose, what was read in them, what the panel showed,
-everything that has happened in the game since the start of the app, your settings, the end of the log and the small
-pictures of the cards that you corrected. The app sends it nowhere, and your user name is taken out of the texts. If
-there may have been something private on the chosen part of the screen, look into the file before you hand it on: it is an
-ordinary ZIP file.
+In it are:
+
+* the last pictures of the part of the screen that you chose, and what was read in them,
+* what the panel showed, and everything that has happened in the game since the start of the app,
+* your settings, and the end of the log,
+* the small pictures of the cards that you corrected, and the card reader that was trained with them, if there is one,
+* the versions of the app, of Python and of your system, how large your screens are, and where the windows of the app
+  stood.
+
+Your user name is taken out of the texts. The app sends the file nowhere. But if Windows keeps your desktop in OneDrive,
+it goes there like everything on that desktop. If there may have been something private on the chosen part of the screen,
+look into the file before you hand it on: it is an ordinary ZIP file.
 
 ### What else helps
 
@@ -607,9 +615,12 @@ ordinary ZIP file.
 | Windows says that it blocked part of the app | That is **Smart App Control**, which refuses files that it does not know. Version 1.0.1 and later no longer load the one that it refused on a tested PC. If it blocks another one, choose **···** → **Report a problem**. If the app does not start at all, send the file `logs/app.log` from the data folder. |
 | Something else | **···** → **Report a problem**, see above. |
 
-**The data folder** holds the settings, your balance, your corrections, the log of your decisions, the rounds of every
-session (in the folder `sessions`), a picture of the chosen part of your screen without cards (`table.png`) and the
-trained models. Delete it to start from scratch:
+### The data folder
+
+It holds the settings, your balance, your corrections, the log of your decisions, the rounds of every session (in the
+folder `sessions`), a picture of the chosen part of your screen without cards (`table.png`), the trained models, what the
+app has noted about its own work (in the folder `logs`), and the files about problems that could not go to the desktop
+(`problems`). Delete it to start from scratch:
 
 * Windows: `%LOCALAPPDATA%\BlackjackCoach`
 * Mac: `~/Library/Application Support/BlackjackCoach`

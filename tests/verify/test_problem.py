@@ -1,8 +1,10 @@
 """A file made by "Report a problem" is read again: its pictures, and the game in it."""
 
 import json
+import struct
 import typing
 import zipfile
+import zlib
 from dataclasses import fields, replace
 
 import pytest
@@ -169,27 +171,80 @@ def test_what_is_read_otherwise_now_is_pointed_out(capsys):
     assert "table-01.png, 2.0 s before: 5 5 : K" in out and "now read as 5 3 : K" in out
 
 
+def another(path, **instead):
+    """A good file with other contents under some names, or with nothing there."""
+    good = a_file(a_game(), (a_picture(("5s", 360, 290)),))
+    with zipfile.ZipFile(good) as file, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as made:
+        for name in file.namelist():
+            content = instead.get(name.partition(".")[0].replace("-", "_"), file.read(name))
+            if content is not None:
+                made.writestr(name, content)
+    return path
+
+
+def a_step(how, what) -> bytes:
+    return json.dumps({"t": 1, "how": how, "what": what}).encode()
+
+
+def a_huge_picture() -> bytes:
+    """A hundred bytes that say that they are a picture of 30,000 times 30,000 pixels."""
+    about = b"IHDR" + struct.pack(">IIBBBBB", 30_000, 30_000, 1, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + about + struct.pack(">I", zlib.crc32(about))
+
+
 @pytest.mark.parametrize(
-    "damage", ["no file", "no archive", "another archive", "a strange story", "too large"]
+    "instead",
+    [
+        {"settings": None},
+        {"settings": b'{"no such thing": 1}'},
+        {"panel": b"[" * 100_000 + b"]" * 100_000},
+        {"table_01": b"no picture"},
+        {"table_01": a_huge_picture()},
+        {"story": a_step("close", None)},
+        {"story": a_step("handle", 5)},
+        {"story": a_step("handle", {"is": "Rules"})},
+        {"story": a_step("handle", {"is": "AddCard", "value": "ace"})},
+        {"story": a_step("handle", {"is": "AddCard", "value": 1, "price": 2})},
+        {"story": a_step("handle", {"is": "HandsCleared", "hands": [[1, "two"]]})},
+        {"story": a_step("handle", {"is": "HandsCleared", "hands": 7})},
+        {"story": a_step("first_look", {"is": "AddCard", "value": 1})},
+        {"story": a_step("set_manual", "yes")},
+        {"story": a_step("begins", {"rules": {"is": "Rules"}, "manual": True, "x": 1})},
+        {"story": a_step("begins", {"rules": None, "manual": True})},
+        {"story": a_step("begins", None)},
+    ],
+    ids=lambda instead: " ".join(f"{name}: {content!r:.50}" for name, content in instead.items()),
 )
-def test_a_file_that_is_something_else_is_refused(tmp_path, capsys, monkeypatch, damage):
-    path = tmp_path / "x.zip"
-    if damage == "no archive":
-        path.write_bytes(b"hello")
-    elif damage != "no file":
-        good = a_file(a_game())
-        with zipfile.ZipFile(good) as file, zipfile.ZipFile(path, "w") as other:
-            for name in file.namelist():
-                content = file.read(name)
-                if damage == "another archive" and name == "settings.json":
-                    continue
-                if damage == "a strange story" and name == "story.jsonl":
-                    content = json.dumps({"t": 1, "how": "close", "what": None}).encode()
-                other.writestr(name, content)
-    if damage == "too large":
-        monkeypatch.setattr(tool, "_LARGEST", 10)
-    assert tool.main([str(path)]) == 2
-    assert capsys.readouterr().err.startswith("This is not a file that can be looked into: ")
+def test_a_file_that_is_something_else_is_refused(tmp_path, capsys, instead):
+    assert tool.main([str(another(tmp_path / "x.zip", **instead))]) == 2
+    out, err = capsys.readouterr()
+    assert err.startswith("This is not a file that can be looked into: ") and not out
+
+
+def test_what_is_no_archive_is_refused(tmp_path, capsys, monkeypatch):
+    nothing, text, large = tmp_path / "1.zip", tmp_path / "2.zip", another(tmp_path / "3.zip")
+    text.write_bytes(b"hello")
+    monkeypatch.setattr(tool, "_LARGEST", 10)
+    assert [tool.main([str(path)]) for path in (nothing, text, large)] == [2, 2, 2]
+
+
+def test_pictures_that_are_too_large_together_are_refused(tmp_path, capsys, monkeypatch):
+    """The same small picture can be named a thousand times."""
+    path = another(tmp_path / "x.zip")
+    assert tool.main([str(path)]) in (0, 1)
+    monkeypatch.setattr(tool, "_MOST_PIXELS", 2 * REGION.w * REGION.h)
+    with zipfile.ZipFile(path) as file:
+        read = json.loads(file.read("table.json"))
+    assert tool.main([str(another(tmp_path / "2.zip", table=json.dumps(2 * read)))]) in (0, 1)
+    assert tool.main([str(another(tmp_path / "3.zip", table=json.dumps(3 * read)))]) == 2
+
+
+def test_a_text_cannot_take_over_the_terminal(tmp_path, capsys):
+    """Whatever is no letter could change its title, fill the clipboard or hide a line."""
+    words = "\x1b]0;title\x07 hidden\x1b[2J\x9b8m\r and so on\nthe 5 was a 3 ♥\n"
+    tool.main([str(another(tmp_path / "x.zip", problem=words.encode()))])
+    out = capsys.readouterr().out
+    assert "the 5 was a 3 ♥\n" in out and not set(out) & set("\x1b\x07\x9b\r")
 
 
 def test_nothing_but_the_game_is_started_by_a_story():

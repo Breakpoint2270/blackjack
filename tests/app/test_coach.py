@@ -649,6 +649,14 @@ def test_it_is_said_when_a_total_has_put_a_card_right(watching):
     assert [c.label for c in state.hands[0].cards] == ["10", "3"]
 
 
+@pytest.mark.parametrize("command", [Undo(), CorrectCard(3, "6"), CorrectCard(3, None)])
+def test_it_is_said_no_longer_when_i_have_changed_that_card(watching, command):
+    watching.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5"))
+    state = watching.sees(CardRelabelled(3, "3", total="13"), HandTotal((1, 3), "13"))
+    assert "so the 5 is a 3" in state.status
+    assert "so the 5 is a 3" not in watching.do(command).status
+
+
 def test_nothing_is_said_when_a_total_agrees(watching):
     watching.sees(seen(1, "10"), seen(2, "9", Zone.DEALER), seen(3, "5", needs_confirmation=True))
     state = watching.sees(CardRelabelled(3, "5", total="15"), HandTotal((1, 3), "15"))
@@ -2588,6 +2596,21 @@ def test_a_move_that_could_not_be_judged_before_the_app_was_closed(play):
     assert PlayedRound(*row).moves == 0 and PlayedRound(*row).unjudged == 2
 
 
+def test_what_keeps_a_file_from_being_saved_is_said_in_words(play, monkeypatch):
+    """A path has no room on the panel, and the name of the user is in it. The log has all of it."""
+
+    def refuse(config):
+        raise PermissionError(
+            13, "Permission denied", r"C:\Users\Pat\AppData\Local\BlackjackCoach\config.json"
+        )
+
+    player = play()
+    monkeypatch.setattr(coach_module.settings, "save", refuse)
+    player.do(AppCommand.TEST_ME)
+    player.files_written()
+    assert player.settled().status == "The settings could not be saved: Permission denied"
+
+
 def test_rounds_that_cannot_be_written_down_are_mentioned(play, monkeypatch):
     def full(*_):
         raise OSError(28, "No space left on device")
@@ -2885,7 +2908,9 @@ def test_the_panel_says_where_the_file_is(play, qtbot):
     player.files_written()
     (path,) = paths.problems_dir().iterdir()
     QApplication.processEvents()
-    assert player.settled().status == f"Saved: {path}" and player.states[-1].level is Level.OK
+    state = player.settled()
+    assert state.status == f"Saved in the data folder, under problems: {path.name}"
+    assert state.level is Level.OK
 
 
 def test_the_panel_says_that_the_file_is_on_the_desktop(play, tmp_path, monkeypatch):

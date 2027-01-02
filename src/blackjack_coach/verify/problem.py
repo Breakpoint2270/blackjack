@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import struct
 import sys
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -20,7 +21,7 @@ from enum import Enum
 from functools import cache
 from pathlib import Path
 from types import NoneType, UnionType
-from typing import Any, get_args, get_origin, get_type_hints
+from typing import Any, TextIO, get_args, get_origin, get_type_hints
 
 import cv2
 import numpy as np
@@ -44,21 +45,26 @@ from ..interfaces import (
 from ..vision.ranks import built_in, load
 from ..vision.reader import CardReader
 
-#: So many bytes may be in such a file, unpacked.
-_LARGEST = 300_000_000
-#: What a story may hold, by its name.
-_KINDS = {
-    kind.__name__: kind
-    for kind in (*get_args(TableEvent.__value__), *get_args(UserCommand.__value__), AnswerIsDone, Rules)
+#: So many bytes may be in such a file, unpacked, and so many pixels in its pictures together. A small file can hold a
+#: picture that fills the memory.
+_LARGEST, _MOST_PIXELS = 300_000_000, 150_000_000
+#: What can happen in a game.
+_EVENTS = tuple(
+    kind
+    for kind in (*get_args(TableEvent.__value__), *get_args(UserCommand.__value__), AnswerIsDone)
     if kind is not AppCommand
-}
-#: And how it may be put into a game.
-_WAYS: Mapping[str, Callable[[GameSession, Any], None]] = {
-    "handle": GameSession.handle,
-    "first_look": GameSession.first_look,
-    "set_manual": GameSession.set_manual,
-    "set_rules": GameSession.set_rules,
-    "auto_target": lambda session, value: setattr(session, "auto_target", value),
+)
+#: What a story may hold, by its name.
+_KINDS = {kind.__name__: kind for kind in (*_EVENTS, Rules)}
+#: What a game begins with.
+_BEGINNING = {"rules": Rules, "manual": bool, "auto_target": bool, "right_first": bool}
+#: How something may be put into it, and what.
+_WAYS: Mapping[str, tuple[type | tuple[type, ...], Callable[[GameSession, Any], None]]] = {
+    "handle": (_EVENTS, GameSession.handle),
+    "first_look": (tuple, GameSession.first_look),
+    "set_manual": (bool, GameSession.set_manual),
+    "set_rules": (Rules, GameSession.set_rules),
+    "auto_target": (bool, lambda session, value: setattr(session, "auto_target", value)),
 }
 
 
@@ -95,11 +101,26 @@ def open_file(path: Path) -> Problem:
                 config=from_dict(json.loads(file.read("settings.json"))),
                 panel=json.loads(file.read("panel.json")),
                 story=tuple(map(as_told, file.read("story.jsonl").decode().splitlines())),
-                pictures=tuple(_picture(one, file.read(one["file"])) for one in read if one["file"]),
+                pictures=tuple(_pictures(file, [one for one in read if one["file"]])),
                 model=load(io.BytesIO(file.read(models[0]))) if models else built_in(),
             )
-    except (OSError, zipfile.BadZipFile, KeyError, TypeError, AttributeError, UnicodeDecodeError) as problem:
+    except (
+        Exception
+    ) as problem:  # there is no end to what can be wrong with a file that somebody has prepared
         raise ValueError(f"{type(problem).__name__}: {problem}") from problem
+
+
+def _pictures(file: zipfile.ZipFile, shots: Iterable[dict[str, Any]]) -> Iterator[Picture]:
+    room = _MOST_PIXELS
+    for shot in shots:
+        png = file.read(shot["file"])
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+            raise ValueError(f"{shot['file']} is not a picture")
+        width, height = struct.unpack(">II", png[16:24])
+        room -= width * height
+        if room < 0:
+            raise ValueError("the pictures are far too large")
+        yield _picture(shot, png)
 
 
 def _picture(read: dict[str, Any], png: bytes) -> Picture:
@@ -130,13 +151,20 @@ def as_told(line: str) -> Told:
     how, what = entry["how"], entry["what"]
     if how == "begins":
         what = {"manual": False, "auto_target": True, "right_first": False} | {
-            name: _made(value) for name, value in what.items()
+            name: _as(_BEGINNING[name], _made(value)) for name, value in what.items()
         }
     elif how in _WAYS:
-        what = _made(what)
+        what = _as(_WAYS[how][0], _made(what))
     else:
         raise ValueError(f"nothing is put into a game by {how!r}")
     return Told(float(entry["t"]), how, what)
+
+
+def _as(kind: type | tuple[type, ...], value: Any) -> Any:
+    """The value, if it is one of this kind."""
+    if not isinstance(value, kind):
+        raise TypeError(f"{value!r:.80} does not belong there")
+    return value
 
 
 def _made(value: Any) -> Any:
@@ -169,8 +197,10 @@ def _fitting(hint: Any, value: Any) -> Any:
     if get_origin(hint) is tuple:
         parts = get_args(hint)
         endless = parts[-1] is Ellipsis
-        return tuple(_fitting(parts[0] if endless else parts[n], one) for n, one in enumerate(value))
-    return hint(value) if issubclass(hint, Enum) else value
+        return tuple(
+            _fitting(parts[0] if endless else parts[n], one) for n, one in enumerate(_as(list, value))
+        )
+    return hint(value) if issubclass(hint, Enum) else _as((int, float) if hint is float else hint, value)
 
 
 def play_again(story: Iterable[Told]) -> Iterator[tuple[Told, GameSession]]:
@@ -186,7 +216,7 @@ def play_again(story: Iterable[Told]) -> Iterator[tuple[Told, GameSession]]:
             session = session or GameSession(
                 Rules(), manual=False
             )  # the beginning was too long ago to be kept
-            _WAYS[told.how](session, told.what)
+            _WAYS[told.how][1](session, told.what)
             session.hand_views(lambda query, rules=session.rules: _advice(query, rules))
         yield told, session
 
@@ -242,6 +272,11 @@ def _read_again(problem: Problem) -> Iterator[tuple[str, bool]]:
         yield (line, False) if now == picture.cards else (f"{line}, now read as {now}", True)
 
 
+def _say(text: str, to: TextIO | None = None) -> None:
+    """Without what is no letter: it could hide a line, or do more to the window that it is printed in."""
+    print("".join(c if c.isprintable() or c == "\n" else "\N{REPLACEMENT CHARACTER}" for c in text), file=to)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m blackjack_coach.verify.problem", description=__doc__)
     parser.add_argument("file", type=Path)
@@ -249,19 +284,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         problem = open_file(path)
     except ValueError as refusal:
-        print(f"This is not a file that can be looked into: {refusal}", file=sys.stderr)
+        _say(f"This is not a file that can be looked into: {refusal}", sys.stderr)
         return 2
-    print(problem.summary)
+    _say(problem.summary)
     other = False
     for line, otherwise in _read_again(problem):
         other |= otherwise
-        print(line)
+        _say(line)
     session = None
     for told, session in play_again(problem.story):
         what = told.what if not isinstance(told.what, tuple) else ", ".join(map(repr, told.what))
-        print(f"{told.t:10.2f}  {told.how} {what} | {_table(session)}")
+        _say(f"{told.t:10.2f}  {told.how} {what} | {_table(session)}")
     different = [*_differences(problem.panel, session)]
-    print("\n".join(different) or "The panel showed the same.")
+    _say("\n".join(different) or "The panel showed the same.")
     return int(other or bool(different))
 
 

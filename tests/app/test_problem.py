@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import time
+import unicodedata
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -100,6 +101,23 @@ def test_it_lies_on_the_desktop_if_there_is_one(tmp_path, monkeypatch):
     path = save(evidence(), "")
     assert path == tmp_path / "problem-2027-01-01-143205.zip"
     assert [file.name for file in tmp_path.iterdir() if file.is_file()] == [path.name]
+
+
+def test_a_desktop_that_cannot_be_written_to_costs_nothing(tmp_path, monkeypatch):
+    """Windows can guard it against programs that it does not know, and a company can keep it on a drive far away."""
+    desktop, write = tmp_path / "Desktop", Path.write_bytes
+    desktop.mkdir()
+
+    def guarded(self, content):
+        if self.parent == desktop:
+            raise PermissionError(13, "Permission denied", str(self))
+        return write(self, content)
+
+    monkeypatch.setattr(paths, "desktop", lambda: desktop)
+    monkeypatch.setattr(Path, "write_bytes", guarded)
+    path = save(evidence(), "it took me a minute to write this")
+    assert path.parent == paths.problems_dir() and not [*desktop.iterdir()]
+    assert b"it took me a minute" in opened(path)["problem.txt"]
 
 
 def test_it_says_what_the_user_wrote_and_what_runs_where():
@@ -211,6 +229,22 @@ def test_the_name_of_the_user_is_left_out(monkeypatch, written):
     for name in ("app.log", "journal.txt", "problem.txt"):
         text = files[name].decode()
         assert "smith" not in text.lower() and "~" in text and "x.py" in text
+
+
+@pytest.mark.parametrize("name", ["Łuk Żółw", "José", "Jose\u0301", "O'Neil", "Zoë & Co"])
+@pytest.mark.parametrize("folder", ["C:\\Users\\", "/Users/"])
+def test_no_name_is_left_in_any_way_of_writing_it(monkeypatch, folder, name):
+    """JSON writes some letters as numbers, Python doubles the backslashes, and a Mac may take an é to pieces."""
+    home = folder + name
+    monkeypatch.setattr(problem_module.Path, "home", lambda: home)
+    places = [f"{unicodedata.normalize(form, home)}{folder[-1]}x.py" for form in ("NFC", "NFD")]
+    said = " and ".join([*places, *map(repr, places), *map(json.dumps, places)])
+    paths.log_file().write_text(said, encoding="utf-8")
+    told = Told(1.0, "handle", {"what": said})
+    files = opened(save(evidence(state=PanelState(status=said), journal=(said,), story=(told,)), ""))
+    for file in ("app.log", "journal.txt", "panel.json", "story.jsonl"):
+        text = files[file].decode()
+        assert text.count("x.py") == 6 and text.count("~") == 6, text
 
 
 def test_the_cards_that_the_user_has_put_right_are_in_it():

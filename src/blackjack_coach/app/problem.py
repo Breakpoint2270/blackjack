@@ -15,8 +15,9 @@ import logging
 import platform
 import re
 import time
+import unicodedata
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -75,16 +76,22 @@ def save(evidence: Evidence, note: str) -> Path:
         except Exception as problem:  # the rest is of use all the same
             log.exception("Not in the file about a problem: %s", name)
             missing.append(f"{name}: {problem}")
-    whole = io.BytesIO()
+    whole, nameless = io.BytesIO(), _without_the_name()
     with zipfile.ZipFile(whole, "w") as file:
         for name, content in ({"problem.txt": _summary(evidence, note, missing)} | parts).items():
             packed = zipfile.ZIP_STORED if name.endswith((".png", ".npz")) else zipfile.ZIP_DEFLATED
-            file.writestr(name, content if isinstance(content, bytes) else _nameless(content), packed)
-    return _put(whole.getvalue(), place(), time.localtime(evidence.taken))
+            file.writestr(name, content if isinstance(content, bytes) else nameless(content), packed)
+    when = time.localtime(evidence.taken)
+    if (desktop := paths.desktop()) is not None:
+        try:
+            return _put(whole.getvalue(), desktop, when)
+        except OSError:  # not every program may write there, and what the user has written must not be lost
+            log.exception("Nothing can be put on the desktop")
+    return _put(whole.getvalue(), paths.problems_dir(), when)
 
 
 def place() -> Path:
-    """The folder that it goes to."""
+    """The folder that it goes to, if that can be written to."""
     return paths.desktop() or paths.problems_dir()
 
 
@@ -184,12 +191,23 @@ def _model(folder: Path) -> dict[str, bytes]:
     return {file.name: file.read_bytes() for _, file in sorted(found)[-1:]}
 
 
-def _nameless(text: str) -> str:
-    """Without the folder of the user, which has their name in it."""
+def _without_the_name() -> Callable[[str], str]:
+    """Takes the folder of the user out of a text, because it has their name in it: in whatever way it is written."""
+
+    def ways(letter: str) -> str:
+        if letter in "\\/":
+            return r"[\\/]+"
+        if letter.isascii():
+            return r"\\*" + re.escape(letter) if letter in "'\"" else re.escape(letter)
+        pairs = letter.encode("utf-16-be").hex()
+        as_numbers = "".join(rf"\\+u{pairs[n : n + 4]}" for n in range(0, len(pairs), 4))  # JSON does that
+        return f"(?:{letter}|{as_numbers})"
+
     home = str(Path.home())
-    for written in (home.replace("\\", "\\\\"), home, home.replace("\\", "/")):
-        text = re.sub(re.escape(written), "~", text, flags=re.IGNORECASE)
-    return text
+    # A Mac may write an é as an e and an accent.
+    homes = {unicodedata.normalize(form, home) for form in ("NFC", "NFD")}
+    anywhere = re.compile("|".join("".join(map(ways, one)) for one in homes), re.IGNORECASE)
+    return lambda text: anywhere.sub("~", text)
 
 
 def _json(thing: Any) -> str:

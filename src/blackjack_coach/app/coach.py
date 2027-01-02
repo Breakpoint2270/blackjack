@@ -101,7 +101,6 @@ _BETWEEN_LOOKS = 60.0
 _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 #: Covering this share of the dealer's or the player's area is worth a warning.
 _COVERS = 0.05
-_MOVED_ASIDE = "I have moved aside to see the cards."
 
 _WHAT_WAS_WRONG = """What was wrong? A few words are enough, such as: the 3 was read as a 5.
 
@@ -172,6 +171,16 @@ def saved_order() -> bool:
         return bool(json.loads(paths.bankroll_file().read_text(encoding="utf-8")).get("right_first"))
     except (OSError, ValueError, AttributeError):
         return False  # what is wrong with the file is said by ``saved_money``
+
+
+@dataclass(frozen=True, slots=True)
+class _Notice:
+    """Something that has happened. It goes away by itself, and at once when it is no longer true."""
+
+    level: Level
+    text: str
+    until: float
+    is_true: Callable[[], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,7 +277,7 @@ class Coach(QObject):
         self._covered: set[Rect] = set()
         #: Places that our windows have just left, and until when that is so.
         self._uncovered: dict[Rect, float] = {}
-        self._notice: tuple[Level, str, float] | None = None  # until when
+        self._notice: _Notice | None = None
         self._doubted_shuffle = False  # the question about a shuffle comes from something on the table
         self.quiz = Quiz()
         #: Test me: the last answer, as long as it is not known whether it was right.
@@ -557,7 +566,7 @@ class Coach(QObject):
         self.session.set_manual(False)
         self.pad.hide()
         if self._step_aside(*self._windows, all_of_it=just_chosen):
-            self.notice(_MOVED_ASIDE)
+            self.notice("I have moved aside to see the cards.", is_true=lambda: not self._covering)
         self._cover_windows()
         if just_chosen:
             self._forget_look()
@@ -688,7 +697,10 @@ class Coach(QObject):
         was = self.session.label_on_screen(event.card_id)
         if was is not None and was != event.label:
             was = "ace" if was == "A" else was
-            self.notice(f"The table says {event.total}, so the {was} is {a_card(event.label)}.")
+            self.notice(
+                f"The table says {event.total}, so the {was} is {a_card(event.label)}.",
+                is_true=lambda: self.session.label_on_screen(event.card_id) == event.label,
+            )
 
     def _cannot_see(self, why: str) -> None:
         self._trouble = why
@@ -721,9 +733,12 @@ class Coach(QObject):
         if self._find_status() != self._status:
             self.refresh_soon()
 
-    def notice(self, text: str, level: Level = Level.OK) -> None:
-        """Tell the user something that happened. It goes away by itself."""
-        self._notice = level, text, time.monotonic() + _NOTICE + _NOTICE_PER_LETTER * len(text)
+    def notice(
+        self, text: str, level: Level = Level.OK, *, is_true: Callable[[], bool] = lambda: True
+    ) -> None:
+        """Tell the user something that happened."""
+        until = time.monotonic() + _NOTICE + _NOTICE_PER_LETTER * len(text)
+        self._notice = _Notice(level, text, until, is_true)
         self.refresh_soon()
 
     def _warn(self, text: str) -> None:
@@ -914,7 +929,9 @@ class Coach(QObject):
                 job()
             except Exception as problem:  # a full disk must not end the game
                 log.exception(complaint)
-                self._file_trouble.emit(f"{complaint}: {problem}"[:90])
+                # Without the path of the file: there is no room for it, and the name of the user is in it.
+                reason = getattr(problem, "strerror", None) or problem
+                self._file_trouble.emit(f"{complaint}: {reason}"[:90])
 
         self._files.submit(attempt)
 
@@ -947,9 +964,6 @@ class Coach(QObject):
             and chosen is not None
             and _share_covered(chosen, on_screen(window)) > _COVERS
         ]
-
-        if self._covering and self._notice is not None and self._notice[1] == _MOVED_ASIDE:
-            self._notice = None  # it is no longer true
 
     def _step_aside(self, *windows: ToolWindow, all_of_it: bool = False) -> bool:
         """Our windows give way to the cards, and with ``all_of_it`` to all of the table. Has one of them moved?"""
@@ -1066,9 +1080,8 @@ class Coach(QObject):
             )
 
     def _say_where_it_is(self, file: Path) -> None:
-        self.notice(
-            f"Saved on your desktop: {file.name}" if file.parent == paths.desktop() else f"Saved: {file}"
-        )
+        where = "on your desktop" if file.parent == paths.desktop() else "in the data folder, under problems"
+        self.notice(f"Saved {where}: {file.name}")
 
     # .. showing ..
 
@@ -1253,7 +1266,7 @@ class Coach(QObject):
     def _find_status(self) -> tuple[Level, str]:
         """The one message that matters most now."""
         now = time.monotonic()
-        if self._notice is not None and now > self._notice[2]:
+        if self._notice is not None and (now > self._notice.until or not self._notice.is_true()):
             self._notice = None
         watching = self.mode is Mode.SCREEN and not self._paused
         if watching and self._trouble:
@@ -1261,7 +1274,7 @@ class Coach(QObject):
         if not self.brain.ready:
             return Level.BUSY, "Getting the maths ready. The first start takes a little longer."
         if self._notice is not None:
-            return self._notice[:2]
+            return self._notice.level, self._notice.text
         for query in self.session.queries().values():
             answer = self.brain.about_hand(query)
             if isinstance(answer, Refusal):

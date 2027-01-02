@@ -93,10 +93,12 @@ so in the final report; the integrator changes it.
   into a new game it leads to the same state.
 * `AppCommand.PROBLEM` packs both, with the state and the picture of the panel, the settings, the end of the log, the
   corrections and a retrained model, into one ZIP (`app/problem.py`): on the desktop, or in the folder `problems` of the
-  data folder if there is none. How things stood when the command came is what counts. It is written on the thread for
-  files, all at once or not at all, and nothing is sent.
+  data folder if there is none or nothing can be written there. How things stood when the command came is what counts. It
+  is written on the thread for files, all at once or not at all, and nothing is sent. The home folder is replaced by `~`
+  in all texts, also where JSON writes its letters as codes.
 * `python -m blackjack_coach.verify.problem FILE.zip` reads the pictures again and plays the game again. It treats the file
-  as somebody else's: it unpacks nothing, and the story can do nothing but what cards and clicks do.
+  as somebody else's: it unpacks nothing, refuses pictures that would fill the memory, prints no control characters, and
+  the story can do nothing but what cards and clicks do.
 
 ### Money and the report (integrator)
 

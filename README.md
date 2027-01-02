@@ -124,8 +124,8 @@ The screen freezes, and you draw three boxes with the mouse. The panel and the p
 After each box press **Use this box** or Enter.
 
 1. **The table.** Everything inside this box is watched. Every place where a card can lie belongs inside. Buttons and
-   chips do no harm, but the box should not be larger than it has to be. If your simulator shows the cards face up on
-   a discard pile when a round ends, keep that pile outside the box.
+   chips do no harm, but the box should not be larger than it has to be, and no other window should lie over it. If
+   your simulator shows the cards face up on a discard pile when a round ends, keep that pile outside the box.
 
    <img src="docs/images/choose-1-table.png" width="560" alt="A box around the whole table">
 
@@ -158,6 +158,8 @@ dealer's. The pad, the report and the review do the same. Where you drag a windo
 cards there, the panel says so. If there is no room beside the table, use the [small panel](#the-small-panel).
 
 Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
+The best moment is between two rounds. In the middle of one, a card that lies more than half under the next one cannot
+be read any more, and the app does not know that there is one.
 
 **If you move the simulator's window, scroll the page or zoom it,** the app follows the table and says so. If it has
 lost it, the panel says **The table is out of sight. I am looking for it.** and keeps the count. The app then searches
@@ -166,9 +168,10 @@ seconds. Wait for it before you play on: a card that is dealt and cleared away i
 you have minimised the simulator, or another window lies over all of it, take your time. It is found when it is back.
 
 **Next time,** the app finds your table by itself, also if the browser has opened somewhere else or in another size. For
-that it keeps one picture of the table without cards in its data folder (`table.png`), until you choose another table.
-The pictures that it takes of your screens while it searches are compared with that one and thrown away at once. Like
-everything else, they never leave your computer.
+that it keeps one picture of the part of the screen that you have chosen, without cards, in its data folder
+(`table.png`), until you choose another table. If a chat or a mail lies over the edge of that part all the time, it is
+in the picture, too. So move it aside before you choose. The pictures that the app takes of your screens while it
+searches are compared with that one and thrown away at once. Like everything else, they never leave your computer.
 
 **Another game is not counted.** If you open another blackjack game where your table was, in another tab of the
 browser say, the panel tells you that another table lies there, and waits. Go back to yours, and it goes on where it
@@ -603,8 +606,8 @@ ordinary ZIP file.
 | Something else | **···** → **Report a problem**, see above. |
 
 **The data folder** holds the settings, your balance, your corrections, the log of your decisions, the rounds of every
-session (in the folder `sessions`), a picture of your table without cards (`table.png`) and the trained models. Delete
-it to start from scratch:
+session (in the folder `sessions`), a picture of the chosen part of your screen without cards (`table.png`) and the
+trained models. Delete it to start from scratch:
 
 * Windows: `%LOCALAPPDATA%\BlackjackCoach`
 * Mac: `~/Library/Application Support/BlackjackCoach`

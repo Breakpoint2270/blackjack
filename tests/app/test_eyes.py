@@ -722,6 +722,31 @@ def test_the_table_that_was_just_chosen_is_followed_before_a_card_was_seen(qtbot
     qtbot.waitUntil(lambda: eyes.moves == [desk.region()], timeout=5000)
 
 
+def test_the_table_that_was_just_chosen_is_looked_for_everywhere_before_a_card_was_seen(qtbot, desk, begin):
+    """Nothing has been counted yet, but the user has shown which table it is, and is told that it cannot be seen."""
+    desk.cards = []
+    eyes = begin(just_chosen=True)
+    place, desk.place = desk.place, None
+    qtbot.waitUntil(lambda: eyes.troubles == [OUT_OF_SIGHT], timeout=5000)
+    desk.place = (1500, 300)
+    qtbot.waitUntil(lambda: eyes.moves == [desk.region()] and eyes.troubles[-1] == "", timeout=5000)
+    assert place != desk.place
+
+
+@pytest.mark.parametrize("every", [1, 40], ids=["print", "hardly any"])
+def test_what_is_dealt_where_a_table_was_just_chosen_is_dealt_on_it(qtbot, desk, begin, every):
+    """What was there at that moment was something else, such as the first page of the game."""
+    cards, desk.cards, desk.window = desk.cards, [], Desk.drawn(1, every=every)
+    eyes = begin(just_chosen=True)
+    desk.window = Desk.drawn(2, BLUE)
+    qtbot.wait(1200)
+    assert eyes.troubles == ([OUT_OF_SIGHT] if every == 1 else [])
+    desk.cards = cards
+    qtbot.waitUntil(lambda: eyes.heard[-1] == Sighting(tuple(cards), first_look=True), timeout=5000)
+    qtbot.wait(200)
+    assert ANOTHER_TABLE not in eyes.troubles and eyes.troubles[-1:] in ([], [""])
+
+
 @pytest.mark.parametrize("zone", [Zone.PLAYER, Zone.DEALER])
 def test_cards_on_one_side_do_not_make_it_the_table(qtbot, desk, begin, zone):
     """A single rank may be read in anything."""

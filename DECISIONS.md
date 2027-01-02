@@ -265,7 +265,15 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **It starts with yesterday's table.** One picture of the table without cards is kept in the data folder. With it, the
   app knows on the next day what to look for, and reads nothing until it is there. Before, print on the desktop at that
   place could be taken for cards. The picture is written at most once a minute, and deleted when another table is chosen.
-  The screens are photographed only while the table is out of sight, and those pictures are never saved or sent.
+  The screens are photographed only while the table is out of sight, and those pictures are never saved or sent. What
+  lies over an edge of the chosen part from the beginning, and never moves, cannot be told from the table itself. A chat
+  there would be in the picture as well. To leave out all that does not look like felt would cost many tables the
+  print by which they are found. So the README and the chooser say that no other window should lie over the table.
+* **Screens are looked up again before they are searched.** What takes the pictures remembers the screens as they were
+  when it was made. A table that was moved to a screen plugged in since then was not found.
+* **A table that was just chosen is looked for, too.** Until cards had been seen on it, the app took whatever was at its
+  place for the table, without a word, because the first page of a game may look different. Now it says that the table
+  is out of sight and looks for it, and still takes what lies there for it as soon as a round is dealt on it.
 * **A card that was cleared away is gone.** After a zoom the app compares the cards on the table with those it has
   counted. One that it did not see there could be hidden, so the next card of its rank was taken for it. But a hand of
   another player who has gone bust is often cleared at once, and then a new card was not counted. Now the app remembers

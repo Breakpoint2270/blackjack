@@ -743,8 +743,8 @@ class _MovingTable:
 
     @property
     def has_been_seen(self) -> bool:
-        """Since watching began, so that cards of it may have been counted."""
-        return self._just_found or not self._unseen
+        """Since watching began, and with cards on it, so that they may have been counted."""
+        return self._certain and (self._just_found or not self._unseen)
 
     @property
     def look(self) -> TableLook | None:
@@ -770,7 +770,7 @@ class _MovingTable:
             return taken
         self._missing = taken.t if self._missing is None else self._missing
         late = taken.t - self._missing > _LONGEST_SEARCH
-        if not self._certain and (late or not self._chosen):
+        if not self._certain and not (self._chosen and (not late or self._known_by_its_print())):
             self._is_found()  # perhaps the table was not there before
             self._chosen = False
             self._memory.forget()

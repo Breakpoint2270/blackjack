@@ -67,7 +67,7 @@ SUGGESTED: dict[Step, Zone4] = {
 WORDS: dict[Step, tuple[str, str]] = {
     Step.TABLE: (
         "Drag a box around the table",
-        "Every place a card can lie goes inside. Best with a round dealt.",
+        "Every place a card can lie goes inside, and no other window. Best with a round dealt.",
     ),
     Step.DEALER: ("Drag a box around the dealer's cards", "Leave room for a hand of six cards."),
     Step.MINE: (

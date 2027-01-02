@@ -100,6 +100,14 @@ so in the final report; the integrator changes it.
   as somebody else's: it unpacks nothing, refuses pictures that would fill the memory, prints no control characters, and
   the story can do nothing but what cards and clicks do.
 
+* A file that another program holds is no damaged file. `paths.patiently` tries again for a second. If the settings, the
+  balance, the retrained model or the looks of a shuffle still cannot be read, the app goes on with what it has, says so
+  in the panel, and writes nothing over them.
+* Without a log file the app starts all the same and says so. A sign that it is running (`running.lock`) that names no process
+  counts for nothing once it is a minute old.
+* One of our windows that lies over an area of the dealer's or mine is named in the panel, and so is one beside my area at
+  a height where cards of other players have been seen (`CardSeen.place`). Only the first kind gives way by itself.
+
 ### Money and the report (integrator)
 
 * `app/money.py` works out from the cards what every round came to, and lists the rounds as `PlayedRound`s: bet, result,
@@ -254,7 +262,9 @@ card keeps its number for as long as the table is watched, also when it changes 
 reported again under the same number. Pure logic, testable without pixels. When a new deal
 brings the same ranks to the same places from one picture to the next, the suits tell the two apart (`suits.py`: no
 names of suits, only whether two of them can be the same). Cards of equal rank may have been taken for one another, so
-they are judged together: do the suits of the known ones go with as many places as seem to be theirs?
+they are judged together: do the suits of the known ones go with as many places as seem to be theirs? Cards on their way
+off the table are followed from where they lay. None of them is a new one, and neither is a stranger beside three times
+as many of them. What has turned up where only another player's card can lie is not one of mine that has gone there.
 
 **When the table cannot be seen.** The simulator's window can be moved, dragged or minimised, and other windows can
 lie over it. What is seen at the chosen place then is not the table, so nothing may be concluded from it. Before a

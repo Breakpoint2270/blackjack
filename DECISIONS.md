@@ -286,7 +286,7 @@ cards, because near zero the difference comes from which cards are left, not fro
   cards are moving, everything else waits, for two seconds at the most: words on the table, printed totals, and learning
   what the table looks like. And a card counts if it lay at the same place in two pictures a quarter of a second apart,
   instead of in three. At the copy of your trainer's table with three other players, with only every fourth picture read,
-  2 of 445 cards were missed then, and none was counted twice.
+  11 of 5,212 cards were missed then, and none was counted twice.
 * **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
   reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
@@ -412,7 +412,10 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Cards prove where the table is.** A large dark window on a dark table can hide the edge of the felt, and then the
   window itself was taken for the table. Cards lie on the table, though. So where a hand has even felt all around it,
   that is the table for certain, and nothing that differs from it is taken for the table later.
-* **The mouse pointer on a card does not make it a new one.** A pointer on the corner of a queen made it read as a 10
+* **The system's mouse pointer is not in the pictures.** What takes them leaves it out on Windows and on a Mac, and on Linux
+  it is asked to. So the next points, and the others about a pointer, are for simulators that draw one of their own, and
+  for a table that is shown in a remote desktop or something like it.
+* **A pointer on a card does not make it a new one.** A pointer on the corner of a queen made it read as a 10
   for a moment, just while the card left of it was counted. Each card of yours lies right of those before it, so a card
   out of sight that lay right of a new one counts as gone, and the queen was counted once more when the pointer had
   left. Now it only counts as gone if the new card did not lie left of it all along.
@@ -485,6 +488,22 @@ cards, because near zero the difference comes from which cards are left, not fro
   others are the same ones in the same order. A new deal takes the place of all cards at once. Another player's card
   that stays longer than mine and the dealer's belongs to the old round, wherever it moves. When a new card is dealt
   beside it, it was a new one as well, for an old hand gets no more cards.
+* **A stranger among cards that are leaving goes with them.** When a simulator stutters while it clears the table, all cards
+  hang in the air for a moment. They are followed from their places, so none of them is a new one. But what shows of a 6 or
+  a queen between the others looks like a 10 there, and that one could not be followed, so the whole round was counted
+  again. Now what cannot be followed leaves as well, if three times as many cards beside it do, and lie where no hand lay.
+  The next round is dealt to where hands lay, so it still counts at once.
+* **A hand that was taken off the table gets no new card.** If a hand that is over is cleared at once and another one is split
+  again, the next card can land exactly where one of the old hand lay. It belonged to that hand then, and was missing in
+  yours.
+* **No card of yours goes to another player.** If you split a second time at your trainer's table, all hands move over, and
+  cards of the next player that lay under one of yours come to light in another place. If a card of yours with the same
+  rank went out of sight at the same moment, that one seemed to have gone there, and the player's own card was counted
+  twice. Of 240 made-up games in which every pair was split, 39 had a wrong card in version 1.4. Now 4 have one. In two of
+  them three equal cards lie side by side in one hand, which the printed total settles.
+* **Of a hand that has closed up, the suit is asked, too.** In a long hand only the last card can be read, and the next one
+  lands where that lay or the one before it did. On a slow computer there is no picture of the moment between. So a card
+  of the same rank there is a new one if it has another suit, or if the last one had been covered as well.
 * **Shuffles** are noticed by the words on the table, by a look that you have taught the app (by pressing
   "Shuffle"), and by common sense: no shoe has 40 aces. When in doubt it asks.
 * **Only what was dealt face up counts.** A dealer's card that is never turned over stays unknown, as in a casino.
@@ -540,6 +559,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   counted twice.
 * **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
   that is right for the cards without the ten, too.
+* **A 16 beside a single 8 can mean two things.** If a pair of 8s has just been split, it is the old total, and the table gets
+  2.5 seconds to catch up. If nothing was split, a second 8 has been missed. At first both had to wait that long, and at
+  a table that had taken the cards away by then the missed one was never named.
 * **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures
   have to be right always. Only what you click is kept.
 * **The table's own count is not used,** although your trainer prints one (**RC**). It hides the count in some of its
@@ -714,6 +736,11 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A question never hides that the table cannot be seen.** The small panel has no room for a question and the message at
   its foot. So the first sentence of a warning then stands before the hand in the line below the move: a move that is
   given for cards which lie there no longer is worse than a question that waits. Whatever is no warning stays hidden.
+* **It also says when it may hide cards of other players.** They are missing from the count just like yours. But the panel
+  stays where you put it, for a table can have players everywhere. What counts is where cards of others have been seen.
+* **No message is cut off, in either size.** A test goes through every sentence that the app can say, with the longest
+  words that can be in it, and measures it in both panels. It also fails for a new sentence until somebody has said how
+  long that can get. On real Windows computers the letters are a little wider, which brought out one more.
 * **No warning in the small panel is cut off.** While it asks about one of your cards, there are two lines for the
   question's hand and the warning. So it leaves out the details of the warning and the total of the hand, which is in
   doubt anyway.
@@ -743,6 +770,13 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A damaged file is put aside, not lost.** If a file of the app cannot be read, it gets another name, and the app goes
   on without it. Such a file is now read as a whole before it is opened, because Windows lets nobody rename a file that
   is still open. This came out only when the tests ran on Windows.
+* **A file that another program holds is not a damaged one.** A backup or a virus scanner can keep a file for a moment, and
+  Windows then lets nobody else read or replace it. The app tries again for a second. If the settings still cannot be read,
+  it starts with the usual ones, says so, and writes nothing over yours. The same goes for the balance, for what it has
+  learned from your corrections, and for the look of a shuffle.
+* **Small things do not stop the app from starting.** If it cannot write its log, it goes on without one and says so. If the
+  computer went off in the middle of a start, a sign that the app is running can be left behind without saying which
+  program left it. After a minute it counts for nothing.
 * **One can go back to version 1.4.** It refuses a settings file with anything in it that it does not know, and then uses
   the usual settings: 8 decks instead of six, no table and the balance of the first day. So what is new since 1.5 is
   written into a second file (`settings-since-1.5.json`), and what cannot be read in that one is left out.
@@ -759,9 +793,13 @@ cards, because near zero the difference comes from which cards are left, not fro
 ## Platforms
 
 * Developed and tested on **Linux (Ubuntu 24.04, X11, under a virtual display)**.
-* **Not tested on Windows or macOS.** The code avoids anything Linux-only and all dependencies publish wheels for
-  Windows 10/11 and Apple-silicon Macs. numba no longer supports Intel Macs. Wayland blocks screen capture
-  for all programs of this kind; manual mode works there.
+* **Tested on Windows since version 1.5,** on computers that GitHub lends out for it (Windows Server 2025, which has the same
+  parts as Windows 11). All tests run there, and the app plays at the practice table in a real window. @@WINTESTS@@
+* **On a Mac only manual mode is tested.** GitHub's Macs have a screen of 1024 x 768, too small for a table and the panel
+  side by side.
+* numba no longer supports Intel Macs. Wayland blocks screen capture for all programs of this kind; manual mode works there.
+* **These tests are not started by every change.** The files for it lie in a branch of their own (`wip/windows-check`), so
+  that nobody who copies the project gets mails about runs that they have not asked for.
 
 ## How the checks were run
 

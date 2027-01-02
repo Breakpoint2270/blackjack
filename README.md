@@ -192,8 +192,8 @@ in another window at that place can be taken for a card.
 **If you have played a round or more that the app did not see,** press **New round** on the pad before you choose the
 table again or go back to **Screen**. Otherwise the app has to find out from the cards whether this is still the same
 round. If it is not sure it asks, but in about 1 of 30 cases the new cards are so much like the old ones that it takes
-them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 175. If you noted the cards that you did not see, click any **+** on the panel, choose
-**Off table** and click them.
+them for the same, and then some are missing from the count. With **New round** pressed first, that was 1 of 175. If you
+noted the cards that you did not see, click any **+** on the panel, choose **Off table** and click them.
 
 **While you play, keep other windows off the table.** Cards that are dealt and cleared away under another window cannot
 be counted. And next to its edge, a letter or half a number can look like a card. If a message or a bet box appears
@@ -569,19 +569,27 @@ So even with perfect counting the edge is tiny: less than 3 in play money for ev
 average. After 10,000 rounds, four out of ten players are still behind. Luck decides far more than skill, even over a
 long time.
 
-**How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts
-or layouts that it was not trained on, it read 99.8% of the 21,000 cards right at first sight. On 14 whole shoes with 3,436 cards it missed none and
-counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
-compare the panel with the table for a round or two, and correct what is wrong.
+**How well it reads the table.** On 3,840 pictures of made-up tables that it had never seen, 1,200 of them with fonts or
+layouts that it was not trained on, it read 99.8% of the 21,000 cards right at first sight. On 14 whole shoes with 3,436
+cards it missed none and counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different
+from all of these tables, so compare the panel with the table for a round or two, and correct what is wrong.
 
 **With or without dealing animation.** Up to version 1.4 a table without animation that also shows other players had a
-missed card in about every second round. Now it was @@STILL@@.
+missed card in about every second round. Now 2 of 13,428 cards in 1,200 rounds were missed, and 4 were counted twice.
 
-**If your simulator stutters,** so that a card stands still for a moment on its way, or if your computer is slow, a card
-can still be counted twice. @@MOVING@@
+**If your simulator stutters,** so that a card stands still for a moment on its way, a card can still be counted twice.
+Of 17,244 cards at 540 such tables, 13 were missed and 28 counted twice, so that 518 of the tables had a right count
+after four rounds. In version 1.4 it was wrong at every fourth of them.
 
-**Keep the mouse pointer off the cards.** It is part of the picture, and a pointer on a jack can look like a 4. In games
-where it went from number to number all the time, @@POINTER@@.
+**If you split again and again,** a hand of yours pushes the cards of other players aside or covers them. @@SPLITS@@
+
+**If your computer is slow,** cards of other players can be missed. The app wants to look at the table 15 times a
+second. When it could do so only four times, 11 of 5,212 cards were missed, and none was counted twice.
+
+**The mouse pointer does no harm.** The pictures that the app takes do not contain it. Only if your simulator draws a
+pointer of its own, or runs in a window that shows one, such as a remote desktop, keep that one off the cards: on a jack
+it can look like a 4. In games where such a pointer went from number to number all the time, none of 3,903 cards was
+missed, and 6 were counted twice.
 
 If the panel shows a card that is not there, click it and pick **Not a card** (**Remove** for a card that you typed).
 
@@ -613,6 +621,8 @@ look into the file before you hand it on: it is an ordinary ZIP file.
 | Problem | What helps |
 |---|---|
 | The panel says that one of its windows covers the table | Move that window aside: the panel, the pad, the review or the report. What it covers cannot be read. |
+| The panel says that it may hide cards of other players | Move it aside, or make it small with the arrow at its top. As long as it lies there, their cards are missing from the count. |
+| "Your settings cannot be read now" | Another program holds the file, a backup or a virus scanner for example. Close the app, wait a moment and start it again. Until then it uses the usual settings and saves nothing over yours. If it comes at every start, restart the computer. |
 | No cards appear | Is **Screen** chosen, and not paused? Choose the table again. On a Mac, allow the terminal to record the screen. |
 | A card is missing or wrong | Click it in the panel and pick the right one, or add it with the **+** in its row. If the next round has begun, click **Last round** first. If it happens often, make the simulator's window larger and choose the table again. |
 | My cards show up as the dealer's or as those of others, or the panel says the boxes do not fit | Choose the table again while a round is dealt. Before you press **Use this box**, check the line **Now read as**, and drag a box if a card is in the wrong one. |

@@ -68,15 +68,15 @@ CHECKS = {
         _ENGINE,
     ),
     "recognition-single-pictures": Check(
-        "blackjack_coach.vision.evaluate --seed 8000000 --processes 2 --notes 80", _VISION
+        "blackjack_coach.vision.evaluate --seed 9000000 --processes 2 --notes 80", _VISION
     ),
-    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 8500000 --processes 2", _VISION),
+    "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 9500000 --processes 2", _VISION),
     "moved-window": Check(
-        "blackjack_coach.verify.moved_window --processes 4",
+        "blackjack_coach.verify.moved_window --seed 9300000 --processes 4",
         (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py", _PACKAGE + "verify/whose.py"),
     ),
     "moving-cards": Check(
-        "blackjack_coach.verify.moving_cards --processes 4",
+        "blackjack_coach.verify.moving_cards --seed 9200000 --processes 4",
         (
             *_VISION,
             _PACKAGE + "app/session.py",
@@ -84,11 +84,11 @@ CHECKS = {
             _PACKAGE + "verify/whose.py",
         ),
     ),
-    "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1", ("src",)),
+    "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1 --seed 9400000", ("src",)),
     "screen-mode-no-animation": Check(
-        f"{_END_TO_END} --mode screen --theme random --seats 3 --no-animation --seed 4000001", ("src",)
+        f"{_END_TO_END} --mode screen --theme random --seats 3 --no-animation --seed 9400001", ("src",)
     ),
-    "manual-mode": Check(f"{_END_TO_END} --mode manual --seats 1", ("src",)),
+    "manual-mode": Check(f"{_END_TO_END} --mode manual --seats 1 --seed 9400002", ("src",)),
 }
 
 _PLAYED = (r"^\w+ mode, .*", r"^  cards  .*", r"^  shuffles  .*", r"^  advice  .*", r"^PASS$")

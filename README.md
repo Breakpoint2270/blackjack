@@ -25,16 +25,13 @@ card and shows the best move, what it is worth, the chances of the next card, th
 
 ## Install
 
-You need a computer with Windows 10 or 11, a Mac with an Apple chip (M1 or newer), or Linux, and about 1 GB of free
+You need a computer with Windows 10 or 11, a Mac with an Apple chip (M1 or newer), or Linux, and about 1.5 GB of free
 space. You do this once.
 
 ### 1. Get Python
 
-The app needs Python 3.12 or newer; 3.13 is the version it was tested with.
-
 * **Windows:** install the [Python install manager](https://apps.microsoft.com/detail/9NQ7512CXL7T) from the Microsoft
-  Store. Then open the Start menu, type `terminal`, press Enter, and in the window that opens type
-  `py install 3.13` and press Enter.
+  Store. That is all: it gets Python by itself when it is needed for the first time.
 * **Mac:** download Python 3.13 from [python.org/downloads](https://www.python.org/downloads/) and open the file.
 * **Linux (Ubuntu 24.04, Debian 13 or newer):** open a terminal and type
 
@@ -42,78 +39,67 @@ The app needs Python 3.12 or newer; 3.13 is the version it was tested with.
   sudo apt install python3-venv libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1
   ```
 
+If you have Python already: the app works with versions 3.12 to 3.15.
+
 ### 2. Get the app
 
 On the GitHub page of this project press the green button **Code**, then **Download ZIP**. (If GitHub says that the page
-does not exist, sign in first.) Unpack the file (on Windows: right-click it, **Extract All**). You get a folder,
-sometimes with another one of the same name inside. The right one is the one with this README in it.
+does not exist, sign in first.) Unpack the file. That is important: on Windows right-click it, **Extract All**. You get a
+folder, sometimes with another one of the same name inside. The right one is the one with `install.py` in it.
 
-### 3. Open a terminal in that folder
+### 3. Install it
 
-* **Windows:** open the folder in the Explorer, click into the address bar at the top, type `cmd` and press Enter.
-* **Mac:** open the app *Terminal*, type `cd` and a space, drag the folder into the window, press Enter.
-* **Linux:** right-click an empty place in the folder, **Open in Terminal**.
+* **Windows:** double-click `install.py`. If Windows asks whether you want to open it, press **Open**.
+* **Mac:** open the app *Terminal*, type `python3.13` and a space, drag the file `install.py` into the window and press
+  Enter.
+* **Linux:** right-click an empty place in the folder, **Open in Terminal**, type `python3 install.py` and press Enter.
 
-### 4. Install it
+A window says what is about to happen. Press Enter there and wait a few minutes while many lines go by. At the end it
+offers to start the app. You can throw away the ZIP file and the unpacked folder then.
 
-Copy these lines into the terminal, one after the other, and press Enter after each. The second one takes a few
-minutes.
-
-Windows:
-
-```
-py -3.13 -m venv .venv
-.venv\Scripts\python -m pip install .
-```
-
-Mac:
-
-```
-python3.13 -m venv .venv
-.venv/bin/python -m pip install .
-```
-
-Linux:
-
-```
-python3 -m venv .venv
-.venv/bin/python -m pip install .
-```
+The app lies in the folder `BlackjackCoach` in your home folder, and its icons start it. Nothing else on your computer is
+changed.
 
 ### Update to a newer version
 
-Close the app and its terminal window. Download the ZIP again, unpack it into a **new** folder, and do steps 3 and 4
-there. Your settings, the log and what you have taught the app are kept, because they are in the data folder, not here.
-If you would rather have version 1.4 back, start it from its old folder. It finds your settings and your balance again.
+* **Windows:** open the Start menu, type `update blackjack` and press Enter.
+* **Mac:** open **Update Blackjack Coach** in the folder `BlackjackCoach` in your home folder.
+* **Linux:** start **Update Blackjack Coach** from your programs.
+
+It looks on GitHub whether there is a newer version and installs it. Your settings, your balance, the log and what you
+have taught the app stay as they are. If anything goes wrong on the way, for example because the internet is gone, the
+version that you have stays and still works.
+
+If you do not like the new one, start **Blackjack Coach (version before)** from the same place. It finds your settings
+and your balance as well.
+
+**If you have version 1.5 or an older one,** install the new one once as described above. It finds everything again, and
+you can delete the old folder.
+
+### Remove it
+
+Delete the folder `BlackjackCoach` in your home folder, the icon on the desktop, and on Windows the folder **Blackjack
+Coach** in the Start menu (right-click one of its icons, **Open file location**). Your settings and everything that you
+have taught the app lie in the [data folder](#the-data-folder).
 
 ## Start
 
-Open a terminal in the folder again (step 3 above) and type:
+Double-click **Blackjack Coach** on your desktop. On Linux it is among your programs.
 
-| Windows | Mac, Linux |
-|---|---|
-| `.venv\Scripts\blackjack-coach` | `.venv/bin/blackjack-coach` |
+The panel appears at the right edge of the screen, and beside it the card pad. You can drag both windows wherever you
+like. They stay on top of other windows and remember their places. To end the app, press the ✕ in the panel.
 
-The panel appears at the right edge of the screen, and beside it the card pad. The very first start takes a little
-longer, because the app prepares its maths: usually a few seconds, on a slow computer up to a minute.
-
-You can drag both windows wherever you like. They stay on top of other windows and remember their places. To end the
-app, press the ✕ in the panel.
-
-**On a Mac** the system asks whether the terminal may record the screen when you choose the table for the first time.
-Allow it (System Settings → Privacy & Security → Screen & System Audio Recording), then start the app again.
+**On a Mac** a terminal window opens as well. Leave it open: the app runs in it. The system asks whether the terminal may
+record the screen when you choose the table for the first time. Allow it (System Settings → Privacy & Security → Screen &
+System Audio Recording), then start the app again.
 
 ## Try it first with the practice table
 
-The app comes with a practice table that deals and plays by itself. It is the best way to see how everything works.
-Open a second terminal in the folder and type:
+The app comes with a practice table that deals and plays by itself. It is the best way to see how everything works. Start
+**Blackjack Coach practice table**: on Windows from the Start menu, on a Mac from the folder `BlackjackCoach`, on Linux
+from your programs.
 
-| Windows | Mac, Linux |
-|---|---|
-| `.venv\Scripts\blackjack-coach-mock-table --start-after 60` | `.venv/bin/blackjack-coach-mock-table --start-after 60` |
-
-You now have 60 seconds to choose that table, as described next. Then watch how the panel follows the cards. With
-`--no-autoplay` you can play yourself, and `--seats 2` adds two other players.
+You now have 60 seconds to choose that table, as described next. Then watch how the panel follows the cards.
 
 ## Choose the table on the screen
 
@@ -482,11 +468,12 @@ You can do all of it with the keyboard, as long as the pad or the panel is the a
 | `N` or Enter | new round |
 | `S` | shuffle |
 
-**Hotkeys while the simulator is the active window:** install one more part (Windows:
-`.venv\Scripts\python -m pip install ".[hotkeys]"`, Mac and Linux: `.venv/bin/python -m pip install ".[hotkeys]"`)
-and turn on **Hotkeys also work while the simulator has the keyboard** in the settings. They are the same keys together
-with Ctrl and Alt (Mac: Control and Option). On Windows only the left Alt key counts. On Linux F1 to F6 are left out,
-because there these keys together switch the whole screen. The app only listens to the keys. It never presses one itself.
+**Hotkeys while the simulator is the active window:** turn on **Hotkeys also work while the simulator has the keyboard**
+in the settings. They are the same keys together with Ctrl and Alt (Mac: Control and Option). On Windows only the left
+Alt key counts. On Linux F1 to F6 are left out, because there these keys together switch the whole screen. The app only
+listens to the keys. It never presses one itself. On Linux they need one more part, which your computer has to build:
+`sudo apt install gcc python3-dev`, and then, in [the app's terminal](#for-the-terminal),
+`bin/python -m pip install pynput`.
 
 ## Settings
 
@@ -530,21 +517,25 @@ a higher number.
 * **Shuffles:** the app knows the usual words, such as "Shuffling". If your simulator shows something else, press
   **Shuffle** on the pad while it can be seen. From then on the app knows what it looks like.
 * **Your decisions:** the app notes every decision and what it cost compared with the best move, never whether you won.
-  [Review my mistakes](#review-my-mistakes) shows where you lose the most. For the same as text, or as a file for a
-  spreadsheet (add `--csv moves.csv`):
-
-  | Windows | Mac, Linux |
-  |---|---|
-  | `.venv\Scripts\python -m blackjack_coach.learning.report` | `.venv/bin/python -m blackjack_coach.learning.report` |
-
+  [Review my mistakes](#review-my-mistakes) shows where you lose the most. The same as text, or as a file for a
+  spreadsheet (add `--csv moves.csv`), comes from [the app's terminal](#for-the-terminal).
 * **The strategy learner:** a second, learned strategy can challenge the maths. It is used only if it beats the maths on
   shoes that it has never seen. In our own run it did not, so the maths gives the advice. The panel always says who does.
-  To repeat that, type the first line, wait until it is done, and then type the second:
+  You can repeat that in [the app's terminal](#for-the-terminal).
 
-  | Windows | Mac, Linux |
-  |---|---|
-  | `.venv\Scripts\python -m blackjack_coach.learning.challenger train` | `.venv/bin/python -m blackjack_coach.learning.challenger train` |
-  | `.venv\Scripts\python -m blackjack_coach.learning.challenger evaluate` | `.venv/bin/python -m blackjack_coach.learning.challenger evaluate` |
+### For the terminal
+
+For the few things that have no button, open a terminal in the folder of the version that you have, for example
+`BlackjackCoach`, then `versions`, then `1.6.0`. On Windows open that folder in the Explorer, click into the address bar
+at the top, type `cmd` and press Enter.
+
+| | Windows | Mac, Linux |
+|---|---|---|
+| Your decisions as text | `Scripts\python -m blackjack_coach.learning.report` | `bin/python -m blackjack_coach.learning.report` |
+| What the strategy learner needs, once | `Scripts\python -m pip install scikit-learn` | `bin/python -m pip install scikit-learn` |
+| Train it | `Scripts\python -m blackjack_coach.learning.challenger train` | `bin/python -m blackjack_coach.learning.challenger train` |
+| Then test it | `Scripts\python -m blackjack_coach.learning.challenger evaluate` | `bin/python -m blackjack_coach.learning.challenger evaluate` |
+| The practice table, where you play yourself beside two others | `Scripts\python -m blackjack_coach.vision.mock_table --no-autoplay --seats 2` | `bin/python -m blackjack_coach.vision.mock_table --no-autoplay --seats 2` |
 
 ## What to expect
 
@@ -667,10 +658,12 @@ app has noted about its own work (in the folder `logs`), and the files about pro
 ## Check it yourself
 
 Everything claimed here can be checked. (One of the checks plays the user and presses the keys of the card pad. It lies
-in the folder `verify`, and the app never uses it.) This runs all tests and measurements one after the other, which takes about an
-hour and a half, and shows the results in one table (on Windows with `.venv\Scripts\python`):
+in the folder `verify`, and the app never uses it.) Open a terminal in the unpacked folder. This runs all tests and
+measurements one after the other, which takes about an hour and a half, and shows the results in one table (on Windows
+with `.venv\Scripts\python`):
 
 ```
+python3.13 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev]"
 .venv/bin/python -m blackjack_coach.verify.checklist run
 .venv/bin/python -m blackjack_coach.verify.checklist show

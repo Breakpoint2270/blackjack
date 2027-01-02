@@ -9,6 +9,11 @@ numpy==2.5.5
 opencv-python-headless==5.1.0.95
 platformdirs==4.16.0
 pynput==1.8.2
+pyobjc-core==13.1
+pyobjc-framework-ApplicationServices==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-CoreText==13.1
+pyobjc-framework-Quartz==13.1
 PySide6-Essentials==6.12.1
 scikit-learn==1.10.0
 scipy==1.18.1

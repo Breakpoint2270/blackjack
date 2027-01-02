@@ -116,7 +116,10 @@ def _say(text: str, icon: bool) -> None:
     if icon or sys.stderr is None:
         from PySide6.QtWidgets import QApplication, QMessageBox
 
-        _app = QApplication.instance() or QApplication(sys.argv[:1])
+        from .ui import apply_theme
+
+        app = QApplication.instance() or QApplication(sys.argv[:1])
+        apply_theme(app)
         QMessageBox.warning(None, "Blackjack Coach", text)
 
 

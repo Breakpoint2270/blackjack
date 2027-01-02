@@ -638,6 +638,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   ruined. Betting by winning and losing streaks without counting lost 0.15 per round, and 616 of the 10,000 were
   ruined. The result of one hand says nothing about the next one, so streaks are not used.
 * **No setting to switch the balance off.** Correct it to the number you like, or change the bankroll in the settings.
+* **Playing two spots at once is not built.** Simulated with 10,000 players, a second spot when you have the edge brought
+  between 1 and 3 more per 100 rounds, which is within the noise of that run. Only with a new shoe after every drop of the
+  count below 0 was there more to it. And the pages of blackjacktrainer.fyi offer one spot.
 
 ## Playing better
 
@@ -792,6 +795,28 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **numba** for the maths: exact EVs in milliseconds and millions of simulated rounds per second, without a
   compiler on your machine. The first start compiles for a few seconds, then it is cached.
 * **Python 3.12 to 3.15**, because current scikit-learn and numpy need at least 3.12.
+
+## Installing and updating
+
+* **One file to double-click: `install.py`,** since version 1.6. Smart App Control of Windows 11 blocks programs without a
+  signature, and scripts from the internet such as `.bat`, `.cmd` and `.ps1`. Python files are not on that list, and the
+  Python that opens them is signed. An installer as a program would need a signature that we do not have.
+* **It asks nothing of the app.** The app still contains nothing that could use the internet or start a program, and a test
+  holds that. So it cannot tell you that there is a newer version. **Update Blackjack Coach** is a program of its own that
+  looks on GitHub, and only when you open it.
+* **Everything goes into one folder in your home folder,** `BlackjackCoach`. There it can be found, and deleted. In
+  `AppData`, where such programs usually go, the older Python from the Microsoft Store puts new files in a place of its
+  own, where no icon would find them.
+* **Every version has a place of its own in it.** The icons start a new one only after all its parts have been fetched and
+  loaded once. So an update that fails leaves everything as it was. The version before stays, with an icon of its own, and
+  older ones are deleted.
+* **The parts get the versions that were tested** (`tested-versions.txt`). A newer one may behave in another way. And
+  files that hardly anybody has yet are what Smart App Control distrusts.
+* **scikit-learn and scipy are no longer installed.** Only the training of the strategy learner and the checks need them.
+  scikit-learn is the part that Smart App Control once blocked.
+* **The maths is compiled during the installation,** which used to slow down the very first start.
+* **No hotkeys from the installer on Linux.** They need a part that has to be compiled there first, and not every computer
+  can do that. The README says how to add them.
 
 ## Platforms
 

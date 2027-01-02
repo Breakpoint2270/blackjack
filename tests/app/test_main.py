@@ -8,6 +8,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QLockFile, QObject
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from blackjack_coach import __main__ as program
@@ -120,6 +121,7 @@ def test_started_with_an_icon_it_says_so_in_a_window(tmp_path, monkeypatch, qapp
     said = []
     monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
     monkeypatch.setattr(QMessageBox, "warning", lambda _, title, text: said.append((title, text)))
+    qapp.setWindowIcon(QIcon())
     running = QLockFile(str(tmp_path / "running.lock"))
     assert running.tryLock(0)
     if not terminal:
@@ -127,6 +129,7 @@ def test_started_with_an_icon_it_says_so_in_a_window(tmp_path, monkeypatch, qapp
     assert main(["--icon"] if terminal else []) == 1
     [(title, text)] = said
     assert title == "Blackjack Coach" and "already running" in text
+    assert not qapp.windowIcon().isNull(), "it looks like a window of the app"
 
 
 def test_without_a_terminal_warnings_go_to_the_log_alone(tmp_path):

@@ -162,7 +162,7 @@ def install(source, folder, system, by_hand=False):
         (
             "Fetching its parts. That takes a few minutes, and many lines go by",
             [*fetch, "--constraint", source / "tested-versions.txt", f"{source}{extras}"],
-            "The parts of the app could not be fetched. Is the internet there? Then start this file again.",
+            "The parts of the app could not be fetched. Is the internet there? Then try it again.",
         ),
         (
             "Preparing the maths, so that the first start is quick. That takes up to a minute",

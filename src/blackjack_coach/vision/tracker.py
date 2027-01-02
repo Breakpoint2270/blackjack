@@ -593,7 +593,8 @@ class Tracker:
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
-        seen = replace(seen, cards=tuple(self._as_it_was(c, seen.cards, still_there) for c in seen.cards))
+        cards = (self._as_it_was(c, seen.cards, still_there, unchanged) for c in seen.cards)
+        seen = replace(seen, cards=tuple(cards))
         mine = self._drawn_smaller(seen)
         seated = (c if _is_in(c, mine) else self._as_seated(c, seen.cards, still_there) for c in seen.cards)
         seen = replace(seen, cards=tuple(seated))
@@ -732,6 +733,18 @@ class Tracker:
             return height
         return height / _LONGEST_TAIL
 
+    def _is_as_high(self, card: DetectedCard, other: _Card) -> bool:
+        """Is the rank of a card about as high as that of another one, if their tails do not count?"""
+
+        def levels(height: float, label: str) -> tuple[float, float]:
+            if label in _TAILED and not self._tails[label]:
+                return height / _LONGEST_TAIL, height  # nobody knows yet how long it is
+            return (self._level(height, label),) * 2
+
+        low, high = levels(card.rank_height, card.label)
+        its_low, its_high = levels(other.height, other.label)
+        return low <= 1.1 * its_high and high >= 0.9 * its_low
+
     def _level(self, height: float, label: str) -> float:
         """The height of a rank, so that it can be compared with those of other ranks."""
         tails = self._tails.get(label)
@@ -768,6 +781,11 @@ class Tracker:
         # No tail makes one of theirs look that high.
         return False if theirs is not None and height > _LONGEST_TAIL * theirs else None
 
+    def _is_small_outside(self, other: _Card, card: DetectedCard) -> bool:
+        """Is a card beside my box a small one, so that a J or a Q in my box may be the next card of that hand?"""
+        fits = card.rank_height <= _LONGEST_TAIL * other.height
+        return other.zone is Zone.OTHER and fits and bool(self._is_small(other.height, other.label))
+
     def _is_anothers(self, card: DetectedCard, label: str, beside: Sequence[_Card] | None = None) -> bool:
         """Is a card in my box or beside it another player's? Only a table with two sizes of cards can tell.
         ``beside`` are the cards that it may follow if its height does not tell, by default all on the table.
@@ -782,10 +800,11 @@ class Tracker:
         mates = [
             c
             for c in (self._cards() if beside is None else beside)
-            if c.in_my_box and _distance(c.box, card.box) <= near
+            if _distance(c.box, card.box) <= near and (c.in_my_box or self._is_small_outside(c, card))
         ]
         if mates:
-            return min(mates, key=lambda c: _distance(c.box, card.box)).latest.small
+            mate = min(mates, key=lambda c: _distance(c.box, card.box))
+            return mate.latest.small or not mate.in_my_box
         return self._is_much_lower(self._level(card.rank_height, label), self._my_size())
 
     def _known_there(
@@ -814,23 +833,29 @@ class Tracker:
         return max(here, key=lambda known: here[known], default=None)
 
     def _as_it_was(
-        self, card: DetectedCard, picture: Sequence[DetectedCard], still_there: StillThere | None
+        self,
+        card: DetectedCard,
+        picture: Sequence[DetectedCard],
+        still_there: StillThere | None,
+        unchanged: Unchanged | None,
     ) -> DetectedCard:
         """The same card, or what was known of it, if its rank only looks larger because it is joined with something:
         with its suit by the shadow of the next card, or with the mouse pointer.
 
-        What was covered before looks larger when all of it shows. But such a part is lower than the rank beside it.
+        The suit could be seen before, too. What was covered before also looks larger when all of it shows. Such a part
+        was lower than the rank beside it, and is as high as that one now.
         """
         known = self._known_there(card, picture, still_there)
-        if (
-            known is None
-            or known.label != card.label
-            or card.rank_height <= 1.1 * known.latest.rank_height + 1
-        ):
+        if known is None or known.label != card.label:
             return card
+        before = known.latest
+        if card.rank_height <= 1.1 * before.rank_height + 1:
+            return card
+        if unchanged is not None and unchanged(before, _grown_by(card, before)):
+            return before
         others = (c for c in self._cards() if c is not known)
         beside = min(others, key=lambda c: _distance(c.box, known.box), default=known)
-        return known.latest if known.height >= 0.9 * beside.height else card
+        return card if known.height < 0.9 * beside.height and self._is_as_high(card, beside) else before
 
     def _as_seated(
         self, card: DetectedCard, picture: Sequence[DetectedCard], still_there: StillThere | None
@@ -986,7 +1011,7 @@ class Tracker:
             events += self._change_seat(card)
         # A J or a Q follows the card beside it, which may be another one that has followed its own neighbour: so
         # those that lie closest to the others come first. Before them come those whose height tells.
-        settled = [c for c in self._cards() if c.in_my_box and c.label not in _TAILED]
+        settled = [c for c in self._cards() if not c.in_my_box or c.label not in _TAILED]
         waiting = [c for c in self._cards() if c.in_my_box and c.label in _TAILED]
 
         def turn(card: _Card) -> tuple[bool, float]:
@@ -3091,6 +3116,17 @@ def _bounding(places: Sequence[Rect]) -> Rect:
 
 def _shift(a: Rect, b: Rect) -> tuple[float, float]:
     return b.center[0] - a.center[0], b.center[1] - a.center[1]
+
+
+def _grown_by(card: DetectedCard, before: DetectedCard) -> Rect:
+    """Where the rank of a card reaches further than it did, above or below. Another card may begin at its right edge."""
+    now, then = card.box, before.box
+    if card.turned:
+        left, right = then.x - now.x, now.right - then.right
+        return Rect(now.x, now.y, left, now.h) if left > right else Rect(then.right, now.y, right, now.h)
+    above, below = then.y - now.y, now.bottom - then.bottom
+    wide = round(0.8 * now.w)
+    return Rect(now.x, now.y, wide, above) if above > below else Rect(now.x, then.bottom, wide, below)
 
 
 def _distance(a: Rect, b: Rect) -> float:

@@ -230,9 +230,20 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **What something lies on is still there, what had gone before is not.** A card that flies over an equal one hides it
   for a picture or two, and what shows there again is the one that lay there. But when the cards leave the table one
   behind the other, they also fly over places from which others have gone. Those are not under anything.
-* **What is still wrong now and then.** If one of my hands is split again while the first card of another one is
-  covered, and that hand has a double on its side with the same rank as its neighbour, the double can be counted twice.
-  That was about one in 50,000 rounds of a simulation with up to four hands.
+* **What is still wrong now and then.** These faults are known. They are rare, and what we tried against them did more
+  harm elsewhere, or would have.
+  * If one of my hands is split again while the first card of another one is covered, and that hand has a double on its
+    side with the same rank as its neighbour, the double can be counted twice: about one in 50,000 rounds of a
+    simulation with up to four hands.
+  * If a hit card covers the rank beside it, is misread as it lands, and the next card comes within about half a second,
+    one card too many can be counted.
+  * A card of another player that lands under the mouse pointer and is taken for mine stays in my row for that round. It
+    is counted once.
+  * If I have only jacks and queens, and so has the dealer, in the first round of a session with other players, their
+    smaller cards are shown as mine for some seconds, about once in 250 starts. The count is right. Those two ranks
+    print a tail, so their size says less.
+  * With some fonts the 5 is so thin and so near to the round corner of its card that it is not read: one in about 5,000
+    cards at made-up tables, none at the copy of your trainer's.
 * **Small suits are compared one pixel aside, too.** Whether two equal ranks are the same card is told by the suit. A
   small one is only five or six pixels wide, and if its card lies half a pixel further on, its print falls on them in
   another way. Of 12,414 pairs of the same suit 19 were taken for two suits, which can make a card count twice. Now none

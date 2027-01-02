@@ -227,6 +227,32 @@ def test_the_cards_of_a_hand_may_be_seen_in_another_order(session):
     ) == in_any_order(replace(other, from_split=False))
 
 
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"], ids=["as on Linux", "as on Windows"])
+def test_what_the_table_writes_is_read_while_it_writes(tmp_path, end):
+    path = tmp_path / "truth.jsonl"
+    facts = end_to_end.Facts(path)
+    assert facts.look() == []
+    lines = [
+        b'{"type": "card", "label": "10"}',
+        '{"type": "sign", "says": "\u2666"}'.encode(),
+        b'{"type": "exit"}',
+    ]
+    written = b"".join(line + end for line in lines)
+    with path.open("wb", buffering=0) as file:
+        for n in range(len(written)):
+            file.write(written[n : n + 1])
+            assert len(facts.look()) == written[: n + 1].count(b"\n")
+    assert [f["type"] for f in facts.look()] == ["card", "sign", "exit"]
+    assert facts.look()[1]["says"] == "\u2666"
+
+
+def test_a_table_that_deals_nothing_fails_the_check(session):
+    _, _, files, config = session
+    exit_only = [{"type": "window", "x": 0, "y": 0, "mono": 1.0}, {"type": "exit", "mono": 9.0}]
+    assert {"cards", "advice", "next bet"} <= failed(exit_only, [], files, config)
+    assert {"cards", "advice", "next bet"} <= failed([], [], files, config)
+
+
 @pytest.mark.display
 def test_a_short_session_on_the_screen():
     command = ("--mode", "screen", "--own-screen", "--rounds", "3", "--speed", "2", "--decision-delay", "0.8")

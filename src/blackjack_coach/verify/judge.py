@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import product
+from itertools import product, zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -354,7 +354,7 @@ def _next_bet(happened: Sequence[Moment], painted: Sequence[Painted], config: Ap
     for p in painted:
         if not p.state.edge_pending and p.state.edge is not None:
             first.setdefault((p.shoe, p.unseen), (p.mono, p.state.edge, p.state.bet, p.state.balance))
-    for m, following in zip(happened, [*happened[1:], None], strict=True):
+    for m, following in zip_longest(happened, happened[1:]):
         if m.kind != "cleared" or (following is not None and following.kind == "shuffle"):
             continue
         rounds += 1

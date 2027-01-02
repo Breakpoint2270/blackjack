@@ -44,9 +44,9 @@ The app needs Python 3.12 or newer; 3.13 is the version it was tested with.
 
 ### 2. Get the app
 
-On the GitHub page of this project press the green button **Code**, then **Download ZIP**. The project is private, so
-you must be signed in. Unpack the file (on Windows: right-click it, **Extract All**). You get a folder, sometimes with
-another one of the same name inside. The right one is the one with this README in it.
+On the GitHub page of this project press the green button **Code**, then **Download ZIP**. (If GitHub says that the page
+does not exist, sign in first.) Unpack the file (on Windows: right-click it, **Extract All**). You get a folder,
+sometimes with another one of the same name inside. The right one is the one with this README in it.
 
 ### 3. Open a terminal in that folder
 

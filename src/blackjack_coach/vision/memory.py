@@ -42,7 +42,7 @@ _LITTLE = 2
 #: While this share of the print is where it was, the table is, too. The rest may be covered, by cards or by another
 #: window. After a move, hardly any of it is still there by chance. If the print is found nowhere else, and more than
 #: that is still there, the table has not moved.
-_IN_PLACE, _STILL_THERE = 0.2, 0.1
+_IN_PLACE, _STILL_THERE = 0.2, 0.12
 #: A part of the table, or a card, is where so much of its details is.
 _FITS = 0.6
 #: The window has been moved if so many of all parts and cards are found at another place, and at the old one at most so
@@ -63,6 +63,8 @@ _COLOURED, _SURELY_COLOURED, _LEAST_COLOURS = 0.5, 0.8, 0.1
 #: The table has got another felt if so many of its squares do not have their colour, and the outlines of so much of the
 #: print there are where they were. Or if cards lie there, and no more than that of its border is new.
 _ANOTHER_FELT, _OUTLINES, _NEW_EDGES = 0.7, 0.65, 0.15
+#: Whatever its colours are, this is the table if the outlines of so much of all its print are there.
+_ALL_OUTLINES = 0.6
 #: Something lies where a card was if so many of its squares, at least so many, do not have the colour of the table.
 _LAID_OVER, _LEAST_CELLS = 0.5, 2
 #: The shadow of a card reaches so far, in heights of the card.
@@ -173,7 +175,7 @@ class _Details:
         else:
             same = np.abs(here - self.grey[seen]) <= _SAME
             same &= np.abs(beside - self.beside[seen]) <= _SAME
-        return _Compared(same, upright, self.part[seen])
+        return _Compared(same, upright, self.part[seen], seen)
 
     def brighter(self, picture: np.ndarray) -> float:
         """How much larger the steps in brightness are in this picture of the same place."""
@@ -189,6 +191,8 @@ class _Compared:
     same: np.ndarray
     upright: np.ndarray
     part: np.ndarray
+    #: Which of all the details these are.
+    seen: np.ndarray
 
     @property
     def share(self) -> float:
@@ -250,6 +254,23 @@ class _Print:
                 return 0.0
             then = then * factor
         return float((np.abs(now - then).max(axis=1) <= _SAME_COLOUR).mean())
+
+    def there(self, table: np.ndarray, grey: np.ndarray, hidden: np.ndarray, *, faint: bool = False) -> float:
+        """The share of its print that is there, with the right colours around it. Other tables have words and lines,
+        too, and some of these always look the same. If it may be ``faint``, all the colours may be darker or brighter
+        by the same factor."""
+        found = self.details.compare(grey, hidden, faint=faint)
+        share = found.share
+        if share == 0 or (share >= _ALL_OUTLINES and not faint):  # that is never so by chance
+            return share
+        (high, wide), (rows, columns) = grey.shape, self.plain.shape
+        square = self.details.y[found.seen] * rows // high, self.details.x[found.seen] * columns // wide
+        now, then = _mean_colours(table)[square], self.colours[square]
+        if faint:
+            brightness = now[found.same].sum(axis=1) / np.maximum(1, then[found.same].sum(axis=1))
+            then = then * np.median(brightness)
+        right = np.abs(now - then).max(axis=1) <= _SAME_COLOUR
+        return replace(found, same=found.same & right).share
 
     def looks_right(
         self,
@@ -318,13 +339,15 @@ class TableMemory:
             return True
         grey, hidden = _grey(table), _mask(table, covered)
         if known.enough:
-            share = known.details.compare(grey, hidden).share
+            share = known.there(table, grey, hidden)
             if share >= self._least:
                 self._dark = False
                 self._least = _IN_PLACE if share >= _IN_PLACE else self._least
                 return True
-            if self._dark and known.details.compare(grey, hidden, faint=True).share >= _FAINT:
+            if self._dark and known.there(table, grey, hidden, faint=True) >= _FAINT:
                 return True
+            if known.details.compare(grey, hidden, faint=True).share >= _ALL_OUTLINES:
+                return self._is_changed(known, table, grey, hidden)
             rest = known.details.outside(_gone(known, table, ~hidden))
             if rest.compare(grey, hidden).share >= _FITS:
                 return True
@@ -483,16 +506,17 @@ class TableMemory:
             faint = any(card.compare(grey, hidden, faint=True).share >= _FAINT for card in self._cards)
             self._dark = known.looks_right(table, grey, hidden, faint=True, cards=faint)
             return self._dark
-        if known.details.compare(grey, hidden, faint=True).share >= _FAINT:
+        if known.there(table, grey, hidden, faint=True) >= _FAINT:
             if known.details.brighter(grey) >= _BRIGHTER:  # it was dark at first
                 self.forget()
             else:
                 self._dark = True
             return True
-        if known.details.compare(grey, hidden).share >= _STILL_THERE:
+        if known.there(table, grey, hidden) >= _STILL_THERE:
             self._least = _STILL_THERE
             return True
-        return False
+        # Or it has another felt.
+        return known.details.compare(grey, hidden, faint=True).share >= _ALL_OUTLINES
 
     def has_the_colours(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
         """Of a place where nothing of the table's print is to be seen: is this its felt all the same? Then there may be

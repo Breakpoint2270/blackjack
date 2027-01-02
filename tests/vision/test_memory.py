@@ -439,6 +439,28 @@ def test_a_card_that_lay_face_down_when_the_watching_began_is_no_cover_once_it_i
     assert known.laid_over(felt, [Rect(200, 200, 300, 300)])(back), "so are our own windows"
 
 
+# -- Another table --
+
+
+@pytest.fixture(scope="module", params=[2_900_701, 2_900_702, 2_900_720])
+def another_table(request) -> np.ndarray:
+    """Another blackjack game with its first cards, in the same window."""
+    scene, t = mock_scene(request.param, rounds=1, size=(WIDTH, HEIGHT)), 0.0
+    while sum(card.resting for card in scene.cards_at(t)) < 4:
+        t += 0.2
+        scene.timeline.advance(t)
+    return scene.frame(t)
+
+
+def test_another_table_is_not_taken_for_this_one_because_some_of_its_print_fits(game, another_table):
+    """It has words and lines, too, and among thousands of details some always look the same. One table out of eight was
+    taken for mine, or for mine in the dark, and the cards on it were counted."""
+    memory = memory_of(*game[: len(game) // 2 + 1])
+    assert not memory.in_place(another_table)
+    assert memory.find(desk(another_table), WAS) is None
+    assert memory.in_place(game[len(game) // 2].picture)
+
+
 # -- A table that looks different --
 
 

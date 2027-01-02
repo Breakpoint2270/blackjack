@@ -465,7 +465,10 @@ all and keeps the output in `evidence/`, `... checklist show` sums it up (see RE
 | 9 | README works for a beginner | README.md, clean-install test |
 
 The moved, minimised, covered and zoomed window has a check of its own, `verify.moved_window`, which also looks for a
-table that is known from another day. It was not asked for, so it is listed with a + and does not count.
+table that is known from another day. So have simulators that stutter or draw their animation in few steps,
+`verify.moving_cards`. Both play half of their games at a copy of blackjacktrainer.fyi, and compare not only the count but
+also what everybody has with what lies there (`verify/whose.py`). They were not asked for, so they are listed with a +
+and do not count.
 
 On check 2: each comparison has a 5% chance of missing its own 95% interval even if the engine is perfect. All
 hands are fixed in advance and all are printed; the check needs at least 20 hands inside their individual

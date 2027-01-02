@@ -628,10 +628,12 @@ app has noted about its own work (in the folder `logs`), and the files about pro
 * Mac: `~/Library/Application Support/BlackjackCoach`
 * Linux: `~/.local/share/BlackjackCoach`
 
-**Tested on** Linux (Ubuntu 24.04 with X11). On Windows 11 it has been tried once: that run showed that no advice came
-when Windows refused to load a file of one library, and that the boxes drawn for the dealer's cards and the player's
-did not fit the table. Versions 1.0.1 and 1.0.2 fix these, but no version has been run on Windows since. Mac should
-work, because all parts exist for it, but nobody has tried it yet.
+### Where it has been tested
+
+On Linux (Ubuntu 24.04 with X11). On Windows 11 it has been tried once: that run showed that no advice came when Windows
+refused to load a file of one library, and that the boxes drawn for the dealer's cards and the player's did not fit the
+table. Versions 1.0.1 and 1.0.2 fix these, but no version has been run on Windows since. Mac should work, because all
+parts exist for it, but nobody has tried it yet.
 
 ## Check it yourself
 

@@ -208,7 +208,23 @@ cards, because near zero the difference comes from which cards are left, not fro
   a hand is lost from sight as a whole and one of its ranks turns up elsewhere within 0.3 seconds. What still lies there
   a second later was dealt. Nothing waits if the suit is surely another one, if the card lies on a hand that has stayed,
   or as soon as one comes that cannot be an old card. Cards that lie face up elsewhere for longer than a second, such
-  as on a discard pile, can still be counted again.
+  as on a discard pile, can still be counted again. A message such as "You win!" may cover some of them until they
+  leave. They count as just lost from sight then, not as lost long ago.
+* **Where a card comes from tells whether it is new.** A card is followed from one picture to the next while it flies. No
+  card of a hand leaves its row and comes back to it, so one that comes from elsewhere is a new one. Before, a 2 that
+  flew into a hand was sometimes taken for the 2 that lay covered there, and it was never counted.
+* **A hand closes up, it never spreads.** It makes room for the next card by moving to the left, and its cards come closer
+  together in the same row. So the last card is followed while it slides, and the covered ones go with it. What turns up
+  farther out, or above the row, is none of them. The one exception is a pair that is split.
+* **Two cards read for certain are two cards.** A fan with no room left closes up so far that the next card lies exactly
+  where the last one lay. It was taken for a misreading of that one. But no card changes its rank, so if both were read
+  beyond doubt, the second one is new.
+* **What something lies on is still there, what had gone before is not.** A card that flies over an equal one hides it for a
+  picture or two, and what shows there again is the one that lay there. But when the cards leave the table one behind the
+  other, they also fly over places from which others have gone. Those are not under anything.
+* **What is still wrong now and then.** If one of my hands is split again while the first card of another one is covered,
+  and that hand has a double on its side with the same rank as its neighbour, the double can be counted twice. That was
+  about one in 50,000 rounds of a simulation with up to four hands.
 * **Small suits are compared one pixel aside, too.** Whether two equal ranks are the same card is told by the suit. A
   small one is only five or six pixels wide, and if its card lies half a pixel further on, its print falls on them in
   another way. Of 12,414 pairs of the same suit 19 were taken for two suits, which can make a card count twice. Now none
@@ -386,10 +402,19 @@ cards, because near zero the difference comes from which cards are left, not fro
   hand, a card that was missed and one that was counted twice are possible explanations as well, so a misread is never
   invented to make a sum fit.
 * **What you said about a card stands.** A total never changes a card that you typed, corrected or confirmed. If it does
-  not fit then, the panel asks once, and **Leave it** ends that.
+  not fit then, the panel asks once, and **Leave it** ends that. Undo takes the **Leave it** back. A card that you have
+  typed in may be in the total already or not yet, so it is only held against a total that fits neither way.
+* **Cards that have made a total are not blamed for the next one.** They were right a moment ago, so another card was
+  missed. That card stays the proposal until you have added it or the total fits.
 * **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment after
-  the card has landed, and many replace the total by the result at the end of the round. Once the right total has been
-  seen for the cards that lie there, nothing more is read beside that hand.
+  the card has landed, and many replace the total by the result at the end of the round.
+* **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had been
+  right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a card
+  while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before the
+  latest card, it gets 2.5 seconds to catch up. And if exactly one more card explains the new number, it is proposed even
+  if the number stood there for a second only, because the dealer began to draw.
+* **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
+  that is right for the cards without the ten, too.
 * **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures
   have to be right always. Only what you click is kept.
 * **The table's own count is not used,** although your trainer prints one (**RC**). It hides the count in some of its
@@ -630,6 +655,12 @@ cards, because near zero the difference comes from which cards are left, not fro
   tables of its own.
 * **The end-to-end check judges by the dealt cards alone.** The mock table writes down what it deals and when, and a
   separate program compares that with everything the panel showed: cards, count, advice, bet, log and times.
+* **The checks also ask whose the cards are.** Until version 1.5 the two checks with moving cards and with moved windows
+  compared nothing but the count. That stays right if a card of the dealer's is taken for another player's, or if a split
+  is not noticed, but the advice is wrong then. A reviewer gave every card to the wrong person, and both checks passed.
+  Now they compare what everybody has with what lies there, at each of my decisions and when the user goes on with a
+  game that was hidden. Half of the tables look and play like that of blackjacktrainer.fyi. At once this showed three
+  more ways in which a card was counted twice when a simulator freezes for a moment.
 * **Nothing in the app can act.** A test reads the whole source code and fails if any part could click, type, start
   programs or use the network. There are two exceptions, both in `verify/`, which is only there for checking: the
   end-to-end check plays the user, by pressing the keys of the app's own pad, and the checklist starts the checks one

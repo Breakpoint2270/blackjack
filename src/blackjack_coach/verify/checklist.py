@@ -73,11 +73,16 @@ CHECKS = {
     "recognition-whole-shoes": Check("blackjack_coach.vision.replay --seed 8500000 --processes 2", _VISION),
     "moved-window": Check(
         "blackjack_coach.verify.moved_window --processes 4",
-        (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py"),
+        (*_VISION, _PACKAGE + "app", _PACKAGE + "verify/moved_window.py", _PACKAGE + "verify/whose.py"),
     ),
     "moving-cards": Check(
         "blackjack_coach.verify.moving_cards --processes 4",
-        (*_VISION, _PACKAGE + "app/session.py", _PACKAGE + "verify/moving_cards.py"),
+        (
+            *_VISION,
+            _PACKAGE + "app/session.py",
+            _PACKAGE + "verify/moving_cards.py",
+            _PACKAGE + "verify/whose.py",
+        ),
     ),
     "screen-mode": Check(f"{_END_TO_END} --mode screen --theme random --seats 1", ("src",)),
     "screen-mode-no-animation": Check(

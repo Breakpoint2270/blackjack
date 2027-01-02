@@ -51,6 +51,11 @@ _LEAST_ALIKE, _ASIDE = 0.93, 2
 _SQUARE = 4
 #: Of a picture that may show something else, only cards count that are read as surely as this.
 _SURELY = 0.9
+#: The details of so many cards are remembered. Three other players and the dealer can have about as many.
+_KEPT = 40
+#: If the last picture was longer ago than so many of them take, some have been left out, because this computer is slow.
+#: Then whatever can wait has to until the cards lie still, but for no longer than so many seconds.
+_LEFT_OUT, _PATIENCE = 1.5, 2.0
 
 
 class TableWatcher:
@@ -73,8 +78,15 @@ class TableWatcher:
             self.complaints += (f"{self._shuffles.damaged[0].name}, the look of a shuffle, is damaged.",)
         self._frame: np.ndarray | None = None
         self._observation: FrameObservation | None = None
+        #: For cards that are not found, and by the number that Python gives them: whether a part of them can be seen in
+        #: this picture, and their details. Both are asked for many times, so they are found out only once.
+        self._parts: dict[int, tuple[DetectedCard, bool]] = {}
+        self._corners: dict[int, tuple[np.ndarray, np.ndarray]] = {}
         #: What the table looks like. Before a picture is processed, it can be asked whether that shows the table.
         self.table = TableMemory()
+        self._interval = 1 / vision.fps
+        #: Since when other work has been waiting for the cards.
+        self._waiting_since: float | None = None
 
     @property
     def last_observation(self) -> FrameObservation | None:
@@ -102,6 +114,7 @@ class TableWatcher:
         picture = _usable(frame)
         if picture is None:
             return []
+        self._parts.clear()
         known = self._frame
         if known is not None and picture.shape != known.shape:
             known = None
@@ -112,9 +125,10 @@ class TableWatcher:
         else:
             self._frame = picture.copy()  # the caller may use the same memory for the next picture
             observation = self._reader.observe(self._frame, t)
+        picture = self._frame  # as long as nothing changes, it is always the same one
 
         cards = [_extent(card) for card in observation.cards]
-        is_over = self.table.laid_over(picture, covered, cards)
+        is_over = self.table.laid_over(picture, covered, cards, same=same)
 
         def under(card: DetectedCard) -> bool:
             # One of our own windows is known for certain, whatever is known about the table under it.
@@ -124,6 +138,15 @@ class TableWatcher:
         in_the_dark = self.table.dark and all(c.zone is Zone.OTHER for c in observation.cards)
 
         stage, hidden = self._tracker.stage, self._tracker.hidden_cards
+        cards_first = self._tracker.update(
+            observation,
+            self._still_there,
+            self._unchanged,
+            alike,
+            (lambda card: True) if in_the_dark else under,
+            lambda card, place: piece_of(picture, card, place),
+        )
+        busy = self._is_busy(observation)
         events = self._shuffles.look(
             self._reader.copy,  # words are about as large as the ranks
             t,
@@ -133,26 +156,34 @@ class TableWatcher:
             ],
             stage=stage,
             covered=any(under(card) for card in hidden),
-            events=self._tracker.update(
-                observation,
-                self._still_there,
-                self._unchanged,
-                alike,
-                (lambda card: True) if in_the_dark else under,
-                lambda card, place: piece_of(picture, card, place),
-            ),
+            events=cards_first,
+            busy=busy,
         )
-        self.table.remember(picture, t, cards, covered)
+        self.table.remember(picture, t, cards, covered, busy=busy)
         for event in events:
             if isinstance(event, ShuffleSeen):
                 observation = replace(observation, shuffle_cue=(event.reason, event.confidence))
                 if not event.needs_confirmation:
                     self._tracker.shuffled()
         playing = self._tracker.stage is Stage.PLAYING
-        for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing):
+        for total in self._totals.look(picture, t, self._tracker.hands, covered, playing=playing, busy=busy):
             events += [*self._tracker.compare(total), total]
         self._observation = observation
         return events
+
+    def _is_busy(self, seen: FrameObservation) -> bool:
+        """Are cards on the move or not counted yet, while this computer is too slow to read every picture?"""
+        before, t = self._observation, seen.t
+        if before is None or t - before.t <= _LEFT_OUT * self._interval:
+            waits = False
+        else:
+            then, now = ([(card.label, card.box) for card in each.cards] for each in (before, seen))
+            waits = now != then or self._tracker.is_about_to_count
+        if not waits or t - (self._waiting_since or t) >= _PATIENCE:
+            self._waiting_since = None
+            return False
+        self._waiting_since = self._waiting_since or t
+        return True
 
     def set_model(self, model: RankModel) -> None:
         """Use another recogniser from the next picture on."""
@@ -179,6 +210,12 @@ class TableWatcher:
 
     def _still_there(self, card: DetectedCard) -> bool:
         """Can a part of this card still be seen at its place, although its rank is not found?"""
+        known = self._parts.get(id(card))
+        if known is None:  # the card is kept, too, so that no other one gets its number
+            known = self._parts[id(card)] = card, self._is_a_part_there(card)
+        return known[1]
+
+    def _is_a_part_there(self, card: DetectedCard) -> bool:
         if not isinstance(card, ReadCard) or card.whole is None or self._frame is None:
             return False
         height, width = np.minimum(card.picture.shape[:2], card.whole.shape[:2])  # its corner
@@ -189,12 +226,20 @@ class TableWatcher:
         now = self._frame[top : top + height, left : left + width]
         if now.shape != before.shape:
             return False
-        details = _details(before)
+        details = self._details_of(card.whole, before).copy()
         for x, y in card.laid_on:  # the other card may still be there when this one has gone
             details[max(0, y) // _SQUARE :, max(0, x) // _SQUARE :] = False
         same = _in_squares(cv2.absdiff(now, before).max(axis=2)) <= _SAME_COLOUR
         left_over = np.count_nonzero(details & same)
         return left_over > 0 and left_over >= _LEAST_LEFT * np.count_nonzero(details)
+
+    def _details_of(self, whole: np.ndarray, corner: np.ndarray) -> np.ndarray:
+        """What can be recognised in this corner of a card."""
+        if id(whole) not in self._corners:
+            self._corners[id(whole)] = whole, _details(corner)
+            while len(self._corners) > _KEPT:
+                del self._corners[next(iter(self._corners))]
+        return self._corners[id(whole)][1]
 
     def _unchanged(self, card: DetectedCard, place: Rect) -> bool:
         """Did this place look the same when the card was read? One or two pixels aside are all right, and as many may

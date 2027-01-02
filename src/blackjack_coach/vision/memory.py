@@ -327,6 +327,9 @@ class TableMemory:
         self._latest: np.ndarray | None = None
         self._covered: list[Rect] = []
         self._looks: list[_Details] | None = []
+        #: The last picture for which the colours of its squares were needed, and these colours.
+        self._table: np.ndarray | None = None
+        self._colours: np.ndarray | None = None
         self._since = -np.inf
         self._dark = False
         #: Since when it is.
@@ -390,9 +393,15 @@ class TableMemory:
         return there > 0 or visible < _LITTLE or self._dark or self._little_is_gone
 
     def remember(
-        self, table: np.ndarray, t: float, cards: Iterable[Rect] = (), covered: Iterable[Rect] = ()
+        self,
+        table: np.ndarray,
+        t: float,
+        cards: Iterable[Rect] = (),
+        covered: Iterable[Rect] = (),
+        *,
+        busy: bool = False,
     ) -> None:
-        """This is the table, and there are its cards."""
+        """This is the table, and there are its cards. ``busy``: what takes time is done with a later picture."""
         if self._print is not None and self._print.table.shape != table.shape:
             self.forget()
         if not self._dark:
@@ -404,7 +413,7 @@ class TableMemory:
             self.forget()
         cards, covered = list(cards), list(covered)
         known = self._print
-        if known is None or t - self._since >= _EVERY:
+        if known is None or (t - self._since >= _EVERY and not busy):
             self._since = t
             visible = ~(_mask(table, covered) | _mask(table, map(_with_shadow, cards)))
             if known is None:
@@ -464,14 +473,26 @@ class TableMemory:
                     x, y = round((left + column) * wide), round((top + row) * high)
                     yield Rect(x, y, round((left + column + 1) * wide) - x, round((top + row + 1) * high) - y)
 
+    def _colours_of(self, table: np.ndarray, same: bool) -> np.ndarray:
+        """The mean colour of each square. While nothing moves, the same picture is given again and again."""
+        if not same or self._table is not table:
+            self._table, self._colours = table, _mean_colours(table)
+        return self._colours
+
     def laid_over(
-        self, table: np.ndarray, covered: Iterable[Rect] = (), cards: Iterable[Rect] = ()
+        self,
+        table: np.ndarray,
+        covered: Iterable[Rect] = (),
+        cards: Iterable[Rect] = (),
+        *,
+        same: bool = False,
     ) -> Callable[[Rect], bool]:
         """Tells of a place, where a card was, whether something else lies there now, apart from the ``cards`` that
         are seen now. If not, it is bare. Where nobody has seen the table yet, it is taken to go on as it does around.
 
         Only what is larger than a card counts as lying over it, besides our own windows (``covered``). What is no
-        larger can be a card that lies face down there, such as the dealer's in the next round."""
+        larger can be a card that lies face down there, such as the dealer's in the next round. ``same``: nothing in
+        this picture has changed since the last time it was given."""
         known = self._print
         if known is None or known.table.shape != table.shape or self._dark or not known.plain.any():
             return lambda place: False
@@ -484,7 +505,7 @@ class TableMemory:
         @cache  # for most pictures nobody asks
         def squares() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             """The colour of each, whether it is seen, and whether something strange is there."""
-            colours, seen = _mean_colours(table), _untouched(table, covered)
+            colours, seen = self._colours_of(table, same), _untouched(table, covered)
             strange = ~seen | (np.abs(colours - known.colours).max(axis=2) > _SAME_COLOUR)
             return colours, seen, strange & _untouched(table, map(_with_shadow, cards))
 

@@ -187,6 +187,25 @@ def test_two_pictures_at_rest_are_not_enough_when_pictures_come_quickly():
     assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
 
 
+@pytest.mark.parametrize("on_the_way", ["", "5p@760,300", "5p@590,380?"])
+def test_two_pictures_at_rest_are_enough_when_they_are_far_apart(on_the_way):
+    """What looks the same after more than a quarter of a second has come to rest, wherever it was before."""
+    table = Table(every=0.27)
+    table.show(ROUND, pictures=10)
+    assert table.show(f"{ROUND} {on_the_way}") == []
+    assert table.show(f"{ROUND} 5p@540,400") == []
+    assert labels(table.show(f"{ROUND} 5p@540,400")) == ["5"]
+
+
+def test_so_they_are_when_its_hand_has_made_room_for_the_next_card_in_between():
+    """Another player gets one card after the other. Each can be seen for less than half a second."""
+    table = Table(every=0.27)
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300", pictures=10)
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@560,180")
+    table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@342,300")
+    assert labels(table.show(f"{ROUND} 5o@279,300 Ao@300,300 6o@321,300 4o@370,285")) == ["6"]
+
+
 def test_a_card_that_never_rests_is_not_judged_while_it_moves():
     table = Table()
     table.show(ROUND, pictures=10)
@@ -810,6 +829,150 @@ def test_hands_that_lie_still_and_since_when():
     assert mine.since == moved and dealers.since == pytest.approx(begun)
     table.show("10p@470,400 9d@500,100")
     assert [hand.cards for hand in table.tracker.hands] == [(ids["9"],)]  # a card is covered
+
+
+def closed_up() -> Table:
+    """Another player has taken a fifth card. To make room, the others were pushed under it, so that the ranks of three
+    of them can no longer be read."""
+    table = Table()
+    four = "4o@200,300 3o@233,300 10o@266,300 2o@299,300"
+    table.show(f"{ROUND} {four}", pictures=10)
+    for place in ("700,100", "500,200", "330,285"):
+        table.show(f"{ROUND} {four} 9o@{place}")
+    table.show(f"{ROUND} 4o@200,300 9o@299,300", pictures=10)
+    return table
+
+
+def test_a_hand_whose_cards_were_pushed_under_the_newest_one_lies_there_as_a_whole():
+    table = closed_up()
+    ids = numbers(table.events)
+    [hand] = [h for h in table.tracker.hands if h.zone is Zone.OTHER]
+    assert hand.cards == tuple(ids[rank] for rank in ("4", "3", "10", "2", "9"))
+    assert hand.values == (4, 3, 10, 2, 9)
+    assert hand.place.x <= 200 and hand.place.right >= 299 + 70
+
+
+@pytest.mark.parametrize(
+    "stays", ["4o@200,300 3o@233,300 9o@299,300", "4o@200,300 9o@299,300", "9o@299,300", "4o@200,300"]
+)
+def test_but_not_one_that_is_being_taken_away(stays):
+    table = Table()
+    table.show(f"{ROUND} 4o@200,300 3o@233,300 10o@266,300 9o@299,300", pictures=30)
+    assert {h.zone for h in table.tracker.hands} == set(Zone)
+    table.show(f"{ROUND} {stays}", pictures=5)
+    assert {h.zone for h in table.tracker.hands} == {Zone.PLAYER, Zone.DEALER}
+
+
+def test_nor_one_whose_newest_card_has_gone():
+    table = closed_up()
+    table.show(f"{ROUND} 4o@200,300", pictures=5)
+    assert {h.zone for h in table.tracker.hands} == {Zone.PLAYER, Zone.DEALER}
+
+
+def test_what_lies_under_a_window_is_no_whole_hand():
+    table = closed_up()
+    table.covered = lambda card: card.label == "3"
+    table.show(f"{ROUND} 4o@200,300 9o@299,300", pictures=3)
+    assert {h.zone for h in table.tracker.hands} == {Zone.PLAYER, Zone.DEALER}
+
+
+THREE = "4o@200,300 3o@233,300 5o@266,300"
+
+
+def glimpse(*seen: str) -> Table:
+    """A slow computer sees a card of another player only once, before the next one lies on it, which is a 6. By then
+    nothing but the first and the last card of that hand can be read."""
+    table = Table()
+    table.show(f"{ROUND} {THREE}", pictures=10)
+    for card in seen:
+        table.show(f"{ROUND} {THREE} {card}")
+    table.show(f"{ROUND} 4o@200,300 6o@299,300", pictures=10)
+    return table
+
+
+def others(table: Table) -> list[tuple[int, ...]]:
+    return [hand.values for hand in table.tracker.hands if hand.zone is Zone.OTHER]
+
+
+def others_hand(table: Table):
+    [hand] = [hand for hand in table.tracker.hands if hand.zone is Zone.OTHER]
+    return hand
+
+
+@pytest.mark.parametrize(
+    "seen, total, more",
+    [
+        (("2o@299,300",), "20", "2"),
+        (("8o@299,300", "Ko@299,300"), "28", "K"),  # not both of them
+        (("8o@299,300", "2o@299,300"), "28", "82"),
+        (("Ao@299,300",), "19", "A"),
+        ((), "20", ""),
+        (("2o@299,300",), "18", ""),  # the table has not seen it
+        (("2o@299,300",), "21", ""),  # there must have been another one
+        (("2o@299,300?",), "20", ""),  # it was not clear
+        (("2o@900,300",), "20", ""),  # that is the hand of somebody else
+        (("2o@299,100",), "20", ""),
+    ],
+)
+def test_a_card_that_was_seen_for_a_moment_counts_if_the_total_says_so(seen, total, more):
+    table = glimpse(*seen)
+    assert others(table) == [(4, 3, 5, 6)]
+    events = table.tracker.compare(HandTotal(others_hand(table).cards, total))
+    assert labels(events) == list(more)
+    assert all(e.zone is Zone.OTHER and not e.needs_confirmation for e in events if isinstance(e, CardSeen))
+    worth = [10 if label == "K" else 1 if label == "A" else int(label) for label in more]
+    assert others(table) == [(4, 3, 5, *worth, 6)]
+    # From now on it is a card like any other.
+    assert labels(table.show(f"{ROUND} 4o@200,300 6o@299,300", pictures=30)) == []
+    assert table.tracker.compare(HandTotal(others_hand(table).cards, total)) == []
+    assert rounds(table.seconds(3)) == 1
+
+
+def test_such_a_card_of_the_last_round_is_forgotten():
+    table = glimpse("2o@299,300")
+    table.seconds(3)
+    dealt = "9p@500,400 7p@520,400 8d@500,100 7o@200,300"
+    table.show(f"{dealt} 3o@233,300 4o@266,300", pictures=10)
+    table.show(f"{dealt} 5o@299,300", pictures=10)
+    assert others(table) == [(7, 3, 4, 5)] and rounds(table.events) == 1
+    assert table.tracker.compare(HandTotal(others_hand(table).cards, "21")) == []
+
+
+@pytest.mark.parametrize("seen, hands", [("2o@299,300", [(4, 3, 5, 6)]), ("", []), ("2o@900,300", [])])
+def test_a_hand_is_whole_if_its_cards_went_under_one_that_was_seen_for_a_moment(seen, hands):
+    table = Table()
+    table.show(f"{ROUND} {THREE}", pictures=10)
+    table.show(f"{ROUND} 4o@200,300 {seen}")
+    table.show(f"{ROUND} 4o@200,300", pictures=25)
+    table.show(f"{ROUND} 4o@200,300 6o@299,300", pictures=10)
+    assert others(table) == hands
+
+
+@pytest.mark.parametrize("pictures", [1, 2, 4, 10])
+def test_what_was_counted_a_moment_later_is_not_missing(pictures):
+    table = Table()
+    table.show(f"{ROUND} {THREE}", pictures=10)
+    table.show(f"{ROUND} {THREE} 2o@360,290")  # on its way
+    table.show(f"{ROUND} {THREE}", pictures=pictures)
+    table.show(f"{ROUND} {THREE} 2o@299,300", pictures=10)
+    assert others(table) == [(4, 3, 5, 2)]
+    assert table.tracker.compare(HandTotal(others_hand(table).cards, "16")) == []
+
+
+@pytest.mark.parametrize("seen", ["2o@360,290", "2o@299,300", "2o@310,296"])
+def test_a_card_that_was_counted_because_of_the_total_is_not_counted_again(seen):
+    """It landed under a window of somebody else, which goes away later."""
+    table = Table()
+    table.show(f"{ROUND} {THREE}", pictures=10)
+    table.show(f"{ROUND} {THREE} {seen}")
+    table.show(f"{ROUND} {THREE}", pictures=20)
+    assert labels(table.tracker.compare(HandTotal(others_hand(table).cards, "14"))) == ["2"]
+    table.show(f"{ROUND} {THREE} 2o@299,300", pictures=30)
+    assert len(table.events) == 6  # the cards that were there from the beginning
+
+
+def test_the_hand_tells_what_was_seen_there_for_a_moment():
+    assert others_hand(glimpse("2o@299,300", "Ko@900,300")).glimpsed == (2,)
 
 
 # --------------------------------------------------------------------------------------------------

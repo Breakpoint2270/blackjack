@@ -18,6 +18,7 @@ What this overlooks is found by a second look, as soon as it is known how the ca
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
@@ -66,6 +67,9 @@ _LEAST_LEFT, _LEAST_BLANK = 3, 9
 #: Next to an upright card it is this long and this high, as shares of how high that one is, and its rank is this
 #: large as a share of the other's rank.
 _LONG, _HIGH, _SAME_PRINT = (0.85, 1.15), (0.55, 0.85), (0.75, 1.3)
+#: A card that is smaller than this share of the largest one belongs to another player. Mine is laid right beside one
+#: that is not: no more than so many blocks are between what that one leaves of its paper and that one itself.
+_AS_LARGE, _BESIDE = 0.9, 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,13 +219,47 @@ class Recogniser:
         number, parts, boxes, _ = cv2.connectedComponentsWithStats(paper, connectivity=8)
         blank = np.bincount(parts[darkest_in_blocks(dark) >= MIN_PAPER], minlength=number)
         high = max(find.symbol.face.h for find in found)
+        mine, others = self._as_large_as_mine(found, dark.shape)
         places = [
             place
             for n, box in enumerate(boxes[1:, :4].tolist(), start=1)
             if blank[n] >= _LEAST_BLANK
             and self._can_be_mine(place := Rect(*(BLOCK * v for v in box)), high, dark.shape)
+            # It is laid beside one of mine. The cards of another player who has many of them, pushed so close together
+            # that little of each can be seen, leave a lot of paper, too.
+            and (_is_beside(place, mine) or not _is_beside(place, others))
         ]
-        return [sheet for sheet in self._sheets.all if any(sheet.reaches(place) for place in places)]
+        # Its rank is on the same piece, and in my box.
+        mine = self._my_box(dark.shape)
+        return [
+            sheet
+            for sheet in self._sheets.all
+            if any(sheet.reaches(place) for place in places) and sheet.reaches(mine)
+        ]
+
+    def _my_box(self, shape: tuple[int, int]) -> Rect:
+        """All the pixels of it, in a picture of this height and width."""
+        height, width = shape
+        left, top, right, bottom = self._calibration.player_zone
+        x, y = math.floor(left * width), math.floor(top * height)
+        return Rect(x, y, math.ceil(right * width) - x, math.ceil(bottom * height) - y)
+
+    def _as_large_as_mine(self, found: list[Find], shape: tuple[int, int]) -> tuple[list[Rect], list[Rect]]:
+        """Which of these cards can be mine, by how large they are, and which are surely not?
+
+        Mine are the largest ones, or all are of one size. Where they lie says less: the box that the user has drawn may
+        end anywhere between them. What has not the shape of an upright card is neither: a card on its side may read as
+        something, too.
+        """
+        height, width = shape
+        dealers, rest = [], []
+        for box, face in ((find.symbol.box, find.symbol.face) for find in found):
+            zone = self._calibration.zone_at(box.center[0] / width, box.center[1] / height)
+            (dealers if zone is Zone.DEALER else rest).append(face)
+        whole = [face for face in rest if _HIGH[0] * face.h <= face.w <= _HIGH[1] * face.h]
+        high = _AS_LARGE * max((face.h for face in whole or rest), default=0)
+        others = [*dealers, *(face for face in rest if face.h < high)]
+        return [face for face in rest if face.h >= high], [f for f in others if f.w <= _HIGH[1] * f.h]
 
     def _can_be_mine(self, place: Rect, far: int, shape: tuple[int, int]) -> bool:
         """Can this be a part of a card with its rank in my box, if that is no ``far``ther away?"""
@@ -229,12 +267,12 @@ class Recogniser:
         corners = [(x / width, y / height) for x in (place.x, place.right) for y in (place.y, place.bottom)]
         if all(self._calibration.zone_at(*corner) is Zone.DEALER for corner in corners):
             return False  # such as the back of the dealer's other card
-        left, top, right, bottom = self._calibration.player_zone
+        mine = self._my_box(shape)
         return (
-            place.x - far <= right * width
-            and place.right + far >= left * width
-            and place.y - far <= bottom * height
-            and place.bottom + far >= top * height
+            place.x - far <= mine.right
+            and place.right + far >= mine.x
+            and place.y - far <= mine.bottom
+            and place.bottom + far >= mine.y
         )
 
     def _turned_card(
@@ -415,6 +453,13 @@ def _lies_down(face: Rect, rank: int, upright: frozenset[tuple[int, int]]) -> bo
         and _HIGH[0] * high <= face.h <= _HIGH[1] * high
         and _SAME_PRINT[0] * other <= rank <= _SAME_PRINT[1] * other
         for high, other in upright
+    )
+
+
+def _is_beside(place: Rect, faces: list[Rect]) -> bool:
+    far = _BESIDE * BLOCK
+    return any(
+        _meet(Rect(face.x - far, face.y - far, face.w + 2 * far, face.h + 2 * far), place) for face in faces
     )
 
 

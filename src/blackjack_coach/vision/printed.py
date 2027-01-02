@@ -137,10 +137,11 @@ class Totals:
         covered: Sequence[Rect] = (),
         *,
         playing: bool = True,
+        busy: bool = False,
     ) -> list[HandTotal]:
         """What the table says about these hands, if it has not been said before.
 
-        ``playing``: the dealer has not drawn yet, so the others can still get cards.
+        ``playing``: the dealer has not drawn yet, so the others can still get cards. ``busy``: nothing is read now.
         """
         if playing:
             self._over = None
@@ -149,7 +150,7 @@ class Totals:
         here = {hand.cards for hand in hands}
         self._looks = {cards: look for cards, look in self._looks.items() if cards in here}
         out = []
-        may_read = True  # once in each picture, because it takes time
+        may_read = not busy  # once in each picture, because it takes time
         for hand in hands:
             total, right = self._said.get(hand.cards, ("", False))
             look = self._looks.get(hand.cards)

@@ -130,6 +130,8 @@ _GLIMPSES = 20
 _HITCH, _FLIGHT = 0.75, 1.0
 #: A card that is on its way off the table may come to a stop there for so many seconds, when the simulator stutters.
 _STUTTER = 1.0
+#: If so many of them lie where no hand did, for each thing that cannot be followed from its place, that one leaves, too.
+_MANY = 3
 #: A reading that may be a new card or a known one that moved waits so many times the usual pictures.
 _PATIENCE = 5
 #: A card and a reading that were both there for longer than this, at the same time, are two things. One or two
@@ -768,7 +770,7 @@ class Tracker:
         new = [r for r in ready if r not in moves.values() and r not in unclear]
         if self._table_vanished:
             new = ready  # nothing of it is back, so what comes now is not one of the old cards that has moved
-        if all(self._is_leaving(r, t, still_there, alike) for r in new):
+        if self._are_all_leaving(new, t, still_there, alike):
             new = []
         misread = [c for c in explained.doubted if c not in replaced]
         if self._is_new_deal(new, [*misread, *closed_up], replaced, still_there, alike):
@@ -2045,6 +2047,27 @@ class Tracker:
             and r.leaving.label == r.latest.label
             and _is_another_suit(r.leaving, r.latest, alike)
         ]
+
+    def _are_all_leaving(
+        self, readings: Sequence[_Reading], t: float, still_there: StillThere | None, alike: Alike | None
+    ) -> bool:
+        """Is everything here on its way off the table?
+
+        One of them may read as another card there. What shows of a 6 and of a queen in a closely packed hand looks like
+        a 10, and so does a 5 on its side. But the next round is dealt to where hands lay before.
+        """
+        leaving = [r for r in readings if self._is_leaving(r, t, still_there, alike)]
+        hands = (*self._hands, *self._leftovers, *self._last_round)
+        places = [c.box for hand in hands for c in hand.cards]
+
+        def lies_at_one(box: Rect) -> bool:
+            shifts = (_shift(box, place) for place in places)
+            return any(
+                abs(dy) <= _room(box) and abs(dx) <= _NEIGHBOURS * self._width(box) for dx, dy in shifts
+            )
+
+        off = [r for r in leaving if not lies_at_one(r.latest.box)]
+        return len(off) >= _MANY * (len(readings) - len(leaving))
 
     def _is_leaving(
         self, reading: _Reading, t: float, still_there: StillThere | None, alike: Alike | None

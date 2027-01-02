@@ -1,0 +1,51 @@
+# Plays a beginner on real computers of GitHub's: installs the app with install.py, starts it with its icon, updates it.
+name: Install
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/install.yml", ".github/tools/install_check.py", "install.py", "tested-versions.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ${{ matrix.system }}
+    continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows-latest, python: "3.13", how: full}
+          - {system: windows-latest, python: "3.12", how: short}
+          - {system: windows-latest, python: "3.14", how: short}
+          - {system: windows-latest, python: "3.15", how: short}
+          - {system: macos-latest, python: "3.13", how: full}
+          - {system: ubuntu-latest, python: "3.13", how: full}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - name: The screen
+        if: runner.os == 'Windows'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep 3
+      - name: A screen and what the README asks for
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb x11-utils desktop-file-utils libglib2.0-bin openbox python3-venv libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1
+      - name: Install, start, update
+        if: runner.os != 'Linux'
+        run: python -X utf8 .github/tools/install_check.py ${{ matrix.how }} .
+      - name: Install, start, update on Linux
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" bash -c "(openbox &) ; sleep 1; python .github/tools/install_check.py ${{ matrix.how }} ."
+          desktop-file-validate ~/.local/share/applications/*.desktop && echo "PASS the files of the icons are valid"

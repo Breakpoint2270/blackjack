@@ -5,6 +5,7 @@ name: Windows
 on:
   push:
     branches: ["wip/windows-check"]
+    paths: [".github/workflows/windows.yml", "src/**", "tests/**"]
   workflow_dispatch:
 
 permissions:

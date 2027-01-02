@@ -1,0 +1,48 @@
+# The long checks of whole games, on many computers of GitHub's at once.
+name: Long checks
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/long-checks.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - verify.moving_cards --tables 10 --seed 4900000
+          - verify.moving_cards --tables 10 --seed 4950000
+          - verify.moving_cards --tables 10 --seed 4960000
+          - verify.moving_cards --tables 10 --seed 4970000
+          - verify.moved_window --tables 10 --seed 4800000
+          - verify.moved_window --tables 5 --seed 4820000
+          - verify.moved_window --tables 5 --seed 4830000
+          - verify.moved_window --tables 5 --seed 4840000
+          - verify.moved_window --tables 5 --seed 4850000
+          - vision.evaluate --pictures 2400 --notes 30
+          - vision.evaluate --pictures 2400 --notes 30 --seed 5100000
+          - vision.replay
+          - vision.replay --seed 5200000
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libegl1 > /dev/null
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet -e .
+      - name: ${{ matrix.run }}
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv/bin/python -m blackjack_coach.${{ matrix.run }} --processes 4

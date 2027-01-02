@@ -2,6 +2,7 @@
 
 live.py SECONDS FOLDER OPTIONS OF verify.end_to_end ...
 """
+import atexit
 import base64
 import faulthandler
 import pathlib
@@ -34,8 +35,44 @@ def watch(folder: pathlib.Path) -> None:
             time.sleep(1.5 if after < 40 else 10)
 
 
+def measure() -> None:
+    """Notes how long it takes the app to take and to read each picture, and prints that at the end."""
+    from blackjack_coach.app import eyes
+    from blackjack_coach.vision.capture import ScreenGrabber
+
+    def timed(owner, name, notes):
+        do = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            began, cpu = time.perf_counter(), time.thread_time()
+            try:
+                return do(*args, **kwargs)
+            finally:
+                notes.append((began, time.perf_counter() - began, time.thread_time() - cpu))
+
+        setattr(owner, name, wrapper)
+
+    grabbed, read = [], []
+    timed(ScreenGrabber, "grab", grabbed)
+    timed(eyes._Looker, "look", read)
+
+    def spread(times):
+        times = sorted(1000 * t for t in times) or [0.0]
+        return f"median {times[len(times) // 2]:.0f} ms, 90% {times[int(0.9 * len(times))]:.0f}, 99% {times[int(0.99 * len(times))]:.0f}, longest {times[-1]:.0f}"
+
+    def tell():
+        for name, notes in (("grabbed", grabbed), ("read", read)):
+            starts = [n[0] for n in notes]
+            print(f"SPEED {name} {len(notes)} times: {spread([n[1] for n in notes])}; of that on the processor {spread([n[2] for n in notes])}; from one to the next {spread([b - a for a, b in zip(starts, starts[1:])])}", flush=True)
+        slow = [(round(n[0] - read[0][0], 1), round(1000 * n[1]), round(1000 * n[2])) for n in read if n[1] > 0.3]
+        print("SPEED slow pictures: seconds after the first, ms, ms on the processor", slow[:60], flush=True)
+
+    atexit.register(tell)
+
+
 if __name__ == "__main__":
     seconds, folder, *options = sys.argv[1:]
+    measure()
     faulthandler.dump_traceback_later(float(seconds), exit=True)
     threading.Thread(target=watch, args=(pathlib.Path(folder),), daemon=True).start()
     sys.argv = ["end_to_end", *options]

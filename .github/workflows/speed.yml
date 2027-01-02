@@ -1,0 +1,42 @@
+# How fast the app takes and reads pictures on GitHub's computers.
+name: Speed
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/speed.yml", ".github/tools/speed.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = Windows ]; then B=.venv/Scripts; else B=.venv/bin; sudo apt-get install -y -q xvfb libegl1 libxkbcommon-x11-0 libxcb-cursor0 > /dev/null; fi
+          $B/python -m pip install --quiet .
+          echo "B=$B" >> "$GITHUB_ENV"
+      - name: The screen
+        if: runner.os == 'Windows'
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed
+      - name: Measure
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then $B/python .github/tools/speed.py; else xvfb-run -a -s "-screen 0 1920x1080x24" $B/python .github/tools/speed.py; fi

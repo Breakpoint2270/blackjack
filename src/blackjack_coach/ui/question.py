@@ -23,6 +23,7 @@ from ..interfaces import (
     AnswerRound,
     AnswerSameCard,
     AnswerShuffle,
+    AppCommand,
     CardQuestion,
     CardView,
     CorrectCard,
@@ -92,6 +93,7 @@ class QuestionCard(_Paper):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._question: Question | None = None
+        self._small = False
         self._picture: QPixmap | None = None
         self._ready_at = 0.0
         self.waiting = Text(self, 12, weight=theme.MEDIUM, ink=theme.INK_SOFT, align=RIGHT)
@@ -111,12 +113,12 @@ class QuestionCard(_Paper):
         self.yes.clicked.connect(lambda: self._decide(True))
         self.no.clicked.connect(lambda: self._decide(False))
 
-    def ask(self, question: Question | None, waiting: int) -> None:
-        """Show ``question``; ``waiting`` more are queued behind it."""
+    def ask(self, question: Question | None, waiting: int, *, small: bool = False) -> None:
+        """Show ``question``; ``waiting`` more are queued behind it. The ``small`` panel has no cards to click."""
         self.waiting.setText(f"{waiting} more to ask" if waiting else "")
-        if question == self._question:
+        if (question, small) == (self._question, self._small):
             return
-        self._question = question
+        self._question, self._small = question, small
         self._ready_at = time.monotonic() + SETTLE
         about_card = isinstance(question, CardQuestion)
         for widget in (*self.guesses, *self.others, self.not_a_card):
@@ -138,7 +140,7 @@ class QuestionCard(_Paper):
             )
             self._ask_yes_or_no("The card you added?", reason, "Yes, the same", "No, another")
         elif isinstance(question, TotalQuestion):
-            ask = wording.about_total(question)
+            ask = wording.about_total(question, small=small)
             self._ask_yes_or_no(ask.title, ask.reason, ask.yes, LEAVE_IT)
             self.yes.setVisible(bool(ask.yes))
         self._arrange()
@@ -184,10 +186,10 @@ class QuestionCard(_Paper):
         elif isinstance(self._question, SameCardQuestion):
             self._answer(AnswerSameCard(self._question.card_id, yes))
         elif isinstance(self._question, TotalQuestion):
-            fix = self._question.fix if yes else None
-            self._answer(fix or LeaveTotal(self._question.cards[0].card_id))
+            leave = LeaveTotal(self._question.cards[0].card_id)
+            self._answer((self._question.fix or AppCommand.COMPACT) if yes else leave)
 
-    def _answer(self, command: UserCommand) -> None:
+    def _answer(self, command: UserCommand | AppCommand) -> None:
         now = time.monotonic()
         if now >= self._ready_at:
             self._ready_at = now + SETTLE

@@ -65,6 +65,7 @@ from blackjack_coach.interfaces import (
     SayMove,
     SetTarget,
     Shuffle,
+    ShuffleQuestion,
     ShuffleSeen,
     StartNewRound,
     SurrenderRule,
@@ -660,6 +661,15 @@ def test_a_total_that_does_not_fit_is_asked_about(watching):
     assert isinstance(state.question, TotalQuestion)
     state = watching.do(LeaveTotal(1))
     assert state.question is None
+
+
+def test_a_total_that_does_not_fit_is_said_whatever_else_is_asked(watching):
+    watching.sees(seen(1, "9"), ShuffleSeen(2.0, needs_confirmation=True, reason="Something moves."))
+    state = watching.sees(seen(2, "9", Zone.DEALER), seen(3, "2", joins=1), HandTotal((1, 3), "17"))
+    mine = {card.card_id for card in state.hands[0].cards}
+    assert set(state.doubted) == mine and state.questions_waiting == 1
+    state = watching.do(LeaveTotal(state.hands[0].cards[0].card_id))
+    assert state.doubted == () and isinstance(state.question, ShuffleQuestion)
 
 
 def test_a_full_disk_is_reported_and_the_game_goes_on(watching, monkeypatch):

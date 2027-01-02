@@ -890,6 +890,8 @@ class PanelState:
     bet: BetAdvice | None = None
     question: Question | None = None
     questions_waiting: int = 0
+    #: The cards of hands beside which the table prints something else than they make, whatever is asked at the moment.
+    doubted: tuple[int, ...] = ()
     advice_source: str = "engine"
     decisions_logged: int = 0
     ev_lost: float = 0.0  # total EV given up by the logged decisions, in bets

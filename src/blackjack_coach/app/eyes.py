@@ -80,7 +80,7 @@ _OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
 _ANOTHER_TABLE = (
-    "Another table lies where yours was, so I am not counting. If it is yours, choose it again in the menu."
+    "Another table lies where yours was. I am not counting it. If it is yours, choose it again in the menu."
 )
 #: Another table has gone when there have been no cards on it for so many seconds. It may be between two rounds.
 _GONE_FOR = 8.0
@@ -88,7 +88,7 @@ _GONE_FOR = 8.0
 #: dealt pass through other boxes on their way.
 _WRONG_FOR = 2.0
 _WRONG_BOXES = (
-    "The dealer's box and yours do not fit this table. Choose it again in the menu, with a round on it."
+    "Your box or the dealer's does not fit. Choose the table again in the menu, with a round on it."
 )
 
 

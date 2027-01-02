@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractButton
 
+from blackjack_coach.app import eyes
 from blackjack_coach.interfaces import (
     Action,
     AddCard,
@@ -30,6 +31,9 @@ from .inspection import hard_to_read, key, overflow, texts, unnamed, visible
 
 LEFT_BUTTON = Qt.MouseButton.LeftButton
 LARGE, SMALL = (300, 692), (300, 238)
+OUT_OF_SIGHT = (
+    "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
+)
 
 
 @pytest.fixture
@@ -163,6 +167,45 @@ class TestWhatNeedsTheUser:
         warning = "One of my windows covers part of the table. Please move it aside."
         panel.render(sixteen_against_ten(compact=True, level=Level.WARN, status=warning))
         assert warning in texts(panel) and not panel.footer.status.is_cut()
+
+    @pytest.mark.parametrize("name", ["question", "round-question", "total-question", "test-me"])
+    @pytest.mark.parametrize("level", [Level.WARN, Level.ERROR])
+    def test_a_warning_is_said_with_the_call_while_something_is_asked(self, panel, samples, name, level):
+        """The line for it has to make room for the question, and nobody has to answer that."""
+        state = small(samples[name])
+        panel.render(state)
+        before = panel.band.detail.text()
+        warning = {"level": level, "status": OUT_OF_SIGHT}
+        panel.render(replace(state, **warning))
+        assert panel.band.detail.text() == f"The table is out of sight. {before}"
+        assert not panel.band.detail.is_cut() and overflow(panel) == []
+        panel.render(replace(state, compact=False, **warning))
+        assert panel.band.detail.text() == before and OUT_OF_SIGHT in texts(panel)
+
+    def test_a_warning_is_said_only_once(self, panel, samples):
+        state = small(samples["question"], question=None, level=Level.ERROR, status=OUT_OF_SIGHT)
+        panel.render(state)
+        assert OUT_OF_SIGHT in texts(panel) and "out of sight" not in panel.band.detail.text()
+        between = replace(state, hands=(), dealer=(), others=(), question=samples["question"].question)
+        panel.render(between)
+        assert panel.band.detail.text() == OUT_OF_SIGHT, "the call says all of it already"
+
+    def test_what_is_no_warning_waits_until_the_question_is_answered(self, panel, samples):
+        state = samples["question"]
+        panel.render(small(state, status="Your 10 is a 9 now.", level=Level.OK))
+        assert not any("now" in text for text in texts(panel))
+
+    @pytest.mark.parametrize("what", ["_OUT_OF_SIGHT", "_ANOTHER_TABLE", "_WRONG_BOXES", "_FAILED"])
+    def test_what_keeps_the_app_from_seeing_fits_above_a_question(self, panel, samples, what):
+        """Even beside the longest line that there is about a hand."""
+        state = small(samples["fullest"], level=Level.ERROR, status=getattr(eyes, what))
+        panel.render(state)
+        said = panel.band.detail
+        assert (
+            getattr(eyes, what).startswith(said.text().split(". ")[0])
+            and "Hand 3: 15 against 7" in said.text()
+        )
+        assert not said.is_cut()
 
     def test_why_the_best_move_is_not_basic_strategy(self, panel):
         answer = replace(

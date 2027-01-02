@@ -14,6 +14,7 @@ from blackjack_coach.interfaces import (
     AnswerRound,
     AnswerSameCard,
     AnswerShuffle,
+    AppCommand,
     CardQuestion,
     CardView,
     CorrectCard,
@@ -181,6 +182,30 @@ def test_a_total_that_nothing_explains(panel):
     panel.ask(TotalQuestion(Zone.DEALER, cards[:1], "13", past=True))
     reason = "The dealer's A made 1/11 in the last round. If that is wrong, click Last round to change it."
     assert {"The table said 13", reason} <= set(texts(panel)) and names(panel) == ["Leave it"]
+    assert overflow(panel) == []
+
+
+def test_the_small_panel_has_no_cards_to_click(panel, clock):
+    """It opens the full one for that."""
+
+    def show(state):
+        panel.render(state)
+        clock.now += 1
+
+    cards = (CardView(1, "A"), CardView(2, "3"), CardView(4, "4"))
+    small = PanelState(compact=True, question=TotalQuestion(Zone.PLAYER, cards, "13"))
+    show(small)
+    reason = "Your A, 3 and 4 make 8/18. If one of these cards is wrong, click it in the full panel."
+    assert {"The table says 13", reason} <= set(texts(panel))
+    assert names(panel) == ["Open the full panel", "Leave it"] and overflow(panel) == []
+    QTest.mouseClick(key(panel.question, "Open the full panel"), LEFT_BUTTON)
+    assert panel.got == [AppCommand.COMPACT]
+    show(replace(small, compact=False))
+    assert names(panel) == ["Leave it"] and "click it above" in " ".join(texts(panel))
+
+    show(replace(small, question=TotalQuestion(Zone.DEALER, cards[:1], "13", past=True)))
+    reason = "The dealer's A made 1/11 in the last round. If that is wrong, change it under Last round in the full panel."
+    assert reason in texts(panel) and names(panel) == ["Open the full panel", "Leave it"]
     assert overflow(panel) == []
 
 

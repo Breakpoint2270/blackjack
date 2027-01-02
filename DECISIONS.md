@@ -538,6 +538,12 @@ cards, because near zero the difference comes from which cards are left, not fro
   screen may be switched off, or stand where nobody looks. If no place is free, it covers the other players' side
   rather than your cards: a tenth of a card area weighs as much as the whole rest of the table.
 * **It does not fold by itself.** When the full panel has to cover cards, the warning names the arrow that folds it.
+* **A question never hides that the table cannot be seen.** The small panel has no room for a question and the message at
+  its foot. So the first sentence of a warning then stands before the hand in the line below the move: a move that is
+  given for cards which lie there no longer is worse than a question that waits. Whatever is no warning stays hidden.
+* **The questions come in the order in which they matter for the present move.** First whether it is still the same
+  round, then the cards and totals of your hand and the dealer's first card, then everything else. *Check the cards*
+  stands beside the move as long as the table prints another total for the hand, whatever is asked at that moment.
 * **The spoken move says what the panel shows, when the panel shows it.** One phrase for each hand of cards, off until you
   switch it on. *Split the pair* instead of *Split*, which sounds too much like *Hit*. If a card of the hand is in
   doubt, it says *Check the card* instead of a move that may be wrong.

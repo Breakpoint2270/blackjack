@@ -483,7 +483,7 @@ OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
 ANOTHER_TABLE = (
-    "Another table lies where yours was, so I am not counting. If it is yours, choose it again in the menu."
+    "Another table lies where yours was. I am not counting it. If it is yours, choose it again in the menu."
 )
 
 
@@ -863,9 +863,7 @@ def test_while_it_is_not_certain_that_this_is_the_table_only_what_lies_there_now
     assert sighting.first_look and session.cards_seen == 2
 
 
-WRONG_BOXES = (
-    "The dealer's box and yours do not fit this table. Choose it again in the menu, with a round on it."
-)
+WRONG_BOXES = "Your box or the dealer's does not fit. Choose the table again in the menu, with a round on it."
 
 
 def lying(dealer: Zone, mine: Zone, x: int = 18) -> tuple[DetectedCard, ...]:

@@ -247,8 +247,8 @@ def table_picture(width: int, height: int) -> QImage:
 
 FIRST_START = "Preparing the maths, this takes up to a minute the first time"
 LONG_WARNING = (
-    "The table looks different from when you chose it: the window may have moved or been resized. "
-    "Choose the table again from the menu, or switch to manual entry until it is back in its old place."
+    "The table looks different from before. Its window may have been moved, or have another size than when you "
+    "chose it. Choose it again from the menu, or switch to manual entry until it is back in its old place."
 )
 MISSED_SHUFFLE = (
     "318 of 416 cards are out, more than your usual reshuffle point. Was the shoe shuffled before this round?"
@@ -357,7 +357,7 @@ def panel_samples() -> dict[str, PanelState]:
         ),
         "total-question": _Table(POOR, dealer="4")
         .hand("10 2", answer="twelve")
-        .state(**screen, edge=-0.010216, question=MISSED_CARD, questions_waiting=0),
+        .state(**screen, edge=-0.010216, question=MISSED_CARD, questions_waiting=0, doubted=(2, 3)),
         "paused": replace(decision, paused=True, status="Paused"),
         "warning": replace(decision, level=Level.WARN, status=LONG_WARNING),
         "error": _Table(RICH).state(

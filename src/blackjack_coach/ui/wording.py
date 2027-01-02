@@ -269,7 +269,7 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
     doubtful = True
     if any(card.unsure for card in decisive):
         situation += ", check the marked card"
-    elif isinstance(state.question, TotalQuestion) and not set(state.question.cards).isdisjoint(decisive):
+    elif not {card.card_id for card in decisive}.isdisjoint(state.doubted):
         situation += ", check the cards"  # the table says that the hand makes something else
     else:
         doubtful = False
@@ -286,6 +286,14 @@ def with_insurance(call: Call, line: InsuranceLine | None) -> Call:
     if line is None:
         return call
     return replace(call, detail=f"{line.text}{' first' if line.take else ''}. {call.detail}")
+
+
+def with_warning(call: Call, state: PanelState) -> Call:
+    """The call of the small panel while a question takes the place of the line in which a warning is shown. Its first
+    sentence says what is wrong."""
+    if state.level not in (Level.WARN, Level.ERROR) or not state.status or call.says_status:
+        return call
+    return replace(call, detail=f"{state.status.split('. ')[0].rstrip('.')}. {call.detail}")
 
 
 def _call_between_rounds(state: PanelState) -> Call:
@@ -419,10 +427,11 @@ class Ask:
 
 
 _WHOSE = {Zone.PLAYER: "Your", Zone.DEALER: "The dealer's", Zone.OTHER: "Another player's"}
+OPEN = "Open the full panel"
 
 
-def about_total(question: TotalQuestion) -> Ask:
-    """The table prints another total than these cards make."""
+def about_total(question: TotalQuestion, *, small: bool = False) -> Ask:
+    """The table prints another total than these cards make. The ``small`` panel does not show them."""
     labels = [card.label for card in question.cards]
     values = [LABEL_TO_VALUE[label] for label in labels]
     hard, (best, soft) = sum(values), hand_total(values)
@@ -444,9 +453,13 @@ def about_total(question: TotalQuestion) -> Ask:
             else:
                 guess, yes = f"Is the {was} {a_card(label)}?", f"It is {a_card(label)}"
         case None if question.past:
-            guess, yes = "If that is wrong, click Last round to change it.", ""
+            where = (
+                "change it under Last round in the full panel" if small else "click Last round to change it"
+            )
+            guess, yes = f"If that is wrong, {where}.", OPEN if small else ""
         case None:
-            guess, yes = "If one of these cards is wrong, click it above.", ""
+            where = "in the full panel" if small else "above"
+            guess, yes = f"If one of these cards is wrong, click it {where}.", OPEN if small else ""
     return Ask(f"The table {'said' if question.past else 'says'} {question.total}", f"{fact} {guess}", yes)
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from itertools import combinations
+from itertools import combinations, filterfalse
 from types import MappingProxyType
 from typing import Any
 
@@ -2417,15 +2417,27 @@ class GameSession:
         )
 
     def questions(self) -> tuple[Question, ...]:
-        """Everything the user should be asked, most urgent first."""
+        """Everything the user should be asked, most urgent first: is it still the same round, then what the present
+        move hangs on, and then the shoe and all the rest."""
+        state = self._state
         cards = [
             CardQuestion(i, c.label, c.event.candidates, c.event.picture)
-            for i, c in self._state.questions().items()
+            for i, c in state.questions().items()
         ]
-        about_all = (self._look and self._look.question, self._asking.question)
-        same = [SameCardQuestion(i, c.label, c.event.zone) for i, c in self._state.twins_in_doubt().items()]
+        same = [SameCardQuestion(i, c.label, c.event.zone) for i, c in state.twins_in_doubt().items()]
         totals = [question for _, question in self._totals_in_question()]
-        return (*(q for q in about_all if q is not None), *same, *totals, *cards)
+        decisive = {*state.dealer[:1], *(i for hand in state.hands for i in hand.cards)}
+
+        def is_urgent(question: CardQuestion | SameCardQuestion | TotalQuestion) -> bool:
+            if isinstance(question, TotalQuestion):
+                return not decisive.isdisjoint(card.card_id for card in question.cards)
+            return question.card_id in decisive
+
+        about_cards = (*same, *totals, *cards)
+        urgent, others = filter(is_urgent, about_cards), filterfalse(is_urgent, about_cards)
+        return tuple(
+            filter(None, (self._look and self._look.question, *urgent, self._asking.question, *others))
+        )
 
     def _totals_in_question(self) -> list[tuple[Lying, TotalQuestion]]:
         return self._printed.in_question(self._lying(), self._state.left_as_is)

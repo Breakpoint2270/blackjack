@@ -46,6 +46,7 @@ from .wording import (
     small_status,
     why_line,
     with_insurance,
+    with_warning,
 )
 
 PANEL_WIDTH = 300
@@ -137,11 +138,15 @@ class SidePanel(ToolWindow):
         self.odds.show_odds(state.next_card, hand, advice)
         self.figures.show_state(state)
         line = insurance_line(advice)
-        self.question.ask(state.question, state.questions_waiting)
+        self.question.ask(state.question, state.questions_waiting, small=self.small)
         if self.small:
-            self.band.show_call(with_insurance(call, line))
+            # A question about other cards than those on which the move hangs can wait until that has been made.
+            urgent = state.question is not None and (call.doubtful or not ask)
+            front = self.question if urgent else self.options if ask else None
+            call = with_insurance(call, line)
+            self.band.show_call(call if front is None else with_warning(call, state))
             self.footer.show_state(state, small_status(state, call, why))
-            self._arrange_small(ask=ask, doubtful=call.doubtful)
+            self._arrange_small(front)
         else:
             self.band.show_call(call)
             self.footer.show_state(state, footer_status(state, call))
@@ -166,13 +171,9 @@ class SidePanel(ToolWindow):
         self._change_height(SMALL_HEIGHT if small else PANEL_HEIGHT)
         self._go_back(self.places.get(small))
 
-    def _arrange_small(self, *, ask: bool, doubtful: bool) -> None:
-        """Below the call comes what needs the user, or else the figures. A question about other cards than those on
-        which the move hangs can wait until the move has been made."""
+    def _arrange_small(self, front: QWidget | None) -> None:
+        """Below the call comes what needs the user, or else the figures."""
         y = Header.HEIGHT + Band.HEIGHT
-        front: QWidget | None = self.options if ask else None
-        if self._state.question is not None and (doubtful or not ask):
-            front = self.question
         others = (self.insurance, self.table, self.past, self.odds, self.picker, self.adding)
         for part in (self.options, self.question, *others):
             part.setVisible(part is front)

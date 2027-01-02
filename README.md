@@ -241,7 +241,8 @@ From top to bottom:
 
 The arrow at the top folds the panel to a third of its height. What stays is the move with its value, the count, the
 edge, the next bet and your money. What needs you still comes up in the same place: a question about a card, or the
-keys of [Test me](#test-me). When insurance is offered, the line below the move says whether to take it.
+keys of [Test me](#test-me). When insurance is offered, the line below the move says whether to take it. The same line
+says when the table cannot be seen while a question takes up the rest of the panel.
 
 The same arrow opens it again, and so does **Small panel** in the menu **···**. Each size keeps its own place on the
 screen. To see the value of every option, or to correct or add a card, use the full one.

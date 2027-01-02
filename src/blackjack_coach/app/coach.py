@@ -58,6 +58,7 @@ from ..interfaces import (
     Shuffle,
     ShuffleSeen,
     TableEvent,
+    TotalQuestion,
     Undo,
     UserCommand,
     Zone,
@@ -1161,6 +1162,12 @@ class Coach(QObject):
             bet=bet,
             question=questions[0] if questions else None,
             questions_waiting=max(0, len(questions) - 1),
+            doubted=tuple(
+                card.card_id
+                for question in questions
+                if isinstance(question, TotalQuestion) and not question.past
+                for card in question.cards
+            ),
             advice_source=active.source if active else "engine",
             decisions_logged=self._logged - self._unwritten[0],
             ev_lost=self._lost - self._unwritten[1],

@@ -16,6 +16,8 @@ from blackjack_coach.interfaces import (
     LeaveTotal,
     NewRound,
     Shuffle,
+    ShuffleQuestion,
+    ShuffleSeen,
     TotalQuestion,
     Undo,
     Zone,
@@ -247,6 +249,39 @@ def test_a_card_that_the_total_has_put_right_raises_no_question():
     five = seen(3, "5", candidates=(("5", 0.7), ("3", 0.3)), needs_confirmation=True)
     s = play(screen(), MINE, DEALERS, five, CardRelabelled(3, "3", total="13"), HandTotal((1, 3), "13"))
     assert s.questions() == () and cards_of(s) == [("10", "3")]
+
+
+def test_what_the_present_move_hangs_on_is_asked_first():
+    """My cards and the dealer's first one. The shoe, other players and the round before can wait, and the user need
+    not answer at all."""
+    doubt = {"needs_confirmation": True}
+    s = play(
+        screen(),
+        *DEAL,
+        HandTotal((1, 3), "17"),
+        NewRound(4.0),
+        ShuffleSeen(4.5, **doubt),
+        seen(5, "8", Zone.OTHER, **doubt),
+        seen(6, "10"),
+        seen(7, "9", Zone.DEALER, **doubt),
+        seen(8, "2"),
+        HandTotal((6, 8), "17"),
+    )
+    kinds = [(type(q), getattr(q, "past", None), getattr(q, "card_id", None)) for q in s.questions()]
+    ids = {label: card.card_id for label, card in zip(["8", "10", "9", "2"], this_round(s), strict=True)}
+    assert kinds == [
+        (TotalQuestion, False, None),
+        (CardQuestion, None, ids["9"]),
+        (ShuffleQuestion, None, None),
+        (TotalQuestion, True, None),
+        (CardQuestion, None, ids["8"]),
+    ]
+
+
+def this_round(session):
+    """The card of the other player, and then mine and the dealer's as they were dealt."""
+    (first, second), (dealers,) = session.hand_views(lambda q: None)[0].cards, session.dealer_cards
+    return *session.other_cards, first, dealers, second
 
 
 def test_split_hands_have_a_total_each():

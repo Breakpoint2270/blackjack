@@ -14,7 +14,7 @@ from blackjack_coach.interfaces import (
     Level,
     Mode,
     PanelState,
-    TotalQuestion,
+    ShuffleQuestion,
     Zone,
 )
 from blackjack_coach.ui.wording import (
@@ -116,13 +116,15 @@ class TestCall:
         state = sixteen_against_ten()
         mine, dealers = state.hands[0].cards, state.dealer
 
-        def detail(*question, **kw):
-            return call(replace(state, question=TotalQuestion(*question, **kw))).detail
+        def detail(*doubted, **kw):
+            ids = tuple(card.card_id for card in doubted)
+            return call(replace(state, doubted=ids, **kw)).detail
 
-        assert detail(Zone.PLAYER, mine, "18") == "16 against 10, check the cards"
-        assert detail(Zone.DEALER, dealers, "18") == "16 against 10, check the cards"
-        assert detail(Zone.OTHER, cards("9", "9", first_id=50), "19") == "16 against 10"
-        assert detail(Zone.PLAYER, cards("9", "9", first_id=50), "19", past=True) == "16 against 10"
+        assert detail(*mine) == "16 against 10, check the cards"
+        assert detail(*dealers) == "16 against 10, check the cards"
+        assert detail(*cards("9", "9", first_id=50)) == "16 against 10"
+        other = ShuffleQuestion("The shoe looks full again.")
+        assert detail(*mine, question=other) == "16 against 10, check the cards", "whatever is being asked"
 
     def test_split_hands_say_which_one(self):
         first = hand("8", "K", status="done", from_split=True)

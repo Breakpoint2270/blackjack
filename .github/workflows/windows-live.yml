@@ -15,6 +15,10 @@ jobs:
     runs-on: windows-latest
     continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -47,5 +51,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: shots-windows-live.yml
+          name: shots-windows-live-${{ matrix.computer }}
           path: shots

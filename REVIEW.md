@@ -43,20 +43,23 @@ more. Each fix has a test that failed without it.
 
 ## The later rounds
 
-All of them were about one thing: a card that lies half under another, or has just moved, being counted twice or
-not at all. Some faults had been made by the fix before, so the reviewer went back each time. Its last report found
-four that are still open, and the second reviewer added one (the last row below), so five are **still open**. The first says that
-each of the first four needs two unlikely things at once, that it saw none of them on pictures of a screen without
-making it happen on purpose, and that it would not hold the release for them. The fifth needs a table that draws split
-hands smaller, which the practice table does not do.
+All of them were about one thing: a card that lies half under another, or has just moved, being counted twice or not at
+all. Some faults had been made by the fix before, so the reviewer went back each time. Five rare ones stayed open up to
+version 1.4.0. Version 1.5.0 has repaired them, but for a corner of the third. For its [third
+look](#the-third-look-at-150) a reviewer played them as small games with both versions, thousands of them. This is how
+often the fault came up:
 
-| What goes wrong | Already there | How likely |
+| What goes wrong | 1.4.0 | 1.5.0 |
 |---|---|---|
-| What is left to see of a covered card is counted as well, in a hand of three or more cards that moves over while the card on top is not read for a fifth of a second | no | rare |
-| The same, when the card that lands on top is not read for more than a quarter of a second | no | very rare |
-| A card that moves while it cannot be read, as an equal card is dealt, is counted twice | yes | very rare |
-| A covered card that is read as another value stays counted after its hand moves | yes | very rare |
-| Split hands that a table draws about a fifth smaller, with a J or a Q among them, are taken for another player's | no | only at such a table |
+| What is left to see of a covered card is counted as well, in a hand of three or more cards that moves over while the card on top is not read for a fifth of a second | 37 of 192 | 0 of 392 |
+| The same, when the card that lands on top is not read for more than a quarter of a second | 31 of 233 | 0 of 565 |
+| A card that moves while it cannot be read, as an equal card is dealt, is counted twice | 60 of 288 | 18 of 288 |
+| A covered card that is read as another value stays counted after its hand moves | 35 of 253 | 0 of 486 |
+| Split hands that a table draws about a fifth smaller, with a J or a Q among them, are taken for another player's | 28 of 162 | 0 of 224 |
+
+What is left of the third needs three things at once: your hand leaps more than half a card to the side, its last card
+cannot be read for half a second, and an equal card flies to the same hand in just that moment. With smaller moves it
+was 0 of 1,217. In no picture of a table has anybody seen it.
 
 If the panel shows a card that is not there, click it and pick **Not a card**.
 
@@ -296,22 +299,23 @@ other all the rest. They found one critical fault, 14 important ones and 15 smal
 * The place of the problem file was cut off in the message.
 * After **Undo** of a correction, the message about it stayed.
 * The README left out some of what is in the problem file.
-* Two that only the maker meets: a prepared problem file could stop the tool that opens it, and the test that the app never
-  clicks or types was easily got round.
+* Two that only the maker meets: a prepared problem file could stop the tool that opens it, and the test that the app
+  never clicks or types was easily got round.
 
-All are repaired, each with a test that failed without it, but for two: a chat over the table and half covered cards. The app
-cannot tell these from the table, so the README and the chooser tell you about them.
+All are repaired, each with a test that failed without it, but for two: a chat over the table and half covered cards.
+The app cannot tell these from the table, so the README and the chooser tell you about them.
 
 ### The second look
 
-Then both went over the repairs. At normal speed they played 6,755 cards at the copy of your trainer's table and 7,848 at
-made-up ones, and not one was wrong. In 445 rounds at tables that print totals no right card was changed or asked about, and
-all 58 cards that a total had changed were right then. They found four more important faults and seven small ones.
+Then both went over the repairs. At normal speed the part that follows the cards got 6,755 cards at the copy of your
+trainer's table and 7,848 at made-up ones, without pictures, and not one was wrong. In 445 rounds at tables that print
+totals no right card was changed or asked about, and all 58 cards that a total had changed were right then. They found
+four more important faults and seven small ones.
 
 **Important**
 
-* If the felt had another colour than the day before, or you chose another one, the app believed that something lay over the
-  table. It did not notice the ends of rounds, and the cards of two rounds stood in one hand.
+* If the felt had another colour than the day before, or you chose another one, the app believed that something lay over
+  the table. It did not notice the ends of rounds, and the cards of two rounds stood in one hand.
 * Another game at the place of your table was still counted in about one of six pairs of made-up tables.
 * A hit card that was misread for a moment after it had landed could be counted twice. One of the repairs had made this.
 * The check by totals fell silent just when many cards were missed.
@@ -321,25 +325,58 @@ all 58 cards that a total had changed were right then. They found four more impo
 * If you chose the table while its start page was still there, it was out of sight for some seconds when that page went.
   One of the repairs had made this, too.
 * At tables that print the total 2 seconds after the card, the panel asked about right hands.
-* A card that you had mistyped was never in question itself.
+* A card that you had typed too high was never in question itself.
 * In the small panel the longest line lost its last words.
 
-These are repaired in the same way. Three are left as they are:
+These are repaired in the same way. Four are left as they are:
 
 * At tables that are much faster than your trainer's, or that stutter, a card can still be missed or counted twice. The
   README says how often.
-* A ten in a soft hand that is misread without a doubt is not corrected by the total.
+* A card that you typed too low is not in question itself. The panel asks for a missed card first, because that happens
+  far more often.
+* If a ten in a soft hand is misread without a doubt, the total does not put it right, and the panel offers to take that
+  card out. Look at the table before you answer.
 * "The card you added?" stays until you answer it, even if the total has answered it meanwhile.
 
-@@THIRD@@
+### The third look at 1.5.0
+
+Then both went over those repairs, and played the old faults again. **Neither found a critical fault.**
+
+One read 2,465 pictures twice, with the app's fast way of reading and with one that remembers nothing of the picture
+before: not one of 6,690 cards was read differently. It played 10,000 cards from shoes that were stacked so that pairs
+come up again and again. The other let a restless user open the settings, the report and the small panel, pause, and
+report problems, while seven whole games with 676 cards went on. All were counted rightly.
+
+**Important**
+
+* A window of the app that lay over the cards of another player hid them from the count, and the panel said nothing.
+  (Also in 1.4.0.)
+* Settings that another program held while the app started were taken for damaged and thrown away. (Also in 1.4.0. Only
+  seen with a made-up lock.)
+* If you split a second time and the new hand came to lie where a bust one had been, the next card went to the bust
+  hand. (Also in 1.4.0.)
+* A computer that manages only every third or fourth picture misses single cards of other players. (Also in 1.4.0.)
+* A card of another player can be missed if it has the rank of the card before it and lands just as the hand is laid
+  closer together. (Also in 1.4.0. Seen once, with a stacked shoe.)
+* Another game on the same felt is counted if it has no cards yet when it appears between two of your rounds. (As the
+  README says.)
+
+**Small points**
+
+* After a split, a right hand was asked about, if a total had just brought in one card of the pair.
+* A missed card that makes a pair was asked about after 3 seconds, every other one after 1.4.
+* The warning about another table lost its last word.
+* A balance that was damaged on the disk went back to the bankroll of the settings, and the panel did not say so.
+* Retrained cards that another program held were called damaged.
+* A lock file without anything in it stopped the app from starting, and so did a log file that another program held.
+
+The small points and the first three important ones are repaired, each with a test that failed without it. For slow
+computers two causes are repaired, and the README says what is left. The last two are left as they are. The reviewers
+have not looked at these repairs again.
 
 ## Not covered by the review
 
 No real simulator and no real screen, only the practice table. The review did not measure how often 2, 3 and 5 are
 confused, or judge the look of the panel.
 
-The five below are the rows of the table under [The later rounds](#the-later-rounds): rare faults in reading cards that
-cover each other or move, and hands that a table draws smaller. Nothing critical is open in what came with 1.2.0, 1.3.0 and
-1.4.0.
-
-Open critical bugs: 5
+Open critical bugs: 0

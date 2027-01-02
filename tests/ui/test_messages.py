@@ -31,7 +31,7 @@ LONGEST = {
     "a_card(event.label)": "an ace",
     "aside.name": "settings.broken.json",
     "allowed": "allow 4 after splitting",
-    "both": "twice, the last time in an earlier shoe",
+    "both": "twice, last in an earlier shoe",
     "cure": "Move it, or make it small with the arrow at its top.",
     "damaged[0].name": "ranks-20270102-213015.npz",
     "event.total": "21",

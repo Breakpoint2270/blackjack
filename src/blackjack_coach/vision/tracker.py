@@ -2157,13 +2157,19 @@ class Tracker:
             # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place.
             short = len(hand.cards) > 2 and not self._has_slid_from(reading, card)
             return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
+        # The cards that came later, and only just now, say nothing about its place. It may make room for them.
+        before = card.seen_at - _MAKING_ROOM
+        makes_room = [c for c in hand.cards if before < c.counted_at <= card.moved_at]
         # As long as others with which it lay there are on the table, it lies with them. Only a pair is split.
-        there = [c.box for c in hand.cards if c is not card and not c.gone and c.counted_at < card.seen_at]
+        there = [
+            c.box
+            for c in hand.cards
+            if c is not card and not c.gone and c.counted_at < card.seen_at and c not in makes_room
+        ]
         row = _NEIGHBOURS * width * (len(hand.cards) - 1)
         if there and card not in hand.pair and min(_distance(box, place) for box in there) > row:
             return False
-        # The cards that came later, and only just now, say nothing about its place. It may make room for them.
-        settled = max(card.counted_at, card.seen_at - _MAKING_ROOM)
+        settled = max(card.counted_at, before)
         mates = [c for c in hand.cards if c is not card and c.counted_at <= settled]
         visible = [c for c in mates if not c.gone]
         if mates and not visible:

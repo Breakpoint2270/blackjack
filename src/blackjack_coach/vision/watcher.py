@@ -49,6 +49,8 @@ _LEAST_LEFT, _SAME_COLOUR = 0.25, 14
 _LEAST_ALIKE, _ASIDE = 0.93, 2
 #: Details are compared in squares of this many pixels.
 _SQUARE = 4
+#: Of a picture that may show something else, only cards count that are read as surely as this.
+_SURELY = 0.9
 
 
 class TableWatcher:
@@ -58,6 +60,7 @@ class TableWatcher:
         self, calibration: Calibration, vision: VisionConfig, model: RankModel | None = None
     ) -> None:
         damaged: list[Path] = []
+        self._calibration = calibration
         self._reader = CardReader(calibration, load_rank_model(damaged=damaged) if model is None else model)
         self._tracker = Tracker(vision)
         self._shuffles = ShuffleSpotter()
@@ -87,6 +90,11 @@ class TableWatcher:
     def known_cards(self) -> list[tuple[str, Rect]]:
         """The rank and the place of each counted card, also of those that cannot be seen right now."""
         return self._tracker.known
+
+    def cards_in(self, picture: np.ndarray) -> list[tuple[str, Rect]]:
+        """The rank and the place of each card in a picture that may show something else. Nothing is learned from it."""
+        reader = CardReader(self._calibration, self._reader.model)
+        return [(c.label, c.box) for c in reader.observe(picture, 0.0).cards if c.confidence >= _SURELY]
 
     def process(self, frame: np.ndarray, t: float, covered: Sequence[Rect] = ()) -> list[TableEvent]:
         """What happened since the last picture, in causal order. ``frame`` is a BGR picture of the region. Our own

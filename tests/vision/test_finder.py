@@ -3,6 +3,7 @@
 import random
 import subprocess
 import sys
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -13,7 +14,7 @@ from blackjack_coach.verify.moved_window import SCREEN, Desktop
 from blackjack_coach.vision import finder as finder_module
 from blackjack_coach.vision.finder import TableFinder
 from blackjack_coach.vision.memory import TableLook, TableMemory
-from blackjack_coach.vision.mock.looks import THEMES, themed_look
+from blackjack_coach.vision.mock.looks import THEMES, random_look, themed_look
 from blackjack_coach.vision.mock.play import mock_scene
 
 SIZE = (1000, 640)
@@ -80,7 +81,7 @@ def test_the_table_is_found_at_any_zoom(theme, finder, times):
 
 def as_it_is(picture: np.ndarray) -> TableFinder:
     """All that is known of the table is this picture, with whatever lies on it. So it is after a change of the zoom."""
-    return TableFinder(TableLook(picture, np.ones(picture.shape[:2], bool)))
+    return TableFinder(TableLook(picture, np.ones(picture.shape[:2], bool)), cards_on_it=True)
 
 
 @pytest.mark.parametrize("times", [0.8, 1.0, 1.25])
@@ -188,6 +189,43 @@ def test_nothing_is_found_if_the_table_is_not_there(finder):
         line = "Blackjack pays 3 to 2. Dealer must stand on all 17s. Hit, stand, double or split? " * 2
         cv2.putText(letter, line, (12, y), 0, 0.5, (30, 30, 30), 1)
     assert finder.find(letter) is None
+
+
+def another_game(theme: str, seed: int) -> np.ndarray:
+    """On the same felt, such as on another page of the same site. Its chips and buttons may look the same, and lie at
+    the same places."""
+    mine, look = themed_look(theme, seed=5, seats=1).table, random_look(seed, seats=1)
+    cloth = replace(
+        look.table, felt=mine.felt, felt_edge=mine.felt_edge, texture=mine.texture, rail=mine.rail
+    )
+    scene = mock_scene(
+        seed, seats=1, size=SIZE, rounds=3, look=replace(look, table=cloth), decision_delay=2.5
+    )
+    for k in range(5 * 9 + 1):
+        scene.timeline.advance(k / 5)
+    return scene.frame(9.0).copy()
+
+
+@pytest.mark.parametrize(
+    ("mine", "seed"),
+    [
+        ("classic", 12),
+        ("classic", 14),
+        ("casino", 12),
+        ("casino", 34),
+        ("modern", 12),
+        ("modern", 36),
+        ("mobile", 12),
+        ("mobile", 14),
+        ("web", 32),
+        ("trainer", 14),
+        ("trainer", 34),
+    ],
+)
+def test_another_game_on_the_same_felt_is_not_the_table(mine, seed):
+    """Much of the print looks like mine. But where only felt is seen, there should be more of it."""
+    shown, _ = screen(another_game(mine, seed), 400, 60)
+    assert TableFinder(look_of(mine)).find(shown) is None
 
 
 def test_our_own_windows_are_not_searched(theme, finder):

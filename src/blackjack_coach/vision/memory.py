@@ -43,6 +43,9 @@ _LITTLE = 2
 #: window. After a move, hardly any of it is still there by chance. If the print is found nowhere else, and more than
 #: that is still there, the table has not moved.
 _IN_PLACE, _STILL_THERE = 0.2, 0.12
+#: If less than that is there from one picture to the next, something has come to lie over the table, or it is another
+#: one that has some of its print.
+_DOUBTFUL = 0.5
 #: A part of the table, or a card, is where so much of its details is.
 _FITS = 0.6
 #: The window has been moved if so many of all parts and cards are found at another place, and at the old one at most so
@@ -312,8 +315,8 @@ class TableMemory:
         self._dark = False
         #: Since when it is.
         self._dark_since: float | None = None
-        #: So much of the print must be in place.
-        self._least = _IN_PLACE
+        #: So much of the print must be in place. And it is known that there is so little of it that this is doubtful.
+        self._least, self._is_little = _IN_PLACE, False
         #: There was only a little print, it is gone now, and it is nowhere else.
         self._little_is_gone = False
 
@@ -331,8 +334,11 @@ class TableMemory:
 
     # .. at its place ..
 
-    def in_place(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
-        """Is this the table? If nothing is known about it yet, it is taken to be."""
+    def in_place(
+        self, table: np.ndarray, covered: Iterable[Rect] = (), may_be_it: Callable[[], bool] = lambda: True
+    ) -> bool:
+        """Is this the table? If nothing is known about it yet, it is taken to be. When half of its print has gone from
+        one picture to the next, the answer depends on whether it ``may_be_it`` for all that the caller knows."""
         known = self._print
         if known is None or known.table.shape != table.shape:
             self.forget()
@@ -341,6 +347,9 @@ class TableMemory:
         if known.enough:
             share = known.there(table, grey, hidden)
             if share >= self._least:
+                if share < _DOUBTFUL and not self._is_little and not may_be_it():
+                    return False
+                self._is_little = share < _DOUBTFUL
                 self._dark = False
                 self._least = _IN_PLACE if share >= _IN_PLACE else self._least
                 return True
@@ -479,10 +488,15 @@ class TableMemory:
     # .. elsewhere ..
 
     def find(
-        self, picture: np.ndarray, was: tuple[int, int] | None, covered: Iterable[Rect] = ()
+        self,
+        picture: np.ndarray,
+        was: tuple[int, int] | None,
+        covered: Iterable[Rect] = (),
+        may_be_it: Callable[[], bool] = lambda: True,
     ) -> tuple[int, int] | None:
         """Where the upper left corner of the table is in this wider picture. Before, it ``was`` there, or somewhere
-        else if that is None."""
+        else if that is None. If only little of its print is left there, the answer depends on whether it ``may_be_it``
+        for all that the caller knows."""
         known = self._print
         if known is None:
             return None
@@ -494,9 +508,16 @@ class TableMemory:
             return None
         (x, y), (high, wide) = was, known.table.shape[:2]
         here = np.s_[y : y + high, x : x + wide]
-        return was if self._is_changed(known, picture[here], grey[here], hidden[here]) else None
+        return was if self._is_changed(known, picture[here], grey[here], hidden[here], may_be_it) else None
 
-    def _is_changed(self, known: _Print, table: np.ndarray, grey: np.ndarray, hidden: np.ndarray) -> bool:
+    def _is_changed(
+        self,
+        known: _Print,
+        table: np.ndarray,
+        grey: np.ndarray,
+        hidden: np.ndarray,
+        may_be_it: Callable[[], bool] = lambda: True,
+    ) -> bool:
         """Is that the table, although it does not look as it did?"""
         if not known.enough:
             if known.looks_right(table, grey, hidden):  # its cards are gone or have moved
@@ -506,17 +527,19 @@ class TableMemory:
             faint = any(card.compare(grey, hidden, faint=True).share >= _FAINT for card in self._cards)
             self._dark = known.looks_right(table, grey, hidden, faint=True, cards=faint)
             return self._dark
-        if known.there(table, grey, hidden, faint=True) >= _FAINT:
-            if known.details.brighter(grey) >= _BRIGHTER:  # it was dark at first
-                self.forget()
-            else:
-                self._dark = True
-            return True
-        if known.there(table, grey, hidden) >= _STILL_THERE:
-            self._least = _STILL_THERE
-            return True
-        # Or it has another felt.
-        return known.details.compare(grey, hidden, faint=True).share >= _ALL_OUTLINES
+        faint = known.there(table, grey, hidden, faint=True) >= _FAINT
+        still_there = known.there(table, grey, hidden) >= _STILL_THERE
+        # With all those outlines it is the table, if perhaps with another felt.
+        outlined = known.details.compare(grey, hidden, faint=True).share >= _ALL_OUTLINES
+        if not outlined and not ((faint or still_there) and may_be_it()):
+            return False
+        if faint and known.details.brighter(grey) >= _BRIGHTER:  # it was dark at first
+            self.forget()
+        elif faint:
+            self._dark = True
+        elif still_there:
+            self._least, self._is_little = _STILL_THERE, True
+        return True
 
     def has_the_colours(self, table: np.ndarray, covered: Iterable[Rect] = ()) -> bool:
         """Of a place where nothing of the table's print is to be seen: is this its felt all the same? Then there may be

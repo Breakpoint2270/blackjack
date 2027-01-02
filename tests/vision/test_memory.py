@@ -322,6 +322,37 @@ def test_a_window_that_was_there_at_first_does_not_lead_to_the_table_when_it_com
     assert known.find(now, WAS) in (None, WAS)
 
 
+def test_it_is_asked_once_whether_it_is_the_table_when_half_of_its_print_has_gone(moment):
+    """It takes a while to find out, and this is called for every picture."""
+    memory, asked = memory_of(moment), []
+
+    def says(answer: bool):
+        return lambda: asked.append(answer) or answer
+
+    half = moment.picture.copy()
+    half[:, WIDTH * 2 // 5 :] = letter(WIDTH, HEIGHT)[:, WIDTH * 2 // 5 :]
+    assert memory.in_place(moment.picture, (), says(False))
+    assert not memory.in_place(half, (), says(False))
+    for _ in range(3):
+        assert memory.in_place(half, (), says(True))
+    assert asked == [False, True]
+    assert memory.in_place(moment.picture, (), says(False))
+    assert not memory.in_place(half, (), says(False))
+
+
+def test_a_table_with_very_little_of_its_print_left_is_doubted_only_once(moment):
+    """The first cards of a round may come with other words on the table. A moment later, all of its cards lie there."""
+    pictures = []
+    for left in range(WIDTH // 2, 0, -10):
+        pictures.append(moment.picture.copy())
+        pictures[-1][:, left:] = letter(WIDTH, HEIGHT)[:, left:]
+    trying = memory_of(moment)
+    little = next(picture for picture in pictures if not trying.in_place(picture))
+    memory, asked = memory_of(moment), []
+    assert memory.find(desk(little), WAS, (), lambda: asked.append(True) or True) == WAS and asked
+    assert memory.in_place(little, (), lambda: False)
+
+
 @pytest.mark.parametrize("left", [50, 550])
 def test_a_window_in_the_colour_of_the_rim_is_not_taken_for_the_table(game, left):
     """It hides the felt up to its rim. That looks as if the felt had been a window that has gone. But cards have lain

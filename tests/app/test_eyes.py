@@ -2,6 +2,7 @@
 
 import threading
 import time
+from dataclasses import replace
 from itertools import product
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ from blackjack_coach.interfaces import (
     Zone,
 )
 from blackjack_coach.vision import NotOnScreen
+from blackjack_coach.vision import finder as finder_module
 from blackjack_coach.vision.finder import TableFinder
 from blackjack_coach.vision.memory import TableLook, TableMemory
 
@@ -454,6 +456,10 @@ class Watcher:
         word, self.word = self.word, None
         return new if word is None else [*new, word]
 
+    def cards_in(self, picture: np.ndarray) -> list[tuple[str, Rect]]:
+        shown = self.desk.cards if self.desk.shows_cards(picture) else ()
+        return [(card.label, self.desk.places[card.card_id]) for card in shown]
+
 
 @pytest.fixture
 def desk() -> Desk:
@@ -631,6 +637,90 @@ def test_other_words_on_the_same_felt_are_still_the_same_table(qtbot, looking, d
     desk.cards.append(third)
     qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
     assert looking.heard[1] == Sighting((third,)) and looking.troubles == [] and len(desk.watchers) == 1
+
+
+OTHER_CARDS = (
+    CardSeen(3, "K", Zone.PLAYER, 0.0),
+    CardSeen(4, "3", Zone.DEALER, 0.0),
+    CardSeen(5, "5", Zone.PLAYER, 0.0),
+)
+
+
+@pytest.mark.parametrize(
+    "like_mine",
+    ["only the felt", "a few words", "some words", "one of the cards", "to the search of all screens"],
+)
+def test_another_game_on_the_same_felt_is_not_counted(qtbot, looking, desk, like_mine):
+    """Such as another page of the same site. In the middle of my round, a whole round of other cards lies there. It may
+    have some of the words that are on my table, or chips and buttons like mine."""
+    mine, cards = desk.window, desk.cards
+    desk.window, desk.cards = Desk.drawn(2), list(OTHER_CARDS)
+    if "words" in like_mine:
+        part = np.s_[:80, : 130 if like_mine == "a few words" else 330]
+        desk.window[part] = mine[part]
+    if like_mine == "one of the cards":
+        desk.cards[0] = replace(desk.cards[0], label="7")
+        desk.places[3] = replace(desk.places[1], x=65, y=195)
+    if like_mine == "to the search of all screens":
+        wide = desk.monitors[0].w
+        looking.slow_down(lambda _, picture, *about: desk.region() if picture.shape[1] == wide else None)
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT, ANOTHER_TABLE], timeout=5000)
+    qtbot.wait(700)  # it is still looked for
+    desk.window, desk.cards = mine, cards
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT, ANOTHER_TABLE, ""], timeout=5000)
+    qtbot.wait(300)
+    assert len(looking.heard) == 1 and looking.moves == []
+
+
+def test_our_own_windows_say_nothing_about_the_round(qtbot, looking, desk, monkeypatch):
+    """They show ranks, too, such as on the buttons for adding a card."""
+    read, looker = [], desk.watchers[0]
+    monkeypatch.setattr(looker, "cards_in", lambda picture: read.append(picture) or [])
+    (x, y), other = desk.place, Desk.drawn(2)
+    looking.cover([Rect(x + 30, y + 40, 50, 20)])
+    desk.window = other
+    qtbot.waitUntil(lambda: bool(read), timeout=5000)
+    assert (read[0][40:60, 30:80] == eyes_module._COVER).all()
+    read[0][40:60, 30:80] = other[40:60, 30:80]
+    assert np.array_equal(read[0], other)
+
+
+def test_the_first_cards_of_a_new_round_may_come_with_other_words(qtbot, looking, desk):
+    """Such as "Hit" and "Stand" instead of "Deal"."""
+    desk.window, desk.cards = Desk.drawn(2), [OTHER_CARDS[0]]
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
+    desk.cards = list(OTHER_CARDS)
+    qtbot.waitUntil(lambda: len(looking.heard) == 3, timeout=5000)
+    assert looking.troubles == []
+
+
+def test_a_table_that_changes_its_words_while_cards_lie_there_does_so_again(qtbot, looking, desk):
+    """At the end of a round it says "Deal again", and after that a whole round lies there at once."""
+    desk.window = Desk.drawn(2)
+    qtbot.waitUntil(
+        lambda: desk.watchers[0].shown and np.array_equal(desk.watchers[0].shown[-1], desk.window)
+    )
+    desk.window, desk.cards = Desk.drawn(3), list(OTHER_CARDS)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
+    assert looking.troubles == [] and len(desk.watchers) == 1
+
+
+def test_the_cards_of_a_round_may_move_a_little_when_another_one_comes(qtbot, looking, desk):
+    """A hand stays in the middle of its place."""
+    desk.places[1] = replace(desk.places[1], x=30)
+    desk.window, desk.cards = Desk.drawn(2), [*desk.cards, OTHER_CARDS[0]]
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
+    assert looking.troubles == [] and len(desk.watchers) == 1
+
+
+def test_after_a_while_out_of_sight_another_round_is_no_surprise(qtbot, looking, desk, monkeypatch):
+    """Something lay over the table, and meanwhile the next round has begun."""
+    monkeypatch.setattr(eyes_module, "_SAME_ROUND", 0.3)
+    desk.place = None
+    qtbot.waitUntil(lambda: looking.troubles == [OUT_OF_SIGHT], timeout=5000)
+    desk.place, desk.window, desk.cards = (60, 50), Desk.drawn(2), list(OTHER_CARDS)
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=5000)
+    assert looking.troubles == [OUT_OF_SIGHT, ""]
 
 
 def test_a_window_without_cards_of_mine_and_the_dealer_is_no_table(qtbot, looking, desk):
@@ -1100,6 +1190,30 @@ def test_a_table_that_goes_on_growing_during_the_search_is_found_in_its_last_siz
     qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=12000)
     assert desk.times == 1.6 and near(looking.moves[-1], desk.region(), 3)
     assert looking.heard[1] == Sighting(tuple(desk.cards), first_look=True)
+
+
+def test_a_table_that_goes_on_growing_is_found_without_the_cards_that_lay_on_it(
+    qtbot, looking, desk, monkeypatch
+):
+    """All that was seen of it in its last size is one picture with cards on it. That something is missing now must not
+    count against it, however much that is."""
+    monkeypatch.setattr(finder_module, "_MISSING", 0.03)
+    search, empty, wide = TableFinder.find, desk.window, desk.window.shape[1]
+    desk.window = empty.copy()
+    for x, y in product(range(10, wide - 50, 60), (60, 140)):
+        cv2.rectangle(desk.window, (x, y), (x + 48, y + 70), (250, 250, 250), -1)
+        cv2.putText(desk.window, "8", (x + 6, y + 30), 0, 0.9, (20, 20, 160), 2)
+
+    def grows(finder: TableFinder, *about) -> Rect | None:
+        found = search(finder, *about)
+        if found is not None and desk.times == 1.2:
+            desk.times, desk.window = 1.5, empty
+        return found
+
+    looking.slow_down(grows)
+    desk.times = 1.2
+    qtbot.waitUntil(lambda: len(looking.heard) == 2, timeout=12000)
+    assert desk.times == 1.5 and near(looking.moves[-1], desk.region(), 3)
 
 
 def test_the_table_is_looked_for_everywhere_before_another_takes_its_place(qtbot, looking, desk, monkeypatch):

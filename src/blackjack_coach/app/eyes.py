@@ -84,6 +84,10 @@ _ANOTHER_TABLE = (
 )
 #: Another table has gone when there have been no cards on it for so many seconds. It may be between two rounds.
 _GONE_FOR = 8.0
+#: After so many seconds out of sight there may be another round on the table.
+_SAME_ROUND = 5.0
+#: What is found no farther from the old place than this share of the table's width lies there.
+_NEAR = 0.01
 #: The boxes are said not to fit when cards have lain for so many seconds where they cannot. Cards that are being
 #: dealt pass through other boxes on their way.
 _WRONG_FOR = 2.0
@@ -427,7 +431,14 @@ class _Watch:
         stranger: _Looker | None = None
         other_game: float | None = None
         table = self._table = _MovingTable(
-            self, looker.watcher.table, self._just_chosen, known=look is not None, just_found=self._just_found
+            self,
+            looker.watcher.table,
+            self._just_chosen,
+            known=look is not None,
+            just_found=self._just_found,
+            same_round=lambda picture: _is_same_round(
+                looker.watcher.known_cards, looker.watcher.cards_in(picture)
+            ),
         )
         cards = -1
         boxes = _BoxCheck()
@@ -444,8 +455,7 @@ class _Watch:
             if taken is None:
                 continue
             covered = taken.covered_parts(self.covered)
-            for place in covered:
-                taken.picture[place.y : place.bottom, place.x : place.right] = _COVER
+            _paint_over(taken.picture, covered)
             if not table.lost:
                 stranger = other_game = None
             elif stranger is None:
@@ -716,9 +726,12 @@ class _MovingTable:
         *,
         known: bool = False,
         just_found: bool = False,
+        same_round: Callable[[np.ndarray], bool | None] = lambda picture: None,
     ) -> None:
         """Is it ``known`` what the table looks like? Then the ``memory`` says so, either from another day or from a
-        picture with cards on it, in which the table has been ``just_found``."""
+        picture with cards on it, in which the table has been ``just_found``.
+
+        ``same_round``: do the cards in this picture say that it is still the same round? None if they do not tell."""
         self._watch, self._memory = watch, memory
         #: The table is out of sight. The pictures show something else.
         self.lost = False
@@ -737,6 +750,11 @@ class _MovingTable:
         self._next_tour, self._toured, self._vain = 0.0, 0.0, 0
         #: Its felt is still at its place, but not its print.
         self._other_print = False
+        #: With the cards of another game on it. None as long as nobody has looked at them. And this table has changed
+        #: its print before, with the cards of the round still on it.
+        self._other_game: bool | None = None
+        self._changes_its_print = False
+        self._same_round = same_round
         self._finder: TableFinder | None = None
         #: It was found there. So this one is of no more use.
         self.elsewhere: _Taken | None = None
@@ -764,7 +782,7 @@ class _MovingTable:
         waiting = self._asked is not None and taken.t - self._asked < _LONGEST_WAIT
         if waiting and not self.lost:
             return None
-        if self._memory.in_place(taken.picture, covered):
+        if self._memory.in_place(taken.picture, covered, lambda: not self._is_another_game(taken, here)):
             self._is_found()
             self._is_seen()
             return taken
@@ -796,7 +814,9 @@ class _MovingTable:
         self._asked = None
         if self._missing is None:
             return None
-        place = self._memory.find(taken.picture, (here.w, here.h), covered)
+        place = self._memory.find(
+            taken.picture, (here.w, here.h), covered, lambda: not self._is_another_game(taken, here)
+        )
         if place is not None:
             return self._go_on_at(place, taken, here)
         self._searched = taken.t
@@ -809,7 +829,25 @@ class _MovingTable:
 
     def _is_only_felt(self, taken: _Taken, here: Rect) -> bool:
         table = taken.part(here)
-        return self._memory.has_the_colours(table.picture, table.covered_parts(self._watch.covered))
+        covered = table.covered_parts(self._watch.covered)
+        return self._memory.has_the_colours(table.picture, covered) and not self._is_another_game(taken, here)
+
+    def _is_another_game(self, taken: _Taken, here: Rect) -> bool:
+        """Is what looks like the table at its place another one? That is decided only once, for more cards may come."""
+        if self._other_game is None:
+            self._other_game = self._has_another_round(taken.part(here))
+        return self._other_game
+
+    def _has_another_round(self, table: _Taken) -> bool:
+        """A moment ago there were the cards of a round. Is there another whole round now? A table that changes its
+        print when it deals does not have all the cards at once, or it has changed its print before."""
+        if not self.has_been_seen or (self._missing is not None and table.t - self._missing > _SAME_ROUND):
+            return False
+        picture = table.picture.copy()
+        _paint_over(picture, table.covered_parts(self._watch.covered))
+        same = self._same_round(picture)
+        self._changes_its_print |= same is True
+        return same is False and not self._changes_its_print
 
     def _with_other_print(self, taken: _Taken, here: Rect) -> _Taken | None:
         """It is at its place and nowhere else. So this is how it looks from now on."""
@@ -845,6 +883,8 @@ class _MovingTable:
                     exactly = self._memory.find(wider.picture, None, wider.covered_parts(self._watch.covered))
                     if exactly is not None:
                         return self._go_on_at(exactly, wider, here)
+                    if _is_near(there, here) and self._is_another_game(taken, here):
+                        continue
                 self.elsewhere = taken.part(there)
                 return None
         self._toured = taken.t
@@ -857,7 +897,7 @@ class _MovingTable:
     def _known_by_its_print(self) -> bool:
         """Can it be found in another size?"""
         if self._finder is None and (look := self._memory.look) is not None:
-            self._finder = TableFinder(look)
+            self._finder = TableFinder(look, cards_on_it=self._just_found and self._unseen)
         return self._finder is not None and self._finder.can_be_found
 
     def is_nowhere_else(self, since: float) -> bool:
@@ -888,24 +928,52 @@ class _MovingTable:
         self._unseen = False
 
     def _is_found(self) -> None:
-        self._missing = self._asked = self._finder = None
+        self._missing = self._asked = self._finder = self._other_game = None
         self._other_print = False
         if self.lost:
             self.lost = False
             self._watch.out_of_sight(False)
 
 
+def _paint_over(picture: np.ndarray, places: Iterable[Rect]) -> None:
+    """Our own windows look like a table in places."""
+    for place in places:
+        picture[place.y : place.bottom, place.x : place.right] = _COVER
+
+
 def _partly_there(known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, Rect]]) -> bool:
     """Are some of the ``known`` cards among those ``shown``, where they were, but not all of them? Then the same
     table is seen, such as beside another window, and the other cards are still on it."""
+    return min(2, len(shown)) <= _still_there(known, shown) < len(known)
+
+
+def _is_same_round(known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, Rect]]) -> bool | None:
+    """Do the cards ``shown`` belong to the round of the ``known`` ones? None if they do not tell. In a tenth of all
+    other games, and in a third of those of the same maker, one of them is there by chance. Two that are at least half
+    of them are there in 1 or 3 of 100, and in 95 of 100 pictures of the same round."""
+    there, most = _still_there(known, shown, 2.0), min(len(known), len(shown))
+    if there >= max(1, min(2, most), most / 2):
+        return True
+    return False if known and len(shown) >= _ROUND else None
+
+
+def _still_there(
+    known: Sequence[tuple[str, Rect]], shown: Sequence[tuple[str, Rect]], near: float = 1.0
+) -> int:
+    """How many of the ``known`` cards are among those ``shown``, about where they were, give or take so many times
+    the height of their rank?"""
     there = 0
     for label, place in known:
-        (x, y), near = place.center, place.h
+        (x, y), far = place.center, near * place.h
         there += any(
-            other == label and abs(box.center[0] - x) <= near and abs(box.center[1] - y) <= near
+            other == label and abs(box.center[0] - x) <= far and abs(box.center[1] - y) <= far
             for other, box in shown
         )
-    return min(2, len(shown)) <= there < len(known)
+    return there
+
+
+def _is_near(place: Rect, other: Rect) -> bool:
+    return max(abs(place.x - other.x), abs(place.y - other.y)) <= _NEAR * other.w
 
 
 def _around(region: Rect) -> Rect:

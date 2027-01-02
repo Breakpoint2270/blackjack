@@ -40,4 +40,5 @@ if __name__ == "__main__":
             for r in sorted(k for k in rounds if k is not None):
                 m, d, _ = rounds[r]; n += 1; bad += m > before[0]; before = (m, d)
             cards += dealt; missed += before[0]; twice += before[1]
+            if any(before): print('  wrong', seed, rounds, flush=True)
     print(f"seats {seats} {'trainer' if trainers else 'random'} {fps} pictures/s animated {animated}: {n} rounds, {bad} with a missed card; {cards} cards, {missed} missed, {twice} counted twice", flush=True)

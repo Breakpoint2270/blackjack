@@ -15,5 +15,5 @@ if has theme; then say theme; LIMIT=400 bash /tmp/work/review15/ra.sh theme.py 3
 if has same; then say same; bash /tmp/work/v15/foreign/sfmany.sh $TREE $O/same 3 "31600001 1 --trainer" "31600005 1 --trainer" "31600011 1" "31600013 1" "31600014 1" "31600015 1" "31600016 1" "31600017 1" "31600021 1 --trainer --blank" "31600022 1 --blank"; fi
 if has pairs; then say pairs; LIMIT=900 bash /tmp/work/review15/ra.sh pairs_of_tables.py 100 6 500 25 > $O/pairs.txt 2>&1; fi
 if has mishaps; then say mishaps; LIMIT=400 bash /tmp/work/review15/ra.sh mishaps.py "other table" 31000300 1 -v > $O/mishaps.txt 2>&1; LIMIT=400 bash /tmp/work/review15/ra.sh which_way.py "other table" 31000300 1 > $O/which.txt 2>&1; fi
-if has finder; then say finder; (cd /tmp/work/v15/finder; timeout 900 $PY recording.py > $O/recording.txt 2>&1; timeout 900 $PY phantoms.py > $O/phantoms.txt 2>&1); fi
+if has finder; then say finder; (cd /tmp/work/v15/finder; timeout 900 $PY recording.py > $O/recording.txt 2>&1; timeout 900 $PY phantoms.py 2000 60 > $O/phantoms.txt 2>&1); fi
 say done

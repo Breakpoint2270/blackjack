@@ -3,7 +3,9 @@ K = "pushed_together or beside_the_first_even or taken_for_his_neighbours or equ
 TESTS = ["tests/vision/test_tracker.py", "-k", K]
 TESTS2 = ["tests/vision/test_tracker.py", "-n", "2"]
 M = {
- "never closes the gap": ("else _ONE_SEAT) * width or self._has_closed_the_gap(\n                card, place\n            )", "else _ONE_SEAT) * width"),
+ "never closes the gap": ("                    if self._has_closed_the_gap(card, reading.latest.box):\n                        moved = True\n", ""),
+ "my cards too": ("        if card.zone is not Zone.OTHER:\n            return False\n        there = [", "        there = ["),
+ "covered ones are in sight": ("in_sight = [c for c in old if c.seen_at >= new.counted_at]", "in_sight = [c for c in old if not c.hidden]"),
  "hidden ones count": ("if c is not card and not c.hidden and c.counted_at <= card.seen_at", "if c is not card and c.counted_at <= card.seen_at"),
  "later ones count": ("if c is not card and not c.hidden and c.counted_at <= card.seen_at", "if c is not card and not c.hidden"),
  "any row": ("if c.box.x < card.box.x and abs(c.box.y - card.box.y) <= _room(card.box)]", "if c.box.x < card.box.x]"),

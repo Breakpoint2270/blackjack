@@ -1,0 +1,50 @@
+# Runs the app on a real Windows computer of GitHub's, as the one who builds it has none: whole games with the real windows.
+name: Windows live
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/windows-live.yml", ".github/tools/live.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install as the README says
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --quiet .
+          .venv\Scripts\blackjack-coach --version
+      - name: The screen
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep 3
+          Get-ComputerInfo OsName, OsVersion | Format-List
+      - name: With the pad alone
+        timeout-minutes: 8
+        run: .venv\Scripts\python .github/tools/live.py 400 shots/pad --mode manual --rounds 12
+      - name: On the screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: .venv\Scripts\python .github/tools/live.py 400 shots/screen --mode screen --rounds 10
+      - name: On the screen, as the trainer looks, with two other players
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: .venv\Scripts\python .github/tools/live.py 400 shots/trainer --mode screen --rounds 8 --theme trainer --seats 2
+      - name: Pictures of the windows
+        if: ${{ !cancelled() }}
+        run: .venv\Scripts\python -m blackjack_coach.ui.preview --out shots/windows
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-windows-live.yml
+          path: shots

@@ -1,0 +1,49 @@
+# Runs the app on a real Mac of GitHub's, as the one who builds it has none: whole games with the real windows.
+name: Mac live
+
+on:
+  push:
+    branches: ["wip/windows-check"]
+    paths: [".github/workflows/mac-live.yml", ".github/tools/live.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install as the README says
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet .
+          .venv/bin/blackjack-coach --version
+      - name: The screen
+        run: |
+          sw_vers
+          system_profiler SPDisplaysDataType | tail -20
+      - name: With the pad alone
+        timeout-minutes: 8
+        run: .venv/bin/python .github/tools/live.py 400 shots/pad --mode manual --rounds 12
+      - name: On the screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: .venv/bin/python .github/tools/live.py 400 shots/screen --mode screen --rounds 10
+      - name: On the screen, as the trainer looks, with two other players
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: .venv/bin/python .github/tools/live.py 400 shots/trainer --mode screen --rounds 8 --theme trainer --seats 2
+      - name: Pictures of the windows
+        if: ${{ !cancelled() }}
+        run: .venv/bin/python -m blackjack_coach.ui.preview --out shots/windows
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-mac-live.yml
+          path: shots

@@ -4748,6 +4748,121 @@ def test_a_card_with_a_tail_goes_with_one_that_is_surely_small_although_that_cou
     assert counted(table.events) == {"J": "other", "Q": "other", "10": "player", "9": "dealer"}
 
 
+# Some fonts print a 2 and a 10 lower than the other ranks, for example Georgia, which many web pages use. Then a card of
+# mine looks as if it was a small one of another player.
+
+
+def printed_low(text: str, width: float | None = None) -> SeenCard:
+    """With a rank that is only about four fifths as high as the others of its card. ``width`` is that of the rank, as a
+    multiple of its height."""
+    place = card(text)
+    high = round(0.78 * place.box.h)
+    wide = round(high * (width or {"2": 0.89, "10": 1.79}[place.label]))
+    return replace(place, box=Rect(place.box.x, place.box.y, wide, high))
+
+
+SIZES_KNOWN = "5p@300,400~ 8p@500,400 6p@520,400 9d@500,100"
+#: In thinner print they are no wider than in other fonts.
+THIN = {"2": 0.72, "10": 1.5}
+
+
+@pytest.mark.parametrize("label", ["2", "10"])
+@pytest.mark.parametrize(
+    "before, after, thin",
+    [
+        ("", "7p@520,400", False),
+        ("7p@480,400", "", False),
+        ("", "", False),
+        ("", "7p@520,400", True),
+        ("7p@480,400", "", True),
+    ],
+)
+def test_my_card_that_is_printed_low_is_mine_where_others_have_small_ones(label, before, after, thin):
+    table = Table()
+    table.seconds(1, SIZES_KNOWN)
+    table.seconds(2)
+    first = [card("4p@300,400~"), card("9d@500,100"), *map(card, before.split())]
+    later = table.look(first, pictures=15)
+    low = printed_low(f"{label}p@500,400", THIN[label] if thin else None)
+    later += table.look([*first, low], pictures=15)
+    later += table.look([*first, low, *map(card, after.split())], pictures=15)
+    mine = dict.fromkeys(["7"] * bool(before or after), "player")
+    assert counted(later) == {"4": "other", "9": "dealer", label: "player"} | mine
+
+
+@pytest.mark.parametrize("thin", [False, True])
+@pytest.mark.parametrize("label", ["2", "10"])
+@pytest.mark.parametrize("beside", ["", "4p@320,400~"])
+def test_such_a_card_of_another_player_is_still_small(label, beside, thin):
+    table = Table()
+    table.seconds(1, SIZES_KNOWN)
+    table.seconds(2)
+    there = [card("7p@500,400"), card("9d@500,100"), *map(card, beside.split())]
+    theirs = printed_low(f"{label}p@300,400~", THIN[label] if thin else None)
+    assert counted(table.look([*there, theirs], pictures=15))[label] == "other"
+
+
+@pytest.mark.parametrize("thin", [False, True])
+@pytest.mark.parametrize("label", ["2", "10"])
+def test_a_card_that_is_printed_low_does_not_mean_that_others_have_small_ones(label, thin):
+    """Nobody else sits there."""
+    table, width = Table(), THIN[label] if thin else None
+    table.look([printed_low(f"{label}p@500,400", width), card("8p@520,400"), card("9d@500,100")], pictures=15)
+    table.seconds(2)
+    table.look([card("8p@500,400"), printed_low(f"{label}p@520,400", width), card("9d@500,100")], pictures=15)
+    zones = [(e.label, str(e.zone)) for e in table.events if isinstance(e, CardSeen)]
+    assert sorted(zones) == sorted(2 * [(label, "player"), ("8", "player"), ("9", "dealer")])
+    assert not [e for e in table.events if isinstance(e, CardRetracted)]
+
+
+@pytest.mark.parametrize("label", ["2", "10"])
+def test_the_dealers_card_that_is_printed_low_does_not_make_the_table_look_smaller(label):
+    """Then the small cards of others would be taken for mine."""
+    table = Table()
+    table.seconds(1, SIZES_KNOWN)
+    for _ in range(3):
+        table.seconds(2)
+        theirs, dealers = card("4p@300,400~"), printed_low(f"{label}d@500,100")
+        later = table.look([theirs, dealers], pictures=15)
+        later += table.look([theirs, card("3p@320,400~"), card("7p@500,400"), dealers], pictures=15)
+        assert counted(later) == {"4": "other", "3": "other", "7": "player", label: "dealer"}
+        assert not [e for e in later if isinstance(e, CardRetracted)]
+
+
+@pytest.mark.parametrize("first, then", [("2", "10"), ("10", "2"), ("2", "2")])
+def test_that_these_ranks_are_printed_low_is_learned_from_the_dealers_hand(first, then):
+    """Then it does not matter what lies beside one of mine."""
+    table = Table()
+    for _ in range(2):
+        seen = [*map(card, SIZES_KNOWN.split()), printed_low(f"{first}d@520,100", THIN[first])]
+        table.look(seen, pictures=15)
+        table.seconds(2)
+    low = printed_low(f"{then}p@500,400", THIN[then])
+    later = table.look([card("4p@300,400~"), card("9d@500,100"), low], pictures=15)
+    assert counted(later) == {"4": "other", "9": "dealer", then: "player"}
+    table.seconds(2)
+    theirs = printed_low(f"{then}p@300,400~", THIN[then])
+    assert counted(table.look([theirs], pictures=15)) == {then: "other"}
+
+
+@pytest.mark.parametrize("label, wide, high", [("2", 25, 31), ("2", 18, 22), ("2", 9, 11), ("10", 38, 32)])
+def test_a_small_card_beside_mine_does_not_look_as_if_it_was_printed_low(label, wide, high):
+    """As the trainer prints it, a small 2 is 24 pixels wide and 31 high, and that is as wide as a 2 gets where it is as
+    high as the other ranks. Mine are 45 pixels high there."""
+
+    def sized(text: str, times: float) -> SeenCard:
+        place = card(text)
+        box = Rect(place.box.x, place.box.y, round(times * wide), round(times * high))
+        return replace(place, box=box)
+
+    table = Table()
+    seen = [sized("5p@300,400", 1), sized("8p@500,400", 1.45), sized("9d@500,100", 1.45)]
+    table.look(seen, pictures=15)
+    table.look([*seen, sized(f"{label}p@460,400", 1)], pictures=15)
+    assert counted(table.events) == {"5": "other", "8": "player", "9": "dealer", label: "other"}
+
+
+# --------------------------------------------------------------------------------------------------
 # Hands that reach beyond my box where nobody else sits
 # --------------------------------------------------------------------------------------------------
 

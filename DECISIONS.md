@@ -268,6 +268,13 @@ cards, because near zero the difference comes from which cards are left, not fro
   there were 7 of them a second at most. Now it takes about 45, and the app keeps up with the 15 that it takes. On 8,419
   pictures of 36 games, with 48,489 cards, nothing was read differently. A felt as pale as paper is one single piece, so
   nothing is gained there.
+* **On a slow computer the cards come first.** If reading a picture takes longer than it takes for the next one to come,
+  pictures are left out, and the newest one is read. Another player's card lies still for only a third of a second before
+  the hand makes room for the next one, so there may be no more than two pictures of it. While pictures are left out and
+  cards are moving, everything else waits, for two seconds at the most: words on the table, printed totals, and learning
+  what the table looks like. And a card counts if it lay at the same place in two pictures a quarter of a second apart,
+  instead of in three. At the copy of your trainer's table with three other players, with only every fourth picture read,
+  2 of 445 cards were missed then, and none was counted twice.
 * **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
   reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
@@ -512,6 +519,13 @@ cards, because near zero the difference comes from which cards are left, not fro
   the latest card, or that of the pair that has just been split, it always gets 2.5 seconds to catch up. And if exactly
   one more card explains the new number, it is proposed even if the number stood there for a second only, because the
   dealer began to draw.
+* **Hands of five cards are checked, too.** From the fifth card on, other players' cards lie so close at your trainer's
+  table that most ranks in the hand cannot be read any more, and such a hand was left out. Now it is compared with its
+  total as well, if each of those cards went out of sight when a later one came.
+* **A total can tell which card was seen only for a moment.** What was read clearly beside a hand, but for too short a time
+  to be counted, is kept in mind. If the total says that exactly this card is missing, it is counted without a question.
+  It has to wait as long as with any other total that does not fit: a card may still be on its way, and then it would be
+  counted twice.
 * **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
   that is right for the cards without the ten, too.
 * **Corrections that came from a total are not used for training.** They are right nearly always, but training pictures
@@ -534,6 +548,11 @@ cards, because near zero the difference comes from which cards are left, not fro
   time, so a table that shrinks all cards as a hand grows is read as before. J and Q say less than the other ranks,
   because in some fonts their tail makes them look up to 1.35 times as tall. One that is taller than that makes a small
   card still shows that mine are large. Where its height leaves it open, a J or a Q goes with the card beside it.
+* **A 2 or a 10 that is printed low is no small card.** Some fonts, such as Georgia, have digits of different heights. A 2
+  and a 10 are only about 0.78 times as high as the other ranks then, and mine were taken for another player's. In bold
+  print they are wide for their height as well, which gives them away. In thinner print the card beside them decides,
+  unless they are so low that they must be small. And after two of them in one hand with other ranks the app knows how
+  this table prints them. At your trainer's table they are as high as the rest, so nothing has changed there.
 * **While the table draws my own hands smaller, size says nothing.** Some tables shrink the hands of a split. A J with a
   tail in them looked as tall as the dealer's cards, so the rest of the hand looked like the small cards of another
   player. Now, as long as one of my cards is drawn smaller than when it was counted, no card changes its owner, and a new

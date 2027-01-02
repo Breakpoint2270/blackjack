@@ -84,6 +84,7 @@ python3 -m venv .venv
 
 Close the app and its terminal window. Download the ZIP again, unpack it into a **new** folder, and do steps 3 and 4
 there. Your settings, the log and what you have taught the app are kept, because they are in the data folder, not here.
+If you would rather have version 1.4 back, start it from its old folder. It finds your settings and your balance again.
 
 ## Start
 

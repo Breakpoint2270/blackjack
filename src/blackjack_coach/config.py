@@ -1,9 +1,10 @@
-"""User settings: one JSON file, validated on load, written atomically."""
+"""User settings: JSON, validated on load, written atomically."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import os
 import tempfile
@@ -14,7 +15,12 @@ from typing import Any
 from . import paths
 from .interfaces import BettingConfig, Calibration, DoubleRule, Mode, Rect, Rules, SurrenderRule
 
+log = logging.getLogger(__name__)
+
 CONFIG_VERSION = 1
+#: Settings that version 1.4 does not know. It refuses a file with such a setting, and then all the usual settings are
+#: used. So that one can go back to it, they are kept in a second file. What is added later belongs here, too.
+_SINCE_1_5 = {"ui": ("compact", "compact_pos", "voice")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,26 +188,60 @@ def load(path: Path | None = None) -> AppConfig:
     """Read the settings; a missing file means defaults."""
     path = path or paths.config_file()
     try:
-        text = path.read_text(encoding="utf-8-sig")  # as some editors on Windows write it
+        raw = _read(path)
     except FileNotFoundError:
         return AppConfig()
+    config = from_dict(raw)
     try:
-        raw = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ConfigError(f"{path} is not valid JSON (line {exc.lineno}): {exc.msg}") from exc
-    except (ValueError, RecursionError) as exc:  # a number with thousands of digits, or endless brackets
-        raise ConfigError(f"{path} cannot be read: {exc}") from exc
-    return from_dict(raw)
+        return from_dict(_with_later_ones(raw, _read(_second(path))))
+    except FileNotFoundError:
+        return config
+    except (ConfigError, OSError, UnicodeDecodeError) as problem:
+        log.warning("The newer settings cannot be read, so the usual ones are used for them: %s", problem)
+        return config
 
 
 def save(config: AppConfig, path: Path | None = None) -> None:
     """Write the settings so that a crash half-way never leaves a broken file."""
     path = path or paths.config_file()
     path.parent.mkdir(parents=True, exist_ok=True)
+    first, second = to_dict(config), {"version": CONFIG_VERSION}
+    for section, names in _SINCE_1_5.items():
+        second[section] = {name: first[section].pop(name) for name in names}
+    _write(_second(path), second)
+    _write(path, first)
+
+
+def _second(path: Path) -> Path:
+    return path.with_name(f"{path.stem}-since-1.5{path.suffix}")
+
+
+def _with_later_ones(raw: dict[str, Any], second: Any) -> dict[str, Any]:
+    """With the settings of the second file. An even later version may have written more into it."""
+    merged = dict(raw)
+    for section, names in _SINCE_1_5.items():
+        values = second.get(section, {}) if isinstance(second, dict) else None
+        if not isinstance(values, dict):
+            raise ConfigError("the second settings file must contain groups of settings")
+        merged[section] = raw.get(section, {}) | {name: values[name] for name in names if name in values}
+    return merged
+
+
+def _read(path: Path) -> Any:
+    text = path.read_text(encoding="utf-8-sig")  # as some editors on Windows write it
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path} is not valid JSON (line {exc.lineno}): {exc.msg}") from exc
+    except (ValueError, RecursionError) as exc:  # a number with thousands of digits, or endless brackets
+        raise ConfigError(f"{path} cannot be read: {exc}") from exc
+
+
+def _write(path: Path, content: dict[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(to_dict(config), f, indent=2)
+            json.dump(content, f, indent=2)
             f.write("\n")
         os.replace(tmp, path)
     except BaseException:

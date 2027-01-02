@@ -47,7 +47,14 @@ def test_everything_survives_a_round_trip():
             fps=10,
             ask_below=0.8,
         ),
-        ui=UiConfig(start_mode=Mode.SCREEN, panel_pos=(5, 6), opacity=0.8),
+        ui=UiConfig(
+            start_mode=Mode.SCREEN,
+            panel_pos=(5, 6),
+            opacity=0.8,
+            compact=True,
+            compact_pos=(7, 8),
+            voice=True,
+        ),
     )
     config.save(original)
     loaded = config.load()
@@ -59,7 +66,55 @@ def test_everything_survives_a_round_trip():
 def test_saving_leaves_no_temporary_files(own_home):
     config.save(AppConfig())
     config.save(replace(AppConfig(), rules=Rules(decks=2)))
-    assert [p.name for p in own_home.iterdir()] == ["settings.json"]
+    assert {p.name for p in own_home.iterdir()} == {"settings.json", "settings-since-1.5.json"}
+
+
+#: What version 1.4.0 knows. It refuses a file with anything else in it, and then all the usual settings are used.
+KNOWN_TO_1_4 = {
+    "version": "",
+    "rules": "decks hit_soft_17 blackjack_payout double_after_split surrender penetration max_split_hands "
+    "resplit_aces hit_split_aces dealer_peeks double_rule",
+    "betting": "bankroll min_bet max_bet bet_step kelly_fraction max_bankroll_fraction can_sit_out advise_shuffle "
+    "shuffle_below",
+    "vision": "calibration fps ask_below confirm_frames",
+    "ui": "start_mode panel_pos pad_pos opacity auto_target global_hotkeys test_me",
+    "learning": "save_corrections log_decisions",
+}
+
+
+def test_one_can_go_back_to_version_1_4():
+    """Without the table, the rules and the balance being lost. New settings belong into the second file."""
+    config.save(AppConfig(ui=UiConfig(compact=True, voice=True)))
+    written = json.loads(paths.config_file().read_text())
+    for name, settings in written.items():
+        assert name in KNOWN_TO_1_4
+        if name != "version":
+            assert set(settings) <= set(KNOWN_TO_1_4[name].split())
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", "[]", '{"ui": 5}', '{"ui": {"voice": "yes"}}', '{"ui": {"compact_pos": [1]}}', "\x00"],
+)
+def test_a_second_file_that_cannot_be_used_costs_only_what_is_in_it(own_home, content):
+    mine = AppConfig(rules=Rules(decks=6), ui=UiConfig(panel_pos=(5, 6), voice=True))
+    config.save(mine)
+    (own_home / "settings-since-1.5.json").write_text(content)
+    assert config.load() == replace(mine, ui=replace(mine.ui, voice=False))
+
+
+def test_what_a_later_version_has_added_is_left_alone(own_home):
+    config.save(AppConfig(rules=Rules(decks=6)))
+    later = {"version": 1, "ui": {"voice": True, "loudness": 3}, "music": {"song": 7}}
+    (own_home / "settings-since-1.5.json").write_text(json.dumps(later))
+    assert config.load() == AppConfig(rules=Rules(decks=6), ui=UiConfig(voice=True))
+
+
+def test_without_the_first_file_all_settings_are_the_usual_ones():
+    """Somebody has deleted it for that."""
+    config.save(AppConfig(rules=Rules(decks=6), ui=UiConfig(voice=True)))
+    paths.config_file().unlink()
+    assert config.load() == AppConfig()
 
 
 def test_partial_file_keeps_defaults_for_the_rest():

@@ -558,6 +558,9 @@ cards, because near zero the difference comes from which cards are left, not fro
   last 14 in which something happened. If they take more than 16 MB, the oldest are left out, and the file can still be
   attached to a message. What was read in them is always there.
 * **Your user name is taken out of the texts,** as it is part of the path of every file that the log speaks of.
+* **One can go back to version 1.4.** It refuses a settings file with anything in it that it does not know, and then uses
+  the usual settings: 8 decks instead of six, no table and the balance of the first day. So what is new since 1.5 is
+  written into a second file (`settings-since-1.5.json`), and what cannot be read in that one is left out.
 
 ## Technology
 

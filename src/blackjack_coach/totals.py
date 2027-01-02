@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from .interfaces import LABEL_TO_VALUE, value_label
@@ -22,8 +22,9 @@ _TOTAL = re.compile(r"(\d{1,2})(?:/(\d{1,2}))?\+?")
 _HIGHEST = 31
 #: How often a card is missed, or one is counted twice, and how often a printed number is misread or out of date.
 _MISSED, _TWICE, _WRONG = 1e-3, 5e-4, 2e-3
-#: Even if the reader does not think of it at all, a card can be something else so often.
-_UNTHOUGHT = 2e-5
+#: Even if the reader does not think of it at all, a card can be something else so often. And one that the user has
+#: typed: they hit the wrong key more often, but each other card is missed still more often where they have to type.
+_UNTHOUGHT, _SLIP = 2e-5, 5e-5
 #: The cards must explain the number so surely, and then a card its part in it, before anybody believes it.
 _SURE, _CERTAIN = 0.9, 0.95
 
@@ -84,9 +85,13 @@ def _fits(numbers: Sequence[int], hard: int, ace: bool) -> bool:
 
 
 def judge(
-    numbers: Sequence[int], cards: Sequence[Chances], known: Mapping[int, str] | None = None
+    numbers: Sequence[int],
+    cards: Sequence[Chances],
+    known: Mapping[int, str] | None = None,
+    typed: Container[int] = (),
 ) -> Verdict:
-    """Compares a printed total with the cards of a hand. ``known``: what some of them are for certain, by place."""
+    """Compares a printed total with the cards of a hand. ``known``: what some of them are for certain, by place. Those
+    that the user has ``typed`` can still be what is wrong."""
     known = known or {}
     now = [known.get(n) or max(chances, key=chances.__getitem__) for n, chances in enumerate(cards)]
     values = [LABEL_TO_VALUE[label] for label in now]
@@ -120,8 +125,9 @@ def judge(
         if fits(numbers, rest):
             ways.append((_TWICE * others, Surplus(n)))
         for value in range(1, 11):
-            if value != values[n] and fits(numbers, [*rest, value]) and each[n][value - 1] > 0:
-                ways.append((each[n][value - 1] * others, Misread(n, _label(value, cards[n]))))
+            chance = max(each[n][value - 1], _SLIP if n in typed else 0.0)
+            if value != values[n] and fits(numbers, [*rest, value]) and chance > 0:
+                ways.append((chance * others, Misread(n, _label(value, cards[n]))))
     weight, best = max(ways, key=lambda way: way[0], default=(0.0, None))
     return Verdict(False, settled, best, weight / everything)
 

@@ -200,6 +200,9 @@ class Band(QWidget):
             text.setText(shown)
             text.set_ink(colour)
         self._arrange()
+        if call.short and self.detail.is_cut():
+            self.detail.setText(call.short)
+            self._arrange()
 
     def _arrange(self) -> None:
         """One word and one line. If the line is really two, the word makes room for them."""

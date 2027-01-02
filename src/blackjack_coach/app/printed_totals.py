@@ -81,9 +81,21 @@ class PrintedTotals:
         known = {c.view.card_id: c.view.label for hand in hands for c in hand.cards}
         self._agreed = {i: label for i, label in self._agreed.items() if i in known}
         made_by = [i for i in said.cards if i in known]
+        # Those of the same hand that the user has typed in may be in it, too. Nobody knows to which hand of the other
+        # players one belongs.
+        typed = [
+            c.view.card_id
+            for hand in hands
+            if hand.zone is not Zone.OTHER and any(c.view.card_id in made_by for c in hand.cards)
+            for c in hand.cards
+            if c.view.typed
+        ]
         numbers = numbers_in(said.total)
-        if numbers and fits(numbers, [LABEL_TO_VALUE[known[i]] for i in made_by]):
-            self._agreed.update((i, known[i]) for i in made_by)
+        for more in range(len(typed) + 1):
+            makes = [*made_by, *typed[:more]]
+            if numbers and fits(numbers, [LABEL_TO_VALUE[known[i]] for i in makes]):
+                self._agreed.update((i, known[i]) for i in makes)
+                break
 
     def in_question(
         self, hands: Sequence[Lying], left: Container[int] = ()
@@ -133,9 +145,10 @@ class PrintedTotals:
             for n, card in enumerate(cards)
             if self._agreed.get(card.view.card_id) == card.view.label
         }
-        verdict = judge(numbers, chances, before | certain)
+        by_hand = {n for n, card in enumerate(cards) if card.view.typed}
+        verdict = judge(numbers, chances, before | certain, by_hand - before.keys())
         if not verdict.fits and verdict.best is None:  # then the total before may have been read wrong
-            verdict = judge(numbers, chances, certain)
+            verdict = judge(numbers, chances, certain, by_hand)
         if verdict.fits:
             return None
         best = verdict.best

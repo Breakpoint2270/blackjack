@@ -35,6 +35,16 @@ OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
 
+#: The longest ones.
+WARNINGS = [
+    eyes._ANOTHER_TABLE,
+    eyes._WRONG_BOXES,
+    "The screen cannot be captured (XGetImage() failed).",
+    "One of my windows covers part of the table. Please move it aside.",
+    "The balance could not be saved: No space left on device",
+    "12 decisions cannot be saved for now. Is the disk full? I will go on trying.",
+]
+
 
 @pytest.fixture
 def panel(shown):
@@ -206,6 +216,31 @@ class TestWhatNeedsTheUser:
             and "Hand 3: 15 against 7" in said.text()
         )
         assert not said.is_cut()
+
+    @pytest.mark.parametrize("warning", WARNINGS)
+    @pytest.mark.parametrize("hands", [1, 2, 4])
+    def test_no_warning_hides_that_a_card_of_mine_has_to_be_checked(self, panel, samples, warning, hands):
+        """Nor what to do about insurance. If all of it does not fit, it is said in fewer words."""
+        insurance = -0.05 if hands == 1 else None
+        answer = advice(("10", "6"), "A", {Action.HIT: -0.5, Action.STAND: -0.6}, insurance=insurance)
+        view = hand("10", "6", unsure={1}, advice=answer, from_split=hands > 1)
+        state = PanelState(
+            compact=True,
+            hands=(view,) * hands,
+            active_hand=hands - 1,
+            dealer=cards("A", first_id=90),
+            question=samples["question"].question,
+            level=Level.WARN,
+            status=warning,
+        )
+        panel.render(state)
+        said = panel.band.detail.text()
+        assert said.startswith(" ".join(warning.split()[:5])) and not panel.band.detail.is_cut()
+        assert "heck the marked card" in said
+        assert ("Skip insurance." if hands == 1 else ("Right hand: " if hands == 2 else "Hand 4: ")) in said
+        panel.render(replace(state, level=Level.OK, status=""))
+        assert "16 against an ace, check the marked card" in panel.band.detail.text(), "there is room"
+        assert not panel.band.detail.is_cut()
 
     def test_why_the_best_move_is_not_basic_strategy(self, panel):
         answer = replace(

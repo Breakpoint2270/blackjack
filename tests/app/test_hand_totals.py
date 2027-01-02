@@ -153,6 +153,23 @@ def test_a_wrong_card_that_i_add_is_doubted_when_the_table_says_what_the_hand_ma
     assert labels(question.cards) == ["10", "2", "6"]
 
 
+def test_a_card_that_i_mistyped_is_the_one_in_question():
+    """Was a 5 missed? Yes, but I hit the 6. It took a 2 that had been read clearly for an ace then."""
+    s = play(screen(), *DEAL, HandTotal((1, 3), "17"), AddCard(6))
+    [question] = asked(s)
+    assert question.fix == CorrectCard(question.cards[2].card_id, "5")
+    play(s, seen(4, "2"), HandTotal((1, 3, 4), "19"))
+    [question] = asked(s)
+    assert labels(question.cards) == ["10", "2", "6", "2"]
+    assert question.fix == CorrectCard(question.cards[2].card_id, "5")
+
+
+def test_a_typed_card_that_has_made_a_total_is_not_mistyped():
+    s = play(screen(), *DEAL, AddCard(5), HandTotal((1, 3), "17"), seen(4, "3"), HandTotal((1, 3, 4), "19"))
+    [question] = asked(s)
+    assert question.fix != CorrectCard(question.cards[2].card_id, "4")
+
+
 def test_of_two_cards_that_i_add_one_may_be_in_the_total_already():
     s = play(screen(), *DEAL, HandTotal((1, 3), "14"), AddCard(2), AddCard(5))
     assert asked(s) == []

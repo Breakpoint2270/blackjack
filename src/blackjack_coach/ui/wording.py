@@ -207,6 +207,8 @@ class Call:
     says_status: bool = False
     #: It hangs on cards that may have been misread.
     doubtful: bool = False
+    #: ``detail`` in fewer words, for when there is no room for all of it.
+    short: str = ""
 
 
 def active_number(state: PanelState) -> int:
@@ -256,36 +258,39 @@ def _call_for_hand(number: int, state: PanelState, memory: AdviceMemory) -> Call
             return Call("Dealing", guess_line(hand.guess))
         case "waiting":
             return Call("Dealing", f"{'Good split. ' if hand.guess else ''}{_missing_card(number, state)}")
-    situation = _situation_text(hand, state)
+    situation, which = _situation_text(hand, state), ""
     if len(state.hands) > 1:
-        named = _hand_named(number, len(state.hands))
-        situation = f"{named[0].upper()}{named[1:]}: {situation}"
+        which = f"{_capital(_hand_named(number, len(state.hands)))}: "
+        situation = which + situation
     advice, stale = memory.advice(hand, state)
     if advice is None:
         if hand.pending:
             return Call("Thinking", situation)
         return Call("No advice", "The maths engine did not answer")
     decisive = (*hand.cards, *state.dealer[:1])
-    doubtful = True
     if any(card.unsure for card in decisive):
-        situation += ", check the marked card"
+        doubt = "check the marked card"
     elif not {card.card_id for card in decisive}.isdisjoint(state.doubted):
-        situation += ", check the cards"  # the table says that the hand makes something else
+        doubt = "check the cards"  # the table says that the hand makes something else
     else:
-        doubtful = False
+        doubt = ""
         if hand.guess is not None:
             situation = guess_line(hand.guess)
+    doubts = {}
+    if doubt:
+        situation += f", {doubt}"
+        doubts = {"doubtful": True, "short": f"{which}{doubt}" if which else _capital(doubt)}
     if hand.hidden:
-        return Call("Your move?", situation, Tone.ACT, doubtful=doubtful)
+        return Call("Your move?", situation, Tone.ACT, **doubts)
     ev_text = signed(advice.evs[advice.best], 3)
-    return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale, doubtful=doubtful)
+    return Call(MOVE_NAMES[advice.best], situation, Tone.MOVE, advice.best, ev_text, stale, **doubts)
 
 
 def with_insurance(call: Call, line: InsuranceLine | None) -> Call:
     """The call of the small panel, which has no line of its own for the side bet. It comes before the move."""
     if line is None:
         return call
-    return replace(call, detail=f"{line.text}{' first' if line.take else ''}. {call.detail}")
+    return _with_sentence(call, f"{line.text}{' first' if line.take else ''}")
 
 
 def with_warning(call: Call, state: PanelState) -> Call:
@@ -293,7 +298,19 @@ def with_warning(call: Call, state: PanelState) -> Call:
     sentence says what is wrong."""
     if state.level not in (Level.WARN, Level.ERROR) or not state.status or call.says_status:
         return call
-    return replace(call, detail=f"{state.status.split('. ')[0].rstrip('.')}. {call.detail}")
+    sentence = state.status.split(". ")[0].rstrip(".")
+    return _with_sentence(call, sentence, re.split(r": | \(", sentence)[0])
+
+
+def _with_sentence(call: Call, sentence: str, short: str = "") -> Call:
+    """Says this first. For ``short``, the details may be left out."""
+    return replace(
+        call, detail=f"{sentence}. {call.detail}", short=f"{short or sentence}. {call.short or call.detail}"
+    )
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _call_between_rounds(state: PanelState) -> Call:
@@ -403,7 +420,7 @@ def _table_echo(state: PanelState, tight: bool) -> str:
             return f"{hand_name(number, hands)}: {mine.total}"
         named = _hand_named(number, hands)
         of_all = "" if hands == 2 else f" of {hands}"
-        return f"{named[0].upper()}{named[1:]}{of_all}: {mine.total}"
+        return f"{_capital(named)}{of_all}: {mine.total}"
     if not dealer:
         return f"You {mine.total}"
     if drawn:

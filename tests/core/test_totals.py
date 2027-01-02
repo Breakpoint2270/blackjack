@@ -116,5 +116,14 @@ def test_what_the_user_has_said_is_not_doubted():
     assert verdict.best == Missed("2")
 
 
+def test_a_card_that_the_user_typed_may_be_a_slip():
+    """That is likelier than that a clear card was misread. But it is only asked, and cards are missed more often."""
+    cards = [SURE_10, {"2": 1.0}, {"6": 1.0}]
+    verdict = judge((17,), cards, known={2: "6"}, typed={2})
+    assert verdict.best == Misread(2, "5") and verdict.settled == {}
+    assert judge((21,), cards, known={2: "6"}, typed={2}).best == Missed("3")
+    assert judge((18,), cards, known={2: "6"}, typed={2}).fits
+
+
 def test_without_cards_nothing_is_wrong():
     assert judge((9,), []).best == Missed("9")

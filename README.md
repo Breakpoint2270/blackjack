@@ -132,7 +132,8 @@ After each box press **Use this box** or Enter.
 
 2. **The dealer's cards.** If cards lie on the table, this box and the next are already placed around them, and the
    line at the top says whose card each one is taken for, for example **Now read as: dealer 2 · yours 9 A**. Check
-   that line and change a box if it is wrong. Leave room to the right for a hand of six cards.
+   that line and change a box if it is wrong. Leave room to the right for a hand of six cards. If his hand still grows
+   beyond the box, the card that lies next to the others in the same row counts as his.
 
    <img src="docs/images/choose-2-dealer.png" width="560" alt="A box around the place of the dealer's cards">
 

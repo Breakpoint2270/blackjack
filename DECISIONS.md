@@ -185,6 +185,8 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Split hands may leave your box.** At a table that draws other players' cards smaller, size tells them apart.
   Otherwise a card beyond the box is yours only if nobody else has had a card for three rounds, you hold two cards
   already, and it lies in their row.
+* **So may a long hand of the dealer.** A card beyond that box is the dealer's if it lies in one row with that hand and
+  nobody else's card is nearer. It was counted as another player's before, and again as soon as the hand closed up.
 * **A J or a Q reads taller than other ranks** because of its tail, so its size is compared accordingly. Without
   this, a hand with a J or Q could be given to another player.
 * **Which split hand is played first** is learned from the table and kept over shuffles and restarts.
@@ -248,9 +250,14 @@ cards, because near zero the difference comes from which cards are left, not fro
   size, had to be chosen again, and so it was every day if the browser opened somewhere else. Now all screens are
   searched for it. The comparison pixel by pixel stays the first choice, because it is exact and takes a few
   milliseconds. It works only near the old place and at the same size. Patches that can be told at any size (SIFT, which is
-  part of OpenCV) find the rest in 0.4 seconds. A trained network was not needed: of 78 practice tables, 76 to 78 were
-  found at each zoom from 60% to 150%. In 720 pictures of other tables nothing was taken for the known one but two tables
-  of the same make. Where print is missing there is nothing to compare, and the user has to choose the table.
+  part of OpenCV) find the rest in one to two seconds. A trained network was not needed: of 78 practice tables, 76 to 78
+  were found at each zoom from 60% to 150%. In 1,320 pictures of other tables nothing was taken for the known one but
+  tables of the same make. Where print is missing there is nothing to compare, and the user has to choose the table.
+* **Every part of the screen has its share in that search.** At first the 6,000 clearest patches of a whole screen were
+  compared. Beside a window full of text nearly all of those were letters, and a table was found in only 20 of 36 tries.
+  Now they are the 60 clearest of each square of 128 pixels, and it was found in all 36. The screen is gone through in
+  tiles, because all of a 4K screen at once took 2 GB of memory. It takes 0.1 GB now. Tiles that still show the same are
+  not gone through again, so that a search every 10 seconds costs little while somebody reads a page.
 * **A message across the table does not hide it.** When the browser is zoomed at the end of a round, a banner such as
   "DEALER WINS" lies over the printed words, and other cards and totals lie where the last ones were. So less than half
   of what was known could be seen, and the table was overlooked. Now it is enough if patches from all over the table fit,

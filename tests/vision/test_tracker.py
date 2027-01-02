@@ -3939,6 +3939,38 @@ def test_a_full_sized_card_of_another_row_stays_another_players():
     assert counted(table.events)["3"] == "other"
 
 
+def test_a_card_beside_the_dealers_box_in_one_row_with_his_hand_is_his():
+    """His hand has grown out of a box that was drawn too narrow. It closes up for the next card, and is inside again."""
+    table = Table()
+    table.show("10p@500,400 6p@520,400 4d@460,100 3d@530,100", pictures=5)
+    table.show("10p@500,400 6p@520,400 4d@460,100 3d@530,100 5o@600,100", pictures=5)
+    table.show("10p@500,400 6p@520,400 4d@440,100 3d@495,100 5d@550,100 9o@605,100", pictures=5)
+    table.show("10p@500,400 6p@520,400 4o@400,100 3d@455,100 5d@510,100 9d@565,100 7o@620,100", pictures=5)
+    assert sorted(labels(table.events)) == ["10", "3", "4", "5", "6", "7", "9"]
+    assert {counted(table.events)[label] for label in "43597"} == {"dealer"}
+
+
+@pytest.mark.parametrize("theirs", ["5o@600,140", "5o@730,100", "5o@600,100~"])
+def test_a_card_near_the_dealers_hand_may_be_another_players(theirs):
+    """It lies lower, farther off or is as small as his others."""
+    table = Table()
+    table.show(f"{ROUND} 2o@200,300~", pictures=5)
+    table.show(f"{ROUND} 2o@200,300~ 3d@530,100 {theirs}", pictures=5)
+    assert counted(table.events)["5"] == "other"
+
+
+def test_the_dealers_hand_does_not_take_over_another_players_when_it_grows_up_to_it():
+    table = Table()
+    table.show("10p@500,400 6p@520,400 4d@460,100 5o@700,100 8o@720,100", pictures=5)
+    for dealers in ("3d@530,100", "3d@530,100 2d@600,100", "3d@530,100 2d@600,100"):
+        table.show(f"10p@500,400 6p@520,400 4d@460,100 5o@700,100 8o@720,100 {dealers}", pictures=5)
+    table.show(
+        "10p@500,400 6p@520,400 4d@460,100 5o@700,100 8o@720,100 9o@740,100 3d@530,100 2d@600,100", pictures=5
+    )
+    assert sorted(labels(table.events)) == ["10", "2", "3", "4", "5", "6", "8", "9"]
+    assert {counted(table.events)[label] for label in "589"} == {"other"}
+
+
 @pytest.mark.parametrize("label", ["J", "Q"])
 def test_the_tail_of_my_own_card_does_not_make_my_others_look_small(label):
     table = Table()

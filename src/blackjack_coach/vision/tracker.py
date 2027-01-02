@@ -759,7 +759,7 @@ class Tracker:
 
     def _as_seated(self, card: DetectedCard) -> DetectedCard:
         """The same card, or if it lies in my box but is another player's, as one of his, and the other way round
-        if it is one of mine that lies outside."""
+        if it is one of mine or of the dealer that lies outside."""
         if (
             card.zone is Zone.PLAYER
             and self._is_anothers(card, card.label)
@@ -768,6 +768,8 @@ class Tracker:
             return replace(card, zone=Zone.OTHER, small=True)
         if card.zone is Zone.OTHER and self._is_mine_outside(card):
             return replace(card, zone=Zone.PLAYER)
+        if card.zone is Zone.OTHER and self._is_dealers_outside(card):
+            return replace(card, zone=Zone.DEALER)
         return card
 
     def _drawn_smaller(self, seen: FrameObservation) -> list[DetectedCard]:
@@ -832,6 +834,19 @@ class Tracker:
             abs(c.box.y - card.box.y) <= max(c.box.h, card.box.h)
             for c in self._cards(Zone.PLAYER)
             if not (c.odd or c.latest.small)
+        )
+
+    def _is_dealers_outside(self, card: DetectedCard) -> bool:
+        """Does a card beside the dealer's box lie in one row with his hand, and next to it? Then the hand has grown
+        longer than that box. Taken for another player's, it would be counted again as soon as the hand closes up."""
+        if self._is_much_lower(self._level(card.rank_height, card.label), self._dealer_size()):
+            return False
+        row = [c for c in self._cards() if not c.hidden and abs(c.box.y - card.box.y) <= _room(card.box)]
+        next_to_it = min(row, key=lambda c: _distance(c.box, card.box), default=None)
+        return (
+            next_to_it is not None
+            and next_to_it.zone is Zone.DEALER
+            and _distance(next_to_it.box, card.box) <= _NEIGHBOURS * self._width(card.box)
         )
 
     def _notice_two_sizes(self, *new: tuple[float, str]) -> None:

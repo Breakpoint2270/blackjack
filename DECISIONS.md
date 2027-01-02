@@ -534,6 +534,10 @@ cards, because near zero the difference comes from which cards are left, not fro
   panel onto the table sees a warning, and nothing moves.
 * **Right after the table was chosen it gives way to all of the table, later only to the card areas.** Cards of other
   players count, too. But a panel that hops away from an empty corner of the table at every start would be a nuisance.
+* **The screen and the windows are measured in different units.** At 150% in the Windows settings a window of 300 units is
+  450 pixels wide, and the screen is captured in pixels. A Mac captures it in the same points in which its windows are
+  measured, however sharp the screen is. Tried on pretend screens of both kinds: in 300 places each, no panel ended on
+  the cards where there was another place.
 * **It goes to the nearest place that is good enough, on the same screen.** So you find it where you expect it. A second
   screen may be switched off, or stand where nobody looks. If no place is free, it covers the other players' side
   rather than your cards: a tenth of a card area weighs as much as the whole rest of the table.

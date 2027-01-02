@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Iterable, Mapping
 
@@ -15,6 +16,16 @@ from ..interfaces import Rect
 _LOOK_AGAIN = 2.0
 #: So much of the region has to be on a monitor.
 _LEAST_SHARE = 0.1
+
+
+#: A Mac captures the screen in the same points in which windows are measured, however many pixels each of them has.
+#: Elsewhere it is captured in pixels.
+IN_POINTS = sys.platform == "darwin"
+
+
+def units_captured(pixels: float) -> float:
+    """How many units of a captured region one unit of a window is, if the window has so many ``pixels`` in it."""
+    return 1.0 if IN_POINTS else pixels
 
 
 class NotOnScreen(Exception):

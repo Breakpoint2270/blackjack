@@ -75,6 +75,7 @@ from ..ui import (
 )
 from ..ui.windows import ToolWindow
 from ..ui.wording import a_card
+from ..vision.capture import units_captured
 from ..vision.memory import TableLook
 from ..vision.rows import look_at
 from . import problem
@@ -1286,8 +1287,8 @@ class Coach(QObject):
 
 
 def on_screen(window: QWidget) -> Rect:
-    """Where a window is, in the pixels in which the screen is captured."""
-    ratio, origin = window.devicePixelRatioF(), window.screen().geometry().topLeft()
+    """Where a window is, in the units in which the screen is captured."""
+    ratio, origin = units_captured(window.devicePixelRatioF()), window.screen().geometry().topLeft()
     frame = window.frameGeometry()
     left = origin.x() + (frame.x() - origin.x()) * ratio
     top = origin.y() + (frame.y() - origin.y()) * ratio

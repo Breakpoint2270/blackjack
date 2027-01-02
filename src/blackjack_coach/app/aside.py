@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..interfaces import Calibration, Rect
 from ..ui.windows import MARGIN
+from ..vision.capture import units_captured
 
 #: What it costs to cover all of the dealer's or of my area, all of another window of ours, all of the table. So a tenth
 #: of the place where my cards lie weighs as much as the whole table beside it.
@@ -28,7 +29,7 @@ def step_aside(window: QWidget, table: Calibration, others: Iterable[QWidget], *
     """Move ``window`` to where it covers the least, if it covers cards or one of the ``others``, or ``all_of_it``: any
     part of the table. Has it moved?"""
     screen = window.screen()
-    there = in_window_units(table, screen.geometry().topLeft(), window.devicePixelRatioF())
+    there = in_window_units(table, screen.geometry().topLeft(), units_captured(window.devicePixelRatioF()))
     taken = [other.geometry() for other in others]
     spot = beside(window.geometry(), screen.availableGeometry(), there, taken, all_of_it=all_of_it)
     if spot == window.pos():
@@ -75,8 +76,8 @@ def beside(
 
 
 def in_window_units(table: Calibration, origin: QPoint, ratio: float) -> Calibration:
-    """The table is measured in the pixels of the screen, and windows in units that may be larger than a pixel. Both
-    have the same top left corner of the screen, which is ``origin``."""
+    """The table is measured in the units in which the screen is captured, and windows in units that may be ``ratio``
+    times as large. Both have the same top left corner of the screen, which is ``origin``."""
     r = table.region
     left, top = origin.x() + (r.x - origin.x()) / ratio, origin.y() + (r.y - origin.y()) / ratio
     return replace(table, region=Rect(round(left), round(top), round(r.w / ratio), round(r.h / ratio)))

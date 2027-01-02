@@ -39,6 +39,7 @@ from PySide6.QtGui import (
 )
 
 from ..interfaces import Rules
+from .capture import units_captured
 from .mock.looks import THEMES, random_look, themed_look
 from .mock.play import mock_scene
 from .mock.scene import Scene
@@ -297,7 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     about = {"theme": look.name, "seed": options.seed, "seats": options.seats, "decks": options.decks}
     window = TableWindow(scene, TruthFile(options.truth), about, start_after=options.start_after)
     if options.pos is not None:
-        ratio, origin = window.devicePixelRatio(), window.screen().geometry().topLeft()
+        ratio, origin = units_captured(window.devicePixelRatio()), window.screen().geometry().topLeft()
         x, y = options.pos
         window.setFramePosition(
             QPoint(round(origin.x() + (x - origin.x()) / ratio), round(origin.y() + (y - origin.y()) / ratio))

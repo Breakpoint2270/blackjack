@@ -3,10 +3,13 @@
 from itertools import pairwise
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtWidgets import QWidget
 
-from blackjack_coach.app.aside import beside, in_window_units
+from blackjack_coach.app.aside import beside, in_window_units, step_aside
+from blackjack_coach.app.coach import on_screen
 from blackjack_coach.interfaces import Calibration, Rect
+from blackjack_coach.vision import capture
 
 FULL_HD = QRect(0, 0, 1920, 1040)  # without the task bar
 PANEL, SMALL, PAD = QSize(300, 692), QSize(300, 238), QSize(336, 420)
@@ -130,6 +133,46 @@ def test_the_table_is_measured_in_pixels_and_windows_in_larger_units(ratio, orig
     there = in_window_units(table(origin.x() + 300, origin.y() + 150, 900, 600), origin, ratio).region
     assert there.x - origin.x() == 300 / ratio and there.y - origin.y() == 150 / ratio
     assert (there.w, there.h) == (900 / ratio, 600 / ratio)
+
+
+class Sharp(QWidget):
+    """A window on a screen that has two pixels where others have one."""
+
+    def devicePixelRatioF(self) -> float:
+        return 2.0
+
+
+@pytest.fixture(params=[True, False], ids=["on a Mac", "elsewhere"])
+def sharp(request, qtbot, monkeypatch):
+    """The window, and how many units of the captured screen one of its own is. A Mac captures in the units of its
+    windows, whatever the number of pixels."""
+    monkeypatch.setattr(capture, "IN_POINTS", request.param)
+    window = Sharp(None, Qt.WindowType.FramelessWindowHint)
+    qtbot.addWidget(window)
+    window.setGeometry(100, 80, 300, 240)
+    window.show()
+    return window, 1 if request.param else 2
+
+
+def test_where_a_window_is_in_the_picture_of_the_screen(sharp):
+    window, times = sharp
+    place = on_screen(window)
+    assert (place.x, place.y) == (100 * times, 80 * times)
+    assert 0 <= place.w - 300 * times <= 2 and 0 <= place.h - 240 * times <= 2
+
+
+def test_it_leaves_the_cards_on_a_sharp_screen_too(sharp):
+    window, times = sharp
+    assert step_aside(window, table(90 * times, 60 * times, 400 * times, 300 * times), [], all_of_it=True)
+    assert not covered(window.geometry(), QRectF(90, 60, 400, 300))
+
+
+def test_it_stays_beside_the_table_on_a_sharp_screen_too(sharp):
+    window, times = sharp
+    assert not step_aside(
+        window, table(450 * times, 80 * times, 300 * times, 300 * times), [], all_of_it=True
+    )
+    assert window.pos() == QPoint(100, 80)
 
 
 def test_moving_again_and_again_comes_to_an_end():

@@ -8,6 +8,7 @@ through to the program it was meant for.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -32,6 +33,8 @@ from ..interfaces import (
     UserCommand,
     Zone,
 )
+
+log = logging.getLogger(__name__)
 
 type Sink = Callable[[UserCommand], None]
 
@@ -187,13 +190,14 @@ class GlobalHotkeys(QObject):
         """Start the listener. Returns what went wrong, or an empty string."""
         if sys.platform.startswith("linux") and os.environ.get("XDG_SESSION_TYPE") == "wayland":
             return (
-                "Wayland does not let a program hear keys meant for another window. "
-                "Use the pad or the panel, or log in with an X11 session."
+                'Wayland does not let me hear these hotkeys. Use the pad, or sign in with "Ubuntu on Xorg".'
             )
         try:
             from pynput import keyboard
         except ModuleNotFoundError:
-            return 'Global hotkeys need one more package: pip install "blackjack-coach[hotkeys]"'
+            # No command here: each system has its own, and the app is in no package index. Under its name there
+            # may be a package of somebody else one day.
+            return 'Hotkeys need one more part. The README says how to install it, under "Manual mode".'
         except ImportError as exc:  # pynput looks for the window system while it is imported
             return _refused(exc)
         special = {key.lower() for b in BINDINGS for key in b.keys if len(key) > 1}
@@ -213,8 +217,7 @@ class GlobalHotkeys(QObject):
             return
         if not getattr(self._listener, "IS_TRUSTED", True):  # only macOS has this
             problem = (
-                "macOS has not allowed this app to hear keys. Allow it in System Settings, Privacy & Security, "
-                "under Accessibility and Input Monitoring, then start it again."
+                "For hotkeys, allow the terminal in Privacy & Security: Accessibility and Input Monitoring."
             )
         elif not self._listener.is_alive():
             problem = _refused("the listener stopped")
@@ -256,7 +259,5 @@ class GlobalHotkeys(QObject):
 
 
 def _refused(why: object) -> str:
-    first_line = str(why).strip().splitlines()[0] if str(why).strip() else "no reason given"
-    return (
-        f"The system refused to listen for global hotkeys ({first_line}). The pad and the panel still work."
-    )
+    log.warning("The system does not let us listen for the hotkeys: %s", why)
+    return "The system does not let me hear the hotkeys. The pad and the panel still work."

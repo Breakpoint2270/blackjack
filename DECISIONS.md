@@ -741,6 +741,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **No message is cut off, in either size.** A test goes through every sentence that the app can say, with the longest
   words that can be in it, and measures it in both panels. It also fails for a new sentence until somebody has said how
   long that can get. On real Windows computers the letters are a little wider, which brought out one more.
+* **No message tells anybody to install "blackjack-coach" by that name.** One did, for the hotkeys. The app is in no
+  package index, and somebody else could register the name there. The message now names the place in the README, which has
+  the right command for each system.
 * **No warning in the small panel is cut off.** While it asks about one of your cards, there are two lines for the
   question's hand and the warning. So it leaves out the details of the warning and the total of the hand, which is in
   doubt anyway.
@@ -794,7 +797,13 @@ cards, because near zero the difference comes from which cards are left, not fro
 
 * Developed and tested on **Linux (Ubuntu 24.04, X11, under a virtual display)**.
 * **Tested on Windows since version 1.5,** on computers that GitHub lends out for it (Windows Server 2025, which has the same
-  parts as Windows 11). All tests run there, and the app plays at the practice table in a real window. @@WINTESTS@@
+  parts as Windows 11). All tests run there, and the app plays at the practice table in a real window.
+* **29 of the 9,032 tests fail on Windows,** 21 of the reader and 8 of what uses it. The practice tables are drawn with the
+  fonts of the system. On Windows these are others than those that the reader was trained with, and the failing tests
+  ask for hard cases: a ten whose 0 is half covered, a total in Georgia, Impact or Cambria, a message over a part of the
+  cards. They stay as they are, and none is skipped. Training with the fonts of Windows would be the repair. If the tests
+  of the windows use the real screen there instead of an invisible one, 13 of 1,265 fail, because they move a made-up
+  mouse pointer or count on a screen of 800 x 800.
 * **On a Mac only manual mode is tested.** GitHub's Macs have a screen of 1024 x 768, too small for a table and the panel
   side by side.
 * numba no longer supports Intel Macs. Wayland blocks screen capture for all programs of this kind; manual mode works there.

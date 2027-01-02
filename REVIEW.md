@@ -65,13 +65,19 @@ If the panel shows a card that is not there, click it and pick **Not a card**.
 
 ## Still not right, measured on the practice table
 
-These come from 4,000 simulated rounds in which the reading itself was perfect, with many more splits than usual.
+Measured with version 1.5, on real pictures of made-up games.
 
-* **Without dealing animation and with other players shown, many of their cards are missed:** between 4 and 7 rounds
-  in 10 have one. Version 1.0.6 does the same. With no other players it is 1 round in 100. Keep the animation on, or
-  hide the other players.
-* **With three or four hands of your own**, about 6 such rounds in 100 end with a card in the wrong hand or missing.
-  With one or two hands it is less than 1 in 1,000.
+* **Without dealing animation, cards of other players that are half covered from the first moment can be missed.** If
+  another player's hand of five cards lies there from one picture to the next, only a part of each number can be seen.
+  In 960 rounds with one to three other players 91 of 10,488 cards were missed, 88 of them such ones at a copy of the
+  trainer's table, and 9 were counted twice. In version 1.4 about every second round had a missed card. With a dealing
+  animation every card is seen when it lands. If your simulator lets you choose, keep it on.
+* **On a light table a word of its print can be taken for a card** while a message covers half of it: at one of 120 tables
+  the S in "INSURANCE PAYS" became a 3 in every round. The panel asks about such a card. Answer **Not a card**.
+* **With four hands of your own** the count is still wrong in about one game in seven: in 7 of 47 games of three rounds,
+  by one to three cards. With one, two or three hands it was 2 of 193. All of these were games in which every pair was
+  split, at a copy of the trainer's table. In version 1.4 about one such round in 16 with three or four hands had a card
+  that was missing or in the wrong hand, even when the reading itself was perfect.
 
 ## Version 1.2.0: cards added by hand
 

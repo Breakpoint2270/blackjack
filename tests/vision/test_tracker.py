@@ -95,6 +95,17 @@ class Table:
         return self.show(cards, pictures=round(seconds * 15))
 
 
+def counts(events, zone: Zone) -> list[str]:
+    """What is counted there in the end, sorted."""
+    there = {}
+    for event in events:
+        if isinstance(event, CardSeen):
+            there[event.card_id] = (event.label, event.zone)
+        elif isinstance(event, CardRetracted):
+            del there[event.card_id]
+    return sorted(label for label, its in there.values() if its is zone)
+
+
 def labels(events) -> list[str]:
     return [e.label for e in events if isinstance(e, CardSeen)]
 
@@ -204,6 +215,77 @@ def test_so_they_are_when_its_hand_has_made_room_for_the_next_card_in_between():
     table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@560,180")
     table.show(f"{ROUND} 5o@300,300 Ao@321,300 6o@342,300")
     assert labels(table.show(f"{ROUND} 5o@279,300 Ao@300,300 6o@321,300 4o@370,285")) == ["6"]
+
+
+@pytest.mark.parametrize("lands", [414, 418])
+@pytest.mark.parametrize("covered", [True, False])
+@pytest.mark.parametrize("pair", ["J 8", "2 Q", "10 10"])
+def test_the_second_card_of_a_pair_that_is_pushed_together_is_not_counted_again(pair, covered, lands):
+    """At my trainer's table another player's first two cards lie side by side, and the second one of the player beside
+    me in my box. With the third card they are pushed together, and it lands where the second one lay. On a slow computer
+    all of that happens from one picture to the next. Here the third one is equal to the second."""
+    table = Table(every=0.27)
+    one, two = pair.split()
+
+    def show(*cards: tuple[str, int, int], pictures: int = 1) -> None:
+        theirs = (f"{label}{'p' if x >= 393 and y > 290 else 'o'}@{x},{y}~" for label, x, y in cards)
+        table.show(f"{ROUND} {' '.join(theirs)}", pictures=pictures)
+
+    show((one, 300, 300), (two, 418, 300), pictures=10)
+    if covered:  # by the new one, while that flies over it
+        show((one, 285, 300), (two, 376, 271))
+    else:
+        show((one, 285, 300), (two, 418, 300), (two, 470, 231))
+    show((one, 285, 300), (two, 310, 300), (two, lands, 300))
+    show((one, 281, 300), (two, 305, 300), (two, 403, 300), ("5", 459, 286))
+    show((one, 281, 300), (two, 305, 300), (two, 403, 300), ("5", 431, 300), pictures=4)
+    assert counts(table.events, Zone.OTHER) == sorted((one, two, two, "5"))
+
+
+def test_the_second_card_of_a_pair_is_found_beside_the_first_even_after_the_third_was_counted():
+    """Something lay over it at first, so that the third one could be read earlier."""
+    table = Table(every=0.27)
+    theirs = lambda text: table.show(f"{ROUND} {text}")  # noqa: E731
+    table.show(f"{ROUND} 2o@300,300~ Qo@418,300~", pictures=10)
+    theirs("2o@285,300~ Qo@376,271~")
+    theirs("2o@281,300~ Qo@414,300~")
+    table.show(f"{ROUND} 2o@281,300~ Qo@403,300~", pictures=3)
+    table.show(f"{ROUND} 2o@281,300~ Qo@305,300~ Qo@403,300~", pictures=5)
+    assert counts(table.events, Zone.OTHER) == ["2", "Q", "Q"]
+
+
+@pytest.mark.parametrize(
+    ("before", "new"),
+    [
+        ("7o@270,300~ 2o@300,300~", "Qo@330,300~"),  # the next card of a hand that lies close together
+        ("2o@300,300~", "Qo@352,300~"),  # the second card of a table that leaves more room between two
+        ("2o@300,300~", "Qo@328,330~"),  # a step to the right and down
+        ("2o@300,270~", "Qo@328,270~"),  # in another row
+        ("2o@300,300~", "Qo@300,328~"),  # one below the other
+    ],
+)
+def test_another_players_new_card_is_not_taken_for_his_neighbours(before, new):
+    """An equal card of the player to the right is covered at this moment, and stays so until the end of the round."""
+    table = Table()
+    table.show(f"{ROUND} {before} Qo@480,300~", pictures=10)
+    table.show(f"{ROUND} {before}", pictures=3)
+    table.show(f"{ROUND} {before} {new}", pictures=60)
+    assert counts(table.events, Zone.OTHER).count("Q") == 2
+
+
+@pytest.mark.parametrize("x", [300, 303, 312, 328])
+def test_an_equal_card_of_the_next_round_is_not_taken_for_one_that_was_pushed_over(x):
+    """The second card of a pair was a queen, and the first card of the next round is one again."""
+    table = Table()
+    table.show(f"{ROUND} 2o@300,300~ Qo@418,300~", pictures=10)
+    table.show("", pictures=10)
+    table.show(f"Qo@{x},300~", pictures=10)
+    table.show(f"Qo@{x},300~ 4p@500,400 5d@500,100", pictures=10)
+    assert sorted(e.label for e in table.events if isinstance(e, CardSeen) and e.zone is Zone.OTHER) == [
+        "2",
+        "Q",
+        "Q",
+    ]
 
 
 def test_a_card_that_never_rests_is_not_judged_while_it_moves():
@@ -424,6 +506,39 @@ def test_cards_that_a_message_covered_until_they_left_are_no_new_ones_when_they_
     table.show(on_the_way_off((*mine, *dealers), 0.95))
     table.show("", pictures=15)
     assert sorted(labels(table.events)) == ["3", "5", "9", "9", "A"]
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("stops_after", [0.3, 0.6])
+@pytest.mark.parametrize("unread", ["one", "mine", "all"])
+def test_cards_that_could_not_be_read_until_they_left_are_no_new_ones_when_they_stop_on_their_way(
+    unread, stops_after
+):
+    """ "Dealer wins" lay right below their ranks. That covered nothing of them, but they could not be read."""
+    table = Partly()
+    table.covered = lambda place: False
+    mine, dealers = ("Ap@500,400", "9p@520,400"), ("9d@500,100", "5d@540,100", "3d@580,100")
+    everything = (*mine, *dealers)
+    table.show(" ".join(everything), pictures=15)
+    hidden = {"one": dealers[1:2], "mine": mine, "all": everything}[unread]
+    table.show(" ".join(c for c in everything if c not in hidden), under=" ".join(hidden), pictures=15)
+    table.show(on_the_way_off(everything, stops_after), pictures=6)
+    table.show(on_the_way_off(everything, 0.95))
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["3", "5", "9", "9", "A"]
+    assert rounds(table.events) == 1
+
+
+def test_cards_on_their_way_off_the_table_are_told_apart_again_once_their_suits_can_be_seen():
+    """At first only one of the dealer's two kings can be read, and not which one it is."""
+    table = Felt()
+    table.covered = lambda place: False
+    cards = ("6hp@500,400", "9sp@520,400", "Ksd@500,100", "Khd@520,100")
+    table.show(" ".join(cards), pictures=15)
+    table.show(on_the_way_off((*cards[:2], "Kd@520,100"), 0.3))
+    table.show(on_the_way_off(cards, 0.45), pictures=8)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["6", "9", "K", "K"]
     assert rounds(table.events) == 1
 
 

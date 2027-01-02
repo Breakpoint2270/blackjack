@@ -298,6 +298,22 @@ def test_an_equal_card_after_one_that_lay_for_a_while_and_was_taken_away_is_a_se
     assert sorted(label for label, _ in on_the_table(table.events)) == ["10", "5", "5", "6", "9"]
 
 
+@pytest.mark.parametrize("seen", [1, 5])
+def test_an_equal_card_dealt_after_a_covered_one_was_read_for_a_moment_is_a_second_card(seen):
+    """In a long hand of another player the covered cards can be read only now and then. They have long arrived."""
+    table = Felt()
+    hand = ["4o@800,400", "2o@820,400", "Ao@840,400", "5o@860,400", "Qo@880,400"]
+    for n in range(6):
+        table.show(" ".join([ROUND, *hand[:n]]), pictures=10)
+    covered = " ".join([ROUND, hand[0], *hand[3:]])
+    table.show(covered, pictures=20)
+    table.show(" ".join([ROUND, *hand[:2], *hand[3:]]), pictures=seen)
+    table.show(covered, pictures=8)
+    table.show(f"{covered} 2d@520,100", pictures=10)
+    counted = sorted(label for label, _ in on_the_table(table.events))
+    assert counted == sorted(["10", "6", "9", "4", "2", "A", "5", "Q", "2"])
+
+
 def test_an_equal_card_of_another_colour_is_a_second_card():
     table = Felt()
     table.show(ROUND, pictures=10)
@@ -2337,13 +2353,21 @@ def test_my_covered_cards_stay_mine_where_other_players_have_small_ones():
 @pytest.mark.parametrize("misread", [False, True], ids=["", "misread"])
 @pytest.mark.parametrize(
     "grown",
-    [(0, 0, 0, 0.65), (-0.1, -0.1, -0.1, 0.65), (0, 0, 0.2, 0.4), (0.1, 0.25, 0.1, 0), (0, 0.4, 0, 0)],
+    [
+        (0, 0, 0, 0.65),
+        (-0.1, -0.1, -0.1, 0.65),
+        (0, 0, 0.2, 0.4),
+        (0.1, 0.25, 0.1, 0),
+        (0, 0.4, 0, 0),
+        (0.2, 0, -0.3, 0.3),
+    ],
     ids=[
         "its suit",
         "its suit, blurred",
         "the pointer below it",
         "the pointer above it",
         "the pointer on top",
+        "the pointer beside it",
     ],
 )
 def test_a_rank_that_is_joined_with_something_is_still_the_same_card(grown, misread, gone, which):
@@ -2369,6 +2393,34 @@ def test_a_rank_that_is_joined_with_something_is_still_the_same_card(grown, misr
         assert table.look([c for c in cards if c is not cards[which]], gone) == []
         assert table.look([joined if c is cards[which] else c for c in cards], 15) == []
         assert table.look(cards, 15) == []
+
+
+def test_another_players_card_that_first_looked_like_one_of_mine_is_still_his():
+    """It had landed under the mouse pointer. The two together looked like another rank, and as large as mine."""
+    table = Table()
+    rest = [card(c) for c in ("6p@420,400", "10p@500,400", "9d@500,100", "5p@100,400~", "8p@120,400~")]
+    table.look(rest, 15)
+    his = card("Kp@140,400~")
+    joined = replace(his, box=Rect(143, 400, 12, 20), label="9", candidates=(("9", 0.955), ("Q", 0.045)))
+    table.look([*rest, replace(joined, confidence=0.955)], 4)
+    table.look([*rest, his], 30)
+    assert ("K", Zone.OTHER) in on_the_table(table.events)
+    assert len(on_the_table(table.events)) == 6
+
+
+@pytest.mark.parametrize("higher", [0, 5])
+@pytest.mark.parametrize("was, now", [("J", "J"), ("4", "4"), ("4", "K")])
+def test_another_players_card_is_his_where_one_of_mine_lay_in_the_last_round(was, now, higher):
+    """The table shows the next round at once, without an animation. The dealer's card happens to have the same rank."""
+    table = Felt()
+    table.show(f"8d@296,109 7d@345,109 6p@141,225 Qp@168,225 {was}p@195,225", pictures=15)
+    his = [card(f"{rank}o@{x},{225 - higher}~") for rank, x in (("2", 184), (now, 198), ("3", 212))]
+    his = [replace(c, box=replace(c.box, h=13)) for c in his]
+    table.look([*his, card("8d@296,109"), card("9p@296,225"), card("Kp@346,225")], 15)
+    assert rounds(table.events) == 1
+    last = on_the_table(table.events)[5:]
+    assert sorted(label for label, zone in last if zone is Zone.PLAYER) == ["9", "K"]
+    assert sorted(label for label, zone in last if zone is Zone.OTHER) == sorted(["2", "3", now])
 
 
 def test_a_rank_that_is_joined_with_its_suit_as_the_table_turns_dark_is_still_the_same_card():
@@ -3287,6 +3339,48 @@ def cards(text: str) -> list[SeenCard]:
     return read
 
 
+def test_a_card_that_landed_under_the_pointer_is_corrected_once_it_can_be_read():
+    """As long as the pointer is near it, the right rank is read, too, but without being sure of it."""
+    table = Table()
+    rest = [card("9d@500,100"), card("7p@300,400"), card("6p@320,400")]
+    table.look(rest, 10)
+    table.look([*rest, card("3p@340,400")], 4)
+    hit = card("8p@340,400")
+    assert table.look([*rest, replace(hit, confidence=0.87, candidates=(("8", 0.87), ("3", 0.13)))], 20) == []
+    now = table.look([*rest, replace(hit, confidence=0.999, candidates=(("8", 0.999), ("3", 0.001)))], 5)
+    assert [(type(e), e.label) for e in now] == [(CardRelabelled, "8")]
+
+
+def test_two_sure_pictures_of_another_rank_do_not_change_a_card():
+    table = Table()
+    rest = [card("9d@500,100"), card("7p@300,400"), card("8p@320,400")]
+    table.look(rest, 10)
+    doubtful = replace(rest[2], label="3", confidence=0.87, candidates=(("3", 0.87), ("8", 0.13)))
+    table.look([*rest[:2], doubtful], 20)
+    sure = replace(doubtful, confidence=0.999, candidates=(("3", 0.999), ("8", 0.001)))
+    assert table.look([*rest[:2], sure], 2) == []
+    assert table.look([*rest[:2], doubtful], 1) == []
+    assert table.look(rest, 10) == []
+
+
+@pytest.mark.parametrize("gives", [0, 10], ids=["stays", "moves over"])
+@pytest.mark.parametrize("covered", ["7", "6", "nothing"])
+def test_a_misread_card_is_no_new_one_when_its_hand_makes_room_later(covered, gives):
+    """What is read at its place had been there long before the hand moved for the next card, and covered others."""
+    table = Table()
+    dealer, hand = "9d@500,100", [card("7p@300,400"), card("6p@320,400")]
+    table.look([card(dealer), *hand], 10)
+    table.look([card(dealer), *hand, card("3p@340,400")], 4)
+    table.look([card(dealer), *hand, card("8p@340,400")], 30)
+    left = [c for c in [*hand, card("8p@340,400")] if c.label != covered]
+    for share, place in ((0.5, "640,300"), (1, "480,350"), *[(1, f"{360 - gives},400")] * 20):
+        moved = [replace(c, box=Rect(round(c.box.x - share * gives), 400, 14, 20)) for c in left]
+        table.look([card(dealer), *moved, card(f"Kp@{place}")])
+    assert rounds(table.events) == 0
+    mine = sorted(label for label, zone in on_the_table(table.events) if zone is Zone.PLAYER)
+    assert mine == ["3", "6", "7", "K"]
+
+
 @pytest.mark.parametrize("zone", ["d", "p"])
 @pytest.mark.parametrize("wrongly", [4, 6, 10, 15])
 def test_a_hit_card_that_is_misread_at_first_is_one_card(zone, wrongly):
@@ -3393,10 +3487,10 @@ def test_a_remnant_counted_while_its_cover_was_not_found_is_taken_back():
     """The hand moved over while the card on another player's ten was not found, so what was left to see of the ten
     was taken for a new card. When the cover is found again, it shows where the ten went."""
     table = Table()
-    table.show(f"{ROUND} 10o@474,400", pictures=10)
-    table.show(f"{ROUND} 6o@513,400", pictures=30)
-    table.show(f"{ROUND} Ko@445,400", pictures=6)  # the six is not found, and the hand has moved
-    table.show(f"{ROUND} Ko@445,400 6o@480,400 3o@513,400", pictures=20)
+    table.show(f"{ROUND} 10o@774,400", pictures=10)
+    table.show(f"{ROUND} 6o@813,400", pictures=30)
+    table.show(f"{ROUND} Ko@745,400", pictures=6)  # the six is not found, and the hand has moved
+    table.show(f"{ROUND} Ko@745,400 6o@780,400 3o@813,400", pictures=20)
     assert count(table.events) == sorted(["10", "6", "9", "10", "6", "3"])
 
 
@@ -3466,7 +3560,7 @@ def test_nor_when_the_card_on_it_blurs_as_an_equal_one_is_dealt(left, slide, unr
         since = picture - start
         way = 0 if since < 0 else round(slide * min(since + 1, unread + 1) / (unread + 1))
         ace = "" if 0 <= since < unread else f" Ao@{233 - way},400"
-        other = " Ao@520,400" if since >= -ahead else ""
+        other = " Ao@820,400" if since >= -ahead else ""
         table.show(f"{ROUND} {left}o@{204 - way},400{ace}{other}")
     assert count(table.events) == sorted(["10", "6", "9", true, "A", "A"])
 
@@ -3474,19 +3568,19 @@ def test_nor_when_the_card_on_it_blurs_as_an_equal_one_is_dealt(left, slide, unr
 def test_a_new_card_that_looks_otherwise_is_counted():
     """Only what shows a part of a known card is that one."""
     table = looking()
-    table.show(f"{ROUND} 10o@474,400", pictures=10)
-    table.show(f"{ROUND} 6o@507,400", pictures=30)
-    table.show(f"{ROUND} 6o@507,400 Ko@560,400", pictures=10)
+    table.show(f"{ROUND} 10o@774,400", pictures=10)
+    table.show(f"{ROUND} 6o@807,400", pictures=30)
+    table.show(f"{ROUND} 6o@807,400 Ko@860,400", pictures=10)
     assert count(table.events) == sorted(["10", "6", "9", "10", "6", "K"])
 
 
 def test_a_card_dealt_onto_the_place_of_a_covered_one_is_not_taken_for_its_remnant():
     """It lies on top of the hand, not under the card that covered the other one."""
     table = Table()
-    table.show(f"{ROUND} 10o@474,400", pictures=10)
-    table.show(f"{ROUND} 6o@513,400", pictures=30)
-    table.show(f"{ROUND} 6o@441,400", pictures=30)  # the hand moves over, and the ten goes along
-    table.show(f"{ROUND} 6o@441,400 Ko@474,400", pictures=30)
+    table.show(f"{ROUND} 10o@774,400", pictures=10)
+    table.show(f"{ROUND} 6o@813,400", pictures=30)
+    table.show(f"{ROUND} 6o@741,400", pictures=30)  # the hand moves over, and the ten goes along
+    table.show(f"{ROUND} 6o@741,400 Ko@774,400", pictures=30)
     assert count(table.events) == sorted(["10", "6", "9", "10", "6", "K"])
 
 

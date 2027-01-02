@@ -103,6 +103,8 @@ _TOGETHER, _ONE_BY_ONE = 0.3, 1.2
 _MAKING_ROOM = 0.6
 #: How long another reading of a counted card must last before it is believed.
 _SECOND_THOUGHTS = 1.0
+#: And how sure it is then is told by so many pictures, the latest ones.
+_NEWEST = 3
 #: How sure two readings at one place have to be, so that they are of two cards.
 _SURELY = 0.95
 #: A lone card that was only seen this long and then is gone for that long was none.
@@ -180,6 +182,8 @@ class _Reading:
     lately: _Pictures = field(default_factory=_Pictures)
     earlier: _Pictures = field(default_factory=_Pictures)
     clearest: DetectedCard | None = None
+    #: How sure the latest pictures were, since the last change of mind.
+    newest: deque[float] = field(default_factory=lambda: deque(maxlen=_NEWEST))
     #: Pictures in which it read the same, and clearly, while it was still on its way here.
     flown: int = 0
     #: Where it was first read on its way here.
@@ -206,9 +210,11 @@ class _Reading:
         if card.label != self.latest.label:
             self.earlier += self.lately
             self.lately = _Pictures()
+            self.newest.clear()
             self.flown = 0
             self.turned = t
         self.lately += _Pictures(1, dict(card.candidates) or {card.label: card.confidence})
+        self.newest.append(card.confidence)
         self.pictures += 1
         self.missed = 0
         self.latest = card
@@ -362,6 +368,13 @@ class _Card:
         face = getattr(self.latest, "face", None)
         if face is not None and (self.height >= self.tallest or not _as_wide(face.w, self.width_then)):
             self.tallest, self.width_then = self.height, face.w
+
+    def start_afresh(self, place: DetectedCard) -> None:
+        """It was misread so far, perhaps together with something that touched it. So nothing that was read before tells
+        how large it is, or how it looks."""
+        self.first = self.look = self.latest = place
+        self.before.clear()
+        self.tallest = self.width_then = 0
 
     @property
     def at_its_best(self) -> DetectedCard:
@@ -580,9 +593,9 @@ class Tracker:
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
-        seen = replace(seen, cards=tuple(self._as_it_was(c, still_there) for c in seen.cards))
+        seen = replace(seen, cards=tuple(self._as_it_was(c, seen.cards, still_there) for c in seen.cards))
         mine = self._drawn_smaller(seen)
-        seated = (c if _is_in(c, mine) else self._as_seated(c, still_there) for c in seen.cards)
+        seated = (c if _is_in(c, mine) else self._as_seated(c, seen.cards, still_there) for c in seen.cards)
         seen = replace(seen, cards=tuple(seated))
         if piece_of is not None:
             seen = replace(seen, cards=tuple(self._as_known(card, piece_of) for card in seen.cards))
@@ -775,25 +788,40 @@ class Tracker:
             return min(mates, key=lambda c: _distance(c.box, card.box)).latest.small
         return self._is_much_lower(self._level(card.rank_height, label), self._my_size())
 
-    def _known_there(self, card: DetectedCard, still_there: StillThere | None) -> _Card | None:
-        """The known card whose rank lies right here, even if more of it is seen now, or less, or it reads otherwise.
+    def _known_there(
+        self, card: DetectedCard, picture: Sequence[DetectedCard], still_there: StillThere | None
+    ) -> _Card | None:
+        """The known card whose rank lies right here, even if more of it is seen now, or less, or it reads otherwise,
+        as when the mouse pointer touches it. No two ranks that can both be seen share half of their place.
 
-        One that was lost from sight before may have been taken away. Then no part of it can be seen here.
+        One that was lost from sight before may have been taken away. Then no part of it can be seen here. And if the
+        cards beside it have gone with this picture, it has gone with them, and this one is of the next round.
         """
-        for known in (c for hand in (*self._hands, *self._leftovers) for c in hand.cards):
-            if not (_contains(card.box, known.box) or _contains(known.box, card.box)):
-                continue
-            if not known.hidden or still_there is None or still_there(known.latest):
-                return known
-        return None
 
-    def _as_it_was(self, card: DetectedCard, still_there: StillThere | None) -> DetectedCard:
+        def has_gone(known: _Card, hand: _Hand) -> bool:
+            if known.hidden:
+                return still_there is not None and not still_there(known.latest)
+            beside = [c for c in hand.cards if c is not known and not c.hidden]
+            left = (d for c in beside for d in picture if d.label == c.label and _is_still(c.box, d.box))
+            return bool(beside) and next(left, None) is None
+
+        here = {
+            known: _shared(known.box, card.box)
+            for hand in (*self._hands, *self._leftovers)
+            for known in hand.cards
+            if _shared(known.box, card.box) >= 0.5 and not has_gone(known, hand)
+        }
+        return max(here, key=lambda known: here[known], default=None)
+
+    def _as_it_was(
+        self, card: DetectedCard, picture: Sequence[DetectedCard], still_there: StillThere | None
+    ) -> DetectedCard:
         """The same card, or what was known of it, if its rank only looks larger because it is joined with something:
         with its suit by the shadow of the next card, or with the mouse pointer.
 
         What was covered before looks larger when all of it shows. But such a part is lower than the rank beside it.
         """
-        known = self._known_there(card, still_there)
+        known = self._known_there(card, picture, still_there)
         if (
             known is None
             or known.label != card.label
@@ -804,10 +832,12 @@ class Tracker:
         beside = min(others, key=lambda c: _distance(c.box, known.box), default=known)
         return known.latest if known.height >= 0.9 * beside.height else card
 
-    def _as_seated(self, card: DetectedCard, still_there: StillThere | None) -> DetectedCard:
+    def _as_seated(
+        self, card: DetectedCard, picture: Sequence[DetectedCard], still_there: StillThere | None
+    ) -> DetectedCard:
         """The same card, or if it lies in my box but is another player's, as one of his, and the other way round
         if it is one of mine or of the dealer that lies outside. What is read where a known card lies is that card."""
-        known = self._known_there(card, still_there)
+        known = self._known_there(card, picture, still_there)
         if known is not None:
             return replace(card, zone=known.zone, small=known.latest.small)
         if (
@@ -1904,8 +1934,10 @@ class Tracker:
         last = card is max(hand.cards, key=lambda c: c.box.x)
         others = [c for c in hand.cards if c is not card]
         at_once = card.hidden <= reading.pictures + 1
-        made_room = any(c.hidden or c.moved_at >= reading.since - _MAKING_ROOM for c in others)
-        if len(others) < 2 or not (last and at_once and made_room):
+        # What is read there had no part in what the hand does later: that is for yet another card.
+        soon = [c for c in others if abs(c.moved_at - reading.since) <= _MAKING_ROOM]
+        soon += [c for c in others if c.hidden and c.seen_at - reading.since <= _MAKING_ROOM]
+        if len(others) < 2 or not (last and at_once and soon):
             return False
         # It lies further right than a card that lies still may seem to move.
         if place.box.x - card.box.x > _give(card.box):
@@ -1913,7 +1945,7 @@ class Tracker:
         # Or it is surely not the same. But a card can also be misread for a moment after it has landed, and its hand may
         # move in that time. So the hand must lie so much closer together now that the card beside it is covered, too.
         beside = _nearest(card, others)
-        covered = 0 < beside.hidden <= reading.pictures + 1
+        covered = beside in soon and 0 < beside.hidden <= reading.pictures + 1
         return covered and self._are_both_sure(card, reading) and not any(c.under for c in others)
 
     def _are_both_sure(self, card: _Card, reading: _Reading) -> bool:
@@ -1981,8 +2013,13 @@ class Tracker:
         return same and self._best(reading)[0] == card.label
 
     def _second_thoughts(self, card: _Card, reading: _Reading, t: float) -> list[TableEvent]:
-        """A counted card reads as something else now."""
-        label, confidence = self._best(reading)
+        """A counted card reads as something else now.
+
+        If it has landed under the mouse pointer, it may take a while until that is clear. So what counts is how it
+        looks now.
+        """
+        label = reading.latest.label
+        confidence = sum(reading.newest) / _NEWEST
         halfway = card.confidence + 0.5 * (1 - card.confidence)
         if t - reading.since < _SECOND_THOUGHTS or confidence < halfway:
             return []
@@ -1991,6 +2028,7 @@ class Tracker:
             return []  # Something lies over the others, so this one may be of the next round already.
         self._readings.remove(reading)
         card.label, card.confidence, card.unsure = label, confidence, False
+        card.start_afresh(reading.latest)
         self._found(card, reading.latest, t)
         # If it is known what the card is, only its looks have changed.
         return [] if card.truth is not None else [CardRelabelled(card.id, card.label, card.confidence)]
@@ -2391,6 +2429,12 @@ class Tracker:
             return False
         if _distance(card.box, reading.latest.box) <= card.box.h:
             return False
+        # One on which others have been laid since lies there for good, even if it can be read only now and then.
+        if any(
+            c.counted_at > card.counted_at and self._lies_on(c.box, card.box)
+            for c in self._hand_of(card).cards
+        ):
+            return False
         # It left by itself: what is cleared away goes together. But it may lie on another one by now.
         gone_with_it = [
             c
@@ -2717,6 +2761,14 @@ class Tracker:
             # Something in front of the cards may be taken for one. But then those beside it look the same as before.
             return alike is not None and bool(there) and not _strangers(there, there, alike, sure=True)
 
+        def amidst(zone: Zone) -> int:
+            """So many new cards lie in the midst of mine, or of the dealer's. What was read there while those that
+            are gone now could still be seen is one of them."""
+            cards = list(self._cards(zone))
+            gone = max((c.seen_at for c in cards if c not in there), default=-math.inf)
+            lie = [r for r in new if r.latest.zone is zone and _is_among(r.latest.box, cards)]
+            return sum(r.since >= gone - _AT_ONCE for r in lie)
+
         late = self._come_after_the_dealer(new, there)
         if (len(late) > 1 or (late and not others_stay)) and not as_ever():
             return True
@@ -2725,10 +2777,9 @@ class Tracker:
         for zone in (Zone.PLAYER, Zone.DEALER):
             cards = list(self._cards(zone))
             single = sum(h.zone is zone for h in self._hands) == 1
-            if single and len(cards) > 2 and sum(c in there for c in cards) <= 1:
-                amidst = sum(r.latest.zone is zone and _is_among(r.latest.box, cards) for r in new)
-                if amidst > 1 or (amidst and not as_ever()):
-                    return True
+            gone = len(cards) > 2 and sum(c in there for c in cards) <= 1
+            if single and gone and (amidst(zone) > 1 or (amidst(zone) and not as_ever())):
+                return True
         if sum(1 for _ in self._cards(Zone.PLAYER)) < 2 or not any(self._cards(Zone.DEALER)):
             # The round is not complete yet, or not all of its cards are known.
             return bool(new) and sum(1 for _ in self._cards()) > 2 and share(None) == 0
@@ -2743,9 +2794,7 @@ class Tracker:
             return True
         # The same goes for a smaller hand if all of it is gone. The dealer's only card may have been misread, though.
         for zone, left in ((Zone.PLAYER, mine), (Zone.DEALER, dealers)):
-            cards = list(self._cards(zone))
-            amidst = any(r.latest.zone is zone and _is_among(r.latest.box, cards) for r in new)
-            if left == 0 and amidst and (len(cards) > 1 or mine < 1):
+            if left == 0 and amidst(zone) and (sum(1 for _ in self._cards(zone)) > 1 or mine < 1):
                 return True
         if share(None) < 0.5 and len(replaced) >= 2:
             return True
@@ -3242,14 +3291,11 @@ def _pairs[A, B](some: Sequence[A], others: Sequence[B], fit: Callable[[A, B], b
     return partner
 
 
-def _contains(box: Rect, part: Rect) -> bool:
-    """Is the one within the other, give or take two pixels?"""
-    return (
-        box.x <= part.x + 2
-        and box.y <= part.y + 2
-        and part.right <= box.right + 2
-        and part.bottom <= box.bottom + 2
-    )
+def _shared(a: Rect, b: Rect) -> float:
+    """How much of the smaller one lies within the other, from 0 to 1."""
+    wide = max(0, min(a.right, b.right) - max(a.x, b.x))
+    high = max(0, min(a.bottom, b.bottom) - max(a.y, b.y))
+    return wide * high / min(a.w * a.h, b.w * b.h)
 
 
 def _is_in(card: DetectedCard, cards: Iterable[DetectedCard]) -> bool:

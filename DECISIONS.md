@@ -412,6 +412,20 @@ cards, because near zero the difference comes from which cards are left, not fro
   for that moment. Now it stays the card that it was, if it was there in the last picture or a part of it can still be
   seen. Otherwise it has been taken away, and your split hand may lie there now. A rank that is half covered when it is
   first seen looks larger later, too. Then the card beside it tells which of the two sizes is the right one.
+* **The pointer on a rank does not make another card of it.** In 16 made-up games the mouse pointer wandered over the
+  ranks on purpose, and 4 of 867 cards were counted that were not there. The pointer and the rank under it can look like
+  another, larger rank a few pixels beside the real one. So a 7 of another player was taken for a new 9 of yours. Now
+  what shares at least half of its place with a known card is that card. Two ranks that can both be seen never do that.
+  If the cards beside the known one have gone with the same picture, the next round lies there, and it is a new card.
+* **A card that landed under the pointer is corrected once it can be read.** An 8 was counted as a 3. All pictures since
+  then had a say in whether that was wrong, and with the pointer near it the app was less sure of the 8. So it stayed a 3
+  until your next card covered its neighbour, and then the 8 was counted as one more card. Now the three latest pictures
+  decide. A hand that makes room says nothing about what was read long before that. And a corrected card is measured
+  anew: if it only looked as large as yours together with the pointer, it goes to the player it belongs to.
+* **A card on which others lie has arrived.** A card may stop for a moment on its way. It is counted there, and taken
+  back when it turns up further on. In a long hand of another player, a covered 2 could be read in a single picture, just
+  before the dealer got a 2. So the app thought that the 2 had flown on, and took it off the count. That was one of 638
+  cards in 12 games in which every pair was split.
 * **A place starts afresh when its card has moved on.** At a quick table every hit lands where the one before it lay a
   moment ago, as the hand moves over for it. What had been read there counted against the new card, so that one had to
   be seen in three pictures. When the pictures came slowly, a 5 of another player was covered before that, and so it was

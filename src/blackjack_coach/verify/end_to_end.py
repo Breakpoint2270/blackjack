@@ -131,18 +131,37 @@ def finish(coach: Coach, witness: Witness, home: Path, facts: list[dict], *, typ
 # -- On the screen --
 
 
+class Facts:
+    """What a program writes to a file, one fact per line, while it is writing."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._read = 0  # bytes
+        self._facts: list[dict[str, Any]] = []
+
+    def look(self) -> list[dict[str, Any]]:
+        """Everything that has happened so far."""
+        if self._path.exists():
+            with self._path.open("rb") as file:
+                file.seek(self._read)
+                new = file.read()
+            complete = new[: new.rfind(b"\n") + 1]
+            self._read += len(complete)
+            self._facts += map(json.loads, complete.splitlines())
+        return self._facts
+
+
 class Table:
     """The mock table in its own process."""
 
     def __init__(self, options: argparse.Namespace, folder: Path) -> None:
-        self._truth = folder / "truth.jsonl"
-        self._read = 0
-        self.facts: list[dict[str, Any]] = []
+        truth = folder / "truth.jsonl"
+        self.look = Facts(truth).look
         more = ["--rounds", options.rounds] if options.rounds else ["--shoes", options.shoes]
         arguments = [
             "--seed", options.seed, "--theme", options.theme, "--seats", options.seats, *more,
             "--speed", options.speed, "--decision-delay", options.decision_delay, "--decks", options.decks,
-            "--start-after", TO_CHOOSE, "--pos", ",".join(map(str, TABLE_AT)), "--truth", self._truth,
+            "--start-after", TO_CHOOSE, "--pos", ",".join(map(str, TABLE_AT)), "--truth", truth,
             "--animation" if options.animation else "--no-animation", "--times", options.times,
         ]  # fmt: skip
         command = [sys.executable, "-m", "blackjack_coach.vision.mock_table", *map(str, arguments)]
@@ -151,17 +170,6 @@ class Table:
     @property
     def running(self) -> bool:
         return self._process.poll() is None
-
-    def look(self) -> list[dict[str, Any]]:
-        """Everything that has happened so far."""
-        if self._truth.exists():
-            with self._truth.open(encoding="utf-8") as file:
-                file.seek(self._read)
-                text = file.read()
-            complete = text[: text.rfind("\n") + 1]
-            self._read += len(complete.encode())
-            self.facts += map(json.loads, complete.splitlines())
-        return self.facts
 
     def close(self) -> None:
         if self.running:

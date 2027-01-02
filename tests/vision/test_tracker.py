@@ -353,6 +353,45 @@ def test_cards_that_stop_on_their_way_off_the_table_are_no_new_ones(first, stops
     assert sorted(labels(table.show(NEXT_ROUND, pictures=4))) == ["2", "4", "7"]
 
 
+@pytest.mark.parametrize("hides", ["all of it", "a part of it"])
+def test_a_card_that_stopped_on_its_way_and_then_hides_another_one_is_counted_once(hides):
+    """That one is lost from sight almost at the moment when the card has left the place where it stopped."""
+    table = Partly()
+    table.show(f"{ROUND} 10o@300,400", pictures=15)
+    table.show(f"{ROUND} 10o@300,400 Jo@700,200", pictures=6)
+    table.show(f"{ROUND} 10o@300,400 Jo@500,300")
+    table.covered = lambda place: hides == "all of it" and place.box.x == 300
+    table.show(f"{ROUND} Jo@340,400", under="10o@300,400" if hides == "a part of it" else "", pictures=30)
+    jacks = {e.card_id for e in table.events if isinstance(e, CardSeen) and e.label == "J"}
+    assert len(jacks - {e.card_id for e in table.events if isinstance(e, CardRetracted)}) == 1
+
+
+@pytest.mark.parametrize("stops_after", [0.3, 0.6])
+@pytest.mark.parametrize("under", ["dealer", "player", "both"])
+def test_cards_that_a_message_covered_until_they_left_are_no_new_ones_when_they_stop_on_their_way(
+    under, stops_after
+):
+    """ "You win!" lies across some of them, and is gone as soon as the table is cleared."""
+    table = Felt()
+    mine, dealers = ("Ap@500,400", "9p@520,400"), ("9d@500,100", "5d@540,100", "3d@580,100")
+    everything = " ".join((*mine, *dealers))
+    table.show(everything, pictures=15)
+    covered = [
+        card(c)
+        for c in (mine if under == "player" else dealers[:2] if under == "dealer" else (*mine, *dealers))
+    ]
+    table.covered = lambda place: any(c.box == place.box for c in covered)
+    table.show(
+        " ".join(c for c in everything.split() if card(c).box not in [d.box for d in covered]), pictures=15
+    )
+    table.covered = lambda place: False
+    table.show(on_the_way_off((*mine, *dealers), stops_after), pictures=6)
+    table.show(on_the_way_off((*mine, *dealers), 0.95))
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["3", "5", "9", "9", "A"]
+    assert rounds(table.events) == 1
+
+
 @pytest.mark.parametrize("part", [0.4, 0.5, 0.6, 0.7])
 def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(part):
     """My king comes by where another player's lay, who has one of another suit."""

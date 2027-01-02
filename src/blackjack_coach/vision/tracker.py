@@ -732,7 +732,7 @@ class Tracker:
         explained = self._explain([*self._hands, *self._leftovers], seen.cards, alike)
         if unchanged is not None:
             self._leave_out_parts(explained, unchanged)
-        self._find_closed_up(explained)
+        self._find_closed_up(explained, alike)
         events = self._follow(explained, t, still_there)
         self._read([*explained.rest, *explained.doubted.values()], t, still_there, alike)
         closed_up: list[_Card] = []
@@ -1721,7 +1721,7 @@ class Tracker:
             if card in explained.doubted and is_part(explained.doubted[card]):
                 del explained.doubted[card]
 
-    def _find_closed_up(self, explained: _Explained) -> None:
+    def _find_closed_up(self, explained: _Explained, alike: Alike | None) -> None:
         """One card has been taken from the table, and what is left of its hand lies elsewhere for that.
 
         Some tables take the cards away one by one when a round is over, and lay out anew what is left of a hand each
@@ -1747,7 +1747,7 @@ class Tracker:
         cards = [c for h in (*self._hands, *self._leftovers) for c in h.cards if c.hidden <= 1]
         before = _in_rows([c for c in cards if c.zone is zone], key=lambda c: c.box)
         places = [d for c, d in explained.seen.items() if c.zone is zone] + new
-        found = self._same_order(before, _in_rows(places, key=lambda d: d.box))
+        found = self._same_order(before, _in_rows(places, key=lambda d: d.box), alike)
         taken = [c for c in cards if c not in (found if c.zone is zone else explained.seen)]
         if not found or any(sum(c.hidden == pictures for c in taken) > 1 for pictures in (0, 1)):
             return
@@ -1762,7 +1762,7 @@ class Tracker:
         explained.rest = [d for d in explained.rest if not _is_in(d, found.values())]
 
     def _same_order(
-        self, cards: Sequence[_Card], places: Sequence[DetectedCard]
+        self, cards: Sequence[_Card], places: Sequence[DetectedCard], alike: Alike | None
     ) -> dict[_Card, DetectedCard]:
         """Which of the cards lie where, if all the places are taken by these cards, in this order."""
         best, found = (math.inf, math.inf), {}
@@ -1770,7 +1770,9 @@ class Tracker:
             return {}
         for some in combinations(cards, len(places)):
             there = list(zip(some, places, strict=True))
-            if any(c.label != d.label or not _lies_alike(c, d) for c, d in there):
+            if any(
+                c.label != d.label or not _lies_alike(c, d) or _is_another_suit(c, d, alike) for c, d in there
+            ):
                 continue
             shifts = [_shift(c.box, d.box) for c, d in there]
             ways: list[tuple[float, float]] = []
@@ -2178,7 +2180,14 @@ class Tracker:
         # one gives way, from one picture to the next. And to make room, the others move over or go out of sight: in a
         # hand that has not stirred, nothing was dealt.
         hand = self._hand_of(card)
-        last = card is hand.last
+        if (last := hand.last) is None or not last.hidden:
+            return False
+        if card is not last:
+            # The hand may have moved, so that the next one lies where the last but one was. That one was out of sight
+            # while the last one could still be read.
+            if card.hidden <= last.hidden or _distance(last.box, place.box) > _room(place.box):
+                return False
+            card = last
         others = [c for c in hand.cards if c is not card]
         at_once = card.hidden <= reading.pictures + 1
         # What is read there had no part in what the hand does later: that is for yet another card.
@@ -2186,7 +2195,7 @@ class Tracker:
         soon += [c for c in others if c.hidden and c.seen_at - reading.since <= _MAKING_ROOM]
         # Or they lie so close together that only the last one could be read since it came. Then they cannot tell.
         buried = all(c.seen_at <= card.counted_at for c in others)
-        if len(others) < 2 or not (last and at_once and (soon or buried)):
+        if len(others) < 2 or not (at_once and (soon or buried)):
             return False
         # It lies further right than a card that lies still may seem to move.
         if place.box.x - card.box.x > _give(card.box):
@@ -2837,7 +2846,7 @@ class Tracker:
 
         # The dealer has one hand. Mine is one, however far apart its cards lie, until a pair is split. Of two, one
         # that was taken off the table gets no more cards. But one that the new card lies on, or beside, and none of
-        # the others does, is still there: the card hides it.
+        # the others does, is still there: the card hides it. Unless its place had been empty for a while.
         lie = {hand: [c for c in hand.cards if not self._is_left_behind(hand, c)] for hand in hands}
         # Where a card lies that is out of sight is a guess. So it says less than one that can be seen.
         lie = {hand: [c for c in cards if not c.hidden] or cards for hand, cards in lie.items()}
@@ -2848,7 +2857,7 @@ class Tracker:
         present = [h for h in hands if not h.away]
         width = self._width(card.box)
         for limit in (width, _NEIGHBOURS * width):  # lying on a hand says more than lying beside it
-            if touched := [h for h in hands if reach(h) <= limit]:
+            if touched := [h for h in hands if not h.cleared and reach(h) <= limit]:
                 if not any(h in present for h in touched):
                     present += touched
                 break

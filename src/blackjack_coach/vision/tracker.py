@@ -198,13 +198,10 @@ class _Reading:
         if len(self.lately) == enough and self.earlier and _likeliest(self.earlier)[0][0] != card.label:
             self.since = self.turned
 
-    def go_on_from(self, before: _Reading) -> None:
-        """It is the same card that lay still there, which has only been pushed aside. So it does not start over."""
-        self.since, self.turned, self.flown = before.since, before.turned, before.flown
-        self.pictures += before.pictures
-        self.earlier, self.lately = before.earlier, before.lately + self.lately
-        if before.clearest is not None and before.clearest.confidence > self.latest.confidence:
-            self.clearest = before.clearest
+    def go_on_at(self, card: DetectedCard, t: float, enough: int) -> None:
+        """The card that was read has only been pushed aside. So it does not start over."""
+        self.first, self.until, self.followed = card, t, False
+        self.add(card, t, enough)
 
     def chances(self, enough: int) -> list[tuple[str, float]]:
         """The likely labels, the likeliest first. After ``enough`` equal readings the ones before are forgotten."""
@@ -1620,18 +1617,19 @@ class Tracker:
                 reading.missed += 1
         out_of_nowhere = []
         for card, before in zip(cards, self._read_before(cards), strict=True):
-            # One that was here a moment ago has made room for another card. It has to come to rest again, but it
-            # does not lose its turn.
+            # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
+            if before is not None and before.pictures > 1 and self._was_pushed_aside(before, card):
+                before.go_on_at(card, t, self._confirm)
+                continue
+            # Another one that was here a moment ago has made room, too. It has to come to rest again, but it does not
+            # lose its turn.
             reading = _Reading.of(card, t, self._confirm, before.appeared if before else None)
-            if before is not None:
-                # On its way, a card is at each place for one picture. One that lay still and was pushed aside was not.
+            if before is None:
+                out_of_nowhere.append(reading)
+            else:
                 reading.start, reading.number, reading.leaving = before.start, before.number, before.leaving
                 if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
-                elif self._was_pushed_aside(before, card):
-                    reading.go_on_from(before)
-            else:
-                out_of_nowhere.append(reading)
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
         self._hand_on_flights(out_of_nowhere, t)
@@ -1644,14 +1642,9 @@ class Tracker:
         """
         lay = before.latest.box
         beside = _NEIGHBOURS * self._width(lay)
-        return (
-            before.pictures > 1
-            and (before.latest.label, before.latest.zone) == (now.label, now.zone)
-            and self._has_slid(lay, now.box)
-            and any(
-                abs(c.box.y - lay.y) <= _room(lay) and 0 < lay.x - c.box.x <= beside
-                for c in self._cards(now.zone)
-            )
+        return self._has_slid(lay, now.box) and any(
+            abs(c.box.y - lay.y) <= _room(lay) and 0 < lay.x - c.box.x <= beside
+            for c in self._cards(now.zone)
         )
 
     def _has_slid(self, before: Rect, now: Rect) -> bool:
@@ -2118,8 +2111,8 @@ class Tracker:
             # nothing. A larger hand moves a short way only, unless the card was seen sliding off from its place.
             short = len(hand.cards) > 2 and not self._has_slid_from(reading, card)
             return far <= (_SMALL_SHIFT if short else _ONE_SEAT) * width
-        # As long as others of its hand lie on the table, it lies with them. Only a pair is split.
-        there = [c.box for c in hand.cards if c is not card and not c.gone]
+        # As long as others with which it lay there are on the table, it lies with them. Only a pair is split.
+        there = [c.box for c in hand.cards if c is not card and not c.gone and c.counted_at < card.seen_at]
         row = _NEIGHBOURS * width * (len(hand.cards) - 1)
         if there and card not in hand.pair and min(_distance(box, place) for box in there) > row:
             return False

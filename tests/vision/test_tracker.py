@@ -3039,6 +3039,17 @@ def test_a_covered_card_has_not_gone_to_another_hand_while_the_cards_on_it_lie_s
     assert my_hands(table) == [["10", "Q"], ["Q", "4", "3"]]
 
 
+def test_a_card_that_stops_on_its_way_to_my_hand_does_not_show_where_that_lies():
+    """My ten has just moved over to make room, which could still be another ten. Then the eight that comes stops for
+    a while, far above it."""
+    table = Partly()
+    table.show("10p@400,400 9d@500,100", pictures=30)
+    table.show("10p@455,400 9d@500,100", pictures=5)
+    table.show("10p@455,400 8p@540,150 9d@500,100", pictures=12)
+    table.show("10p@455,400 8p@490,400 9d@500,100", pictures=10)
+    assert on_the_table(table.events) == [("10", Zone.PLAYER), ("9", Zone.DEALER), ("8", Zone.PLAYER)]
+
+
 def test_a_last_card_that_reads_as_another_one_when_something_covers_the_others_is_the_same():
     """A banner lies over my hand, and leaves a piece of its last card."""
     table = Partly()

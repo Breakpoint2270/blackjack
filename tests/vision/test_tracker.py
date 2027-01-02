@@ -2395,6 +2395,54 @@ def test_a_rank_that_is_joined_with_something_is_still_the_same_card(grown, misr
         assert table.look(cards, 15) == []
 
 
+# The first card of another player lies beside mine, and no other small one is near.
+BESIDE_MINE = ("6p@420,400", "10p@500,400", "9d@500,100", "5p@100,400~", "8p@120,400~")
+
+
+@pytest.mark.parametrize("height", [18, 19, 20, 21, 23, 26])
+def test_another_players_rank_that_is_joined_with_its_suit_beside_my_cards_stays_his(height):
+    """The shadow of the next card joins them. Together they can look just as high as one of mine, but what the rank
+    seems to have grown by has been there before."""
+    table = Table()
+    rest = [card(c) for c in BESIDE_MINE]
+    his = card("Kp@620,400~")
+    table.look(rest, 15)
+    assert [(e.label, e.zone) for e in table.look([*rest, his], 15)] == [("K", Zone.OTHER)]
+    table.unchanged = lambda known, place: known.label == "K" and place.y >= 414
+    joined = replace(his, box=Rect(620, 400, 9, height))
+    for _ in range(2):
+        assert table.look([*rest, joined], 15) == []
+        assert table.look([*rest, his], 3) == []
+
+
+@pytest.mark.parametrize("height", [16, 17, 23, 26])
+def test_another_players_rank_that_the_pointer_touches_beside_my_cards_stays_his(height):
+    """Mine is as high as the others of my hand when all of it shows, and not any higher or lower."""
+    table = Table()
+    rest = [card(c) for c in BESIDE_MINE]
+    his = card("Kp@620,400~")
+    table.look(rest, 15)
+    table.look([*rest, his], 15)
+    table.unchanged = lambda known, place: False
+    joined = replace(his, box=Rect(620, 400, 9, height))
+    for _ in range(2):
+        assert table.look([*rest, joined], 15) == []
+        assert table.look([*rest, his], 3) == []
+
+
+@pytest.mark.parametrize("label", ["Q", "J"])
+@pytest.mark.parametrize("left", ["5o@80,400~ 8o@100,400~", "Jo@100,400~"])
+def test_a_rank_with_a_tail_belongs_to_the_cards_that_it_lies_with_even_beside_my_box(left, label):
+    """The hand of one player has moved to the left, and only its last card lies in my box still."""
+    table = Table()
+    mine, on_the_right = ("6p@420,400", "10p@500,400"), ("3p@700,400~",)
+    rest = [card(c) for c in (*mine, "9d@500,100", *left.split(), *on_the_right)]
+    last = card(f"{label}p@120,400~")
+    table.look(rest, 15)
+    seen = table.look([*rest, replace(last, box=Rect(120, 400, 10, 18))], 15)
+    assert [(e.label, e.zone) for e in seen] == [(label, Zone.OTHER)]
+
+
 def test_another_players_card_that_first_looked_like_one_of_mine_is_still_his():
     """It had landed under the mouse pointer. The two together looked like another rank, and as large as mine."""
     table = Table()

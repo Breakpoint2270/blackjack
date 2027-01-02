@@ -566,7 +566,7 @@ def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(pa
     assert rounds(table.events) == 1
 
 
-@pytest.mark.parametrize("part", [0.3, 0.5, 0.7])
+@pytest.mark.parametrize("part", [0.3, 0.5, 0.7, 0.77])  # in the end, mine are as high as the dealer's were
 @pytest.mark.parametrize("zone", ["o", "p", "d"])
 @pytest.mark.parametrize(
     "more, ten",
@@ -588,6 +588,19 @@ def test_what_reads_as_a_ten_on_its_way_off_the_table_is_no_new_card(more, ten, 
     table.show(f"{going} {reads_as}", pictures=6)
     table.show("", pictures=15)
     assert sorted(labels(table.events)) == sorted(["10", "6", "9", "K", *(c[0] for c in more)])
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("part", [0.3, 0.4, 0.5])
+def test_cards_that_leave_upwards_are_no_new_ones_when_one_of_them_reads_as_another(part):
+    """They go to the tray above their own places, so each of them still has a hand below it."""
+    table, cards = Felt(), ("10p@60,400", "6p@80,400", "9d@60,100", "Kd@80,100", "5p@120,420")
+    table.covered = lambda place: False
+    table.show(" ".join(cards), pictures=15)
+    five = on_the_way_off(cards[4:], part)
+    table.show(f"{on_the_way_off(cards[:4], part)} 10{five[1:]}", pictures=6)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "5", "6", "9", "K"]
     assert rounds(table.events) == 1
 
 

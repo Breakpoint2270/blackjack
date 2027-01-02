@@ -9,7 +9,8 @@ from it, least of all that the round is over. So it is remembered what the table
   table for a while is no part of it. But if a card lies where something else was, that was no part of the table
   either, and the place around the card is learned anew. So is the place of what lay there at first and has gone.
   But where a card has lain and the table around it looked as it was learned, that is the table for certain.
-* its colours, roughly. On a table with hardly any print, they have to do.
+* its colours, roughly. On a table with hardly any print, they have to do. If hardly any of them is there any more, but
+  its print is, or cards lie there, the table has got another felt, and all of it is learned anew.
 * the cards that lie there now.
 
 If the print is not where it was, it is looked for in a wider picture. When the window has been moved, all of the
@@ -52,11 +53,16 @@ _TO_THE_LETTER = 0.65
 #: Some simulators darken the table for a message. Then every step in brightness gets smaller, but at most by so much,
 #: and that share of them is still there. If they get larger by so much, the table was dark before.
 _FAINTEST, _FAINT, _BRIGHTER = 0.25, 0.4, 1.3
+#: No message is shown for so many seconds. A table that stays dark for longer has got another look.
+_FOR_A_MESSAGE = 30.0
 #: The colours are compared in squares of so many pixels, and are the same if they differ by no more than that.
 _CELL, _SAME_COLOUR = 24, 12
 #: They speak for the table if so many are the same, and they outweigh a print that has gone, if so many are. At least
 #: so many must be known.
 _COLOURED, _SURELY_COLOURED, _LEAST_COLOURS = 0.5, 0.8, 0.1
+#: The table has got another felt if so many of its squares do not have their colour, and the outlines of so much of the
+#: print there are where they were. Or if cards lie there, and no more than that of its border is new.
+_ANOTHER_FELT, _OUTLINES, _NEW_EDGES = 0.7, 0.65, 0.15
 #: Something lies where a card was if so many of its squares, at least so many, do not have the colour of the table.
 _LAID_OVER, _LEAST_CELLS = 0.5, 2
 #: The shadow of a card reaches so far, in heights of the card.
@@ -144,10 +150,17 @@ class _Details:
         return _Details(*(getattr(self, name)[some] for name in self.__slots__))
 
     def compare(
-        self, picture: np.ndarray, hidden: np.ndarray, dx: int = 0, dy: int = 0, *, faint: bool = False
+        self,
+        picture: np.ndarray,
+        hidden: np.ndarray,
+        dx: int = 0,
+        dy: int = 0,
+        *,
+        faint: bool = False,
+        either_way: bool = False,
     ) -> _Compared:
         """How much of it is there after such a move? If it may be ``faint``, only the direction of each step in
-        brightness counts."""
+        brightness counts, or not even that."""
         y, x = self.y + dy, self.x + dx
         seen = np.nonzero((y > 0) & (x > 0) & (y < picture.shape[0]) & (x < picture.shape[1]))[0]
         seen = seen[~hidden[y[seen], x[seen]]]
@@ -155,8 +168,8 @@ class _Details:
         here = picture[y, x].astype(np.int16)
         beside = picture[y - self.up[seen], x - self.left[seen]].astype(np.int16)
         if faint:
-            step = self.grey[seen] - self.beside[seen]
-            same = (here - beside) * np.sign(step) >= _FAINTEST * np.abs(step)
+            step, now = self.grey[seen] - self.beside[seen], here - beside
+            same = (np.abs(now) if either_way else now * np.sign(step)) >= _FAINTEST * np.abs(step)
         else:
             same = np.abs(here - self.grey[seen]) <= _SAME
             same &= np.abs(beside - self.beside[seen]) <= _SAME
@@ -276,6 +289,8 @@ class TableMemory:
         self._cards: list[_Details] = []
         self._since = -np.inf
         self._dark = False
+        #: Since when it is.
+        self._dark_since: float | None = None
         #: So much of the print must be in place.
         self._least = _IN_PLACE
         #: There was only a little print, it is gone now, and it is nowhere else.
@@ -332,14 +347,19 @@ class TableMemory:
         """This is the table, and there are its cards."""
         if self._print is not None and self._print.table.shape != table.shape:
             self.forget()
-        if self._dark:
-            return
+        if not self._dark:
+            self._dark_since = None
+        else:
+            self._dark_since = t if self._dark_since is None else self._dark_since
+            if t - self._dark_since < _FOR_A_MESSAGE:
+                return
+            self.forget()
         cards = list(cards)
         known = self._print
         if known is None or t - self._since >= _EVERY:
             self._since = t
             visible = ~(_mask(table, covered) | _mask(table, map(_with_shadow, cards)))
-            if known is None:
+            if known is None or _has_another_felt(known, table, visible, cards):
                 known = self._print = _Print.of(table.copy(), visible)
             _prove(known, table, visible, cards)
             wrong = _mask(table, self._wrong_places(known, table, visible, cards))
@@ -588,6 +608,47 @@ def _prove(known: _Print, table: np.ndarray, visible: np.ndarray, cards: Iterabl
             known.proven[stretch & ~strange] = True
 
 
+def _has_another_felt(known: _Print, table: np.ndarray, visible: np.ndarray, cards: Iterable[Rect]) -> bool:
+    """Has hardly any of it the colour that was learned, although this is the table and not a window that lies over it?"""
+    colours, both, strange = _compare(known, table, visible)
+    number = np.count_nonzero(both)
+    if number < _LEAST_COLOURS * both.size or np.count_nonzero(strange) < _ANOTHER_FELT * number:
+        return False
+    # Its print is still there, if perhaps darker than the felt now and not brighter. The edge of a window can go through
+    # a square in which there is print, too. So the squares around must look different as well.
+    inside = strange & (cv2.erode((strange | ~both).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+    size = table.shape[1::-1]
+    elsewhere = cv2.resize((~inside).astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
+    if known.details.compare(_grey(table), elsewhere, faint=True, either_way=True).share >= _OUTLINES:
+        return True
+    # Or cards lie there, and it ends where it has always ended.
+    places = [_squares_around(card, table) for card in cards]
+    lie_there = [
+        np.count_nonzero(strange[p]) >= max(_LEAST_CELLS, _WRONG * np.count_nonzero(both[p])) for p in places
+    ]
+    if len(lie_there) < 2 or not all(lie_there):
+        return False
+    borders = [(then, now) for _, then, now in _borders(known, colours, strange, both & ~strange)]
+    new = sum(np.count_nonzero(now & ~then) for then, now in borders)
+    return new <= _NEW_EDGES * sum(len(now) for _, now in borders)
+
+
+def _borders(
+    known: _Print, colours: np.ndarray, strange: np.ndarray, same: np.ndarray
+) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """All pairs of a square that looks different and one beside it that does not, in each of the four directions: which
+    squares those are that look different, and whether there was an edge between the two, and whether there is one now."""
+    place = np.arange(strange.size).reshape(strange.shape)
+    down, across = (np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])
+    for inside, outside in (down, down[::-1], across, across[::-1]):
+        pairs = strange[inside] & same[outside]
+        then, now = (
+            np.abs(squares[inside] - squares[outside]).max(axis=2)[pairs] > _SAME_COLOUR
+            for squares in (known.colours, colours)
+        )
+        yield place[inside][pairs], then, now
+
+
 def _come_to_light(known: _Print, table: np.ndarray, visible: np.ndarray) -> np.ndarray:
     """Which of the places that were not known can be learned now. What a card has hidden may be seen for the first
     time because another window lies over it. Then something lies on the bare table around that place, too."""
@@ -620,14 +681,8 @@ def _gone(known: _Print, table: np.ndarray, visible: np.ndarray) -> np.ndarray:
     same &= cv2.resize(as_it_was, _cells(table), interpolation=cv2.INTER_AREA) >= 255 * _UNCHANGED
     number, places = cv2.connectedComponents(strange.astype(np.uint8), connectivity=4)
     gone, come, neither = np.zeros((3, number), int)
-    down, across = (np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])
-    for inside, outside in (down, down[::-1], across, across[::-1]):
-        pairs = strange[inside] & same[outside]
-        place = places[inside][pairs]
-        then, now = (
-            np.abs(squares[inside] - squares[outside]).max(axis=2)[pairs] > _SAME_COLOUR
-            for squares in (known.colours, colours)
-        )
+    for squares, then, now in _borders(known, colours, strange, same):
+        place = places.flat[squares]
         for count, chosen in ((gone, then & ~now), (come, now & ~then), (neither, ~then & ~now)):
             count += np.bincount(place[chosen], minlength=number)
     chosen = (gone >= _LEAST_OF_AN_EDGE) & (come <= _OTHER_EDGE * gone)

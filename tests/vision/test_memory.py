@@ -1,6 +1,6 @@
 """Is it noticed when the table cannot be seen or has been moved, and is it found again, exactly?"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -451,6 +451,56 @@ def test_a_table_that_gets_dark_for_a_message_has_not_moved(moment):
         assert memory.in_place(picture) or memory.find(desk(picture), WAS) == WAS
         memory.remember(picture, moment.t + 1, moment.cards)
     assert memory.in_place(moment.picture)
+
+
+def look_at(memory: TableMemory, *moments: Moment) -> None:
+    """The table stays where it is."""
+    for moment in moments:
+        assert memory.in_place(moment.picture) or memory.find(desk(moment.picture), WAS) == WAS
+        memory.remember(moment.picture, moment.t, moment.cards)
+
+
+def in_another_colour(moment: Moment, bright: float) -> Moment:
+    """The table has got another felt."""
+    picture = np.clip(moment.picture[:, :, ::-1] * bright, 0, 255).round().astype(np.uint8)
+    for card in moment.cards:
+        part = np.s_[card.y : card.bottom, card.x : card.right]
+        picture[part] = moment.picture[part]
+    return replace(moment, picture=picture)
+
+
+@pytest.mark.parametrize(
+    "bright, cards", [(1.0, False), (1.0, True), (0.9, False), (0.5, False), (1.6, True)]
+)
+def test_a_table_with_another_felt_is_not_covered_by_anything(game, bright, cards):
+    """What is known of it is from another day, or the player has just chosen another felt. Everything on it seemed to be
+    covered by something, so the end of a round was not noticed."""
+    memory = memory_of(*game[:3])
+    places = [card for moment in game for card in moment.cards]
+    some = [
+        moment for moment in game[3:] if (len(moment.cards) >= 3) == cards and (cards or not moment.cards)
+    ]
+    for n in range(3):
+        now = replace(in_another_colour(some[0], bright), t=game[-1].t + 30 * n)
+        look_at(memory, now)
+    assert not any(memory.laid_over(now.picture, cards=now.cards)(place) for place in places)
+    covered = now.picture.copy()
+    put(covered, letter(WIDTH, 300), 0, 200)
+    lower = [place for place in places if place.y >= 200 and place.bottom <= 500]
+    assert all(map(memory.laid_over(covered), lower))
+
+
+def test_a_table_that_stays_dark_has_got_another_look(moment):
+    """No message is shown for so long. It could not be found any more when its window was moved."""
+    memory = memory_of(moment)
+    dark = np.round(moment.picture * 0.5).astype(np.uint8)
+    look_at(memory, *(Moment(dark, moment.t + n, moment.cards) for n in range(1, 60)))
+    assert not memory.dark
+    assert not memory.in_place(region(desk(dark, 150, 60)))
+    assert memory.find(desk(dark, 150, 60), WAS) == (WAS[0] + 150, WAS[1] + 60)
+    look_at(memory, *(Moment(moment.picture, moment.t + n, moment.cards) for n in range(60, 63)))
+    assert not memory.dark
+    assert memory.find(desk(moment.picture, 150, 60), WAS) == (WAS[0] + 150, WAS[1] + 60)
 
 
 def test_a_table_without_print_is_told_by_its_colour_and_its_cards():

@@ -506,6 +506,42 @@ def test_a_table_that_gets_dark_for_a_message_has_not_moved(moment):
     assert memory.in_place(moment.picture)
 
 
+def behind_a_start_page(picture: np.ndarray) -> np.ndarray:
+    """The table is dark, and a large box with a welcome lies over the middle of it."""
+    page = (picture * 0.45).astype(np.uint8)
+    x, y, w, h = round(0.28 * WIDTH), round(0.2 * HEIGHT), round(0.44 * WIDTH), round(0.6 * HEIGHT)
+    page[y : y + h, x : x + w] = 245
+    lines = (
+        "Welcome to Blackjack!",
+        "6 decks, blackjack pays 3 to 2",
+        "Dealer stands on soft 17",
+        "START GAME",
+    )
+    for n, line in enumerate(lines):
+        cv2.putText(page, line, (x + 30, y + 50 + 60 * n), 0, 0.9, (30, 30, 30), 2, cv2.LINE_AA)
+    return page
+
+
+@pytest.mark.parametrize("cards", [False, True])
+def test_a_table_that_was_chosen_behind_a_start_page_is_there_when_that_goes(game, cards):
+    """Nothing of it looks as before. What has nothing to do with the page is brighter now, all by the same factor."""
+    first, now = game[0].picture, next(m for m in game if len(m.cards) >= 2) if cards else game[0]
+    memory = memory_of(Moment(behind_a_start_page(first), 0.0, []))
+    assert not memory.in_place(now.picture)
+    assert memory.find(desk(now.picture), WAS) == WAS
+    memory.remember(now.picture, 1.0, now.cards)
+    for moment in game:
+        assert memory.in_place(moment.picture)
+        memory.remember(moment.picture, moment.t + 1.0, moment.cards)
+
+
+def test_behind_a_start_page_another_table_is_not_mine(game):
+    memory = memory_of(Moment(behind_a_start_page(game[0].picture), 0.0, []))
+    for seed in (2_900_610, 2_900_611, 2_900_612):
+        other = round_of(seed)[0].picture
+        assert not memory.in_place(other) and memory.find(desk(other), WAS) is None
+
+
 def look_at(memory: TableMemory, *moments: Moment) -> None:
     """The table stays where it is."""
     for moment in moments:

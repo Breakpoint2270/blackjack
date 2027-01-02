@@ -180,6 +180,20 @@ class _Details:
             same &= np.abs(beside - self.beside[seen]) <= _SAME
         return _Compared(same, upright, self.part[seen], seen)
 
+    def lit(self, picture: np.ndarray, hidden: np.ndarray) -> float:
+        """How much of it is there, to the letter, if all of it was darker before? By how much is what most of those say
+        that are there."""
+        found = self.compare(picture, hidden, faint=True)
+        if not found.same.any():
+            return 0.0
+        y, x, up, left = (values[found.seen] for values in (self.y, self.x, self.up, self.left))
+        then = np.stack([self.grey[found.seen], self.beside[found.seen]])
+        now = np.stack([picture[y, x], picture[y - up, x - left]]).astype(np.float32)
+        steps = [np.abs(a - b)[found.same] for a, b in (now, then)]
+        times = float(np.median(steps[0] / np.maximum(1, steps[1])))
+        same = (np.abs(now - np.minimum(255, times * then)) <= _SAME).all(axis=0)
+        return replace(found, same=same).share if times >= _BRIGHTER else 0.0
+
     def brighter(self, picture: np.ndarray) -> float:
         """How much larger the steps in brightness are in this picture of the same place."""
         now = picture[self.y, self.x].astype(np.int16) - picture[self.y - self.up, self.x - self.left]
@@ -529,11 +543,13 @@ class TableMemory:
             return self._dark
         faint = known.there(table, grey, hidden, faint=True) >= _FAINT
         still_there = known.there(table, grey, hidden) >= _STILL_THERE
+        # If it was dark, there may have been a message on it, too, such as a start page.
+        lit = known.details.lit(grey, hidden) >= _IN_PLACE
         # With all those outlines it is the table, if perhaps with another felt.
         outlined = known.details.compare(grey, hidden, faint=True).share >= _ALL_OUTLINES
-        if not outlined and not ((faint or still_there) and may_be_it()):
+        if not outlined and not ((faint or still_there or lit) and may_be_it()):
             return False
-        if faint and known.details.brighter(grey) >= _BRIGHTER:  # it was dark at first
+        if (faint and known.details.brighter(grey) >= _BRIGHTER) or lit:  # it was dark at first
             self.forget()
         elif faint:
             self._dark = True

@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,13 @@ class Newest(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        """Without asking for the name of this computer, which makes a Mac ask about the local network."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
 # .. what the user does ..
@@ -202,9 +210,35 @@ def end_app():
     if number and WINDOWS:
         run(["taskkill", "/F", "/T", "/PID", number])
     elif number:
-        os.kill(number, 2)
+        try:
+            os.kill(number, 2)
+        except ProcessLookupError:
+            number = 0
     time.sleep(2)
     return number
+
+
+def tables():
+    """The numbers of the practice tables that run."""
+    if WINDOWS:
+        return sorted({w[2] for w in windows() if w[0].startswith("Blackjack table")})
+    return sorted(int(n) for n in run(["pgrep", "-f", "blackjack_coach.vision.mock_table"])[0].stdout.split())
+
+
+def end_tables():
+    for number in tables():
+        if WINDOWS:
+            run(["taskkill", "/F", "/T", "/PID", number])
+        else:
+            try:
+                os.kill(number, 15)
+            except ProcessLookupError:
+                pass
+    time.sleep(3)
+
+
+def versions():
+    return sorted(p.name for p in (FOLDER / "versions").iterdir())
 
 
 def show(name, python):
@@ -327,7 +361,7 @@ def use_it():
 
 
 def updates():
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Newest)
+    server = Server(("127.0.0.1", 0), Newest)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}/main.zip"
     copy = FOLDER / "install.py"
@@ -375,17 +409,28 @@ def updates():
     done = look_for_updates(python_of("1.7.0"), env)
     check("it says so", done.returncode == 1 and "1.7.0 still works" in done.stdout)
 
-    section("The next update, while the app is running")
+    section("The next update, while the app is running and the practice table of the version before the last, too")
+    before = tables()
+    check("the old practice table is running", bool(before), before)
     done = look_for_updates(python_of("1.7.0"))
     check("updated", done.returncode == 0)
-    there = sorted(p.name for p in (FOLDER / "versions").iterdir())
-    check("the oldest has gone", there == ["1.7.0", "1.8.0"], there)
+    if WINDOWS:
+        check("the oldest stays, because it is running", versions() == ["1.6.0", "1.7.0", "1.8.0"], versions())
+        whole = sum(1 for p in (FOLDER / "versions" / "1.6.0").rglob("*") if p.is_file())
+        check("with all its files", whole > 1000, whole)
+    else:
+        check("the oldest has gone", versions() == ["1.7.0", "1.8.0"], versions())
+    check("and the practice table goes on", tables() == before, tables())
+    show("still-running", python_of("1.8.0"))
     end_app()
+    end_tables()
+    check("now it is closed", not tables(), tables())
 
     section("The same version once more, by hand")
     source = download("1.8.0") if not (DOWNLOADS / "1.8.0").exists() else DOWNLOADS / "1.8.0" / "blackjack-main"
     done = installer(source / "install.py", text="\n\n")
     check("installed again", done.returncode == 0 and python_of("1.8.0-2").exists())
+    check("and now the oldest ones have gone", versions() == ["1.8.0", "1.8.0-2"], versions())
     time.sleep(10)
     check("and started", process() != 0)
     show("installed-again", python_of("1.8.0-2"))

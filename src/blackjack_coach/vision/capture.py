@@ -29,7 +29,8 @@ class ScreenGrabber:
         self._looked = 0.0
 
     def screens(self) -> list[Rect]:
-        """Each monitor, as they were when this was created."""
+        """Each monitor that there is now. One may have been plugged in, or have got another resolution."""
+        self._look_for_screens()
         return [Rect(m["left"], m["top"], m["width"], m["height"]) for m in self._screen.monitors[1:]]
 
     def grab(self, region: Rect) -> np.ndarray:
@@ -39,13 +40,18 @@ class ScreenGrabber:
         """
         picture = self._picture(region)
         if not picture.any() and time.monotonic() - self._looked >= _LOOK_AGAIN:
-            self._looked = time.monotonic()
-            with mss.MSS() as now:  # the one that takes the pictures remembers how the monitors were
-                if share_on_screen(region, now.monitors[1:]) < _LEAST_SHARE:
-                    raise NotOnScreen(
-                        "The chosen part is not on any screen now. If I do not find the table, choose it again in the menu."
-                    )
+            self._look_for_screens()
+            if share_on_screen(region, self._screen.monitors[1:]) < _LEAST_SHARE:
+                raise NotOnScreen(
+                    "The chosen part is not on any screen now. If I do not find the table, choose it again in the menu."
+                )
         return picture
+
+    def _look_for_screens(self) -> None:
+        """What takes the pictures remembers the monitors as they were when it was made, so it has to be a new one."""
+        self._looked = time.monotonic()
+        before, self._screen = self._screen, mss.MSS()
+        before.close()
 
     def _picture(self, region: Rect) -> np.ndarray:
         everything = self._screen.monitors[0]  # all monitors together

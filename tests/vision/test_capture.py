@@ -27,8 +27,10 @@ class Screens:
 
     plugged_in = (WIDE, SMALL)
     brightness = 90
+    in_use = 0
 
     def __init__(self) -> None:
+        type(self).in_use += 1
         left = min(m["left"] for m in self.plugged_in)
         top = min(m["top"] for m in self.plugged_in)
         right = max(m["left"] + m["width"] for m in self.plugged_in)
@@ -44,13 +46,13 @@ class Screens:
         return Shot(place, self.brightness if lit else 0)
 
     def close(self) -> None:
-        pass
+        type(self).in_use -= 1
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_) -> None:
-        pass
+        self.close()
 
 
 @pytest.fixture
@@ -87,7 +89,7 @@ def test_an_unplugged_monitor_is_reported(screens):
     with ScreenGrabber() as grabber:
         grabber.grab(table)
         screens.plugged_in = (WIDE,)
-        with pytest.raises(NotOnScreen, match="choose the table again"):
+        with pytest.raises(NotOnScreen, match="choose it again in the menu"):
             grabber.grab(table)
     with ScreenGrabber() as grabber, pytest.raises(NotOnScreen):
         grabber.grab(table)
@@ -123,3 +125,33 @@ def test_the_monitors_are_not_looked_up_for_every_black_picture(screens, monkeyp
 def test_all_screens_are_known_one_by_one(screens):
     with ScreenGrabber() as grabber:
         assert grabber.screens() == [Rect(0, 0, 1920, 1080), Rect(-1280, 200, 1280, 720)]
+
+
+def test_a_screen_that_is_plugged_in_later_is_known_when_all_are_searched(screens):
+    screens.plugged_in = (WIDE,)
+    with ScreenGrabber() as grabber:
+        grabber.grab(Rect(100, 100, 600, 400))
+        screens.plugged_in = (WIDE, SMALL)
+        assert grabber.screens() == [Rect(0, 0, 1920, 1080), Rect(-1280, 200, 1280, 720)]
+        assert (grabber.grab(Rect(-1000, 300, 600, 400)) == 90).all(), "it takes pictures of it, too"
+        assert screens.in_use == 1, "each of them keeps something of the system for itself"
+    assert screens.in_use == 0
+
+
+def test_a_screen_that_has_become_larger_is_seen_to_its_new_edge(screens):
+    """What lies beyond the old one is black at first. Then the screen is looked up, and the next picture is right."""
+    screens.plugged_in = (monitor(0, 0, 1280, 720),)
+    with ScreenGrabber() as grabber:
+        grabber.grab(Rect(100, 100, 600, 400))
+        screens.plugged_in = (WIDE,)
+        beyond = Rect(1300, 300, 600, 400)
+        assert not grabber.grab(beyond).any()
+        assert (grabber.grab(beyond) == 90).all()
+
+
+def test_a_grabber_that_finds_no_screen_any_more_is_still_closed_once(screens, monkeypatch):
+    """While a monitor is being plugged in, the system may fail for a moment."""
+    with pytest.raises(OSError, match="no display"), ScreenGrabber() as grabber:
+        monkeypatch.setattr(screens, "__init__", lambda self: (_ for _ in ()).throw(OSError("no display")))
+        grabber.screens()
+    assert screens.in_use == 0

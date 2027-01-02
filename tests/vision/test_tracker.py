@@ -558,7 +558,7 @@ def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(pa
     assert rounds(table.events) == 1
 
 
-@pytest.mark.parametrize("part", [0.2, 0.4, 0.7])
+@pytest.mark.parametrize("part", [0.3, 0.5, 0.7])
 @pytest.mark.parametrize("zone", ["o", "p", "d"])
 @pytest.mark.parametrize(
     "more, ten",

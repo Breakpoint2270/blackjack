@@ -1,22 +1,23 @@
 # One command per line. TREE, PY and the tools' places are set.
 $PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/vision/test_tracker.py
-$PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/vision --ignore=tests/vision/test_tracker.py
 $PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/app tests/verify
-$PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/ui
-bash /tmp/work/v15/bench/all13.sh $TREE 16
-bash /tmp/work/v15/scratch/events_two.sh da4d4f6a4f9151cbfa0adf4e8694efaf8b74e451
-SHARE=0/3 $PY /tmp/work/v15/mut/mutate.py gap
-SHARE=1/3 $PY /tmp/work/v15/mut/mutate.py gap
-SHARE=2/3 $PY /tmp/work/v15/mut/mutate.py gap
-SHARE=0/2 $PY /tmp/work/v15/mut/mutate.py low "wide ones" "plain heights" "no range" "high ones" mislead "two sizes" "over the box" "odd by"
-SHARE=1/2 $PY /tmp/work/v15/mut/mutate.py low "wide ones" "plain heights" "no range" "high ones" mislead "two sizes" "over the box" "odd by"
+$PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/ui tests/vision/test_watcher.py tests/vision/test_memory.py tests/vision/test_printed.py
 $PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4900000
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4990000
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5310000
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5340000
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5350000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4950000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5300000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5360000
+$PY -m blackjack_coach.verify.moved_window --processes 4 --tables 10 --seed 4800000
+$PY -m blackjack_coach.verify.moved_window --processes 4 --tables 6 --seed 5380000
 $PY /tmp/work/v15/scratch/asliv_many.py 5700000 24 3 1512x806 4 -4 trainer 4
-$PY /tmp/work/v15/scratch/asliv_many.py 5730000 24 3 1512x806 4 -4 trainer 4
-$PY /tmp/work/v15/scratch/asliv_many.py 5740000 24 3 1512x806 4 -3 trainer 4
-$PY .github/tools/still.py 3 0 5500000 40 4
-$PY .github/tools/still.py 3 1 5510000 40 4
+$PY /tmp/work/v15/scratch/asliv_many.py 5760000 24 3 1512x806 4 -4 trainer 4
+$PY .github/tools/still.py 3 1 5520000 40 4
+for s in 5610003 5610008 5610014; do TRACE=1 $PY /tmp/work/v15/rc1/wander.py trace $s 1 1 3 trainer 4 > /tmp/t$s.txt 2>&1 & done; wait; for s in 5610003 5610008 5610014; do echo "== $s"; cut -c1-220 /tmp/t$s.txt; done
+$PY .github/tools/wander.py pointer 5630000 24 4 3 trainer 4
+bash /tmp/work/v15/bench/all13.sh $TREE 17
+bash /tmp/work/v15/queue_b.sh $TREE /tmp/q tall misses; tail -n 4 /tmp/q/*.txt
+bash /tmp/work/v15/queue_b.sh $TREE /tmp/q start win; cat /tmp/q/start.txt | tail -60; tail -n 30 /tmp/q/win.txt
+bash /tmp/work/v15/queue_b.sh $TREE /tmp/q replays theme; tail -n 30 /tmp/q/replays.txt; tail -n 30 /tmp/q/theme.txt
+bash /tmp/work/v15/queue_b.sh $TREE /tmp/q same mishaps; for f in /tmp/q/same/*.txt; do echo "== $f"; tail -n 4 $f; done; tail -n 30 /tmp/q/mishaps.txt /tmp/q/which.txt
+bash /tmp/work/v15/queue_b.sh $TREE /tmp/q pairs finder; tail -n 20 /tmp/q/pairs.txt /tmp/q/phantoms.txt
+SHARE=0/2 $PY /tmp/work/v15/mut/mutate.py gap "never closes" "my cards" "covered ones" "later ones" "any row" "on both" "larger hands" "any height" "a whole card"
+SHARE=1/2 $PY /tmp/work/v15/mut/mutate.py gap "never closes" "my cards" "covered ones" "later ones" "any row" "on both" "larger hands" "any height" "a whole card"

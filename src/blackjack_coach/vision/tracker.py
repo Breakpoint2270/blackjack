@@ -144,6 +144,26 @@ class Stage(Enum):
     OVER = "the dealer has drawn, but the cards are still there"
 
 
+@dataclass(slots=True)
+class _Pictures:
+    """How likely each label was in a number of pictures, added up: so a long while takes up no more than a short one."""
+
+    n: int = 0
+    total: dict[str, float] = field(default_factory=dict)
+
+    def __add__(self, other: _Pictures) -> _Pictures:
+        total = dict(self.total)
+        for label, chance in other.total.items():
+            total[label] = total.get(label, 0.0) + chance
+        return _Pictures(self.n + other.n, total)
+
+    def likeliest(self) -> list[tuple[str, float]]:
+        """The labels with their mean chances, the likeliest first."""
+        return sorted(
+            ((label, chance / self.n) for label, chance in self.total.items()), key=lambda of: -of[1]
+        )
+
+
 @dataclass(slots=True, eq=False)
 class _Reading:
     """A rank that is read at the same place in successive pictures, but does not belong to a known card."""
@@ -157,8 +177,8 @@ class _Reading:
     pictures: int = 0
     missed: int = 0
     #: How likely each label was in every picture since the last change of mind, and before that.
-    lately: list[dict[str, float]] = field(default_factory=list)
-    earlier: list[dict[str, float]] = field(default_factory=list)
+    lately: _Pictures = field(default_factory=_Pictures)
+    earlier: _Pictures = field(default_factory=_Pictures)
     clearest: DetectedCard | None = None
     #: Pictures in which it read the same, and clearly, while it was still on its way here.
     flown: int = 0
@@ -183,10 +203,10 @@ class _Reading:
     def add(self, card: DetectedCard, t: float, enough: int) -> None:
         if card.label != self.latest.label:
             self.earlier += self.lately
-            self.lately = []
+            self.lately = _Pictures()
             self.flown = 0
             self.turned = t
-        self.lately.append(dict(card.candidates) or {card.label: card.confidence})
+        self.lately += _Pictures(1, dict(card.candidates) or {card.label: card.confidence})
         self.pictures += 1
         self.missed = 0
         self.latest = card
@@ -195,7 +215,7 @@ class _Reading:
             self.clearest = card
         # Read as something else for good, it is another thing that lies here now: a card has slid onto what was
         # left of a covered one, say. A slip of one or two pictures does not count.
-        if len(self.lately) == enough and self.earlier and _likeliest(self.earlier)[0][0] != card.label:
+        if self.lately.n == enough and self.earlier.n and self.earlier.likeliest()[0][0] != card.label:
             self.since = self.turned
 
     def go_on_at(self, card: DetectedCard, t: float, enough: int) -> None:
@@ -205,16 +225,7 @@ class _Reading:
 
     def chances(self, enough: int) -> list[tuple[str, float]]:
         """The likely labels, the likeliest first. After ``enough`` equal readings the ones before are forgotten."""
-        return _likeliest(self.lately if len(self.lately) >= enough else self.earlier + self.lately)
-
-
-def _likeliest(pictures: list[dict[str, float]]) -> list[tuple[str, float]]:
-    """The labels of these pictures with their mean chances, the likeliest first."""
-    total: dict[str, float] = {}
-    for picture in pictures:
-        for label, chance in picture.items():
-            total[label] = total.get(label, 0.0) + chance / len(pictures)
-    return sorted(total.items(), key=lambda item: -item[1])
+        return (self.lately if self.lately.n >= enough else self.earlier + self.lately).likeliest()
 
 
 @dataclass(slots=True, eq=False)
@@ -1628,7 +1639,7 @@ class Tracker:
                 out_of_nowhere.append(reading)
             else:
                 reading.start, reading.number, reading.leaving = before.start, before.number, before.leaving
-                if before.pictures == 1 and before.lately[0].get(card.label, 0.0) >= self._ask_below:
+                if before.pictures == 1 and before.lately.total.get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
             self._readings.append(reading)
         self._readings = [r for r in self._readings if r.missed <= 1]
@@ -1833,7 +1844,7 @@ class Tracker:
     def _are_both_sure(self, card: _Card, reading: _Reading) -> bool:
         """Was it read for certain, and is something else read there now as certainly? No card changes its rank."""
         label, chance = self._best(reading)
-        sure = min(card.confidence, chance) >= _SURELY and len(reading.lately) >= self._confirm
+        sure = min(card.confidence, chance) >= _SURELY and reading.lately.n >= self._confirm
         return sure and label != card.label
 
     def _lies_under_another(self, place: DetectedCard, picture: Sequence[DetectedCard]) -> bool:
@@ -1871,7 +1882,7 @@ class Tracker:
         rest = self._confirm
         if reading.until - reading.since >= _REST_TIME:
             rest = max(min(_AT_REST, self._confirm), self._confirm - reading.flown)
-        if sure and len(reading.lately) >= rest:
+        if sure and reading.lately.n >= rest:
             return True
         # Give an unclear one some more time. Perhaps something is just passing by.
         return reading.pictures >= 3 * self._confirm
@@ -2353,8 +2364,8 @@ class Tracker:
             start=reading.start or latest.box,
             seen_at=t,
             there_since=reading.since,
-            read_as={label: chance * len(reading.lately) for label, chance in reading.chances(self._confirm)},
-            still=len(reading.lately) - 1,
+            read_as={label: chance * reading.lately.n for label, chance in reading.chances(self._confirm)},
+            still=reading.lately.n - 1,
         )
         neighbour = self._join(card)
         self._tell_apart(card, alike)

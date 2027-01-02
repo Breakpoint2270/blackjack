@@ -7,6 +7,7 @@ that the card is small, as other players' cards are at some tables. The suit may
 """
 
 import itertools
+import pickle
 import random
 import re
 from collections.abc import Sequence
@@ -527,6 +528,17 @@ def test_a_card_that_is_read_as_something_else_for_long_is_corrected():
     [seen] = table.show("6p@500,400?", pictures=9)
     events = table.seconds(2, "8p@500,400")
     assert events == [CardRelabelled(seen.card_id, "8", pytest.approx(0.98))]
+
+
+def test_a_table_that_stands_still_needs_no_more_memory_after_a_while():
+    """A covered ten reads as a king from now on, and the round is left standing."""
+    table = Table()
+    table.show("10p@500,400 6p@520,400 9d@500,100", pictures=20)
+    sizes = []
+    for _ in range(2):
+        table.show("Kp@500,400 6p@520,400 9d@500,100", pictures=300)
+        sizes.append(len(pickle.dumps(table.tracker)))
+    assert sizes[1] == pytest.approx(sizes[0], rel=0.05)
 
 
 @pytest.mark.parametrize("sure", ["", "?"])

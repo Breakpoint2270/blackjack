@@ -41,8 +41,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     start = parser.add_mutually_exclusive_group()
     start.add_argument("--manual", action="store_true", help="start with the card pad")
     start.add_argument("--screen", action="store_true", help="start watching the table chosen last time")
+    start.add_argument("--prepare", action="store_true", help="only get ready for the first start, then end")
+    parser.add_argument("--icon", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version=f"Blackjack Coach {__version__}")
     options = parser.parse_args(argv)
+    if options.prepare:
+        _prepare()
+        return 0
 
     from . import paths
     from .interfaces import Level, Mode
@@ -51,13 +56,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         only_one = _claim(paths.home() / "running.lock")
     except OSError as problem:
         why = problem.strerror or problem
-        print(
-            f"Blackjack Coach cannot write to its data folder, {paths.where_home_is()}: {why}",
-            file=sys.stderr,
-        )
+        _say(f"Blackjack Coach cannot write to its data folder, {paths.where_home_is()}: {why}", options.icon)
         return 1
     if only_one is None:
-        print("Blackjack Coach is already running. Look for its panel, or close it first.", file=sys.stderr)
+        _say("Blackjack Coach is already running. Look for its panel, or close it first.", options.icon)
         return 1
     no_log = _write_log()
     log.info(
@@ -86,6 +88,36 @@ def main(argv: Sequence[str] | None = None) -> int:
         return app.exec()
     finally:
         coach.close()
+
+
+def _prepare() -> None:
+    """Load every part and compile the maths, so that the first start is quick. If anything does not work on this
+    computer, this ends with an error that says so. It needs no panel, and nothing of the user's changes.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    from .app.brain import WarmUp
+    from .app.coach import Coach  # noqa: F401  (everything that the app loads at the start)
+    from .config import AppConfig
+    from .learning import DecisionLog, load_advisor, retrain  # noqa: F401  (and later)
+    from .ui import apply_theme
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    apply_theme(app)
+    WarmUp(AppConfig().rules).answer()
+
+
+def _say(text: str, icon: bool) -> None:
+    """Something that ends the app before there is a panel. Whoever started it with an ``icon`` sees no terminal. On
+    Windows there is none at all then.
+    """
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+    if icon or sys.stderr is None:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        _app = QApplication.instance() or QApplication(sys.argv[:1])
+        QMessageBox.warning(None, "Blackjack Coach", text)
 
 
 def _claim(file: Path) -> QLockFile | None:

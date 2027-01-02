@@ -15,13 +15,13 @@ dependencies = [
     "opencv-python-headless>=4.10",
     "PySide6-Essentials>=6.7",
     "mss>=10.2,<12",
-    "scikit-learn>=1.5",
-    "scipy>=1.12",
+    "threadpoolctl>=3.5",
     "platformdirs>=4.0",
 ]
 
 [project.optional-dependencies]
 hotkeys = ["pynput>=1.7.7"]
+learning = ["scikit-learn>=1.5"]  # only to train the strategy challenger
 dev = [
     "pytest>=8",
     "pytest-qt>=4.4",
@@ -29,6 +29,8 @@ dev = [
     "pytest-xdist>=3.6",
     "hypothesis>=6.100",
     "pynput>=1.7.7",  # one of the tests presses the hotkeys on a screen of its own
+    "scikit-learn>=1.5",
+    "scipy>=1.12",
     "ruff>=0.6",
 ]
 
@@ -40,7 +42,7 @@ blackjack-coach-mock-table = "blackjack_coach.vision.mock_table:main"
 packages = ["src/blackjack_coach"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "README.md", "SPEC.md", "DECISIONS.md"]
+include = ["src", "tests", "README.md", "SPEC.md", "DECISIONS.md", "install.py", "tested-versions.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -8,7 +8,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QLockFile, QObject
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from blackjack_coach import __main__ as program
 from blackjack_coach import __version__
@@ -112,6 +112,65 @@ def test_a_second_start_says_that_the_app_is_running(tmp_path, monkeypatch, caps
     assert main([]) == 1
     assert "already running" in capsys.readouterr().err
     assert not (tmp_path / "logs").exists()  # and leaves the files of the other one alone
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_started_with_an_icon_it_says_so_in_a_window(tmp_path, monkeypatch, qapp, capsys, terminal):
+    """There is no terminal then on Windows, and on Linux nobody looks at it."""
+    said = []
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "warning", lambda _, title, text: said.append((title, text)))
+    running = QLockFile(str(tmp_path / "running.lock"))
+    assert running.tryLock(0)
+    if not terminal:
+        monkeypatch.setattr(sys, "stderr", None)
+    assert main(["--icon"] if terminal else []) == 1
+    [(title, text)] = said
+    assert title == "Blackjack Coach" and "already running" in text
+
+
+def test_without_a_terminal_warnings_go_to_the_log_alone(tmp_path):
+    code = (
+        "import sys; sys.stderr = sys.stdout = None\n"
+        "from blackjack_coach.__main__ import _write_log\n"
+        "import logging; _write_log(); logging.getLogger('x').warning('a warning'); sys.exit(7)"
+    )
+    env = {**os.environ, "BLACKJACK_COACH_HOME": str(tmp_path)}
+    assert subprocess.run([sys.executable, "-c", code], env=env, timeout=60).returncode == 7
+    assert "a warning" in (tmp_path / "logs" / "app.log").read_text(encoding="utf-8")
+
+
+def prepare(home, *instead):
+    """As the installer does it. What lies in the folders ``instead`` is taken for parts of the same name."""
+    path = os.pathsep.join([*map(str, instead), os.environ.get("PYTHONPATH", "")])
+    return subprocess.run(
+        [sys.executable, "-m", "blackjack_coach", "--prepare"],
+        env={
+            **os.environ,
+            "BLACKJACK_COACH_HOME": str(home),
+            "QT_QPA_PLATFORM": "offscreen",
+            "PYTHONPATH": path,
+        },
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+def test_preparing_changes_nothing_that_belongs_to_the_user(tmp_path):
+    """The version before may be running meanwhile, and the first start must still be one."""
+    running = QLockFile(str(tmp_path / "running.lock"))
+    assert running.tryLock(0)
+    done = prepare(tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert [file.name for file in tmp_path.iterdir()] == ["running.lock"]
+
+
+@pytest.mark.parametrize("part", ["mss", "numba", "cv2"])
+def test_a_part_that_the_computer_refuses_to_load_is_noticed_when_preparing(tmp_path, part):
+    (tmp_path / f"{part}.py").write_text("raise ImportError('blocked by a policy')")
+    done = prepare(tmp_path / "home", tmp_path)
+    assert done.returncode != 0 and "blocked by a policy" in done.stderr
 
 
 @pytest.mark.parametrize("content", [b"", bytes(60)])

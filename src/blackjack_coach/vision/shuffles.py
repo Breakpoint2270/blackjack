@@ -97,13 +97,18 @@ class Areas:
 
     def see(self, frame: np.ndarray, t: float) -> None:
         now = _whole_squares(frame)
-        _, changed = cv2.threshold(cv2.absdiff(now, self._last), _NOISE, 255, cv2.THRESH_BINARY)
-        rows, columns = self._new.shape
+        squares, pixels = _where_different(now, self._last)
+        now, last = now[pixels], self._last[pixels]
+        if now.size == 0:
+            return
+        _, changed = cv2.threshold(cv2.absdiff(now, last), _NOISE, 255, cv2.THRESH_BINARY)
+        rows, columns = self._new[squares].shape
         moved = cv2.resize(changed, (columns, rows), interpolation=cv2.INTER_AREA).max(axis=2) > 0
-        self._since[moved & ~self._new] = t
-        self._moved[moved] = t
-        self._new |= moved
-        self._last = now.copy()
+        self._since[squares][moved & ~self._new[squares]] = t
+        self._moved[squares][moved] = t
+        self._new[squares] |= moved
+        self._last = self._last.copy()
+        self._last[pixels] = now
 
     def keep(self) -> None:
         """The table says nothing about a shuffle now. What it shows is no news when it comes to light again."""
@@ -132,7 +137,8 @@ class Areas:
             )
             part = np.s_[top:bottom, left:right]
             before = [self._known[part].copy(), *(look[part] for look in self._harmless)]
-            inside = np.kron(new, np.ones((_SQUARE, _SQUARE), bool))[part]
+            there = new[top // _SQUARE : bottom // _SQUARE, left // _SQUARE : right // _SQUARE]
+            inside = np.kron(there, np.ones((_SQUARE, _SQUARE), bool))
             self._known[part][inside] = self._last[part][inside]
             areas.append(New(Rect(left, top, right - left, bottom - top), new, before))
         return areas
@@ -390,6 +396,18 @@ def _whole_squares(frame: np.ndarray) -> np.ndarray:
     """The picture without the rest that fills no square."""
     height, width = (side // _SQUARE * _SQUARE for side in frame.shape[:2])
     return frame[:height, :width]
+
+
+def _where_different(now: np.ndarray, last: np.ndarray) -> tuple[tuple[slice, slice], tuple[slice, slice]]:
+    """The smallest rectangle of squares outside of which both pictures are the same: in squares, and in pixels."""
+    rows = np.flatnonzero((now != last).any(axis=(1, 2)))
+    if len(rows) == 0:
+        return np.s_[:0, :0], np.s_[:0, :0]
+    top, bottom = int(rows[0]) // _SQUARE, int(rows[-1]) // _SQUARE + 1
+    part = np.s_[top * _SQUARE : bottom * _SQUARE]
+    columns = np.flatnonzero((now[part] != last[part]).any(axis=0).any(axis=1))  # in one step it is slow
+    left, right = int(columns[0]) // _SQUARE, int(columns[-1]) // _SQUARE + 1
+    return np.s_[top:bottom, left:right], (part, np.s_[left * _SQUARE : right * _SQUARE])
 
 
 def _small(frame: np.ndarray) -> np.ndarray:

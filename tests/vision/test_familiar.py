@@ -1,5 +1,7 @@
 """The second look: what is learned about the print of a table's cards, and what must not go wrong with it."""
 
+from functools import partial
+
 import cv2
 import numpy as np
 import pytest
@@ -10,6 +12,7 @@ from blackjack_coach.vision.familiar import Familiar, Find
 from blackjack_coach.vision.mock.play import mock_scene, random_moments
 from blackjack_coach.vision.ranks import built_in
 from blackjack_coach.vision.recogniser import Recogniser
+from blackjack_coach.vision.sheets import Sheets
 from blackjack_coach.vision.symbols import darkness_image
 
 from .felt import Felt
@@ -102,8 +105,10 @@ def second_look(known: np.ndarray, picture: np.ndarray) -> list[str]:
     """What it finds without any help, on a table whose cards have been seen in the first picture."""
     recogniser = Recogniser(Calibration(Rect(0, 0, 900, 600), (0, 0, 1, 0.5), (0, 0.5, 1, 1)), built_in())
     recogniser.observe(known, 0.0)
-    dark = darkness_image(picture)
-    finds = recogniser._familiar.overlooked(picture, dark, [], lambda shapes: recogniser._read(dark, shapes))
+    dark, sheets = darkness_image(picture), Sheets()
+    sheets.show(picture, dark)
+    read = partial(recogniser._read, dark)
+    finds = recogniser._familiar.overlooked(picture, dark, sheets, [], read)
     return [find.label for find in sorted(finds, key=lambda find: find.symbol.box.x)]
 
 
@@ -148,8 +153,10 @@ def test_the_window_may_end_anywhere(seed):
 
 def finds_on(recogniser: Recogniser, picture: np.ndarray) -> list[Find]:
     """What the second look finds without any help, from left to right."""
-    dark = darkness_image(picture)
-    finds = recogniser._familiar.overlooked(picture, dark, [], lambda shapes: recogniser._read(dark, shapes))
+    dark, sheets = darkness_image(picture), Sheets()
+    sheets.show(picture, dark)
+    read = partial(recogniser._read, dark)
+    finds = recogniser._familiar.overlooked(picture, dark, sheets, [], read)
     return sorted(finds, key=lambda find: find.symbol.box.x)
 
 

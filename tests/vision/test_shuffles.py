@@ -21,6 +21,7 @@ from blackjack_coach.vision.evaluate import calibration_of
 from blackjack_coach.vision.mock.play import mock_scene
 from blackjack_coach.vision.mock.timeline import BET_TEXTS, RESULT_TEXTS, SHUFFLE_TEXTS
 from blackjack_coach.vision.replay import shoes_to_play
+from blackjack_coach.vision.shuffles import _where_different
 from blackjack_coach.vision.taught import TaughtShuffles
 from blackjack_coach.vision.words import LABELS, SIZE, find_words, shuffle_phrases
 
@@ -467,3 +468,25 @@ def test_cards_are_counted_afresh_after_the_user_says_that_the_shoe_was_shuffled
     show.rounds(1)
     show.watcher.teach_shuffle(show.t)
     assert sum(isinstance(e, CardSeen) for e in show.rounds(1)) == 4
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_only_the_part_that_has_changed_is_compared(seed):
+    rng = np.random.default_rng(seed)
+    last = rng.integers(0, 256, (16 * 8, 30 * 8, 3), np.uint8)
+    for _ in range(40):
+        now = last.copy()
+        y, x = rng.integers(0, len(last), rng.integers(0, 4)), rng.integers(0, last.shape[1], 4)
+        for row, column in zip(y, x, strict=False):
+            now[row, column, rng.integers(0, 3)] ^= 255
+        squares, pixels = _where_different(now, last)
+        changed = (now != last).any(axis=2)
+        assert changed[pixels].sum() == changed.sum()  # nothing outside of it
+        part = changed[pixels]
+        if not changed.any():
+            assert part.size == 0
+            continue
+        assert np.zeros((16, 30))[squares].size * 64 == part.size
+        assert (
+            part[:8].any() and part[-8:].any() and part[:, :8].any() and part[:, -8:].any()
+        )  # no more than needed

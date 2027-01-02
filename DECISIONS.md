@@ -216,6 +216,14 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A hand closes up, it never spreads.** It makes room for the next card by moving to the left, and its cards come closer
   together in the same row. So the last card is followed while it slides, and the covered ones go with it. What turns up
   farther out, or above the row, is none of them. The one exception is a pair that is split.
+* **A card that is pushed aside at once counts, too.** At your trainer's table another player gets a card every 0.45
+  seconds, and the hand makes room for the next one. At 7 pictures a second the card then lay at each place for one
+  picture only, and the wait for three equal ones began anew each time, until the next card covered it. Now what was seen
+  before such a step counts as well.
+* **A hit card that is misread for a moment is one card.** Just after it has landed it may read as something else, and the
+  hand moves on below it. Both looked like a second card there. In 289 made-up games with 32,000 cards, most of them too
+  fast, stuttering or watched too slowly, 207 cards were missed and 201 counted twice before this rule and the last one,
+  and 175 and 57 after them. At normal speed there was no mistake before or after.
 * **Two cards read for certain are two cards.** A fan with no room left closes up so far that the next card lies exactly
   where the last one lay. It was taken for a misreading of that one. But no card changes its rank, so if both were read
   beyond doubt, the second one is new.
@@ -235,14 +243,19 @@ cards, because near zero the difference comes from which cards are left, not fro
   otherwise. The count was right even before, but the app took the two hands for one, so its advice for them was wrong.
 * **Two looks at every picture.** The first finds cards without knowing the table. As soon as a few cards are read
   beyond doubt, the app knows how the cards of this table are printed, and a second look finds what the first one
-  overlooked. That takes about 0.1 seconds for each picture in which something changed. Below every letter the white
-  of a card begins again, like another card lying there, and the large letter in the middle of a king or jack was
+  overlooked. Below every letter the white of a card begins again, like another card lying there, and the large letter in the middle of a king or jack was
   counted as an extra 10. So the second look takes a corner only if something shows around it: the table, or a line or
   shadow on the card below. A window over the table has
   straight edges like a card, so the second look leaves out what starts a word. The size of a card is taken only from
   cards that can be seen as a whole, and not from one that looks far larger than the rest: the white of a card can go
   on into the white of a window that lies on it. Once that was taken for the size, the cards under a text window were
   no longer known to be covered, and were counted again.
+* **Only the paper that has changed is searched.** While a card flies to its place, all the others lie still, and to find
+  their ranks takes much longer than to see that nothing has happened to them. So each picture is taken apart into its
+  pieces of paper, and only those that look different now are searched. What was found on the others is known. At the copy
+  of your trainer's table, a picture in which something moves now takes @@NEW@@ milliseconds instead of @@OLD@@, so a fast
+  table is seen twice as often. On 8,419 pictures of 36 games, with 48,489 cards, nothing was read differently. A felt as
+  pale as paper is one single piece, so nothing is gained there.
 * **A piece of table walled in by print is not a card.** A banner lay on a printed line, the taller letters beside it
   reached up into the banner, and together they framed a stretch of the table like the corner of a card: the "s" of
   "stand" was read as a 5, without a question, and again in later rounds. A card has a straight left edge that goes on
@@ -337,6 +350,24 @@ cards, because near zero the difference comes from which cards are left, not fro
   is counted there, and the panel says so and what to do. There is one exception: if the table of the other day has not
   been seen since the app was started, nothing has been counted yet, and what lies at its place with cards on it is
   taken for it.
+* **Some print of another table always fits.** Other blackjack games have words and lines, too, and among thousands of
+  details some lie at the same places. Of 986 pairs of made-up tables about 130 were taken for one another, often as the
+  same table in the dark. Now a detail counts only where the colour around it is right as well, and if a message darkens
+  the table, all its colours have to be darker by one and the same factor. Six of the 986 pairs are left.
+* **Another game on the very same felt is told by its cards.** A second page of the same site can have the same felt, the
+  same buttons and the same chips. But another whole round of cards cannot lie there a moment after mine. So if half of
+  the print goes from one picture to the next, at least two of my cards, and at least half of them, have to be there.
+  The search of the whole screen also looks for what is missing: my own table never lacked more than 15.4% of its print in
+  286 games, and 88% of the others lacked more than 16%. What is not noticed is another game on the same felt that has
+  no cards yet when you open it, or that you open between two rounds.
+* **Another felt is not something that lies on the table.** If the table had another colour than yesterday, or a player
+  chose another felt, all of it seemed to be covered, and the end of a round was not noticed. Now its look is learned
+  anew if the outlines of its print are still where they were, or if cards lie on it and it ends where it always has. A
+  table that stays dark for longer than any message is learned as it is.
+* **The first page of a game may darken the table.** If you chose the table while a start page lay over it, hardly any of
+  the learned picture was left when that page went away. The table counted as out of sight for 3 to 9 seconds, and the
+  first round could be missed. What has nothing to do with the page gets brighter by one and the same factor then. If
+  that is so for a fifth of the print, it is the same table. Of another table, or a page of text, it was a tenth at most.
 * **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
   bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
   the table, and later windows like it were not seen to lie there.
@@ -412,7 +443,8 @@ cards, because near zero the difference comes from which cards are left, not fro
   invented to make a sum fit.
 * **What you said about a card stands.** A total never changes a card that you typed, corrected or confirmed. If it does
   not fit then, the panel asks once, and **Leave it** ends that. Undo takes the **Leave it** back. A card that you have
-  typed in may be in the total already or not yet, so it is only held against a total that fits neither way.
+  typed in may be in the total already or not yet, so it is only held against a total that fits neither way. Then the
+  question is about that card, because a wrong key is hit more often than a clear card is misread.
 * **Cards that have made a total are not blamed for the next one.** They were right a moment ago, so another card was
   missed. That card stays the proposal until you have added it or the total fits.
 * **A total has to stay for 0.9 seconds before it can contradict the cards,** because some tables count up a moment after
@@ -420,7 +452,7 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Every further card is checked as well.** In the beginning nothing more was read beside a hand once its total had been
   right, and so a hit card that was missed was hardly ever mentioned. Now the app goes on reading. Tables count a card
   while it still flies, so the camera has 1.5 seconds to find it. If the table still shows the total from before the
-  latest card, or that of the pair that has just been split, it gets 2.5 seconds to catch up. And if exactly one more
+  latest card, or that of the pair that has just been split, it always gets 2.5 seconds to catch up. And if exactly one more
   card explains the new number, it is proposed even if the number stood there for a second only, because the dealer began
   to draw.
 * **One missed card cannot be noticed by the total:** a ten in a soft hand. A table that said "4/14" says "14" then, and
@@ -455,9 +487,11 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A place that reads differently for good starts its clock again.** When what is left of a covered card reads vaguely
   as something else and another card then slides onto it, the new card has not been there long enough to rename the
   covered one.
-* **Cards on their side are looked for in your box only.** The box is turned both ways and read again. That costs about
-  25 ms for a picture in which something changed. A card that lies on its side and comes third is taken for a double,
-  because that is what it means at the tables that do this. Turned, a mouse pointer or the text on a button can look
+* **Cards on their side are looked for only where one of yours can lie.** The picture is turned both ways and read again,
+  which takes twice as long as reading it upright. So it is done only for paper that no upright card accounts for, that
+  has blank space on it, and that is no farther from your box than a card is high. A card counts as yours only if its
+  rank is in the box. One that lies on its side and comes third is taken for a double, because that is what it means at
+  the tables that do this. Turned, a mouse pointer or the text on a button can look
   like a letter, so it is taken for a card only if it has the shape of the cards that stand upright: as long as they
   are high, and its rank as large. That also means that a card on its side is read only once an upright card is there.
 * **A card that other cards carry along is not counted again.** When a hand moves and one of its cards is covered, the
@@ -592,6 +626,9 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A question never hides that the table cannot be seen.** The small panel has no room for a question and the message at
   its foot. So the first sentence of a warning then stands before the hand in the line below the move: a move that is
   given for cards which lie there no longer is worse than a question that waits. Whatever is no warning stays hidden.
+* **No warning in the small panel is cut off.** While it asks about one of your cards, there are two lines for the
+  question's hand and the warning. So it leaves out the details of the warning and the total of the hand, which is in
+  doubt anyway.
 * **The questions come in the order in which they matter for the present move.** First whether it is still the same
   round, then the cards and totals of your hand and the dealer's first card, then everything else. *Check the cards*
   stands beside the move as long as the table prints another total for the hand, whatever is asked at that moment.

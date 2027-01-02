@@ -29,7 +29,7 @@ WIDEST_SYMBOL, _WIDEST_BLOB = 1.9, 3.0
 #: Paper is at least this bright, even on a dimmed card. A light felt is darker.
 MIN_PAPER = 105
 #: The brightness of the paper is found in blocks with sides of so many pixels.
-_BLOCK = 4
+BLOCK = 4
 #: For each brightness of the paper, what is darker is ink. Where there is no paper, everything is.
 _LIMITS = [
     np.array([255 if v < MIN_PAPER else round(level * v) for v in range(256)], np.uint8) for level in LEVELS
@@ -150,25 +150,33 @@ def _inside_any(boxes: np.ndarray, others: np.ndarray) -> np.ndarray:
 def _where_paper_is(paper: np.ndarray) -> tuple[np.ndarray, int, int]:
     """Numbers of the rows with paper in them, and the first and the last column. A few more on both sides keep
     apart what is not together."""
-    is_paper = paper[::_BLOCK, ::_BLOCK] >= MIN_PAPER
+    is_paper = paper[::BLOCK, ::BLOCK] >= MIN_PAPER
     blocks, columns = is_paper.any(axis=1), np.flatnonzero(is_paper.any(axis=0))
     if len(columns) == 0:
         return columns, 0, 0
     blocks[1:] |= blocks[:-1].copy()
     blocks[:-1] |= blocks[1:].copy()
-    rows = np.flatnonzero(np.repeat(blocks, _BLOCK)[: len(paper)])
-    return rows, max(0, int(columns[0]) - 2) * _BLOCK, (int(columns[-1]) + 3) * _BLOCK
+    rows = np.flatnonzero(np.repeat(blocks, BLOCK)[: len(paper)])
+    return rows, max(0, int(columns[0]) - 2) * BLOCK, (int(columns[-1]) + 3) * BLOCK
+
+
+def brightness_in_blocks(dark: np.ndarray) -> np.ndarray:
+    """How bright the picture is at each place without the small dark things there, such as print on paper. There is one
+    value for each block of ``BLOCK`` x ``BLOCK`` pixels."""
+    # Strokes and gaps are closed if they are narrower than about 28 pixels.
+    small = cv2.dilate(dark, np.ones((BLOCK, BLOCK), np.uint8), anchor=(0, 0))[::BLOCK, ::BLOCK]
+    return cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+
+
+def darkest_in_blocks(dark: np.ndarray) -> np.ndarray:
+    """How bright the darkest pixel of each block is."""
+    return cv2.erode(dark, np.ones((BLOCK, BLOCK), np.uint8), anchor=(0, 0))[::BLOCK, ::BLOCK]
 
 
 def _paper_brightness(dark: np.ndarray) -> np.ndarray:
-    """How bright the picture is at each place without the small dark things there, such as print on paper.
-
-    All the pixels of a block of 4 x 4 get the same value."""
-    # Strokes and gaps are closed if they are narrower than about 28 pixels. That is done in a small copy.
+    """The same for each pixel."""
     height, width = dark.shape
-    small = cv2.dilate(dark, np.ones((_BLOCK, _BLOCK), np.uint8), anchor=(0, 0))[::_BLOCK, ::_BLOCK]
-    closed = cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
-    large = cv2.resize(closed, None, fx=_BLOCK, fy=_BLOCK, interpolation=cv2.INTER_NEAREST)
+    large = cv2.resize(brightness_in_blocks(dark), None, fx=BLOCK, fy=BLOCK, interpolation=cv2.INTER_NEAREST)
     return large[:height, :width]
 
 

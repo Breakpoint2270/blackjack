@@ -299,6 +299,20 @@ class TestPlace:
         panel.render(small(state))
         assert panel.pos() == QPoint(400, 420)
 
+    def test_what_gave_way_for_now_goes_back_to_its_own_place(self, panel, samples):
+        """It was made small while it stood aside."""
+        state = samples["stand"]
+        panel.move(40, 30)
+        panel.give_way(QPoint(300, 30))
+        panel.render(small(state))
+        assert panel.own_place == panel.pos() == QPoint(40, 30), "the corner that it had as its own"
+        panel.move(400, 420)
+        panel.give_way(QPoint(40, 30))
+        panel.render(state)
+        assert panel.own_place == panel.pos() == QPoint(40, 30)
+        panel.render(small(state))
+        assert panel.pos() == QPoint(400, 420)
+
     def test_the_full_panel_does_not_hang_out_of_the_screen(self, panel, samples):
         area = self.area(panel)
         panel.render(small(samples["stand"]))

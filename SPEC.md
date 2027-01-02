@@ -387,7 +387,8 @@ apply_theme(app: QApplication)
   place on its screen that covers the least: of the dealer's and my area first, then of our other windows, then of the
   rest of the table. Later a window only moves if it covers a card area or another window of ours, and only when the
   watching starts, the table has moved, or the window has just been opened or unfolded. Never because the user has
-  dragged it somewhere.
+  dragged it somewhere. That is for now (`ToolWindow.give_way`): `own_place` stays what it was, is the one that is saved,
+  and the window goes back there when it can.
 * **Pad:** compact, sits in a corner. Rank buttons A to 10, target Player/Dealer/Other, Undo, New round,
   Shuffle. A thin row reports what I did (Hit, Stand, Double, Split, plus Surrender when the rules have it);
   Split also separates the pair and "Next hand" moves between split hands. Once the dealer can take no more

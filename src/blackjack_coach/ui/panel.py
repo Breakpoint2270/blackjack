@@ -164,7 +164,9 @@ class SidePanel(ToolWindow):
         if small == self.small:
             return
         self._report_now()  # as the place of the one that it has been
-        self.places[self.small] = self.x(), self.y()
+        own = self.own_place
+        self.places[self.small] = own.x(), own.y()
+        self.give_way(own)
         self.small = small
         if small:
             self._viewing, self._adding, self._correcting = None, False, None

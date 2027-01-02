@@ -155,8 +155,9 @@ wrong, see [Problems](#if-something-does-not-work).
 **The panel makes room by itself.** Nothing can be read through a window. So when you have chosen the table, the panel
 goes to the nearest place on that screen where it covers none of it, or as little as possible. After that it only
 gives way if the simulator's window has come to lie under it, or if it would open on top of your cards or the
-dealer's. The pad, the report and the review do the same. Where you drag a window yourself it stays, and if it hides
-cards there, the panel says so. If there is no room beside the table, use the [small panel](#the-small-panel).
+dealer's, and it goes back to its place as soon as that is free again. The pad, the report and the review do the same.
+Where you drag a window yourself it stays, and if it hides cards there, the panel says so. If there is no room beside
+the table, use the [small panel](#the-small-panel).
 
 Start watching at the beginning of a shoe, or right after a shuffle: the app can only count the cards that it has seen.
 The best moment is between two rounds. In the middle of one, a card that lies more than half under the next one cannot

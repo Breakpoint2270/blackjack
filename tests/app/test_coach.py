@@ -1103,6 +1103,55 @@ def test_it_gives_way_when_the_table_moves_under_it(play):
     assert panel.geometry().right() < 380
 
 
+def watching_on_the_left(play):
+    """The panel stands beside the table."""
+    left = replace(TABLE, region=Rect(0, 20, 410, 720))
+    config = AppConfig(ui=UiConfig(panel_pos=(480, 20)), vision=VisionConfig(calibration=left))
+    return play(config, Mode.SCREEN), left.region
+
+
+def test_it_comes_back_when_the_table_has_left_its_place(play):
+    """What counts for the next start is where the user wants it, and not where it had to go for a while."""
+    player, left = watching_on_the_left(play)
+    panel = player.coach.panel
+    player.eyes.moved.emit(UNDER_THE_PANEL.region)
+    aside = panel.pos()
+    assert aside != QPoint(480, 20)
+    player.eyes.moved.emit(replace(UNDER_THE_PANEL.region, x=382))
+    assert panel.pos() == aside, "it does not trail the table"
+    player.qtbot.wait(300)  # it has come to rest
+    assert player.coach.config.ui.panel_pos == (480, 20)
+    player.eyes.moved.emit(left)
+    assert panel.pos() == QPoint(480, 20)
+    player.eyes.moved.emit(UNDER_THE_PANEL.region)
+    player.coach.close()
+    assert load(paths.config_file()).ui.panel_pos == (480, 20)
+
+
+def test_where_the_user_puts_it_while_it_stands_aside_is_its_place(play):
+    player, left = watching_on_the_left(play)
+    player.eyes.moved.emit(UNDER_THE_PANEL.region)
+    player.coach.panel.move(40, 5)
+    player.qtbot.waitUntil(lambda: player.coach.config.ui.panel_pos == (40, 5), timeout=3000)
+    player.eyes.moved.emit(replace(left, x=405))
+    assert player.coach.panel.pos() == QPoint(40, 5)
+
+
+def test_put_on_the_cards_it_stays_there_when_the_table_moves_a_little(play):
+    """Who does that will have a reason. Only when it would cover much more of them than that, it gives way."""
+    player, left = watching_on_the_left(play)
+    panel = player.coach.panel
+    panel.move(300, 20)
+    player.qtbot.waitUntil(lambda: player.coach.config.ui.panel_pos == (300, 20), timeout=3000)
+    for shift in (2, 4, -3):
+        player.eyes.moved.emit(replace(left, x=left.x + shift))
+        assert panel.pos() == QPoint(300, 20)
+    player.eyes.moved.emit(replace(left, x=200))
+    assert panel.pos() != QPoint(300, 20)
+    player.eyes.moved.emit(left)
+    assert panel.pos() == QPoint(300, 20)
+
+
 def test_where_the_user_puts_it_it_stays(play):
     player = play(AppConfig(vision=VisionConfig(calibration=UNDER_THE_PANEL)), Mode.SCREEN)
     player.coach.panel.move(450, 30)

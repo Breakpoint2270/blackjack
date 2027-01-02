@@ -52,6 +52,36 @@ def test_move_by_keyboard(window, qtbot):
     assert moved.args == [315, 332], "one report for a whole move, when the window has come to rest"
 
 
+def test_giving_way_is_only_for_now(window, qtbot):
+    """Nobody is told that it stands somewhere else, or it would open there the next time."""
+    QTest.qWait(300)  # it has come to rest where it was put
+    with qtbot.assertNotEmitted(window.moved, wait=400):
+        window.give_way(QPoint(40, 50))
+    assert window.pos() == QPoint(40, 50) and window.own_place == QPoint(300, 300)
+    window.give_way(QPoint(90, 50))
+    assert window.own_place == QPoint(300, 300)
+    window.give_way(QPoint(300, 300))
+    assert window.pos() == window.own_place == QPoint(300, 300)
+
+
+def test_where_the_user_moves_it_then_is_its_own_place(window, qtbot):
+    with qtbot.waitSignal(window.moved):
+        window.move(301, 300)
+    window.give_way(QPoint(40, 50))
+    with qtbot.waitSignal(window.moved) as moved:
+        QTest.keyClick(window, Qt.Key.Key_Right, CTRL)
+    assert moved.args == [56, 50] and window.own_place == QPoint(56, 50)
+    with qtbot.waitSignal(window.moved):
+        QTest.keyClick(window, Qt.Key.Key_Left, CTRL)
+    assert window.own_place == QPoint(40, 50), "now this is where the user wants it"
+
+
+def test_a_screen_with_larger_units_may_put_it_a_little_beside(window, qtbot):
+    window.give_way(QPoint(40, 50))
+    window.move(41, 49)
+    assert window.own_place == QPoint(300, 300)
+
+
 def test_close_by_keyboard(window, qtbot):
     QTest.keyClick(window, Qt.Key.Key_W, CTRL)
     qtbot.waitUntil(lambda: not window.isVisible())

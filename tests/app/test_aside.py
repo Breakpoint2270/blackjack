@@ -3,12 +3,12 @@
 from itertools import pairwise
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize
 
 from blackjack_coach.app.aside import beside, in_window_units, step_aside
 from blackjack_coach.app.coach import on_screen
 from blackjack_coach.interfaces import Calibration, Rect
+from blackjack_coach.ui.windows import ToolWindow
 from blackjack_coach.vision import capture
 
 FULL_HD = QRect(0, 0, 1920, 1040)  # without the task bar
@@ -135,7 +135,7 @@ def test_the_table_is_measured_in_pixels_and_windows_in_larger_units(ratio, orig
     assert (there.w, there.h) == (900 / ratio, 600 / ratio)
 
 
-class Sharp(QWidget):
+class Sharp(ToolWindow):
     """A window on a screen that has two pixels where others have one."""
 
     def devicePixelRatioF(self) -> float:
@@ -147,7 +147,7 @@ def sharp(request, qtbot, monkeypatch):
     """The window, and how many units of the captured screen one of its own is. A Mac captures in the units of its
     windows, whatever the number of pixels."""
     monkeypatch.setattr(capture, "IN_POINTS", request.param)
-    window = Sharp(None, Qt.WindowType.FramelessWindowHint)
+    window = Sharp("Test")
     qtbot.addWidget(window)
     window.setGeometry(100, 80, 300, 240)
     window.show()

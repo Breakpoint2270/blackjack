@@ -2,7 +2,7 @@
 
 Nothing can be read through a window. So when the table has just been chosen, and whenever the table or a window comes
 to lie somewhere else without the user having dragged the window there, it goes to the nearest place from which the
-cards can be seen. Where the user puts it, it stays.
+cards can be seen. Where the user puts it, it stays, and there it comes back to when the table has gone.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF
 from PySide6.QtWidgets import QWidget
 
 from ..interfaces import Calibration, Rect
-from ..ui.windows import MARGIN
+from ..ui.windows import MARGIN, ToolWindow
 from ..vision.capture import units_captured
 
 #: What it costs to cover all of the dealer's or of my area, all of another window of ours, all of the table. So a tenth
@@ -23,18 +23,41 @@ from ..vision.capture import units_captured
 _CARDS, _WINDOW, _TABLE = 10.0, 3.0, 1.0
 #: For less than this it is not worth moving.
 _WORTH_IT = 0.03
+#: Who has put a window on the cards has nothing against it if it covers this share more of them.
+_LITTLE_MORE = 0.1
 
 
-def step_aside(window: QWidget, table: Calibration, others: Iterable[QWidget], *, all_of_it: bool) -> bool:
-    """Move ``window`` to where it covers the least, if it covers cards or one of the ``others``, or ``all_of_it``: any
-    part of the table. Has it moved?"""
+def step_aside(
+    window: ToolWindow,
+    table: Calibration,
+    others: Iterable[QWidget],
+    *,
+    all_of_it: bool = False,
+    on_purpose: float = 0.0,
+) -> bool:
+    """Move ``window`` to where it covers the least, if it covers cards or one of the ``others``. Has it moved?
+
+    The best place is the one that the user gave it, also if it covers the cards there, but not much more of them than it
+    did when it was put there ``on_purpose``: a share of the dealer's or of my area. With ``all_of_it`` the table was just
+    chosen. Then the window leaves all of it, and the place where it goes is its own from now on.
+    """
     screen = window.screen()
     there = in_window_units(table, screen.geometry().topLeft(), units_captured(window.devicePixelRatioF()))
-    taken = [other.geometry() for other in others]
-    spot = beside(window.geometry(), screen.availableGeometry(), there, taken, all_of_it=all_of_it)
+    taken, area = [other.geometry() for other in others], screen.availableGeometry()
+
+    def best(place: QPoint) -> QPoint:
+        return beside(QRect(place, window.size()), area, there, taken, all_of_it=all_of_it)
+
+    own = window.own_place
+    if on_purpose and _cards_under(QRect(own, window.size()), there) <= on_purpose + _LITTLE_MORE:
+        spot = own
+    else:
+        spot = best(own)
+        if spot != own and best(window.pos()) == window.pos():
+            return False
     if spot == window.pos():
         return False
-    window.move(spot)
+    (window.move if all_of_it else window.give_way)(spot)
     return True
 
 
@@ -43,11 +66,7 @@ def beside(
 ) -> QPoint:
     """The nearest place in ``area`` where the window covers the least, or the one it has if that is good enough."""
     r = table.region
-    whole = QRectF(r.x, r.y, r.w, r.h)
-    cards = [
-        QRectF(r.x + left * r.w, r.y + top * r.h, (right - left) * r.w, (bottom - top) * r.h)
-        for left, top, right, bottom in (table.dealer_zone, table.player_zone)
-    ]
+    whole, cards = QRectF(r.x, r.y, r.w, r.h), _card_areas(table)
     windows = [QRectF(other) for other in others]
 
     def price(spot: QPoint, weight: float = _TABLE) -> float:
@@ -81,6 +100,19 @@ def in_window_units(table: Calibration, origin: QPoint, ratio: float) -> Calibra
     r = table.region
     left, top = origin.x() + (r.x - origin.x()) / ratio, origin.y() + (r.y - origin.y()) / ratio
     return replace(table, region=Rect(round(left), round(top), round(r.w / ratio), round(r.h / ratio)))
+
+
+def _card_areas(table: Calibration) -> list[QRectF]:
+    r = table.region
+    return [
+        QRectF(r.x + left * r.w, r.y + top * r.h, (right - left) * r.w, (bottom - top) * r.h)
+        for left, top, right, bottom in (table.dealer_zone, table.player_zone)
+    ]
+
+
+def _cards_under(window: QRect, table: Calibration) -> float:
+    """How much of the dealer's or of my area, whichever is more."""
+    return max(_share_under(QRectF(window), area) for area in _card_areas(table))
 
 
 def _starts(now: int, length: int, low: int, high: int, things: Iterable[tuple[int, int]]) -> set[int]:

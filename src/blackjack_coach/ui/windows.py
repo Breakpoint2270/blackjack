@@ -36,7 +36,7 @@ _ARROWS = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1), "Down": (0, 1)}
 
 
 class ToolWindow(QWidget):
-    #: The window came to rest at (x, y). One report per move, so it can be saved right away.
+    #: The window came to rest at (x, y), where the user wants it. One report per move, so it can be saved right away.
     moved = Signal(int, int)
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
@@ -50,8 +50,9 @@ class ToolWindow(QWidget):
         self.setFocus()
         self._grabbed_at: QPoint | None = None  # where in the window the pointer took hold
         self._dragging = False
+        self._own = self._for_now = QPoint()  # see give_way
         self._resting = QTimer(self, singleShot=True, interval=250)
-        self._resting.timeout.connect(lambda: self.moved.emit(self.x(), self.y()))
+        self._resting.timeout.connect(self._came_to_rest)
         for arrow, (dx, dy) in _ARROWS.items():
             for keys, step in ((f"Ctrl+{arrow}", STEP), (f"Ctrl+Shift+{arrow}", 1)):
                 shortcut = QShortcut(QKeySequence(keys), self)
@@ -66,6 +67,22 @@ class ToolWindow(QWidget):
         """Go back to a saved place, or to the default corner if there is none or it is off screen."""
         if not self._go_back(saved):
             self.move(self._free_corner(QGuiApplication.primaryScreen().availableGeometry()))
+
+    def give_way(self, spot: QPoint) -> None:
+        """Stand there for now, because something else needs the place. Nobody hears of it, and the window keeps its own
+        place until the user moves it."""
+        self._own, self._for_now = self.own_place, spot
+        self.move(spot)
+
+    @property
+    def own_place(self) -> QPoint:
+        """Where the user wants it, even if it has given way to something."""
+        return self._own if self._has_given_way() else self.pos()
+
+    def _has_given_way(self) -> bool:
+        # A screen that shows everything at 150% has no room for every place, so it may stand one further.
+        off = self.pos() - self._for_now
+        return self._own != self._for_now and max(abs(off.x()), abs(off.y())) <= 1
 
     def _go_back(self, saved: tuple[int, int] | None) -> bool:
         if saved is None:
@@ -116,6 +133,11 @@ class ToolWindow(QWidget):
         """Do not wait until it has come to rest."""
         if self._resting.isActive():
             self._resting.stop()
+            self._came_to_rest()
+
+    def _came_to_rest(self) -> None:
+        if not self._has_given_way():
+            self._own = self._for_now
             self.moved.emit(self.x(), self.y())
 
     # .. dragging ..

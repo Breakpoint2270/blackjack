@@ -274,6 +274,7 @@ class Coach(QObject):
         self._trouble = ""  # that keeps us from seeing
         self._empty_since: float | None = None
         self._covering: list[ToolWindow] = []  # those of our windows that hide cards
+        self._on_purpose: dict[ToolWindow, float] = {}  # see _put_there
         self._covered: set[Rect] = set()
         #: Places that our windows have just left, and until when that is so.
         self._uncovered: dict[Rect, float] = {}
@@ -304,6 +305,8 @@ class Coach(QObject):
         QApplication.instance().installEventFilter(self)  # for all windows, see _cover_windows
         self.panel.moved.connect(self._panel_moved)
         self.pad.moved.connect(lambda x, y: self._remember(pad_pos=(x, y)))
+        for window in (self.panel, self.pad):
+            window.moved.connect(lambda *_, window=window: self._put_there(window))
         self.brain.news.connect(self._news)
         self.eyes.saw.connect(self._saw)
         self.eyes.trouble.connect(self._cannot_see)
@@ -350,8 +353,8 @@ class Coach(QObject):
         if self._closed:
             return
         # The windows report a move only when they have come to rest, and that may be too late now.
-        self._panel_moved(self.panel.x(), self.panel.y())
-        self._remember(pad_pos=(self.pad.x(), self.pad.y()))
+        self._panel_moved(*self.panel.own_place.toTuple())
+        self._remember(pad_pos=self.pad.own_place.toTuple())
         self._closed = True
         QApplication.instance().removeEventFilter(self)
         self._clock.stop()
@@ -435,6 +438,7 @@ class Coach(QObject):
             case AppCommand.COMPACT:
                 self._remember(compact=not self.config.ui.compact)
                 self.panel.fold(self.config.ui.compact)
+                self._on_purpose.pop(self.panel, None)
                 self._step_aside(self.panel)
             case AppCommand.TEST_ME:
                 self._remember(test_me=not self.config.ui.test_me)
@@ -971,12 +975,19 @@ class Coach(QObject):
         if self.mode is not Mode.SCREEN or table is None:
             return False
         shown = [window for window in self._windows if window.isVisible()]
-        moved = [
-            step_aside(window, table, [other for other in shown if other is not window], all_of_it=all_of_it)
-            for window in shown
-            if window in windows
-        ]
+        moved = []
+        for window in shown:
+            if window in windows:
+                others = [other for other in shown if other is not window]
+                on_purpose = 0.0 if all_of_it else self._on_purpose.get(window, 0.0)
+                moved.append(step_aside(window, table, others, all_of_it=all_of_it, on_purpose=on_purpose))
         return any(moved)
+
+    def _put_there(self, window: ToolWindow) -> None:
+        """The user has moved one of our windows. So much of the cards as it covers there, it may cover."""
+        table = self.config.vision.calibration
+        watching = self.mode is Mode.SCREEN and table is not None
+        self._on_purpose[window] = _share_covered(table, on_screen(window)) if watching else 0.0
 
     # .. the session report ..
 
@@ -993,6 +1004,7 @@ class Coach(QObject):
         """A window that is opened for the first time."""
         window.setWindowOpacity(self.config.ui.opacity)
         window.place(None)
+        window.moved.connect(lambda *_: self._put_there(window))
         return window
 
     def _fill_report(self) -> None:

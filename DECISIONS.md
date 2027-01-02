@@ -532,6 +532,11 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **Our windows give way to the cards, and never to you.** A window moves only when the table has just been chosen or
   has moved, when watching starts, and when the window itself has just been opened or unfolded. Somebody who drags the
   panel onto the table sees a warning, and nothing moves.
+* **What has given way comes back.** The place that you gave a window stays its own: it returns there as soon as the
+  table has left it, and opens there the next time. Only when you choose a table, the place beside it becomes the
+  window's own. In between it stays where it is as long as the cards can be seen: it does not trail the table.
+* **A window that you have dragged onto the cards may stay on them** when the table moves a little. It gives way when it
+  would cover a tenth more of your area or the dealer's than when you put it there.
 * **Right after the table was chosen it gives way to all of the table, later only to the card areas.** Cards of other
   players count, too. But a panel that hops away from an empty corner of the table at every start would be a nuisance.
 * **The screen and the windows are measured in different units.** At 150% in the Windows settings a window of 300 units is

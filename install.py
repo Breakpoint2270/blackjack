@@ -119,18 +119,16 @@ def free_space(folder):
     return shutil.disk_usage(folder).free
 
 
-def _clear_out(versions, keep):
+def _clear_out(versions, keep, system):
     """Throw away the versions that nobody needs any more. Nothing but what this file has put there."""
     for place in versions.iterdir():
-        if place.name in keep or not (place / "pyvenv.cfg").is_file():
+        if place.name in keep or not (place / "pyvenv.cfg").is_file() or system.is_running(place):
             continue
-        # Windows does not rename a folder while something in it is running. Then it goes the next time.
-        gone = place.with_name(place.name + ".old")
-        try:
-            place.rename(gone)
-        except OSError:
-            continue
-        shutil.rmtree(gone, ignore_errors=True)
+        for part in place.iterdir():
+            shutil.rmtree(part, ignore_errors=True)
+        # The file that tells a version goes only with the rest, so that the next time finds what is left.
+        if not any(part.is_dir() for part in place.iterdir()):
+            shutil.rmtree(place, ignore_errors=True)
 
 
 # .. the two things that it does ..
@@ -197,7 +195,7 @@ def install(source, folder, system, by_hand=False):
         raise Trouble(
             f"Version {version} is ready, but its icons could not be made: {problem}\nThis starts it:\n{command}"
         ) from problem
-    _clear_out(versions, {place.name, before})
+    _clear_out(versions, {place.name, before}, system)
 
 
 def update(folder, system, fetch):
@@ -256,6 +254,10 @@ class System:
         clean = {name: value for name, value in os.environ.items() if name not in others}
         return subprocess.run(command, cwd=self.folder, env=clean).returncode
 
+    def is_running(self, place):
+        """Whether this version is in use, as far as that does harm. Elsewhere it goes on without its files."""
+        return False
+
 
 class Windows(System):
     newer = f"If there is a newer version one day, open the Start menu and type: {UPDATE}"
@@ -278,6 +280,17 @@ class Windows(System):
 
     def has_desktop_icon(self, name):
         return (self.desktop / f"{name}.lnk").exists()
+
+    def is_running(self, place):
+        try:
+            for program in ("python.exe", "pythonw.exe"):
+                with (place / "Scripts" / program).open("r+b"):  # nobody may write to a program that runs
+                    pass
+        except PermissionError:
+            return True
+        except OSError:
+            pass
+        return False
 
     def start(self, name):
         os.startfile(self.menu / f"{name}.lnk")

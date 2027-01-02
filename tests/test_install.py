@@ -33,6 +33,7 @@ class Computer:
         self.commands: list[list[str]] = []
         self.fails_at = ""  # a word of the command that does not work
         self.no_icons = False
+        self.running = ""  # a version
         self.icons: dict[
             str, tuple[Path, bool]
         ] = {}  # name: what it starts, and whether it is on the desktop
@@ -56,6 +57,9 @@ class Computer:
 
     def has_desktop_icon(self, name: str) -> bool:
         return self.icons.get(name, (None, False))[1]
+
+    def is_running(self, place: Path) -> bool:
+        return place.name == self.running
 
     def say(self, text: str = "") -> None:
         self.said.append(text)
@@ -181,15 +185,24 @@ def test_the_same_version_again_repairs_it(computer, tmp_path):
     assert computer.versions == ["1.5.9", "1.6.0"], "the first place was free again"
 
 
-def test_what_is_in_use_stays_until_the_next_time(computer, tmp_path, monkeypatch):
+def test_a_version_that_is_running_stays_until_the_next_time(computer, tmp_path):
+    """On Windows its files can be deleted, all but a few, and it would stop somewhere in the middle of a game."""
     for version in ("1.6.0", "1.7.0"):
         computer.install(source(tmp_path, version))
+    computer.running = "1.6.0"
+    computer.install(source(tmp_path, "1.8.0"))
+    assert computer.versions == ["1.6.0", "1.7.0", "1.8.0"]
+    computer.running = ""
+    computer.install(source(tmp_path, "1.9.0"))
+    assert computer.versions == ["1.8.0", "1.9.0"]
 
-    def in_use(self, target):
-        raise PermissionError(13, "The process cannot access the file", str(self))
 
-    with monkeypatch.context() as open_app:
-        open_app.setattr(Path, "rename", in_use)
+def test_what_could_not_be_deleted_goes_the_next_time(computer, tmp_path, monkeypatch):
+    """Something that looks for viruses holds a file, for example."""
+    for version in ("1.6.0", "1.7.0"):
+        computer.install(source(tmp_path, version))
+    with monkeypatch.context() as held:
+        held.setattr(installer.shutil, "rmtree", lambda *_, **__: None)
         computer.install(source(tmp_path, "1.8.0"))
     assert computer.versions == ["1.6.0", "1.7.0", "1.8.0"]
     computer.install(source(tmp_path, "1.9.0"))

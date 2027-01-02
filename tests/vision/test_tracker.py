@@ -971,10 +971,6 @@ def test_a_card_that_was_counted_because_of_the_total_is_not_counted_again(seen)
     assert len(table.events) == 6  # the cards that were there from the beginning
 
 
-def test_the_hand_tells_what_was_seen_there_for_a_moment():
-    assert others_hand(glimpse("2o@299,300", "Ko@900,300")).glimpsed == (2,)
-
-
 # --------------------------------------------------------------------------------------------------
 # Things in the way
 # --------------------------------------------------------------------------------------------------

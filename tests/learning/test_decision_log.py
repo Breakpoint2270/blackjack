@@ -3,6 +3,7 @@
 import csv
 import dataclasses
 import logging
+import os
 import sqlite3
 import subprocess
 import sys
@@ -566,20 +567,44 @@ class TestDamage:
 
     def test_the_journal_moves_with_its_database(self, path):
         """Left behind, the -wal file of the old database would be taken for part of the new one."""
-        self.filled(path)
-        with closing(sqlite3.connect(path)) as other:  # still open, so the journal cannot be tidied away
+        self.filled(path, 2_000)
+        wal = path.with_name(path.name + "-wal")
+        with closing(sqlite3.connect(path)) as other:
             other.execute("PRAGMA wal_autocheckpoint = 0")
             with other:
                 other.execute("UPDATE decisions SET round = -1 WHERE id = 1")
-            wal = path.with_name(path.name + "-wal")
-            journal = wal.read_bytes()
-            assert len(journal) > 4096
-            self.overwrite(path, 4096 * 4, b"\xff" * 4096 * 8)
-            with closing(DecisionLog(path)) as log:
-                log.record(decision())
-                assert log.summary().decisions == 1
+            database, journal = path.read_bytes(), wal.read_bytes()
+        assert len(journal) > 4096
+        # So much of the file is gone that SQLite cannot work the journal into it, and leaves it where it is.
+        path.write_bytes(database[:8192])
+        wal.write_bytes(journal)
+        with closing(DecisionLog(path)) as log:
+            log.record(decision())
+            assert log.summary().decisions == 1
         [aside] = path.parent.glob("*damaged*.sqlite-wal")
         assert aside.read_bytes() == journal
+
+    def test_a_damaged_file_that_another_program_has_open_is_set_aside_later(self, path, monkeypatch):
+        """Windows lets nobody move a file that is open elsewhere. Until then nothing may be lost."""
+        self.filled(path)
+        self.overwrite(path, 4096 * 4, b"\xff" * 4096 * 8)
+        broken, move, open_elsewhere = path.read_bytes(), os.replace, True
+
+        def replace(old, new):
+            if open_elsewhere:
+                raise PermissionError(13, "The file is being used by another process", str(old))
+            move(old, new)
+
+        monkeypatch.setattr(os, "replace", replace)
+        with closing(DecisionLog(path)) as log:
+            log.record(costing(0.25))
+            with pytest.raises(PermissionError):
+                log.summary()
+            assert log.waiting == (1, 0.25) and path.read_bytes() == broken
+            open_elsewhere = False
+            assert log.summary().ev_lost == pytest.approx(0.25) and log.waiting == (0, 0.0)
+        [aside] = path.parent.glob("*damaged*.sqlite")
+        assert aside.read_bytes() == broken
 
     def test_damaged_files_do_not_replace_each_other(self, path, monkeypatch):
         """Even if they get the same time stamp."""

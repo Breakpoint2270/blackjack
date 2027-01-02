@@ -441,8 +441,6 @@ class HandThere:
     since: float
     #: Where the ranks of its cards are, and where the same are printed upside down.
     ranks: tuple[Rect, ...] = ()
-    #: What those are worth that were seen beside it for a moment, too short to be counted.
-    glimpsed: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -550,7 +548,6 @@ class Tracker:
                 high,
                 max(max(c.counted_at, c.there_since, c.moved_at) for c in cards),
                 (*(c.box for c in cards), *(_upside_down(c, wide, high) for c in cards)),
-                tuple(self._value(r) for r in self._glimpsed_at(cards)),
             )
             out.append(there)
         return out

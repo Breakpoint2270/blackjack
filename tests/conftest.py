@@ -14,10 +14,12 @@ REPO = Path(__file__).resolve().parent.parent
 # compiling takes far longer than the tests; everything else goes to a throwaway folder.
 os.environ.setdefault("NUMBA_CACHE_DIR", str(REPO / ".numba_cache"))
 os.environ["BLACKJACK_COACH_HOME"] = tempfile.mkdtemp(prefix="bjc-test-")
-if sys.platform.startswith("linux"):
-    # Also if there is a screen. On that, tests running side by side would take the keyboard from each other. To try
-    # one of them on the screen, start it alone with QT_QPA_PLATFORM=xcb. Tests about real screens bring their own.
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Also if there is a screen. On that, tests running side by side would take the keyboard from each other, and where the
+# system itself moves windows, it follows the real mouse and not the one of a test. To try one of them on the screen,
+# start it alone with QT_QPA_PLATFORM=xcb or windows. Tests about real screens bring their own.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform == "win32":  # the practice tables are drawn with the fonts of the computer
+    os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"))
 
 # Windows need this kind of application. Tests that only draw would start a smaller one, and there can be only one.
 from PySide6.QtCore import QEvent  # noqa: E402  (Qt reads the settings above)

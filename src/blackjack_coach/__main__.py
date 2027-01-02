@@ -55,7 +55,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Blackjack Coach %s on Python %s, %s", __version__, platform.python_version(), platform.platform()
         )
     except OSError as problem:
-        print(f"Blackjack Coach cannot write to its data folder: {problem}", file=sys.stderr)
+        why = problem.strerror or problem
+        print(
+            f"Blackjack Coach cannot write to its data folder, {paths.where_home_is()}: {why}",
+            file=sys.stderr,
+        )
         return 1
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication

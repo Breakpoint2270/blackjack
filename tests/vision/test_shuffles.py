@@ -25,6 +25,7 @@ from blackjack_coach.vision.shuffles import _where_different
 from blackjack_coach.vision.taught import TaughtShuffles
 from blackjack_coach.vision.words import LABELS, SIZE, find_words, shuffle_phrases
 
+from ..left_open import left_open
 from .felt import WHITE, Felt
 
 DARK = (20, 20, 26)
@@ -461,6 +462,14 @@ def test_a_damaged_file_is_ignored(caplog):
     (paths.shuffle_cues_dir() / "shuffle-0001.npz").write_bytes(b"nothing of use")
     assert TaughtShuffles().cuttings == []
     assert "Ignoring" in caplog.text
+
+
+def test_a_damaged_file_does_not_stay_open(caplog):
+    """On Windows nobody could delete it then."""
+    path = paths.shuffle_cues_dir() / "shuffle-0001.npz"
+    path.write_bytes(b"PK\x03\x04 cut off")
+    assert TaughtShuffles().cuttings == []
+    assert "Ignoring" in caplog.text and left_open(path) == []
 
 
 def test_cards_are_counted_afresh_after_the_user_says_that_the_shoe_was_shuffled():

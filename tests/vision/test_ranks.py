@@ -21,6 +21,8 @@ from blackjack_coach.vision.train import (
     train_rank_model,
 )
 
+from ..left_open import left_open
+
 
 @pytest.fixture(scope="module")
 def base():
@@ -118,6 +120,15 @@ def test_the_newest_retrained_model_is_used(tmp_path):
         for path in paths.models_dir().glob("ranks-*.npz"):
             path.unlink()
     assert len(load_rank_model().into_offset) == 96
+
+
+def test_a_damaged_file_does_not_stay_open(tmp_path):
+    """On Windows nobody could move it aside then."""
+    path = tmp_path / "ranks-0001.npz"
+    path.write_bytes(b"PK\x03\x04 cut off")
+    with pytest.raises(ValueError) as problem:
+        load_rank_model(path)
+    assert problem.value and left_open(path) == []
 
 
 def _file(path, **changes):

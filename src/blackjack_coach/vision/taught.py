@@ -12,6 +12,7 @@ Everything is compared in small grey pictures, a quarter as wide and high as the
 
 from __future__ import annotations
 
+import io
 import logging
 import re
 from collections import deque
@@ -244,7 +245,8 @@ def _unusual(look: _Look, usual: np.ndarray) -> Rect | None:
 
 def _load(path: Path) -> Cutting:
     try:
-        with np.load(path, allow_pickle=False) as saved:
+        # Read as a whole first: numpy leaves a damaged file open, and then Windows would not let anybody move it.
+        with np.load(io.BytesIO(path.read_bytes()), allow_pickle=False) as saved:
             if "format" not in saved or str(saved["format"]) != _FORMAT:
                 raise ValueError("it was not written by this version of Blackjack Coach")
             picture, proven = saved["picture"], bool(saved["proven"])

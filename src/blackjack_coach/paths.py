@@ -10,10 +10,15 @@ import platformdirs
 
 def home() -> Path:
     """The app's data folder. Created on first use."""
-    override = os.environ.get("BLACKJACK_COACH_HOME")
-    root = Path(override) if override else Path(platformdirs.user_data_dir("BlackjackCoach", appauthor=False))
+    root = where_home_is()
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def where_home_is() -> Path:
+    """The same, even if it cannot be created."""
+    override = os.environ.get("BLACKJACK_COACH_HOME")
+    return Path(override) if override else Path(platformdirs.user_data_dir("BlackjackCoach", appauthor=False))
 
 
 def config_file() -> Path:

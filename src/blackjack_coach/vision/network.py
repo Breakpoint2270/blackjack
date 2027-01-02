@@ -14,6 +14,7 @@ Networks are stored as plain numbers in an ``.npz`` file, never as pickled code.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -135,7 +136,8 @@ def save(network: Network, path: Path, kind: str) -> None:
 def load(path: Path, kind: str, labels: tuple[str, ...], size: tuple[int, int]) -> Network:
     """Read a network of this kind. Raises ValueError if the file holds something else."""
     try:
-        with np.load(path, allow_pickle=False) as saved:
+        # Read as a whole first: numpy leaves a damaged file open, and then Windows would not let anybody move it.
+        with np.load(io.BytesIO(Path(path).read_bytes()), allow_pickle=False) as saved:
             if "format" not in saved or str(saved["format"]) != kind:
                 raise ValueError("it was not written by this version of Blackjack Coach")
             network = Network(

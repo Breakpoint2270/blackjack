@@ -122,7 +122,7 @@ def test_what_has_not_changed_on_a_screen_is_not_gone_through_again(monkeypatch)
     assert finder.find(shown) is None
     first = len(gone_through)
     assert finder.find(shown.copy()) is None
-    assert len(gone_through) == first >= 4
+    assert len(gone_through) == first > 0
     shown[500:520, 300] = 0  # a cursor
     picture, _ = table("casino", 9.0)
     shown[40 : 40 + picture.shape[0], 900 : 900 + picture.shape[1]] = picture

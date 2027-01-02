@@ -102,8 +102,9 @@ class TaughtShuffles:
 
     folder: Path = field(default_factory=paths.shuffle_cues_dir)
     cuttings: list[Cutting] = field(default_factory=list)
-    #: Files that could not be read.
     damaged: list[Path] = field(default_factory=list)
+    #: Files that another program holds.
+    held: list[Path] = field(default_factory=list)
     _lately: deque[_Look] = field(default_factory=deque)
     _usually: deque[_Look] = field(default_factory=lambda: deque(maxlen=_MOST_USUAL))
     #: What was seen when the user spoke, if it was too early to say what is usual.
@@ -113,9 +114,9 @@ class TaughtShuffles:
         for path in sorted(self.folder.glob("shuffle-*.npz")):
             try:
                 self.cuttings.append(_load(path))
-            except ValueError as error:  # a damaged file must not stop the app
+            except (ValueError, PermissionError) as error:  # such a file must not stop the app
                 log.warning("Ignoring a saved look of a shuffle: %s", error)
-                self.damaged.append(path)
+                (self.held if isinstance(error, PermissionError) else self.damaged).append(path)
 
     def forget_table(self) -> None:
         """Another region is watched now, or time has passed. The cuttings are kept."""
@@ -246,11 +247,13 @@ def _unusual(look: _Look, usual: np.ndarray) -> Rect | None:
 def _load(path: Path) -> Cutting:
     try:
         # Read as a whole first: numpy leaves a damaged file open, and then Windows would not let anybody move it.
-        with np.load(io.BytesIO(path.read_bytes()), allow_pickle=False) as saved:
+        with np.load(io.BytesIO(paths.read_file(path)), allow_pickle=False) as saved:
             if "format" not in saved or str(saved["format"]) != _FORMAT:
                 raise ValueError("it was not written by this version of Blackjack Coach")
             picture, proven = saved["picture"], bool(saved["proven"])
             (x, y), (wide, high) = saved["place"].tolist(), saved["table"].tolist()
+    except PermissionError:
+        raise
     except Exception as error:  # what numpy raises depends on which byte is damaged
         raise ValueError(f"{path} cannot be used: {error}") from error
     fits = (

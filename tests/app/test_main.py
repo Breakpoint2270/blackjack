@@ -16,7 +16,7 @@ from blackjack_coach import ui as ui_module
 from blackjack_coach.__main__ import load_settings, main
 from blackjack_coach.app import coach as coach_module
 from blackjack_coach.config import AppConfig, save
-from blackjack_coach.interfaces import Rules
+from blackjack_coach.interfaces import Level, Rules
 
 
 def test_version_and_help(capsys):
@@ -34,10 +34,10 @@ def test_wrong_options_are_refused(wrong, capsys):
 
 
 def test_settings_are_read(tmp_path):
-    assert load_settings(tmp_path / "none.json") == (AppConfig(), "")
+    assert load_settings(tmp_path / "none.json") == (AppConfig(), "", False)
     config = AppConfig(rules=Rules(decks=6))
     save(config, tmp_path / "settings.json")
-    assert load_settings(tmp_path / "settings.json") == (config, "")
+    assert load_settings(tmp_path / "settings.json") == (config, "", False)
 
 
 @pytest.mark.parametrize(
@@ -56,10 +56,28 @@ def test_settings_are_read(tmp_path):
 def test_a_settings_file_that_cannot_be_used_is_kept_and_said(tmp_path, content):
     file = tmp_path / "settings.json"
     file.write_bytes(content)
-    config, message = load_settings(file)
-    assert config == AppConfig()
+    config, message, held = load_settings(file)
+    assert config == AppConfig() and not held
     assert "settings.broken.json" in message
     assert not file.exists() and (tmp_path / "settings.broken.json").read_bytes() == content
+
+
+class FakeCoach(QObject):
+    def __init__(self, config, *, settings_held):
+        super().__init__()
+        assert not settings_held
+
+    def start(self, mode=None):
+        pass
+
+    def first_start(self):
+        pass
+
+    def notice(self, text, level):
+        raise AssertionError(text)
+
+    def close(self):
+        pass
 
 
 @pytest.mark.parametrize(("settings_exist", "offered"), [(False, True), (True, False)])
@@ -68,27 +86,18 @@ def test_the_trainers_table_is_offered_only_where_there_are_no_settings_yet(
 ):
     calls = []
 
-    class FakeCoach(QObject):
-        def __init__(self, config):
-            super().__init__()
-
+    class Noting(FakeCoach):
         def start(self, mode=None):
             calls.append("start")
 
         def first_start(self):
             calls.append("first start")
 
-        def notice(self, *_):
-            pass
-
-        def close(self):
-            pass
-
     monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
     if settings_exist:
         save(AppConfig(), tmp_path / "settings.json")
-    monkeypatch.setattr(coach_module, "Coach", FakeCoach)
-    monkeypatch.setattr(program, "_write_log", lambda path: None)
+    monkeypatch.setattr(coach_module, "Coach", Noting)
+    monkeypatch.setattr(program, "_write_log", lambda: "")
     monkeypatch.setattr(program, "quit_on_ctrl_c", lambda app: None)
     monkeypatch.setattr(QApplication, "exec", lambda *_: QApplication.processEvents() or 0)
     monkeypatch.setattr(ui_module, "apply_theme", lambda app: None)
@@ -103,6 +112,54 @@ def test_a_second_start_says_that_the_app_is_running(tmp_path, monkeypatch, caps
     assert main([]) == 1
     assert "already running" in capsys.readouterr().err
     assert not (tmp_path / "logs").exists()  # and leaves the files of the other one alone
+
+
+@pytest.mark.parametrize("content", [b"", bytes(60)])
+def test_a_lock_that_was_never_written_does_not_stop_the_app_for_ever(tmp_path, content):
+    """The disk was full, or the power went off. Qt took such a file for the lock of an app that runs, on every start."""
+    file = tmp_path / "running.lock"
+    file.write_bytes(content)
+    assert program._claim(file) is None, "another app may be about to write it"
+    os.utime(file, (time.time() - 90,) * 2)
+    mine = program._claim(file)
+    assert mine is not None and program._claim(file) is None
+
+
+def test_the_lock_of_an_app_that_runs_for_days_is_left_alone(tmp_path):
+    file = tmp_path / "running.lock"
+    running = QLockFile(str(file))
+    assert running.tryLock(0)
+    os.utime(file, (time.time() - 86_400,) * 2)
+    assert program._claim(file) is None and running.isLocked() and file.exists()
+
+
+def test_a_folder_in_which_nothing_can_be_written_is_no_running_app(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    monkeypatch.setattr(QLockFile, "tryLock", lambda *_: False)
+    monkeypatch.setattr(QLockFile, "error", lambda *_: QLockFile.LockError.PermissionError)
+    assert main([]) == 1
+    said = capsys.readouterr().err
+    assert "cannot write to its data folder" in said and "Permission denied" in said
+
+
+def test_the_app_starts_without_a_log(tmp_path, monkeypatch, qapp):
+    """Another program holds the file. The user was told that the data folder cannot be written."""
+    messages = []
+
+    class Listening(FakeCoach):
+        def notice(self, text, level):
+            messages.append((text, level))
+
+    monkeypatch.setenv("BLACKJACK_COACH_HOME", str(tmp_path))
+    save(AppConfig(), tmp_path / "settings.json")
+    (tmp_path / "logs" / "app.log").mkdir(parents=True)
+    monkeypatch.setattr(coach_module, "Coach", Listening)
+    monkeypatch.setattr(program, "quit_on_ctrl_c", lambda app: None)
+    monkeypatch.setattr(QApplication, "exec", lambda *_: 0)
+    monkeypatch.setattr(ui_module, "apply_theme", lambda app: None)
+    assert program.main([]) == 0
+    [(text, level)] = messages
+    assert text.startswith("I go on without a log file: ") and level is Level.WARN
 
 
 def test_a_data_folder_that_cannot_be_written_is_said(tmp_path):

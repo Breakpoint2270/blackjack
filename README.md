@@ -574,13 +574,16 @@ or layouts that it was not trained on, it read 99.8% of the 21,000 cards right a
 counted none twice. Tiny or blurred ranks are the hardest. Your simulator may look different from all of these tables, so
 compare the panel with the table for a round or two, and correct what is wrong.
 
-**Keep the dealing animation on if other players are shown.** The app follows a card from where it flies in. On the
-practice table without animation and with other players, between 4 and 7 rounds in 10 had a card that it missed,
-mostly one of theirs. With no other players it was 1 in 100. If your simulator cannot animate, hide the other players.
+**With or without dealing animation.** Up to version 1.4 a table without animation that also shows other players had a
+missed card in about every second round. Now it was @@STILL@@.
 
-**If your simulator stutters,** so that a card stands still for a moment on its way, that card can be counted twice. On
-made-up tables that stall like this, about 1 table in 4 had such a card within four rounds. If the panel shows a card
-that is not there, click it and pick **Not a card** (**Remove** for a card that you typed).
+**If your simulator stutters,** so that a card stands still for a moment on its way, or if your computer is slow, a card
+can still be counted twice. @@MOVING@@
+
+**Keep the mouse pointer off the cards.** It is part of the picture, and a pointer on a jack can look like a 4. In games
+where it went from number to number all the time, @@POINTER@@.
+
+If the panel shows a card that is not there, click it and pick **Not a card** (**Remove** for a card that you typed).
 
 ## If something does not work
 
@@ -634,10 +637,13 @@ app has noted about its own work (in the folder `logs`), and the files about pro
 
 ### Where it has been tested
 
-On Linux (Ubuntu 24.04 with X11). On Windows 11 it has been tried once: that run showed that no advice came when Windows
-refused to load a file of one library, and that the boxes drawn for the dealer's cards and the player's did not fit the
-table. Versions 1.0.1 and 1.0.2 fix these, but no version has been run on Windows since. Mac should work, because all
-parts exist for it, but nobody has tried it yet.
+* **Linux** (Ubuntu 24.04 with X11): here it is made and checked.
+* **Windows:** since version 1.5 all tests also run on Windows computers that GitHub lends out for this, with the same
+  parts as Windows 11. @@WINDOWS@@
+  No such computer has what a real PC may have: letters scaled to 125% or 150%, a second screen, a loudspeaker, or
+  **Smart App Control**. If anything goes wrong there, choose **···** → **Report a problem**.
+* **Mac:** manual mode works on GitHub's Macs. Their screen is too small to show a table and the panel side by side, so
+  screen mode has not really been tested there.
 
 ## Check it yourself
 

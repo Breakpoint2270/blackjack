@@ -102,6 +102,12 @@ _NOTICE, _NOTICE_PER_LETTER = 4.0, 0.07
 #: Covering this share of the dealer's or the player's area is worth a warning.
 _COVERS = 0.05
 
+#: Said for as long as it is so.
+_SETTINGS_HELD = (
+    "Your settings cannot be read now. I use the usual ones and save none. Please start me again."
+)
+_BALANCE_HELD = "Your saved balance cannot be read now. Start me again, or correct the balance in the menu."
+_BALANCE_LOST = "Your saved balance was damaged. I start from your bankroll. You can correct it in the menu."
 _WHAT_WAS_WRONG = """What was wrong? A few words are enough, such as: the 3 was read as a 5.
 
 The last pictures of the table, what was read in them, what the panel showed and the log
@@ -137,40 +143,47 @@ def ask_text(parent: QWidget, question: str) -> str | None:
     return text if answered else None
 
 
-def saved_money(betting: BettingConfig) -> Bankroll:
+@dataclass(frozen=True, slots=True)
+class _Saved:
+    """What is on file since the app was closed."""
+
+    money: Bankroll
+    right_first: bool = False  # split hands were played from the right
+    complaint: str = ""
+
+
+def _saved_money(betting: BettingConfig) -> _Saved:
     """The balance when the app was closed. The bankroll of the settings, if that has changed since."""
-    balance, counted = betting.bankroll, None
+    afresh = Bankroll(betting.bankroll, min_bet=betting.min_bet)
     try:
-        kept = json.loads(paths.bankroll_file().read_text(encoding="utf-8"))
+        kept = json.loads(paths.read_file(paths.bankroll_file()))
+        balance, counted = betting.bankroll, None
         if kept["bankroll"] == betting.bankroll and abs(kept["balance"]) < 1e15:
             balance = float(kept["balance"])
         if kept["last"] is not None:
             mine, dealer = kept["last"]
             counted = tuple(map(int, mine)), tuple(map(int, dealer))
+        money = Bankroll(balance, min_bet=betting.min_bet, counted=counted)
+        return _Saved(money, bool(kept.get("right_first")))
     except FileNotFoundError:
-        pass
-    except (OSError, ValueError, KeyError, TypeError):
-        log.exception("The saved balance cannot be read; starting from the bankroll of the settings.")
-    return Bankroll(balance, min_bet=betting.min_bet, counted=counted)
+        return _Saved(afresh)
+    except OSError:
+        log.exception("The saved balance cannot be read, so it will not be written over.")
+        return _Saved(afresh, complaint=_BALANCE_HELD)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        log.exception("The saved balance is damaged; starting from the bankroll of the settings.")
+        return _Saved(afresh, complaint=_BALANCE_LOST)
 
 
 def saved_look() -> TableLook | None:
     """What the table looked like when it was last seen. None if that is not known, and then it is learned again."""
     try:
-        return TableLook.from_png(paths.table_file().read_bytes())
+        return TableLook.from_png(paths.read_file(paths.table_file()))
     except FileNotFoundError:
         return None
     except OSError:
         log.exception("The picture of the table cannot be read.")
         return None
-
-
-def saved_order() -> bool:
-    """Whether split hands were played from the right when the app was closed."""
-    try:
-        return bool(json.loads(paths.bankroll_file().read_text(encoding="utf-8")).get("right_first"))
-    except (OSError, ValueError, AttributeError):
-        return False  # what is wrong with the file is said by ``saved_money``
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +192,11 @@ class _Notice:
 
     level: Level
     text: str
-    until: float
     is_true: Callable[[], bool]
+    until: float = 0.0
+
+    def from_now_on(self, now: float) -> _Notice:
+        return replace(self, until=now + _NOTICE + _NOTICE_PER_LETTER * len(self.text))
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +245,7 @@ class Coach(QObject):
         self,
         config: AppConfig,
         *,
+        settings_held: bool = False,
         brain: Brain | None = None,
         eyes: Eyes | None = None,
         voice: Voice | None = None,
@@ -239,8 +256,9 @@ class Coach(QObject):
     ) -> None:
         super().__init__()
         self.config = config
+        saved = _saved_money(config.betting)
         self.session = GameSession(
-            config.rules, manual=True, auto_target=config.ui.auto_target, right_first=saved_order()
+            config.rules, manual=True, auto_target=config.ui.auto_target, right_first=saved.right_first
         )
         self.brain = brain or Brain(paths.models_dir(), self)
         self.eyes = eyes or Eyes(self)
@@ -253,7 +271,10 @@ class Coach(QObject):
         self._ask_amount = ask_amount
         self._ask_yes = ask_yes
         self._ask_text = ask_text
-        self.money = saved_money(config.betting)
+        self.money = saved.money
+        self._balance_trouble = saved.complaint
+        #: The user has others than these, in a file that could not be read. So nothing is saved.
+        self._settings_held = settings_held
         self._kept: str | None = None  # the money as last written
 
         self._files = ThreadPoolExecutor(1, thread_name_prefix="files")
@@ -273,7 +294,9 @@ class Coach(QObject):
         self._paused = False
         self._trouble = ""  # that keeps us from seeing
         self._empty_since: float | None = None
-        self._covering: list[ToolWindow] = []  # those of our windows that hide cards
+        self._covering: list[ToolWindow] = []  # those of our windows that hide the dealer's or my cards
+        #: At which heights of the table others have had cards: top and bottom, from 0 to 1. And in which shoe.
+        self._rows: tuple[int, frozenset[tuple[float, float]]] = 0, frozenset()
         self._on_purpose: dict[ToolWindow, float] = {}  # see _put_there
         self._covered: set[Rect] = set()
         #: Places that our windows have just left, and until when that is so.
@@ -466,8 +489,7 @@ class Coach(QObject):
                 self._retrain()
             case AppCommand.CORRECT_BALANCE:
                 if (amount := self._ask("What is your balance now?", self.money.balance)) is not None:
-                    self.money.correct(amount)
-                    self._keep_money()
+                    self._balance_is(amount)
             case AppCommand.CHANGE_BET:
                 question = (
                     "What did you bet on the round on the table?"
@@ -570,9 +592,13 @@ class Coach(QObject):
         self.session.set_manual(False)
         self.pad.hide()
         if self._step_aside(*self._windows, all_of_it=just_chosen):
-            self.notice("I have moved aside to see the cards.", is_true=lambda: not self._covering)
+            self.notice(
+                "I have moved aside to see the cards.",
+                is_true=lambda: not self._covering and not self._hiding,
+            )
         self._cover_windows()
         if just_chosen:
+            self._rows = 0, frozenset()
             self._forget_look()
         else:
             self._keep_look(at_once=True)
@@ -637,8 +663,7 @@ class Coach(QObject):
         """Its rules, then what there is to bet with, then where its table is, as far as that is not known."""
         self.apply(for_blackjacktrainer(self.config))
         if (amount := self._ask("What is your balance at the table?", self.money.balance)) is not None:
-            self.money.correct(amount)
-            self._keep_money()
+            self._balance_is(amount)
         if self._closed:
             return
         self.notice("Set up for blackjacktrainer.fyi: 6 decks, dealer hits soft 17, late surrender.")
@@ -658,7 +683,7 @@ class Coach(QObject):
         old, self.config = self.config, new
         self.money.min_bet = new.betting.min_bet
         if new.betting.bankroll != old.betting.bankroll:
-            self.money.correct(new.betting.bankroll)
+            self._balance_is(new.betting.bankroll)
         if new.rules != old.rules:
             self.brain.use_rules(new.rules)
             self.session.set_rules(new.rules)
@@ -694,6 +719,7 @@ class Coach(QObject):
                 if isinstance(event, CardRelabelled) and event.total:
                     self._say_what_the_total_told(event)
                 self.session.handle(event)
+        self._see_where_others_sit(sighting.events)
         self._something_happened()
 
     def _say_what_the_total_told(self, event: CardRelabelled) -> None:
@@ -741,8 +767,7 @@ class Coach(QObject):
         self, text: str, level: Level = Level.OK, *, is_true: Callable[[], bool] = lambda: True
     ) -> None:
         """Tell the user something that happened."""
-        until = time.monotonic() + _NOTICE + _NOTICE_PER_LETTER * len(text)
-        self._notice = _Notice(level, text, until, is_true)
+        self._notice = _Notice(level, text, is_true).from_now_on(time.monotonic())
         self.refresh_soon()
 
     def _warn(self, text: str) -> None:
@@ -904,7 +929,7 @@ class Coach(QObject):
 
     def _save_settings(self) -> None:
         config = self.config
-        self._with_files("The settings could not be saved", lambda: settings.save(config))
+        self._save("The settings could not be saved", lambda: settings.save(config))
 
     def _keep_look(self, *, at_once: bool = False) -> None:
         """Write down what the table looks like by now, so that it is found again when the app is next started,
@@ -914,7 +939,7 @@ class Coach(QObject):
             return
         if at_once or now - self._look_kept >= _BETWEEN_LOOKS:
             self._look, self._look_kept = look, now
-            self._with_files(
+            self._save(
                 "The picture of the table could not be saved",
                 lambda: paths.replace_file(paths.table_file(), look.as_png()),
             )
@@ -922,10 +947,15 @@ class Coach(QObject):
     def _forget_look(self) -> None:
         """It is another table, or there is something wrong with what is known about it."""
         self._look, self._look_kept = None, -inf
-        self._with_files(
+        self._save(
             "The picture of the last table could not be deleted",
             lambda: paths.table_file().unlink(missing_ok=True),
         )
+
+    def _save(self, complaint: str, job: Callable[[], None]) -> None:
+        """Change what is read at the next start. It all goes with the settings, and is no good without them."""
+        if not self._settings_held:
+            self._with_files(complaint, job)
 
     def _with_files(self, complaint: str, job: Callable[[], None]) -> None:
         def attempt() -> None:
@@ -961,12 +991,27 @@ class Coach(QObject):
             self._fading.start(ceil(1000 * _FADES) + 1)
         self.eyes.cover([*places, *self._uncovered])
         chosen = self.config.vision.calibration
-        self._covering = [
+        shown = [window for window in self._windows if window.isVisible() and chosen is not None]
+        self._covering = [w for w in shown if _share_covered(chosen, on_screen(w)) > _COVERS]
+
+    def _see_where_others_sit(self, events: Iterable[TableEvent]) -> None:
+        places = [e.place for e in events if isinstance(e, CardSeen) and e.zone is Zone.OTHER and e.place]
+        if places and (table := self.config.vision.calibration) is not None:
+            shoe, rows = self._rows
+            high = table.region.h
+            new = {(round(place.y / high, 2), round(place.bottom / high, 2)) for place in places}
+            self._rows = self.session.shoe, rows | new if shoe == self.session.shoe else frozenset(new)
+
+    @property
+    def _hiding(self) -> list[ToolWindow]:
+        """Those of our windows under which others may have cards. Nobody else knows that these are not counted."""
+        table, (shoe, rows) = self.config.vision.calibration, self._rows
+        if table is None or shoe != self.session.shoe:
+            return []
+        return [
             window
             for window in self._windows
-            if window.isVisible()
-            and chosen is not None
-            and _share_covered(chosen, on_screen(window)) > _COVERS
+            if window.isVisible() and any(_hides_a_seat(table, row, on_screen(window)) for row in rows)
         ]
 
     def _step_aside(self, *windows: ToolWindow, all_of_it: bool = False) -> bool:
@@ -1110,14 +1155,20 @@ class Coach(QObject):
         self.money.follow(session.my_rounds(), self.config.rules, forgotten=forgotten)
         self._keep_money()
 
+    def _balance_is(self, amount: float) -> None:
+        """So says the user."""
+        self.money.correct(amount)
+        self._balance_trouble = ""
+        self._keep_money()
+
     def _keep_money(self) -> None:
         """On file are the balance, for the next start, and the rounds it comes from, for the report."""
         money, bankroll = self.money, self.config.betting.bankroll
         kept = {"balance": money.balance, "bankroll": bankroll, "last": money.counted}
         text = json.dumps(kept | {"right_first": self.session.right_first})
-        if text != self._kept:
+        if text != self._kept and self._balance_trouble != _BALANCE_HELD:
             self._kept = text
-            self._with_files(
+            self._save(
                 "The balance could not be saved", lambda: paths.replace_file(paths.bankroll_file(), text)
             )
         if (played := money.played) != self._noted:
@@ -1284,6 +1335,8 @@ class Coach(QObject):
         if watching and self._trouble:
             return Level.ERROR, self._trouble
         if not self.brain.ready:
+            if self._notice is not None:  # nobody sees it yet
+                self._notice = self._notice.from_now_on(now)
             return Level.BUSY, "Getting the maths ready. The first start takes a little longer."
         if self._notice is not None:
             return self._notice.level, self._notice.text
@@ -1299,8 +1352,15 @@ class Coach(QObject):
                 cure = "Move it, or make it small with the arrow at its top."
                 return Level.WARN, f"The panel covers part of the table. {cure}"
             return Level.WARN, "One of my windows covers part of the table. Please move it aside."
+        if watching and (hiding := self._hiding):
+            if self.panel in hiding and not self.panel.small:
+                cure = "Move it, or make it small with the arrow at its top."
+                return Level.WARN, f"The panel may hide cards of other players. {cure}"
+            return Level.WARN, "One of my windows may hide cards of other players. Please move it aside."
         if doubt := self.session.rules_doubt():
             return Level.WARN, doubt
+        if complaint := _SETTINGS_HELD if self._settings_held else self._balance_trouble:
+            return Level.WARN, complaint
         if self._teacher is not None:
             return Level.OK, "Retraining card recognition. You can go on playing."
         if watching and self._empty_since is not None and now - self._empty_since > _LONG_EMPTY:
@@ -1347,6 +1407,19 @@ def _share_covered(table: Calibration, place: Rect) -> float:
         )
         shares.append(max(0.0, wide) * max(0.0, high) / ((right - left) * (bottom - top)))
     return max(shares)
+
+
+def _hides_a_seat(table: Calibration, row: tuple[float, float], place: Rect) -> bool:
+    """Is it beside my area, at a height where others have had cards? There may be one more of them under it."""
+    region, (top, bottom) = table.region, row
+    high = min(region.y + bottom * region.h, place.bottom) - max(region.y + top * region.h, place.y)
+    if high < 0.5 * (bottom - top) * region.h:
+        return False
+    for left, right in ((0.0, table.player_zone[0]), (table.player_zone[2], 1.0)):
+        wide = min(region.x + right * region.w, place.right) - max(region.x + left * region.w, place.x)
+        if wide > _COVERS * region.w:
+            return True
+    return False
 
 
 def _goes_on(event: TableEvent) -> bool:

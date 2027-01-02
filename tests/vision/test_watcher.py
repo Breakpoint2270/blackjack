@@ -653,6 +653,19 @@ def test_after_a_reset_the_totals_may_be_somewhere_else():
     assert not any(isinstance(e, HandTotal) for e in show.show(with_total("13", "Kd", "3s"), 3))
 
 
+def test_a_card_that_a_total_has_brought_in_belongs_to_what_it_is_the_total_of():
+    """After a split the total was compared with the other card alone, and a right hand was asked about."""
+    show = Show()
+    learns_the_totals(show)
+    [ten] = [
+        e.card_id for e in show.show(with_total("10", "Kd"), 1) if isinstance(e, CardSeen) and e.label == "K"
+    ]
+    show.show(with_total("13", "Kd", "3s"), 0.1)
+    events = show.show(with_total("13", "Kd"), 3)
+    [three] = [e.card_id for e in events if isinstance(e, CardSeen)]
+    assert {e.cards for e in events if isinstance(e, HandTotal)} == {(ten, three)}
+
+
 def test_what_the_user_calls_a_card_is_not_doubted_by_the_watcher():
     show = Show(model=TakesThreesForFives(0.95))
     learns_the_totals(show)

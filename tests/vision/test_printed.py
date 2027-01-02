@@ -186,9 +186,7 @@ def test_a_number_that_does_not_fit_gets_time_to_change():
         (("Qh", "3s"), "10", "13"),  # the first card alone
         (("As", "6h"), "11", "17"),
         (("10h", "3s", "5d"), "13", "18"),
-        (("8h", "3s"), "16", "11"),  # the pair that has just been split
-        (("As", "9h"), "12", "20"),
-        (("8h",), "16", "8"),
+        (("4s", "9h"), "4", "13"),
     ],
 )
 def test_a_table_that_is_slow_from_the_first_card_on_is_not_contradicted(cards, before, total):
@@ -197,6 +195,34 @@ def test_a_table_that_is_slow_from_the_first_card_on_is_not_contradicted(cards, 
     game.learn()
     assert game.show(cards, before, then=total, seconds=2.2) == [HandTotal(game.cards, total)]
     assert game.show(cards, before, seconds=3.5) == [HandTotal(game.cards, before)]
+
+
+@pytest.mark.parametrize(
+    "pair, before, cards, total",
+    [
+        (("8h", "8d"), "16", ("8h",), "8"),
+        (("8h", "8d"), "16", ("8h", "3s"), "11"),
+        (("As", "Ad"), "12", ("As", "9h"), "20"),
+    ],
+)
+def test_a_table_that_is_slow_after_a_split_is_not_contradicted(pair, before, cards, total):
+    """It still prints what the pair made."""
+    game = Game()
+    game.learn()
+    assert game.show(pair, before) == [HandTotal(game.cards, before)]
+    game.cards = game.cards[:1]
+    assert game.go_on(cards, before, 2.2, moved=True) == []
+    assert game.go_on(cards, total, 1.0) == [HandTotal(game.cards, total)]
+
+
+@pytest.mark.parametrize(
+    "cards, total", [(("Kh",), "20"), (("8h",), "16"), (("As",), "12"), (("Kh", "5s"), "20"), (("Kh",), "15")]
+)
+def test_a_missed_card_that_would_make_a_pair_is_told_as_soon_as_any_other(cards, total):
+    """Of all first two cards one in seven is a pair, most of them two tens. It took twice as long for these."""
+    game = Game()
+    game.learn()
+    assert game.show(cards, total, seconds=1.5) == [HandTotal(game.cards, total)]
 
 
 def test_the_place_is_still_known_when_every_third_hand_misses_a_card():

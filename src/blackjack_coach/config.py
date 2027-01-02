@@ -104,6 +104,16 @@ def for_blackjacktrainer(config: AppConfig) -> AppConfig:
     return dataclasses.replace(config, rules=rules, betting=betting)
 
 
+class HeldError(OSError):
+    """A settings file is there but cannot be read, for now. ``config`` is what is known without it. Who saves that loses
+    the rest.
+    """
+
+    def __init__(self, config: AppConfig) -> None:
+        super().__init__("the settings cannot be read now")
+        self.config = config
+
+
 class ConfigError(ValueError):
     """The settings file cannot be used. The message says what to fix."""
 
@@ -191,12 +201,16 @@ def load(path: Path | None = None) -> AppConfig:
         raw = _read(path)
     except FileNotFoundError:
         return AppConfig()
+    except OSError as problem:
+        raise HeldError(AppConfig()) from problem
     config = from_dict(raw)
     try:
         return from_dict(_with_later_ones(raw, _read(_second(path))))
     except FileNotFoundError:
         return config
-    except (ConfigError, OSError, UnicodeDecodeError) as problem:
+    except OSError as problem:
+        raise HeldError(config) from problem
+    except (ConfigError, UnicodeDecodeError) as problem:
         log.warning("The newer settings cannot be read, so the usual ones are used for them: %s", problem)
         return config
 
@@ -228,7 +242,7 @@ def _with_later_ones(raw: dict[str, Any], second: Any) -> dict[str, Any]:
 
 
 def _read(path: Path) -> Any:
-    text = path.read_text(encoding="utf-8-sig")  # as some editors on Windows write it
+    text = paths.read_file(path).decode("utf-8-sig")  # as some editors on Windows write it
     try:
         return json.loads(text)
     except json.JSONDecodeError as exc:
@@ -243,7 +257,7 @@ def _write(path: Path, content: dict[str, Any]) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(content, f, indent=2)
             f.write("\n")
-        os.replace(tmp, path)
+        paths.patiently(lambda: os.replace(tmp, path))
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

@@ -255,8 +255,13 @@ class ShuffleSpotter:
 
     @property
     def damaged(self) -> list[Path]:
-        """Saved looks of shuffles that could not be read."""
+        """Saved looks of shuffles that cannot be used."""
         return self._taught.damaged
+
+    @property
+    def held(self) -> list[Path]:
+        """Saved looks of shuffles that another program holds."""
+        return self._taught.held
 
     def teach(self, t: float) -> None:
         """The user says that the shoe is being shuffled or was just now."""

@@ -141,6 +141,14 @@ def test_a_card_is_reported_once_after_three_equal_pictures():
     assert table.seconds(5, "7p@500,400") == []
 
 
+def test_a_card_says_where_it_lies():
+    seen = Table().show("7p@500,400 9d@500,100", pictures=4)
+    assert {e.label: e.place for e in seen if isinstance(e, CardSeen)} == {
+        "7": Rect(500, 400, 14, 20),
+        "9": Rect(500, 100, 14, 20),
+    }
+
+
 def test_the_number_of_pictures_is_a_setting():
     table = Table(confirm_frames=5)
     assert table.show("7p@500,400", pictures=4) == []
@@ -558,7 +566,7 @@ def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(pa
     assert rounds(table.events) == 1
 
 
-@pytest.mark.parametrize("part", [0.3, 0.5, 0.7])
+@pytest.mark.parametrize("part", [0.3, 0.5, 0.7, 0.77])  # in the end, mine are as high as the dealer's were
 @pytest.mark.parametrize("zone", ["o", "p", "d"])
 @pytest.mark.parametrize(
     "more, ten",
@@ -580,6 +588,19 @@ def test_what_reads_as_a_ten_on_its_way_off_the_table_is_no_new_card(more, ten, 
     table.show(f"{going} {reads_as}", pictures=6)
     table.show("", pictures=15)
     assert sorted(labels(table.events)) == sorted(["10", "6", "9", "K", *(c[0] for c in more)])
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize("part", [0.3, 0.4, 0.5])
+def test_cards_that_leave_upwards_are_no_new_ones_when_one_of_them_reads_as_another(part):
+    """They go to the tray above their own places, so each of them still has a hand below it."""
+    table, cards = Felt(), ("10p@60,400", "6p@80,400", "9d@60,100", "Kd@80,100", "5p@120,420")
+    table.covered = lambda place: False
+    table.show(" ".join(cards), pictures=15)
+    five = on_the_way_off(cards[4:], part)
+    table.show(f"{on_the_way_off(cards[:4], part)} 10{five[1:]}", pictures=6)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == ["10", "5", "6", "9", "K"]
     assert rounds(table.events) == 1
 
 
@@ -2479,6 +2500,24 @@ def test_a_split_hand_that_takes_the_place_of_the_one_cleared_beside_it():
     assert events[-1].joins == max(first, second, third)
 
 
+def test_a_hand_that_is_split_again_where_the_bust_one_lay_gets_the_next_card():
+    """The cards lie side by side, so the next card comes to lie exactly where one of the bust hand was."""
+    table, dealer = Table(), "7d@500,100"
+    table.covered = lambda place: False
+    table.show(f"10p@355,400 10p@445,400 {dealer}", pictures=8)
+    table.show(f"10p@255,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@210,400 6p@300,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@165,400 6p@255,400 Jp@345,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@645,400 {dealer}", pictures=20)
+    table.show(f"10p@555,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@255,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@210,400 8p@300,400 10p@645,400 {dealer}", pictures=8)
+    table.show(f"10p@165,400 8p@255,400 2p@345,400 10p@645,400 {dealer}", pictures=20)
+    assert sorted(labels(table.events)) == sorted(["10", "10", "7", "6", "J", "10", "8", "2"])
+    hands = [[c.label for c in h.cards] for h in table.tracker._my_hands()]
+    assert sorted(hands) == [["10"], ["10", "6", "J"], ["10", "8", "2"]]
+
+
 @pytest.mark.parametrize(
     ("bust", "other", "then"),
     [
@@ -3221,6 +3260,30 @@ def test_a_card_of_another_suit_is_not_one_of_the_split_hand_that_was_taken_away
     assert sorted(seen[:7]) == ["10", "6", "7", "J", "K", "K", "Q"]
     assert seen[7:] == ["K", "6", "K", "10", "8"]
     assert rounds(table.events) == 1
+
+
+def test_a_card_of_another_suit_is_not_one_whose_hand_has_closed_up():
+    """The hand is laid closer together, until only its first and its last card can be read. Both threes are that once,
+    one after the other. So it looks as if two cards had been taken away, and the 3 had moved."""
+    table, others = Table(), "2cp@500,400 10cp@520,400 8cd@500,100 3co@700,300 7ho@730,300"
+    table.show(f"2do@100,300 3ho@130,300 Aso@160,300 10ho@190,300 {others}", pictures=8)
+    table.show(f"2do@100,300 10ho@170,300 {others}")
+    events = table.show(f"2do@100,300 3so@200,300 {others}", pictures=10)
+    assert labels(events) == ["3"]
+
+
+def test_the_next_card_of_a_closed_up_hand_comes_to_lie_where_the_last_but_one_was():
+    """A slow computer takes only five pictures a second. The hand is laid closer together, until only its last card can
+    be read, and moves over for each new one."""
+    table, others = Table(every=0.2), "7cp@660,400 10cp@760,400 Kcd@660,100 9ho@480,300 7do@514,300"
+    table.show(f"3co@260,300 5do@293,300 3so@326,300 {others}", pictures=4)
+    table.show(f"3co@260,300 5do@293,300 3so@326,300 5do@418,274 {others}")
+    table.show(f"3co@260,300 5do@293,300 3so@326,300 5do@359,300 {others}")
+    assert labels(table.show(f"5do@334,300 {others}")) == ["5"]
+    table.show(f"7do@360,300 {others}")
+    table.show(f"7do@329,300 {others}")
+    table.show(f"7do@327,300 {others}", pictures=10)
+    assert counts(table.events, Zone.OTHER) == ["3", "3", "5", "5", "7", "7", "9"]
 
 
 @pytest.mark.parametrize("pictures", range(3, 24, 2))

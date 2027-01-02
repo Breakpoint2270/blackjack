@@ -126,6 +126,8 @@ class Totals:
         self._in_vain = dict.fromkeys(Zone, 0)
         #: The total that was said last for a hand, and whether it fits.
         self._said: dict[tuple[int, ...], tuple[str, bool]] = {}
+        #: For a card that has lain in a pair: both of its cards.
+        self._pairs: dict[int, tuple[int, ...]] = {}
         #: When the dealer began to draw, if he has.
         self._over: float | None = None
 
@@ -147,6 +149,11 @@ class Totals:
             self._over = None
         elif self._over is None:
             self._over = t
+        for hand in hands:
+            if len(hand.cards) == 2 and hand.values[0] == hand.values[1]:
+                self._pairs |= dict.fromkeys(hand.cards, hand.cards)
+        while len(self._pairs) > _KEPT:
+            del self._pairs[next(iter(self._pairs))]
         here = {hand.cards for hand in hands}
         self._looks = {cards: look for cards, look in self._looks.items() if cards in here}
         out = []
@@ -201,12 +208,18 @@ class Totals:
             patience = _SAME
         elif last and not may_grow:
             return False  # what comes there now is something else, such as what the hand has won
-        elif _fits_without_the_latest(look.total, hand):
+        elif self._may_be_behind(look.total, hand):
             patience = _BEHIND
         else:
             patience = _ANOTHER if agreed else _LONGER
         # It may be gone by now, but nothing else may have come. Whether it has is only known until the last look.
         return look.until - look.since >= _SAME and max(look.until, look.t) - look.since >= patience
+
+    def _may_be_behind(self, total: str, hand: HandThere) -> bool:
+        """Is this what it made before its latest card came, or before it was split?"""
+        numbers, values = numbers_in(total) or (), hand.values
+        split = len(values) <= 2 and self._pairs.get(hand.cards[0], hand.cards) != hand.cards
+        return fits(numbers, values[:-1]) or (split and fits(numbers, values[:1] * 2))
 
     def _is_hopeless(self, hand: HandThere) -> bool:
         """This table seems to print no totals, so a new hand is only looked at now and then."""
@@ -322,13 +335,6 @@ def _fits(number: Number, hand: HandThere) -> bool:
 def _fits_with_another(total: str, hand: HandThere) -> bool:
     """Is this what it makes together with one more card?"""
     return any(fits(numbers_in(total) or (), (*hand.values, value)) for value in range(1, 11))
-
-
-def _fits_without_the_latest(total: str, hand: HandThere) -> bool:
-    """Is this what it made before its latest card came? If it is from a split, that was a pair."""
-    numbers = numbers_in(total) or ()
-    may_be_from_a_split = len(hand.values) <= 2 and hand.zone is not Zone.DEALER
-    return fits(numbers, hand.values[:-1]) or (may_be_from_a_split and fits(numbers, hand.values[:1] * 2))
 
 
 def _measures(number: Number, hand: HandThere, from_top: bool) -> tuple[float, float]:

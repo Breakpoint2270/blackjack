@@ -488,9 +488,7 @@ BLUE = (120, 60, 20)
 OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
-ANOTHER_TABLE = (
-    "Another table lies where yours was. I am not counting it. If it is yours, choose it again in the menu."
-)
+ANOTHER_TABLE = "Another table lies where yours was. I am not counting it. If it is yours, choose it again."
 
 
 def test_a_moved_window_is_followed_and_recognition_never_knows(qtbot, looking, desk):

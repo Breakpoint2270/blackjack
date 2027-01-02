@@ -7,18 +7,31 @@ import numpy as np
 import pytest
 
 from blackjack_coach.app import eyes
-from blackjack_coach.interfaces import Rect
+from blackjack_coach.interfaces import CardSeen, Rect, Zone
 from blackjack_coach.verify import moved_window
-from blackjack_coach.verify.moved_window import MISHAPS, SCREEN, TABLE, Desktop, Table, play, report
+from blackjack_coach.verify.moved_window import (
+    MISHAPS,
+    SCREEN,
+    TABLE,
+    TRAINERS_TABLE,
+    Desktop,
+    Table,
+    play,
+    report,
+    steps,
+)
 
 SEED = 2_900_610
 
 
 @pytest.mark.parametrize("number, mishap", list(enumerate(MISHAPS)))
 def test_the_count_stays_right(number, mishap):
-    result = play(Table(SEED + number, mishap, rounds=2, animated=False))
+    """Every third of these tables looks like the trainer's."""
+    trainers = number % 3 == 1
+    result = play(Table(SEED + number, mishap, rounds=2 - trainers, animated=trainers, trainers=trainers))
     assert result.happened >= 1 and result.dealt >= 4
-    assert result.right and result.counted == result.dealt and result.wrong == 0
+    assert result.right and result.counted == result.dealt
+    assert result.compared >= 2 and result.wrong == 0, "also in between"
 
 
 def test_a_wrong_count_is_noticed(monkeypatch, capsys):
@@ -37,6 +50,45 @@ def test_a_wrong_count_is_noticed(monkeypatch, capsys):
     assert not result.right and result.counted > result.dealt
     assert report([result]) is False
     assert "count right at the end of 0 of 1 tables" in capsys.readouterr().out
+
+
+def test_a_card_that_is_given_to_somebody_else_is_noticed(monkeypatch, capsys):
+    """The count and the place stay right."""
+
+    def not_the_dealers(event):
+        given = isinstance(event, CardSeen) and event.zone is Zone.DEALER
+        return replace(event, zone=Zone.OTHER) if given else event
+
+    handle, first_look = moved_window.GameSession.handle, moved_window.GameSession.first_look
+    monkeypatch.setattr(
+        moved_window.GameSession, "handle", lambda self, event: handle(self, not_the_dealers(event))
+    )
+    monkeypatch.setattr(
+        moved_window.GameSession,
+        "first_look",
+        lambda self, events: first_look(self, [not_the_dealers(event) for event in events]),
+    )
+    result = play(Table(SEED, "moved", rounds=2, animated=False))
+    assert result.right and result.wrong > 0
+    assert report([result]) is False
+    of = f"{result.wrong} of {result.compared}"
+    assert f"count, cards or place wrong {of} times in between" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("size", [TABLE, TRAINERS_TABLE])
+def test_all_of_the_table_is_on_the_screen(size):
+    def is_on_the_screen(table: Rect) -> bool:
+        return table.x >= 0 and table.y >= 0 and table.right <= SCREEN[0] and table.bottom <= SCREEN[1]
+
+    for seed in range(50):
+        rng = random.Random(seed)
+        desktop = Desktop(rng, size)
+        assert desktop.table.w == size[0] and desktop.table.h == size[1]
+        for zoom in rng.sample(steps(size), 3):
+            assert is_on_the_screen(desktop.table)
+            desktop.zoom_to(zoom)
+            assert is_on_the_screen(desktop.table)
+            desktop.at = desktop.somewhere()
 
 
 def test_a_picture_shows_what_is_there():
@@ -72,4 +124,4 @@ def test_the_seeds_are_used_for_nothing_else(monkeypatch):
     moved_window.main(["--tables", "3", "--seed", "100"])
     assert [t.seed for t in tables] == list(range(100, 100 + 3 * len(MISHAPS)))
     assert {t.mishap for t in tables} == set(MISHAPS)
-    assert {t.animated for t in tables} == {True, False}
+    assert {(t.animated, t.trainers) for t in tables} == {(True, False), (True, True), (False, False)}

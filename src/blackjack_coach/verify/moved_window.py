@@ -7,13 +7,16 @@ simulator has not been started yet, or the table is known from another day and i
 follows the table, recognises the cards and keeps the count is that of the app. Only the time is made up, so the result
 does not depend on how fast this computer is.
 
-Whenever the table has been in sight and at rest for a moment, the count is compared with the cards that were dealt.
+Whenever the table has been in sight and at rest for a moment, and when the user goes on with a game that was hidden,
+the count is compared with the cards that were dealt, and what everybody has with what lies there. Half of the tables
+look and play like that of blackjacktrainer.fyi, the others are made up.
+
 The game goes on while its window is moved. While the table is hidden it waits, as it does when it is the user's turn,
 and so it does until the user has had a look at it again. After a change of the zoom the user waits until the panel no
 longer says that the table is out of sight. If it goes on saying so, they choose the table again.
 
-Ends with exit code 1 if the count of a single table is wrong at the end, or if the count or the place of the window
-was wrong in between.
+Ends with exit code 1 if the count of a single table is wrong at the end, or if the count, the cards that somebody has
+or the place of the window were wrong in between.
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ import numpy as np
 
 from ..app import eyes
 from ..app.session import GameSession
-from ..config import VisionConfig
+from ..config import AppConfig, VisionConfig, for_blackjacktrainer
 from ..interfaces import (
     LABEL_TO_VALUE,
     AnswerRound,
@@ -45,13 +48,16 @@ from ..interfaces import (
 )
 from ..vision import TableWatcher
 from ..vision.memory import TableLook
+from ..vision.mock.looks import themed_look
 from ..vision.mock.play import Scene, mock_scene, workers
+from ..vision.mock.scene import VisibleCard
+from .whose import wrongly_shown
 
-SCREEN, TABLE = (1920, 1080), (1000, 640)
-#: The steps of a browser in which the cards can be read and all of the table is on the screen.
+SCREEN, TABLE, TRAINERS_TABLE = (1920, 1080), (1000, 640), (1512, 806)
+#: The steps of a browser in which the cards can be read.
 ZOOMS = (0.8, 0.9, 1.0, 1.1, 1.25, 1.5)
 FPS = 15.0
-#: The table must have been in sight and at rest for so many seconds before the count is compared.
+#: The table must have been in sight and its cards at rest for so many seconds before anything is compared.
 AT_REST = 2.0
 #: So long it takes the user to go on with a game that was hidden.
 TO_LOOK = 1.5
@@ -65,11 +71,19 @@ OFF = 0.006
 type Mishap = Callable[[Desktop, random.Random], Iterator[None]]
 
 
+def steps(size: tuple[int, int]) -> list[float]:
+    """In these of them all of a table of this size is on the screen."""
+    return [zoom for zoom in ZOOMS if all(zoom * side <= end for side, end in zip(size, SCREEN, strict=True))]
+
+
 class Desktop:
     """A screen with a wallpaper, a few icons, the window of the table, and now and then somebody else's window."""
 
-    def __init__(self, rng: random.Random) -> None:
-        self.at, self.zoom = (rng.randint(200, 700), rng.randint(120, 300)), 1.0
+    def __init__(self, rng: random.Random, size: tuple[int, int] = TABLE) -> None:
+        #: Of the table, if it is not enlarged.
+        self.size = size
+        at = rng.randint(200, 700), rng.randint(120, 300)
+        self.at, self.zoom = (min(at[0], SCREEN[0] - size[0]), min(at[1], SCREEN[1] - size[1])), 1.0
         self.shown, self.brightness = True, 1.0
         self.note: tuple[np.ndarray, int, int] | None = None
         #: Is that window our own? The app knows where those are.
@@ -85,7 +99,7 @@ class Desktop:
     @property
     def table(self) -> Rect:
         """Where the table is, or was before it was minimised."""
-        return Rect(*self.at, round(self.zoom * TABLE[0]), round(self.zoom * TABLE[1]))
+        return Rect(*self.at, round(self.zoom * self.size[0]), round(self.zoom * self.size[1]))
 
     def somewhere(self) -> tuple[int, int]:
         """A place where all of the table is on the screen."""
@@ -164,16 +178,17 @@ def _nudged(desktop: Desktop, rng: random.Random) -> Iterator[None]:
 
 def _zoomed(desktop: Desktop, rng: random.Random) -> Iterator[None]:
     """One step after the other."""
-    goal = rng.choice([zoom for zoom in ZOOMS if zoom != desktop.zoom])
+    zooms = steps(desktop.size)
+    goal = rng.choice([zoom for zoom in zooms if zoom != desktop.zoom])
     while desktop.zoom != goal:
-        desktop.zoom_to(ZOOMS[ZOOMS.index(desktop.zoom) + (1 if goal > desktop.zoom else -1)])
+        desktop.zoom_to(zooms[zooms.index(desktop.zoom) + (1 if goal > desktop.zoom else -1)])
         yield from _wait(rng.uniform(0.1, 0.8))
 
 
 def _somewhere_else(desktop: Desktop, rng: random.Random) -> Iterator[None]:
     """Perhaps in another size, and perhaps the simulator has yet to be started."""
     if rng.random() < 0.6:
-        desktop.zoom_to(rng.choice(ZOOMS))
+        desktop.zoom_to(rng.choice(steps(desktop.size)))
     desktop.at = desktop.somewhere()
     yield
     if rng.random() < 0.3:
@@ -199,7 +214,7 @@ def _darkened(desktop: Desktop, rng: random.Random) -> Iterator[None]:
 
 def _covered(desktop: Desktop, rng: random.Random) -> Iterator[None]:
     share = rng.choice(((0.4, 0.95), (0.6, 0.8), (1.02, 1.02), (0.35, 0.4), (0.9, 0.9), (1.3, 0.6)))
-    width, height = int(TABLE[0] * share[0]), int(TABLE[1] * share[1])
+    width, height = int(desktop.size[0] * share[0]), int(desktop.size[1] * share[1])
     paper = rng.choice((235, 250, 45))
     ink = (30, 30, 30) if paper > 128 else (220, 220, 220)
     window = np.full((height, width, 3), paper, np.uint8)
@@ -220,8 +235,8 @@ def _covered_by_us(desktop: Desktop, rng: random.Random) -> Iterator[None]:
 def _lie_over_it(desktop: Desktop, rng: random.Random, window: np.ndarray) -> Iterator[None]:
     """For a while. Then the window is dragged aside."""
     height, width = window.shape[:2]
-    x = desktop.at[0] + rng.randint(*sorted((0, TABLE[0] - width)))
-    y = desktop.at[1] + rng.randint(*sorted((0, TABLE[1] - height)))
+    x = desktop.at[0] + rng.randint(*sorted((0, desktop.size[0] - width)))
+    y = desktop.at[1] + rng.randint(*sorted((0, desktop.size[1] - height)))
     desktop.note = window, x, y
     yield from _wait(rng.uniform(0.5, 9))
     away = rng.choice(((1500, 0), (-1500, 0), (0, 1000), (900, 700)))
@@ -288,6 +303,16 @@ class Table:
     mishap: str
     rounds: int
     animated: bool
+    #: One that looks and plays like blackjacktrainer.fyi.
+    trainers: bool = False
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return TRAINERS_TABLE if self.trainers else TABLE
+
+    @property
+    def rules(self) -> Rules:
+        return for_blackjacktrainer(AppConfig()).rules if self.trainers else Rules()
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,7 +323,8 @@ class Result:
     counted: int
     right: bool
     happened: int
-    #: How often the count and the place of the window were compared, and how often one of them was wrong.
+    #: How often the count, the cards that everybody has and the place of the window were compared, and how often one
+    #: of them was wrong.
     compared: int
     wrong: int
     questions: int
@@ -318,13 +344,14 @@ class _Game:
         self._begin()
         self._mishap = MISHAPS[table.mishap]
         self._going_on: Iterator[None] | None = None
-        self.desktop = Desktop(rng)
-        self.session = GameSession(Rules(), manual=False)
+        self.desktop = Desktop(rng, table.size)
+        self.session = GameSession(table.rules, manual=False)
         self.happened = self.compared = self.wrong = self.questions = self.chosen = 0
         self._round_shown = 0  # when the app last looked
         self._pictures = 0
         self._busy = 0  # so many pictures go by while all screens are searched
         self._rest = self._waits_until = 0.0
+        self._lying: list[tuple[int, tuple[float, float, float, float]]] = []
         #: Since when the user has been waiting for the table to be found, and how long that took the other times.
         self._waiting: float | None = None
         self.waited: list[float] = []
@@ -335,7 +362,8 @@ class _Game:
             if self._is_finished():  # without any turn of mine
                 self._begin()
             # Nobody can know which cards have gone by then.
-            self.dealt = [card.label for card in self._scene.cards_at(self._played)]
+            self._seen = {card.number: card for card in self._scene.cards_at(self._played)}
+            self.dealt = [card.label for card in self._seen.values()]
         self._zones = self._line.dealer_zone, self._line.player_zone
         self._watchers: list[TableWatcher] = []
         look = _from_another_day(table) if self._mishap.known and not calm else None
@@ -349,6 +377,8 @@ class _Game:
         self._frame: tuple[float, np.ndarray] | None = None  # the table as last drawn, and in which zoom
         self._line = self._in_zoom(1.0).timeline
         self.dealt: list[str] = []
+        #: The cards as they lay last. Some tables take a lost hand away before the round is over.
+        self._seen: dict[int, VisibleCard] = {}
 
     def _is_finished(self) -> bool:
         return self._line.finished_at is not None and self._played > self._line.finished_at
@@ -360,7 +390,11 @@ class _Game:
             scene = self._scenes[zoom] = mock_scene(
                 self._table.seed,
                 seats=self._seats,
-                size=TABLE,
+                size=self._table.size,
+                rules=self._table.rules,
+                look=themed_look("trainer", seed=self._table.seed, seats=self._seats)
+                if self._table.trainers
+                else None,
                 rounds=self._table.rounds,
                 animated=self._table.animated,
                 decision_delay=2.5,
@@ -445,12 +479,19 @@ class _Game:
             self._waiting, self._waits_until = None, now + TO_LOOK
         if waits and (self._going_on is not None or self._waiting is not None or now < self._waits_until):
             self._rest = 0.0
+            if self._going_on is None and self._waiting is None and now + 1 / FPS >= self._waits_until:
+                self._compare()  # by now the user has looked at what the app shows, and goes on
             return
         before = self._played
         self._play_on()
         if self._line.moved(before, self._played):
-            self._frame, self._rest = None, 0.0
-        self._rest = 0.0 if self._going_on is not None else self._rest + 1 / FPS
+            self._frame = None
+        cards = self._scene.cards_at(self._played)
+        lying = [(card.number, card.rank) for card in cards]
+        if self._going_on is not None or lying != self._lying or not all(card.resting for card in cards):
+            self._lying, self._rest = lying, 0.0
+        else:
+            self._rest += 1 / FPS
         if AT_REST <= self._rest < AT_REST + 1 / FPS:
             self._compare()
 
@@ -458,6 +499,7 @@ class _Game:
         """Until the next picture."""
         self._played += 1 / FPS
         self._line.advance(self._played)
+        self._seen |= {card.number: card for card in self._scene.cards_at(self._played) if card.flat}
         for line in self._line.truth(self._played):
             if line.data["type"] == "card":
                 self.dealt.append(line.data["label"])
@@ -467,14 +509,21 @@ class _Game:
         return not self._line.moved(max(0.0, self._played - 0.8), self._played + 0.1)
 
     def is_right(self) -> bool:
-        left = list(full_shoe(Rules().decks))
+        left = list(full_shoe(self._table.rules.decks))
         for label in self.dealt:
             left[LABEL_TO_VALUE[label] - 1] -= 1
         return tuple(left) == self.session.unseen
 
     def _compare(self) -> None:
         self.compared += 1
-        self.wrong += not self.is_right() or not self._is_there()
+        self.wrong += not (self.is_right() and self._is_there() and self._has_everybody_their_cards())
+
+    def _has_everybody_their_cards(self) -> bool:
+        lying = self._scene.cards_at(self._played)
+        if not lying:  # the last round can still be seen in the panel
+            return True
+        latest = max(card.round for card in lying)
+        return not wrongly_shown(self.session, [c for c in self._seen.values() if c.round == latest])
 
     def _is_there(self) -> bool:
         """Does the app know where the table is?"""
@@ -550,7 +599,7 @@ def play(table: Table) -> Result:
 
 
 def report(results: Iterable[Result]) -> bool:
-    """Print a line for each kind of mishap. Returns whether every count was right all the time."""
+    """Print a line for each kind of mishap. Returns whether everything was right all the time."""
     kinds: dict[str, Counter[str]] = {}
     waited: list[float] = []
     for r in results:
@@ -571,7 +620,7 @@ def report(results: Iterable[Result]) -> bool:
     for name, s in [*kinds.items(), ("all together", sum(kinds.values(), Counter()))]:
         print(
             f"{name}, {s['happened']} times: count right at the end of {s['right']} of {s['tables']} tables; "
-            f"{s['dealt']:,} cards, {s['missing']} missing, {s['extra']} too many; count and place wrong "
+            f"{s['dealt']:,} cards, {s['missing']} missing, {s['extra']} too many; count, cards or place wrong "
             f"{s['wrong']} of {s['compared']} times in between; {s['questions']} questions"
             + (f"; chosen again {s['chosen']} times" if s["chosen"] else "")
         )
@@ -596,7 +645,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     kinds = [options.only] if options.only else list(MISHAPS)
     numbered = ((kind, n) for n in range(options.tables) for kind in kinds)
     tables = [
-        Table(options.seed + number, kind, options.rounds, animated=n % 3 != 1)
+        # Without its animation the trainer's table takes a lost hand away at the moment when it gets its last card.
+        Table(options.seed + number, kind, options.rounds, animated=n % 4 != 2, trainers=n % 2 == 1)
         for number, (kind, n) in enumerate(numbered)
     ]
     results = []
@@ -606,7 +656,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not result.right or result.wrong:
                 print(f"  not right all the time: {result}", flush=True)
     right = report(results)
-    print("PASS" if right else "FAIL: the count or the place of a table was wrong")
+    print("PASS" if right else "FAIL: the count, somebody's cards or the place of a table were wrong")
     return 0 if right else 1
 
 

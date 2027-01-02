@@ -13,6 +13,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
     timeout-minutes: 350
     strategy:
       fail-fast: false

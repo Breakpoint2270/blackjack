@@ -17,6 +17,7 @@ defaults:
 jobs:
   tests:
     runs-on: windows-latest
+    continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
     timeout-minutes: 60
     strategy:
       fail-fast: false

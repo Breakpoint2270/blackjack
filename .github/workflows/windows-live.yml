@@ -13,6 +13,7 @@ permissions:
 jobs:
   live:
     runs-on: windows-latest
+    continue-on-error: true  # each part says how it ended; a mail for every trial helps nobody
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7

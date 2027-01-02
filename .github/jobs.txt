@@ -1,17 +1,19 @@
 # One command per line. TREE, PY and the tools' places are set.
-(cd /tmp/work/v15/a7; for j in "5360008 2" "5360019 1" "5360056 2"; do $PY mctrace.py $j 1 > /tmp/m$(echo $j | tr ' ' '_').txt 2>&1 & done; wait); for f in /tmp/m*.txt; do echo "== $f"; cut -c1-210 $f; done
 $PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/vision --ignore=tests/vision/test_tracker.py
 $PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/app tests/verify tests/vision/test_tracker.py
-bash /tmp/work/v15/bench/all13.sh $TREE 18
-bash /tmp/work/v15/scratch/events_two.sh d61fa9d
-$PY .github/tools/still.py 3 1 5510000 40 4
-$PY .github/tools/still.py 3 1 5530000 40 4
-$PY .github/tools/still.py 3 0 5540000 40 4
-$PY .github/tools/still.py 0 1 5550000 60 4
-$PY /tmp/work/v15/scratch/asliv_many.py 5760000 24 3 1512x806 4 -4 trainer 4
-$PY /tmp/work/v15/scratch/asliv_many.py 5780000 24 3 1512x806 4 -4 trainer 4
+bash /tmp/work/v15/bench/all13.sh $TREE 19
+bash /tmp/work/v15/scratch/events_two.sh d61fa9d493062fbdc653b5661b676bbcebb351ad
 $PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5360000
 $PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5370000
 $PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4990000
-$PY -m blackjack_coach.verify.moved_window --processes 4 --tables 10 --seed 4810000
-$PY .github/tools/wander.py pointer 5640000 24 4 3 trainer 4
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 4900000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5310000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5340000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5350000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5390000
+$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5470000
+$PY -m blackjack_coach.verify.moved_window --processes 4 --tables 10 --seed 5480000
+$PY .github/tools/still.py 3 1 5590000 40 4
+$PY .github/tools/still.py 3 1 5520000 40 4
+$PY .github/tools/still.py 3 0 5500000 40 4
+$PY /tmp/work/v15/scratch/asliv_many.py 5790000 24 3 1512x806 4 -4 trainer 4

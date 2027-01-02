@@ -30,15 +30,16 @@ def one(job):
         want = Counter(v for v, _ in dealt.values()); got = mc._counted(session, table.rules)
         rounds[now] = ((want - got).total(), (got - Counter(lay.values())).total(), len(dealt))
         t += 1 / fps
-    return seed, rounds, len(dealt), Counter(zone_of.values())
+    got = mc._counted(session, table.rules); every = Counter(lay.values())
+    return seed, rounds, len(dealt), (len(lay), (every - got).total(), (got - every).total())
 if __name__ == "__main__":
     seats, trainers, first, count, procs = (int(v) for v in sys.argv[1:6]); fps = float(sys.argv[6]) if len(sys.argv) > 6 else 15.0; animated = len(sys.argv) > 7 and sys.argv[7] == "1"
-    bad = n = cards = missed = twice = 0
+    bad = n = cards = missed = twice = 0; lay = [0, 0, 0]
     with get_context("spawn").Pool(procs) as pool:
         for seed, rounds, dealt, zones in pool.imap_unordered(one, [(first + k, seats, bool(trainers), fps, animated) for k in range(count)]):
             before = (0, 0)
             for r in sorted(k for k in rounds if k is not None):
                 m, d, _ = rounds[r]; n += 1; bad += m > before[0]; before = (m, d)
-            cards += dealt; missed += before[0]; twice += before[1]
+            cards += dealt; missed += before[0]; twice += before[1]; lay = [a + b for a, b in zip(lay, zones)]
             if any(before): print('  wrong', seed, rounds, flush=True)
-    print(f"seats {seats} {'trainer' if trainers else 'random'} {fps} pictures/s animated {animated}: {n} rounds, {bad} with a missed card; {cards} cards, {missed} missed, {twice} counted twice", flush=True)
+    print(f"seats {seats} {'trainer' if trainers else 'random'} {fps} pictures/s animated {animated}: {n} rounds, {bad} with a missed card; {cards} cards, {missed} missed, {twice} counted twice; of all {lay[0]} cards that lay there {lay[1]} missed, {lay[2]} too many", flush=True)

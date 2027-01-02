@@ -1,13 +1,6 @@
-# One command per line. TREE, PY and the tools' places are set.
-$PY -m pytest -q -p no:cacheprovider -n 4 --tb=short --color=no tests/app tests/ui tests/vision/test_tracker.py
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 trainer 4 7711000-7711060
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 trainer 4 7711060-7711120
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 trainer 4 7711120-7711180
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 trainer 4 7711180-7711240
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 0 trainer 4 7712000-7712060
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 0 trainer 4 7712060-7712120
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 random 4 7713000-7713060
-PYTHONPATH=$TREE/src:$TREE $PY /tmp/work/v15/slow/many_px.py 1 random 4 7713060-7713120
-bash /tmp/work/v15/scratch/events_two.sh 213a90f0d00d5fa4e344250a8fc491a093d192f5
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5360000
-$PY -m blackjack_coach.verify.moving_cards --processes 4 --tables 10 --seed 5350000
+$PY .github/tools/still.py 3 1 5590000 40 4
+$PY .github/tools/still.py 2 1 5520000 40 4
+$PY .github/tools/still.py 1 1 5530000 40 4
+$PY .github/tools/still.py 3 0 5500000 40 4
+$PY .github/tools/still.py 2 0 5540000 40 4
+$PY .github/tools/still.py 1 0 5560000 40 4

@@ -580,8 +580,10 @@ class Tracker:
     ) -> list[TableEvent]:
         """What happened since the last picture, in the order in which it happened."""
         t = seen.t
+        seen = replace(seen, cards=tuple(self._as_it_was(c, still_there) for c in seen.cards))
         mine = self._drawn_smaller(seen)
-        seen = replace(seen, cards=tuple(c if _is_in(c, mine) else self._as_seated(c) for c in seen.cards))
+        seated = (c if _is_in(c, mine) else self._as_seated(c, still_there) for c in seen.cards)
+        seen = replace(seen, cards=tuple(seated))
         if piece_of is not None:
             seen = replace(seen, cards=tuple(self._as_known(card, piece_of) for card in seen.cards))
         self._measure_cards(seen.cards)
@@ -773,9 +775,41 @@ class Tracker:
             return min(mates, key=lambda c: _distance(c.box, card.box)).latest.small
         return self._is_much_lower(self._level(card.rank_height, label), self._my_size())
 
-    def _as_seated(self, card: DetectedCard) -> DetectedCard:
+    def _known_there(self, card: DetectedCard, still_there: StillThere | None) -> _Card | None:
+        """The known card whose rank lies right here, even if more of it is seen now, or less, or it reads otherwise.
+
+        One that was lost from sight before may have been taken away. Then no part of it can be seen here.
+        """
+        for known in (c for hand in (*self._hands, *self._leftovers) for c in hand.cards):
+            if not (_contains(card.box, known.box) or _contains(known.box, card.box)):
+                continue
+            if not known.hidden or still_there is None or still_there(known.latest):
+                return known
+        return None
+
+    def _as_it_was(self, card: DetectedCard, still_there: StillThere | None) -> DetectedCard:
+        """The same card, or what was known of it, if its rank only looks larger because it is joined with something:
+        with its suit by the shadow of the next card, or with the mouse pointer.
+
+        What was covered before looks larger when all of it shows. But such a part is lower than the rank beside it.
+        """
+        known = self._known_there(card, still_there)
+        if (
+            known is None
+            or known.label != card.label
+            or card.rank_height <= 1.1 * known.latest.rank_height + 1
+        ):
+            return card
+        others = (c for c in self._cards() if c is not known)
+        beside = min(others, key=lambda c: _distance(c.box, known.box), default=known)
+        return known.latest if known.height >= 0.9 * beside.height else card
+
+    def _as_seated(self, card: DetectedCard, still_there: StillThere | None) -> DetectedCard:
         """The same card, or if it lies in my box but is another player's, as one of his, and the other way round
-        if it is one of mine or of the dealer that lies outside."""
+        if it is one of mine or of the dealer that lies outside. What is read where a known card lies is that card."""
+        known = self._known_there(card, still_there)
+        if known is not None:
+            return replace(card, zone=known.zone, small=known.latest.small)
         if (
             card.zone is Zone.PLAYER
             and self._is_anothers(card, card.label)
@@ -1673,7 +1707,8 @@ class Tracker:
                 if before.pictures == 1 and before.lately.total.get(card.label, 0.0) >= self._ask_below:
                     reading.flown = before.flown + 1
             self._readings.append(reading)
-        self._readings = [r for r in self._readings if r.missed <= 1]
+        # Where a card has gone on from, what is read next is another one.
+        self._readings = [r for r in self._readings if r.missed <= 1 and not r.followed]
         self._hand_on_flights(out_of_nowhere, t)
         self._follow_off_the_table(out_of_nowhere, t, still_there, alike)
 
@@ -1800,7 +1835,7 @@ class Tracker:
         The nearest go together first, so that what a flying card leaves behind goes with it and not with an equal
         one that turns up further off.
         """
-        left = [r for r in self._readings if r.missed and not r.followed]
+        left = [r for r in self._readings if r.missed]
         pairs = sorted(
             (_distance(reading.latest.box, card.box), n, m)
             for n, card in enumerate(cards)
@@ -1891,7 +1926,7 @@ class Tracker:
         """Does a card lie over this one?"""
         # One that was not found just this once lies there all the same.
         missed = [c.latest for c in self._cards() if c.hidden == 1]
-        missed += [r.latest for r in self._readings if r.missed == 1 and not r.followed]
+        missed += [r.latest for r in self._readings if r.missed == 1]
         return any(d.zone is place.zone and self._lies_on(d.box, place.box) for d in (*picture, *missed))
 
     @staticmethod
@@ -3205,6 +3240,16 @@ def _pairs[A, B](some: Sequence[A], others: Sequence[B], fit: Callable[[A, B], b
     for m in sorted(range(len(others)), key=lambda m: not (m < len(some) and go_together[m][m])):
         finds_one(m, set())
     return partner
+
+
+def _contains(box: Rect, part: Rect) -> bool:
+    """Is the one within the other, give or take two pixels?"""
+    return (
+        box.x <= part.x + 2
+        and box.y <= part.y + 2
+        and part.right <= box.right + 2
+        and part.bottom <= box.bottom + 2
+    )
 
 
 def _is_in(card: DetectedCard, cards: Iterable[DetectedCard]) -> bool:

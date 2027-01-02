@@ -38,6 +38,9 @@ LEAST_CHANCE = 0.45
 _INDEX_BONUS = 0.3
 #: The same for a whole symbol, compared with a part of it that looks like a rank, too.
 _WHOLE_BONUS = 0.02
+#: A row of pixels is blank if nothing in it is darker than this share of the paper. The next card throws its shadow
+#: on the edge of some.
+_BLANK = 0.7
 #: Of smaller symbols, in pixels, nobody can say whether they are suits.
 _LEAST_SUIT = 8
 #: How wide a rank can be, compared with its height. What is wider is a rank together with something else.
@@ -87,6 +90,8 @@ class _Shape:
     patch: np.ndarray
     #: How likely it is each of the ranks, in the order of ``FACE_LABELS``.
     chances: np.ndarray
+    #: Its height, or only that of the upper part if blank paper goes right across it. See ``_rows_of_first_part``.
+    rows: int
     #: The next card hides a part of it, and that was filled in for the reading.
     made_whole: bool
     #: Beside it there is something solid that is no rank.
@@ -257,7 +262,7 @@ class Recogniser:
         if not shapes:
             return []
         symbols, chances = [shape.symbol for shape in shapes], np.stack([shape.chances for shape in shapes])
-        chosen = _clearest(symbols, chances.max(axis=1))
+        chosen = _clearest(shapes, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _without_pictures(symbols, chosen)
         beside_suits = [shape.symbol.box for shape in shapes if shape.with_suit]
@@ -278,7 +283,14 @@ class Recogniser:
         patches, chances = self._read(dark, [(s.box, s.paper) for s in symbols])
         tens, with_suit = self._covered_tens(dark, symbols, patches, chances), self._with_suit(dark, symbols)
         return [
-            _Shape(symbol, patches[n], chances[n], made_whole=n in tens, with_suit=n in with_suit)
+            _Shape(
+                symbol,
+                patches[n],
+                chances[n],
+                rows=_rows_of_first_part(dark, symbol),
+                made_whole=n in tens,
+                with_suit=n in with_suit,
+            )
             for n, symbol in enumerate(symbols)
         ]
 
@@ -417,22 +429,34 @@ def _lies_on(card: Rect, other: Rect) -> bool:
     return after and card.x < other.right and card.y < other.bottom and other.y < card.bottom
 
 
-def _clearest(symbols: list[Corner], clearness: np.ndarray) -> list[int]:
+def _rows_of_first_part(dark: np.ndarray, symbol: Corner) -> int:
+    """How many rows of pixels a symbol has until blank paper goes right across it, with more ink below.
+
+    All of them, if it is a single piece. Its edges may be blurred, though.
+    """
+    box = symbol.box
+    ink = np.flatnonzero(dark[box.y : box.bottom, box.x : box.right].min(axis=1) < _BLANK * symbol.paper)
+    ends = ink[:-1][np.diff(ink) > 1]
+    return int(ends[0]) + 1 if len(ends) else box.h
+
+
+def _clearest(shapes: list[_Shape], clearness: np.ndarray) -> list[int]:
     """The finds that look most like a rank, one for each place and card corner."""
     kept: list[int] = []
     for n in np.argsort(-clearness, kind="stable"):
         if clearness[n] < LEAST_CHANCE:
             break
-        rivals = [k for k in kept if _same_card(symbols[n], symbols[k])]
+        rivals = [k for k in kept if _same_card(shapes[n].symbol, shapes[k].symbol)]
         if not rivals:
             kept.append(int(n))
-        elif all(clearness[n] + _bonus(symbols[n], symbols[k]) > clearness[k] for k in rivals):
+        elif all(clearness[n] + _bonus(shapes[n], shapes[k]) > clearness[k] for k in rivals):
             kept = [k for k in kept if k not in rivals] + [int(n)]
     return kept
 
 
-def _bonus(symbol: Corner, rival: Corner) -> float:
-    """How much less clear ``symbol`` may be than ``rival``, which belongs to the same card, and still win."""
+def _bonus(shape: _Shape, other: _Shape) -> float:
+    """How much less clear ``shape`` may be than ``other``, which belongs to the same card, and still win."""
+    symbol, rival = shape.symbol, other.symbol
     a, b = symbol.box, rival.box
     if _frames(symbol, rival) or _frames(rival, symbol):
         return 1.0 if _frames(rival, symbol) else -1.0
@@ -440,8 +464,19 @@ def _bonus(symbol: Corner, rival: Corner) -> float:
         # Two symbols. Court cards often show their letter a second time in the middle, on the same paper.
         first = a.x + a.y < b.x + b.y and a.x > rival.face.x and a.y >= rival.face.y
         return _INDEX_BONUS if first else 0.0
-    # One is a part of the other. The upper half of a 3 can look like a Q.
-    return _WHOLE_BONUS if 1.2 * b.h < a.h <= 3 * b.h else 0.0
+    # One is a part of the other. The upper half of a 3 can look like a Q. But a rank joined with its suit by a shadow
+    # is no better than the rank by itself.
+    larger, smaller = (shape, other) if a.h > b.h else (other, shape)
+    if not 1.2 * smaller.symbol.box.h < larger.symbol.box.h <= 3 * smaller.symbol.box.h:
+        return 0.0
+    whole = smaller if _is_first_of_two(smaller, larger) else larger
+    return _WHOLE_BONUS if shape is whole else 0.0
+
+
+def _is_first_of_two(part: _Shape, shape: _Shape) -> bool:
+    """Does blank paper go right across the larger one where the smaller one ends?"""
+    box = shape.symbol.box
+    return shape.rows < box.h and abs(box.y + shape.rows - part.symbol.box.bottom) <= 1
 
 
 def _frames(outer: Corner, inner: Corner) -> bool:

@@ -242,6 +242,28 @@ def test_a_card_on_its_side_is_read_wherever_my_box_ends(seed, policy, zoom):
     assert len(read) >= 2
 
 
+@pytest.mark.parametrize("light", [1.0, 0.75, 0.51])
+def test_a_rank_ends_where_blank_paper_goes_right_across(light):
+    """The next card throws its shadow on the right edge of a 7 and of the suit below it. When a dialog darkened the
+    page, that joined the two. Then the 7 looked as high as one of mine, and it was counted once more."""
+    scene = scene_of(22, g.basic_strategy, seats=3)
+    sevens = 0
+    for t in moments(scene, 45, step=1.5):
+        if t > 34:
+            frame = (scene.frame(t) * light + 0.5).astype(np.uint8)
+            seen = reader_of(scene).observe(frame, t).cards
+            for card in scene.cards_at(t):
+                if card.zone is Zone.OTHER and card.resting and card.flat and card.clear > 0.9:
+                    x, y, _, high = card.rank
+                    near = [
+                        c for c in seen if abs(c.box.x - x) < 0.2 * high and abs(c.box.y - y) < 0.2 * high
+                    ]
+                    assert [c.label for c in near] == [card.label]
+                    assert near[0].box.h == pytest.approx(high, rel=0.15)
+                    sevens += card.label == "7" and card.clear < 1
+    assert sevens > 5
+
+
 def test_upright_cards_are_never_taken_for_cards_on_their_side():
     scene = scene_of(4, g.basic_strategy, seats=3, rounds=30)
     reader = reader_of(scene)

@@ -2332,6 +2332,166 @@ def test_my_covered_cards_stay_mine_where_other_players_have_small_ones():
     assert table.look([*mine, *rest], 10) == []
 
 
+@pytest.mark.parametrize("which", range(5))
+@pytest.mark.parametrize("gone", [0, 3], ids=["", "after a gap"])
+@pytest.mark.parametrize("misread", [False, True], ids=["", "misread"])
+@pytest.mark.parametrize(
+    "grown",
+    [(0, 0, 0, 0.65), (-0.1, -0.1, -0.1, 0.65), (0, 0, 0.2, 0.4), (0.1, 0.25, 0.1, 0), (0, 0.4, 0, 0)],
+    ids=[
+        "its suit",
+        "its suit, blurred",
+        "the pointer below it",
+        "the pointer above it",
+        "the pointer on top",
+    ],
+)
+def test_a_rank_that_is_joined_with_something_is_still_the_same_card(grown, misread, gone, which):
+    """The next card's shadow can join a rank with its suit, and so can the mouse pointer. A small card of another player
+    then looked as high as mine. So it was counted once more, or as the other rank that it looked like."""
+    table = Table()
+    cards = [
+        card("6p@420,400"),
+        card("10p@500,400"),
+        card("9d@500,100"),
+        card("5p@100,400~"),
+        card("8p@120,400~"),
+    ]
+    table.look(cards, 15)
+    box = cards[which].box
+    left, up, right, down = (share * box.h for share in grown)
+    larger = Rect(
+        round(box.x - left), round(box.y - up), round(box.w + left + right), round(box.h + up + down)
+    )
+    label = "4" if misread else cards[which].label
+    joined = replace(cards[which], box=larger, label=label, candidates=((label, 0.98), ("Q", 0.02)))
+    for _ in range(2):
+        assert table.look([c for c in cards if c is not cards[which]], gone) == []
+        assert table.look([joined if c is cards[which] else c for c in cards], 15) == []
+        assert table.look(cards, 15) == []
+
+
+def test_a_rank_that_is_joined_with_its_suit_as_the_table_turns_dark_is_still_the_same_card():
+    """Behind a dialog, no card looks as it did. But this one was there in the last picture."""
+    table = Table(still_there=lambda place: False)
+    rest = [card("6p@420,400"), card("9d@500,100"), card("8p@120,400~")]
+    table.look([*rest, card("5p@100,400~")], 15)
+    assert table.look([*rest, replace(card("5p@100,400~"), box=Rect(100, 400, 10, 23))], 15) == []
+
+
+@pytest.mark.parametrize("reads", ["7", "3"])
+@pytest.mark.parametrize("wide", [80, 45], ids=["as wide as before", "narrower"])
+@pytest.mark.parametrize("cut", [0, 7], ids=["the lower part", "the upper part"])
+def test_my_card_of_which_something_covers_a_part_is_not_another_players(cut, wide, reads):
+    """What is left of its rank is as high as the ranks of his small cards, and may look like another one."""
+    table = Table()
+    cards = [
+        card("6p@420,400"),
+        card("7p@500,400"),
+        card("9d@500,100"),
+        card("5p@100,400~"),
+        card("8p@120,400~"),
+    ]
+    table.look(cards, 15)
+    left = replace(
+        card(f"{reads}p@500,400"), box=Rect(500, 400 + cut, 14, 13), face=Rect(496, 396 + cut, wide, 105)
+    )
+    for _ in range(2):
+        assert table.look([cards[0], left, *cards[2:]], 15) == []
+        assert table.look(cards, 15) == []
+
+
+@pytest.mark.parametrize("steps", [[], [0.3, 0.6, 0.85]], ids=["at once", "step by step"])
+@pytest.mark.parametrize(
+    "theirs", ["5p@300,400~ 2p@320,400~", "5o@900,400 2o@920,400"], ids=["small", "beside my box"]
+)
+def test_my_split_hand_may_come_to_lie_where_another_players_cards_were_taken_away(theirs, steps):
+    table = Partly()
+    rest = "9d@500,100 4p@200,300~ 6p@220,300~"
+    table.show(f"8p@500,400 8p@520,400 {rest} {theirs}", pictures=15)
+    table.show(f"8p@500,400 8p@520,400 {rest}", pictures=10)
+    there, zone = (300, "p") if "~" in theirs else (900, "o")
+    for way in steps:
+        x = round(500 + way * (there - 500))
+        table.show(f"8{'p' if x < 800 else 'o'}@{x},400 8p@520,400 {rest}")
+    table.show(f"8{zone}@{there},400 8p@520,400 {rest}", pictures=15)
+    table.show(f"8{zone}@{there},400 Jp@540,400 8p@520,400 {rest}", pictures=15)
+    table.show(f"8{zone}@{there},400 K{zone}@{there + 20},400 Jp@540,400 8p@520,400 {rest}", pictures=15)
+    mine = sorted(label for label, zone in on_the_table(table.events) if zone is Zone.PLAYER)
+    others = sorted(label for label, zone in on_the_table(table.events) if zone is Zone.OTHER)
+    assert (mine, others) == (["8", "8", "J", "K"], ["2", "4", "5", "6"])
+
+
+def test_a_rank_that_was_misread_while_its_tail_was_covered_is_corrected():
+    table = Table()
+    rest = [card("6p@420,400"), card("9d@500,100")]
+    misread = replace(card("10p@500,400"), confidence=0.9, candidates=(("10", 0.9), ("Q", 0.1)))
+    table.look([*rest, misread], 15)
+    seen = table.look([*rest, replace(card("Qp@500,400"), box=Rect(500, 400, 14, 25))], 30)
+    assert [e.label for e in seen if isinstance(e, CardRelabelled)] == ["Q"]
+
+
+def test_cards_that_grow_step_by_step_are_measured_again():
+    """Another player's next card is as large as mine were at first. It is still not mine."""
+    table = Table()
+    places = {"6p": (420, 20), "10p": (500, 20), "9d": (500, 20), "5p": (100, 14), "8p": (120, 14)}
+
+    def drawn(share: float) -> list[SeenCard]:
+        cards = []
+        for text, (x, high) in places.items():
+            one = card(f"{text}@{x},{100 if text == '9d' else 400}{'~' if high == 14 else ''}")
+            cards.append(replace(one, box=Rect(one.box.x, one.box.y, one.box.w, round(share * high))))
+        return cards
+
+    table.look(drawn(1), 15)
+    for n in range(16):
+        table.look(drawn(1 + 0.03 * n), 5)
+    places["3p"] = (140, 14)
+    table.look(drawn(1.45), 15)
+    assert on_the_table(table.events)[-1] == ("3", Zone.OTHER)
+
+
+def test_the_upper_one_of_two_cards_at_one_place_is_known_by_its_rank():
+    """The next small card has come to lie on the last one. Then the mouse pointer joins its rank with its suit."""
+    table = Partly()
+    rest, under = "6p@420,400 9d@500,100 ", "5p@100,400~ 8p@118,400~ 3p@136,400~"
+    table.show(rest + under, pictures=15)
+    table.show(rest + "7p@137,400~", under=under, pictures=15)
+    assert labels(table.events)[-1] == "7"
+    joined = replace(card("7p@137,400~"), box=Rect(137, 400, 10, 23))
+    assert table.look([card("6p@420,400"), card("9d@500,100"), joined], 15) == []
+
+
+def test_a_card_of_the_last_round_stays_what_it_was_when_something_joins_its_rank():
+    """I have my next cards, and another player's old ones still lie there."""
+    table = Table()
+    old = [card("5p@100,400~"), card("8p@120,400~")]
+    table.look([card("6p@420,400"), card("10p@500,400"), card("9d@500,100"), *old], 15)
+    table.look(old, 45)
+    new = [card("3p@420,400"), card("Kd@500,100"), card("2p@500,400")]
+    for n in range(3):
+        table.look([*new[: n + 1], *old], 10)
+    assert table.tracker._leftovers
+    joined = replace(old[1], box=Rect(120, 400, 10, 23))
+    assert table.look([*new, old[0], joined], 15) == []
+
+
+@pytest.mark.parametrize("theirs", ["", "5p@100,400~ 8p@120,400~"], ids=["alone", "others have small cards"])
+@pytest.mark.parametrize("covered", ["the upper part", "the lower part"])
+def test_my_card_whose_rank_is_cut_short_at_first_is_counted_once(theirs, covered):
+    """Cut short, it looks like a small card of another player. When all of it shows, it is mine, and not another one."""
+    table = Table()
+    rest = [card("6p@420,400"), card("9d@500,100"), *(card(c) for c in theirs.split())]
+    table.look(rest, 15)
+    mine = card("7p@500,400")
+    x, y, w, h = mine.box.x, mine.box.y, mine.box.w, mine.box.h
+    cut = Rect(x, y + (6 if covered == "the upper part" else 0), w, h - 6)
+    table.look([*rest, replace(mine, box=cut)], 15)
+    table.look([*rest, mine], 15)
+    assert sorted(label for label, _ in on_the_table(table.events)) == sorted(c.label for c in [*rest, mine])
+    assert my_hands(table) == [["6", "7"]]
+
+
 def test_split_hands_that_are_drawn_smaller_stay_mine():
     """A table may draw the hands of a split smaller. A card that was half covered until then, and so seemed
     narrow, must not keep the height that its rank had before: beside it, the others would look like the small cards
@@ -3461,6 +3621,20 @@ def test_a_card_that_is_pushed_aside_right_after_it_landed_does_not_start_over(n
     assert len(labels(table.events)) == 7
 
 
+def test_what_was_read_where_a_card_lands_says_nothing_about_it_if_that_card_has_gone_on():
+    """The pictures come slowly. The third ace was seen only once where it landed. In the next picture the three had
+    made room for the 5, which came to lie at that place. The card after that covers the 5 half a second later."""
+    table = Table(every=0.134)
+    table.show(f"{ROUND} Ao@300,300 Ao@321,300", pictures=10)
+    for ace in ("406,265", "342,300"):
+        table.show(f"{ROUND} Ao@300,300 Ao@321,300 Ao@{ace}")
+    for five in ("353,295", "343,300", "343,300"):
+        table.show(f"{ROUND} Ao@279,300 Ao@300,300 Ao@321,300 5o@{five}")
+    table.show(f"{ROUND} 5o@327,300 2o@448,240")
+    table.show(f"{ROUND} 2o@343,300", pictures=10)
+    assert labels(table.events)[-3:] == ["A", "5", "2"]
+
+
 def test_a_card_that_flies_in_does_not_make_a_hand_seem_to_have_moved():
     """Only the last card of my three, nine and three can still be read when another nine is about to land beside it. For
     one picture the two lie as far apart as the first three and the nine did."""
@@ -4040,6 +4214,38 @@ def test_my_card_outside_my_box_is_mine_at_a_table_where_others_have_smaller_one
     table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~")
     table.seconds(1, "8p@500,400 8p@520,400 9d@500,100 5p@300,400~ 3o@900,400")
     assert counted(table.events)["3"] == "player"
+
+
+@pytest.mark.parametrize("reads", ["4", "3"])
+@pytest.mark.parametrize(
+    "top, high", [(0, 0.65), (0.35, 0.65), (0, 1.7)], ids=["upper part", "lower part", "joined"]
+)
+@pytest.mark.parametrize(
+    "place", ["4o@900,400", "4o@690,100", "4o@900,400~"], ids=["mine", "dealers", "others"]
+)
+def test_a_card_beside_a_box_is_counted_once_however_high_its_rank_looks(place, top, high, reads):
+    """Something covers a part of its rank for a moment, or the mouse pointer joins it with the suit."""
+    table = Table()
+    rest = "6p@420,400 7p@440,400 9d@500,100 10d@600,100 5p@100,400~ 8p@120,400~"
+    table.show(rest, pictures=15)
+    table.show(f"{rest} {place}", pictures=15)
+    there = [card(c) for c in rest.split()]
+    now = card(place.replace("4", reads, 1))
+    looks = replace(
+        now, box=Rect(now.box.x, now.box.y + round(top * now.box.h), now.box.w, round(high * now.box.h))
+    )
+    assert table.look([*there, looks], 15) == []
+    assert table.look([*there, card(place)], 15) == []
+
+
+def test_a_card_beside_my_box_is_not_counted_again_when_it_turns_out_to_be_mine():
+    """Only now has another player shown how small his cards are. So no card as large as mine can be one of his."""
+    table = Table()
+    mine = "8p@500,400 8p@520,400 9d@500,100 3o@900,400"
+    table.show(mine, pictures=15)
+    table.show(f"{mine} 5p@300,400~ 6p@320,400~", pictures=15)
+    table.show(f"{mine} 5p@300,400~ 6p@320,400~ 7o@920,400", pictures=15)
+    assert sorted(labels(table.events)) == ["3", "5", "6", "7", "8", "8", "9"]
 
 
 def test_my_hands_moving_out_of_my_box_are_the_same_cards():

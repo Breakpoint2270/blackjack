@@ -394,6 +394,22 @@ cards, because near zero the difference comes from which cards are left, not fro
   the same.
 * **A card does not change its mind under a window.** If a known card reads as another rank for good, the app corrects
   it. Not while something covers most of the table: then what reads differently may be a card of the next round already.
+* **A rank ends where blank paper goes right across.** Every card throws a light shadow on the one below it. When a dialog
+  darkened the page, that shadow joined a 7 with the suit below it. The 7 of another player then looked as high as one of
+  yours, and was counted once more. So if a rank is found both with and without what is below it, and there is blank paper
+  in between, it is taken without. At 60 darkened copies of your trainer's table, 20 of 2,254 cards looked too high
+  before, and none does now.
+* **What is read right where a known card lies is that card.** Whose a card is was told by the size of its rank alone.
+  But the mouse pointer can join a rank with its suit, and something can cover a part of it. Then a small card of
+  another player looked as large as yours, or yours as small as his. The same happened to cards beside the boxes that
+  you drew, such as the dealer's fourth one. The card was counted once more, or as the other rank that it looked like
+  for that moment. Now it stays the card that it was, if it was there in the last picture or a part of it can still be
+  seen. Otherwise it has been taken away, and your split hand may lie there now. A rank that is half covered when it is
+  first seen looks larger later, too. Then the card beside it tells which of the two sizes is the right one.
+* **A place starts afresh when its card has moved on.** At a quick table every hit lands where the one before it lay a
+  moment ago, as the hand moves over for it. What had been read there counted against the new card, so that one had to
+  be seen in three pictures. When the pictures came slowly, a 5 of another player was covered before that, and so it was
+  missed. Now only what is read there since then counts.
 * **A "card" of another size is asked about.** All ranks on one side of a table are about equally high. If one is less
   than 0.7 or more than 1.45 times as high as the last ones there, it counts, but the app asks. That is how a number on
   a badge, cut off by the edge of another window, was found out.

@@ -265,6 +265,22 @@ def test_it_looks_for_cards_on_their_side_only_where_one_of_mine_can_lie(searche
     assert sum(len(each) > 1 for each in something_new) < 0.3 * len(something_new)
 
 
+def test_it_hardly_looks_for_them_among_the_cards_of_the_dealer_and_of_other_players(searches):
+    """At the trainer's table these push a hand together when it gets its fifth card. So there is a lot of paper then on
+    which nothing can be read, next to my box or in it. But no card lies on its side there."""
+    parts, _ = searches(4_000_102, 3, True, 1512)
+    something_new = [each for each in parts if each]
+    assert len(something_new) > 150
+    assert sum(len(each) > 1 for each in something_new) < 0.06 * len(something_new)
+
+
+def test_a_card_on_its_side_is_read_although_something_on_it_looks_like_an_upright_one():
+    """It flies in here, and does not lie on a card of mine yet. As it stands, its 5 reads as a 10."""
+    zones, _, frame = next(m for m in moments_of(66, 1, True, 1104, step=0.07) if m[1] > 14.41)
+    found = Recogniser(zones, built_in()).observe(frame, 0.0).cards
+    assert [(c.label, c.box) for c in found if c.turned] == [("5", Rect(747, 338, 45, 37))]
+
+
 @pytest.mark.parametrize("game", [GAMES[0], GAMES[1], GAMES[3]])
 def test_corners_are_found_piece_by_piece_as_in_the_whole_picture(game):
     reader, seen, prints = None, 0, set()

@@ -29,6 +29,7 @@ from .corners import Corner, find_corners
 from .familiar import Familiar, Find, Read, same_place
 from .patches import cut_patches
 from .symbols import darkness_image
+from .tens import made_whole
 
 #: Finds that are less likely a rank than this are left out.
 LEAST_CHANCE = 0.45
@@ -52,6 +53,7 @@ _TURNED = {"6": "9", "9": "6"}
 #: A card that is read with this chance shows how the others are printed. Below the other one it is worth to look for
 #: something at the same place that suits this table better.
 _CERTAIN, _DOUBTFUL = 0.97, 0.9
+_TEN = FACE_LABELS.index("10")
 #: A card that lies on its side is at least so much wider than high.
 _ON_ITS_SIDE = 1.15
 #: Next to an upright card it is this long and this high, as shares of how high that one is, and its rank is this
@@ -107,7 +109,7 @@ class Recogniser:
 
         found = self._first_look(frame, dark, read)
         for find in found:
-            if find.symbol.sure and find.chance >= _CERTAIN:
+            if find.symbol.sure and find.chance >= _CERTAIN and not find.made_whole:
                 self._familiar.learn(dark, find)
         found = [
             replace(find, chances=find.chances * self._familiar.plausible(find.symbol.box.h))
@@ -202,11 +204,34 @@ class Recogniser:
         if not symbols:
             return []
         patches, chances = read([(s.box, s.paper) for s in symbols])
+        tens = self._covered_tens(dark, symbols, patches, chances)
         chosen = _clearest(symbols, chances.max(axis=1))
         chosen = _without_second_index(symbols, chosen, chances.argmax(axis=1))
         chosen = _without_pictures(symbols, chosen)
         chosen = _with_neighbours(symbols, chosen, self._with_suit(dark, symbols, chosen))
-        return [Find(symbols[n], patches[n], chances[n]) for n in chosen]
+        return [Find(symbols[n], patches[n], chances[n], made_whole=n in tens) for n in chosen]
+
+    def _covered_tens(
+        self, dark: np.ndarray, symbols: list[Corner], patches: np.ndarray, chances: np.ndarray
+    ) -> set[int]:
+        """Reads each symbol that looks like no rank once more, if it may be a 10 with the next card on its 0.
+
+        Changes the patches and chances of those that are, and tells which ones. A K that looks like one is left alone:
+        the covered arms of some would make a 0, too.
+        """
+        found = set()
+        for n in np.flatnonzero(chances.max(axis=1) < LEAST_CHANCE):
+            symbol = symbols[n]
+            for edge in {s.face.x for s in symbols if symbol.sure and _cuts_off(s, symbol)}:
+                picture, places = made_whole(dark, symbol.box, edge, symbol.paper)
+                if not places:
+                    continue
+                as_tens, likely = self._read(picture, [(place, symbol.paper) for place in places])
+                best = likely[:, _TEN].argmax()
+                if likely[best, _TEN] >= max(_DOUBTFUL, chances[n, _TEN]):
+                    patches[n], chances[n] = as_tens[best], likely[best]
+                    found.add(int(n))
+        return found
 
     def _read(self, dark: np.ndarray, symbols: list[tuple[Rect, float]]) -> tuple[np.ndarray, np.ndarray]:
         """The patch of each symbol, and how likely it shows each of the ranks, in the order of ``FACE_LABELS``.
@@ -388,6 +413,8 @@ def _without_repeats(finds: list[Find]) -> list[Find]:
         if not (same or turned) or not (b.right <= face.right and b.bottom <= face.bottom):
             return False
         in_the_corner = abs(other.y - face.y) <= _FLUSH and face.right - b.right <= a.x - face.x + 4
+        if card.symbol.supposed and not find.symbol.supposed:
+            in_the_corner &= other.right <= face.right + _FLUSH  # or it is a card that lies on it
         further_down = b.y >= a.bottom and abs(other.x - face.x) <= 1 and other.bottom <= face.bottom + 1
         # The lower corner is the upper one turned upside down.
         at_the_end = abs((face.bottom - b.bottom) - (a.y - face.y)) <= 2 + 0.1 * a.h
@@ -484,6 +511,18 @@ def _same_symbol(a: Rect, b: Rect) -> bool:
     slack = 2 + 0.1 * a.h
     sides = (a.x - b.x, a.y - b.y, a.right - b.right, a.bottom - b.bottom)
     return all(abs(side) <= slack for side in sides)
+
+
+def _cuts_off(card: Corner, rank: Corner) -> bool:
+    """Is this a card whose left edge goes through the other symbol, so that only a part of that can be seen?"""
+    slack = 2 + 0.1 * rank.box.h  # its corner is round
+    return (
+        card.sure
+        and -slack <= card.face.x - rank.box.right <= 3
+        and card.face.y <= rank.box.y + 2
+        and card.face.bottom >= rank.box.bottom
+        and 0.67 <= card.box.h / rank.box.h <= 1.5
+    )
 
 
 def _covers(card: Corner, strip: Corner) -> bool:

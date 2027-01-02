@@ -234,9 +234,10 @@ chip over a card, and digits that are not cards (chips, totals, bets, banners).
 
 Each picture gets two looks. The first knows nothing of the table (`corners.py`, `symbols.py`, `recogniser.py`).
 Cards that it reads beyond doubt show how the ranks of this table are printed, and the second look searches for more
-of the same print (`familiar.py`), but only where something shows around the corner. `CardReader` (`reader.py`) lets both work on pictures of any size: a high one is
-read in a copy that is a whole number of times smaller, never lower than 720 pixels and never so small that ranks
-have fewer than 11.
+of the same print (`familiar.py`), but only where something shows around the corner. Where the next card cuts off a
+symbol that looks like no rank, it is tried as a 10 whose 0 is partly covered (`tens.py`). `CardReader` (`reader.py`)
+lets both looks work on pictures of any size: a high one is read in a copy that is a whole number of times smaller,
+never lower than 720 pixels and never so small that ranks have fewer than 11.
 
 **Tracking.** A physical card produces exactly one `CardSeen`. It must hold through: slide-in and flip
 animations, hands that re-centre when a card is added, pairs that separate, brief occlusion, flicker,

@@ -138,6 +138,8 @@ class Find:
     chances: np.ndarray
     #: How well it fits what is known about this table. It decides between two finds at one place.
     score: float = 0.0
+    #: The next card hides a part of it, and that was filled in for the reading.
+    made_whole: bool = False
 
     @property
     def label(self) -> str:
@@ -310,7 +312,7 @@ class Familiar:
             sure = max(float(chances[n, odds[n].argmax()]), asked[n][1])
             wide, high = self._card
             face = Rect(x, y, max(wide, box.right - x + 1), max(high, box.bottom - y + 1))
-            corner = Corner(box, face, paper, True)
+            corner = Corner(box, face, paper, sure=True, supposed=True)
             return Find(corner, patches[n], rivals / rivals.sum() * sure, float(odds[n].max()))
         return None
 

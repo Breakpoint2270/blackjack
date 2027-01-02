@@ -44,10 +44,17 @@ class Felt:
     def art(self, height: float = 120) -> CardArt:
         return self._art.setdefault(height, CardArt(self._style, height, 1))
 
-    def card(self, text: str, x: int, y: int, height: float = 120, *, dim: float = 0.0) -> Felt:
+    def card(
+        self, text: str, x: int, y: int, height: float = 120, *, dim: float = 0.0, shadow: float = 0.0
+    ) -> Felt:
         """``text`` is rank and suit, such as "10h". Returns the table, so that calls can be chained."""
         art, p = self.art(height), self._painter()
         box = QRectF(x, y, art.width, art.height)
+        if shadow:  # of a card without a border, nothing else can be seen on another one
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, round(255 * shadow / 5)))
+            for reach in range(1, 6):
+                p.drawRoundedRect(box.adjusted(-reach, -reach, reach, reach), 2 * reach, 2 * reach)
         image = art.face(Card(text[:-1], text[-1])).image
         p.drawImage(box, image, QRectF(image.rect()))
         if dim:

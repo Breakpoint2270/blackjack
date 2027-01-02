@@ -250,6 +250,14 @@ cards, because near zero the difference comes from which cards are left, not fro
   taken for a card.
 * **What a banner leaves of a card is no new card.** The foot of a crown and half a diamond below a banner were read as a
   7. If that place looks as it did when the card could still be read, and nothing was read there then, it is left out.
+* **A 10 that lies partly under the next card is made whole.** In the hands of other players the next card can hide a
+  part of the 0, and what is left looks like no rank. At the copy of your trainer's table it hides a quarter of the 10.
+  Of 76 such tens none could be read at first sight. But a 0 is the same on both sides of its middle, so as long as that
+  can be seen, the app knows what the hidden part looks like, and adds it. Then it read 35 of 35. It does so only where
+  what can be seen looks like no rank, because half a K that is made whole in this way looks like a 10, too.
+* **Two equal cards in a row are two cards.** Some cards show their rank in both upper corners, and the second one must
+  not count as another card. Of two 9s in a tight hand the second one was left out for that reason, although all of it
+  could be seen. Its own white tells the two apart: that of a card that lies on another one goes on beyond its end.
 * **The white of a card has an end.** A table can be so pale that it passes for paper, and there a black disc with the
   total 20 was read as a doubtful Q. The white of a real card ended somewhere in all of 27,946 readings at 300 tables. So
   a doubtful rank on white that has no end is left out.

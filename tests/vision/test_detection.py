@@ -1,14 +1,24 @@
 """One hand-laid table for each trap: things that look like cards and are none, and cards that hardly look it."""
 
+from dataclasses import fields
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
 from blackjack_coach.interfaces import FACE_LABELS, Zone
+from blackjack_coach.vision.mock.game import Card
+from blackjack_coach.vision.mock.looks import CardStyle, themed_look
 
 from .felt import WHITE, Felt
 
 RANKS = list(FACE_LABELS)
+#: How the trainer prints the cards of the other players. The 1 and the 0 of its 10 touch.
+TRAINERS = {
+    f.name: getattr(themed_look("trainer").others_card, f.name)
+    for f in fields(CardStyle)
+    if f.name != "height"
+}
 
 
 @pytest.fixture(autouse=True, params=[False, True], ids=["at first sight", "print known"])
@@ -145,6 +155,46 @@ def test_ranks_as_broad_as_the_strip_in_a_fan_that_rises():
     for n, rank in enumerate(("9h", "5c", "Ah", "7d", "Qh")):
         table.card(rank, 200 + 31 * n, 300 - 7 * n, 84)
     assert table.labels() == ["9", "5", "A", "7", "Q"]
+
+
+def partly_under_the_next(rank: str, share: float, style: dict, height: int, second: str = "4") -> list[str]:
+    """What is seen of two cards, if the second one leaves this share of the first one's rank free."""
+    table = Felt(**style)
+    print_ = table.art(height).face(Card(rank, "s")).rank
+    table.card(rank + "s", 200, 400, height, shadow=0.4)
+    beside = 200 + round(print_.x() + share * print_.width())
+    return table.card(second + "c", beside, 400, height, shadow=0.4).labels()
+
+
+@pytest.mark.parametrize("share", [0.75, 0.8, 0.85, 0.9])
+@pytest.mark.parametrize(
+    "style",
+    [TRAINERS, {}, {"font": "DejaVu Serif"}, {"font": "Liberation Sans", "weight": 400}],
+    ids=["trainer", "classic", "serif", "thin"],
+)
+def test_a_ten_whose_0_is_partly_under_the_next_card(style, share):
+    """At the trainer's table, three quarters can be seen if it is the first card of another player. With less than
+    that, the middle of the 0 may be hidden."""
+    assert partly_under_the_next("10", share, style, 110) == ["10", "4"]
+
+
+@pytest.mark.parametrize("style", [TRAINERS, {}], ids=["trainer", "classic"])
+def test_no_other_rank_looks_like_a_ten_because_it_is_covered(style):
+    for rank in (rank for rank in RANKS if rank != "10"):
+        for share in (0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9):
+            found = partly_under_the_next(rank, share, style, 110)
+            assert "10" not in found and "4" in found, (rank, share, found)
+
+
+@pytest.mark.parametrize("rank", RANKS)
+@pytest.mark.parametrize(
+    ("style", "share"),
+    [(TRAINERS, 0.92), ({}, 1.2), ({"four_corners": True}, 1.2)],
+    ids=["trainer", "classic", "corners"],
+)
+def test_two_equal_cards_in_a_tight_hand(rank, style, share):
+    """The second one is not the first one's index in its other upper corner."""
+    assert partly_under_the_next(rank, share, style, 110, rank) == [rank, rank]
 
 
 # -- Pale, dim, face down. --

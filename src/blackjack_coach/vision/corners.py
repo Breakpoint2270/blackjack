@@ -73,6 +73,8 @@ class Corner:
     beside: Rect | None = None
     #: It is only sure because there is more paper on its right than on its left.
     leaning: bool = False
+    #: How much of the card can be seen was not looked at: the face is that of a whole one.
+    supposed: bool = False
 
     @property
     def endless(self) -> bool:

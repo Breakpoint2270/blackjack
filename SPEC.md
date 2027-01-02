@@ -365,9 +365,10 @@ replayed quickly and repeatably. CLIs that print their numbers and exit non-zero
 `python -m blackjack_coach.vision.evaluate` (accuracy on unseen frames) and
 `python -m blackjack_coach.vision.replay` (whole shoes, zero missed or doubled cards).
 
-**Speed:** about 0.1 s for a 1100×720 frame in which something changed, on one core, and up to 0.2 s for one of
-3300×2160; unchanged frames cost almost nothing. (The first plan was 40 ms. The second look takes the rest, and it is
-worth it: what counts is that advice is there within a second of the card.)
+**Speed,** on one core: a 1100×720 picture in which something changed takes about 50 ms (30 to 66, depending on the
+table), one in ten takes 75 to 150 ms, and the longest 0.3 s. One of 3300×2160 takes about 90 ms, one in ten 0.2 s, and
+the longest 0.7 s. A picture in which nothing moved takes 3 to 12 ms. (The first plan was 40 ms. The second look takes
+the rest, and it is worth it: what counts is that advice is there within a second of the card.)
 
 ## 6. Panel and pad (C)
 

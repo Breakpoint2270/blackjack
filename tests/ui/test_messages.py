@@ -22,6 +22,7 @@ SPEAKERS = (
     "app/eyes",
     "app/rules_check",
     "app/workers",
+    "ui/hotkeys",
     "vision/capture",
     "vision/watcher",
 )

@@ -291,9 +291,10 @@ class TestGlobal:
 
         monkeypatch.setattr(builtins, "__import__", no_pynput)
         assert not global_keys.start()
-        assert "blackjack-coach[hotkeys]" in global_keys.problems[0]
+        assert "README" in global_keys.problems[0], "it has the right command for each system"
+        assert "pip" not in global_keys.problems[0], "under our name there may be a package of somebody else"
 
-    def test_a_system_that_refuses_is_explained(self, global_keys, monkeypatch):
+    def test_a_system_that_refuses_is_explained(self, global_keys, monkeypatch, caplog):
         real_import = builtins.__import__
 
         def refused(name, *args, **kwargs):
@@ -303,14 +304,15 @@ class TestGlobal:
 
         monkeypatch.setattr(builtins, "__import__", refused)
         assert not global_keys.start()
-        assert "refused" in global_keys.problems[0]
+        assert "does not let" in global_keys.problems[0]
         assert "\n" not in global_keys.problems[0], "it has to fit the status line"
+        assert "failed to acquire X connection" in caplog.text, "why it did is in the log"
 
     def test_a_listener_that_dies_after_starting_is_reported(self, pynput, global_keys, qtbot, monkeypatch):
         monkeypatch.setattr(FakeListener, "dies", True)
         with qtbot.waitSignal(global_keys.failed) as failed:
             global_keys.start()
-        assert "refused" in failed.args[0]
+        assert "does not let" in failed.args[0]
         assert not global_keys.running
 
     def test_macos_without_permission_is_explained(self, pynput, global_keys, qtbot, monkeypatch):

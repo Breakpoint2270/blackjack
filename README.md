@@ -575,13 +575,19 @@ cards it missed none and counted none twice. Tiny or blurred ranks are the harde
 from all of these tables, so compare the panel with the table for a round or two, and correct what is wrong.
 
 **With or without dealing animation.** Up to version 1.4 a table without animation that also shows other players had a
-missed card in about every second round. Now 2 of 13,428 cards in 1,200 rounds were missed, and 4 were counted twice.
+missed card in about every second round. Now 91 of 10,488 cards in 960 such rounds were missed, and 9 were counted
+twice. Nearly all of the missed ones belonged to other players at a copy of the trainer's table: there a hand of five
+cards comes from one picture to the next, with half of each number covered. With the animation on, every card is seen
+when it lands, so leave it on.
 
 **If your simulator stutters,** so that a card stands still for a moment on its way, a card can still be counted twice.
 Of 17,244 cards at 540 such tables, 13 were missed and 28 counted twice, so that 518 of the tables had a right count
 after four rounds. In version 1.4 it was wrong at every fourth of them.
 
-**If you split again and again,** a hand of yours pushes the cards of other players aside or covers them. @@SPLITS@@
+**If you split again and again,** a hand of yours pushes the cards of other players aside or covers them. In 240 games at
+a copy of the trainer's table, with a shoe that dealt a pair in almost every round, 231 had a right count after three
+rounds: 6 of 7,674 cards were missed, and 6 counted twice. Seven of the other nine were among the 47 games in which you
+had four hands at once.
 
 **If your computer is slow,** cards of other players can be missed. The app wants to look at the table 15 times a
 second. When it could do so only four times, 11 of 5,212 cards were missed, and none was counted twice.
@@ -649,7 +655,10 @@ app has noted about its own work (in the folder `logs`), and the files about pro
 
 * **Linux** (Ubuntu 24.04 with X11): here it is made and checked.
 * **Windows:** since version 1.5 all tests also run on Windows computers that GitHub lends out for this, with the same
-  parts as Windows 11. @@WINDOWS@@
+  parts as Windows 11. On three of them the app also played in a real window: at the classic practice table, at the copy
+  of the trainer's table with two other players, and with the card pad. It counted every card right, gave the right
+  advice for every decision, and needed less than half a second for it. Of the 9,000 tests, 29 fail there. They ask for
+  hard cases, such as a ten of which only a half can be seen, and with some fonts of Windows the app reads those wrong.
   No such computer has what a real PC may have: letters scaled to 125% or 150%, a second screen, a loudspeaker, or
   **Smart App Control**. If anything goes wrong there, choose **···** → **Report a problem**.
 * **Mac:** manual mode works on GitHub's Macs. Their screen is too small to show a table and the panel side by side, so

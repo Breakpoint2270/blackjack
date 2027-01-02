@@ -259,10 +259,13 @@ the shape of the table, at 0.4 to 2.6 times its size and not turned. And either 
 four parts, spread over at least half of its width and height, or most parts of the table that have print on them look
 right there. A search takes about 0.4 seconds on the recognising thread, and the pictures are thrown away after it. A
 table found elsewhere or in another size is looked at afresh: new calibration, new watcher, a first look, and the
-session sorts out which cards it knows. A table with other print but the same colours is believed to be another one
-only when the known one is nowhere else. `TableLook` is the picture of the table as far as it has been seen without
-cards. The app keeps it in `table.png` in its data folder, written at most once a minute, and starts with it the next
-day. Then nothing else is taken for the table. It is deleted when another table is chosen.
+session sorts out which cards it knows. A table with other print but the same colours is believed to be the same one
+only when the known one is nowhere else. One with other colours is not, even with a round on it: the panel says that
+another table lies there, and nothing is counted until the user chooses it or the known one is back. Only a table that is
+known from another day and has not been seen since the start gives way to it. `TableLook` is the picture of the table as
+far as it has been seen without cards. The app keeps it in `table.png` in its data folder, written at most once a
+minute, and starts with it the next day. Then nothing else is taken for the table. It is deleted when another table is
+chosen.
 
 A card under something that lies
 on the table stays where it was (`laid_over`), and a table that is cleared while cards are hidden is not taken for the

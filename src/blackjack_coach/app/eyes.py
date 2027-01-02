@@ -79,6 +79,11 @@ _FAILED = "Card recognition failed. Details are in the log file."
 _OUT_OF_SIGHT = (
     "The table is out of sight. I am looking for it. If it looks different now, choose it again in the menu."
 )
+_ANOTHER_TABLE = (
+    "Another table lies where yours was, so I am not counting. If it is yours, choose it again in the menu."
+)
+#: Another table has gone when there have been no cards on it for so many seconds. It may be between two rounds.
+_GONE_FOR = 8.0
 #: The boxes are said not to fit when cards have lain for so many seconds where they cannot. Cards that are being
 #: dealt pass through other boxes on their way.
 _WRONG_FOR = 2.0
@@ -418,8 +423,9 @@ class _Watch:
             look = None
         if look is not None:
             looker.watcher.table = TableMemory(look)
-        #: Looks at what can be seen while the table cannot.
+        #: Looks at what can be seen while the table cannot. If that is another table, when there were cards on it last.
         stranger: _Looker | None = None
+        other_game: float | None = None
         table = self._table = _MovingTable(
             self, looker.watcher.table, self._just_chosen, known=look is not None, just_found=self._just_found
         )
@@ -441,7 +447,7 @@ class _Watch:
             for place in covered:
                 taken.picture[place.y : place.bottom, place.x : place.right] = _COVER
             if not table.lost:
-                stranger = None
+                stranger = other_game = None
             elif stranger is None:
                 stranger = self._new_looker(table.is_nowhere_else)
             try:
@@ -458,12 +464,23 @@ class _Watch:
             )
             if stranger is not None:
                 self._album.add(shot)  # of something else, so it is only kept as long as it is the newest
+                if other_game is not None:
+                    if stranger.in_view:
+                        other_game = taken.t
+                    elif taken.t - other_game > _GONE_FOR:
+                        stranger = other_game = None
+                        self.out_of_sight(True)
+                    continue
                 if sighting is None or not (sighting.first_look and sighting.cards):
                     self._doubtful_shuffles(sighting)
                     continue
                 if _partly_there(looker.watcher.known_cards, stranger.watcher.known_cards):
                     self._doubtful_shuffles(sighting)
                     stranger = None  # it is the same table: look afresh until something else shows
+                    continue
+                if table.has_been_seen:  # its cards are in the count, and these are from another shoe
+                    other_game = taken.t
+                    self._trouble("table", _ANOTHER_TABLE)
                     continue
                 looker, stranger = stranger, None
                 table.is_another(looker.watcher.table)
@@ -725,6 +742,11 @@ class _MovingTable:
         self.elsewhere: _Taken | None = None
 
     @property
+    def has_been_seen(self) -> bool:
+        """Since watching began, so that cards of it may have been counted."""
+        return self._just_found or not self._unseen
+
+    @property
     def look(self) -> TableLook | None:
         """What the table looks like, once that is certain."""
         return self._memory.look if self._certain and not (self._unseen and self._just_found) else None
@@ -758,7 +780,10 @@ class _MovingTable:
             self.lost = True
             self._next_tour, self._vain = taken.t, 0
             self._watch.out_of_sight(True)
-        if self.lost and taken.t >= self._next_tour and not waiting and self._known_by_its_print():
+        tour = self.lost and self._next_tour <= min(
+            taken.t, self._next_search
+        )  # the one that has waited longer
+        if tour and not waiting and self._known_by_its_print():
             self._asked, self._next_tour = taken.t, taken.t + _WAITS[0]
             self._watch.look_everywhere()
         elif not self.lost or (taken.t >= self._next_search and not waiting):
@@ -837,11 +862,12 @@ class _MovingTable:
 
     def is_nowhere_else(self, since: float) -> bool:
         """Has the table been searched for in vain since then? If not, that is done now."""
-        self._next_search = min(self._next_search, since)
-        if not self._known_by_its_print():
-            return self._searched > since
-        self._next_tour = min(self._next_tour, since)
-        return min(self._searched, self._toured) > since
+        searched, toured = self._searched > since, self._toured > since or not self._known_by_its_print()
+        if not searched:
+            self._next_search = min(self._next_search, since)
+        if not toured:
+            self._next_tour = min(self._next_tour, since)
+        return searched and toured
 
     def is_another(self, memory: TableMemory) -> None:
         """What is seen now is the table from now on, and this is how it looks."""

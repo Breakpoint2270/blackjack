@@ -170,6 +170,11 @@ that it keeps one picture of the table without cards in its data folder (`table.
 The pictures that it takes of your screens while it searches are compared with that one and thrown away at once. Like
 everything else, they never leave your computer.
 
+**Another game is not counted.** If you open another blackjack game where your table was, in another tab of the
+browser say, the panel tells you that another table lies there, and waits. Go back to yours, and it goes on where it
+stopped. If it is your table, and only its colours have changed, choose it again in the menu. What the app cannot tell
+apart is the same game opened twice, so open it only once.
+
 **Not every table can be found.** The app goes by what is printed on it, such as words, lines and signs. If there is
 hardly anything printed on yours, or if the page is laid out differently now and not just larger or smaller, choose the
 table again. You can do that at any time, even in the middle of a round: cards that were counted before are not counted

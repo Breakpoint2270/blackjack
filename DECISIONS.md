@@ -292,6 +292,12 @@ cards, because near zero the difference comes from which cards are left, not fro
 * **A few cards seen beside a window are not a new table.** While the table is out of sight, some of its cards may
   still be read beside whatever hides it. If they are known cards where they were, but not all of them, it is the
   same table. Before, they were taken for another table with those cards on it, and counted again.
+* **Another table is not mine until you say so.** A table that looks different, at the place of mine and with cards on
+  both sides, was taken for mine in a new design. But it may just as well be another game in another tab of the browser.
+  Then the cards of another shoe were counted, and my own round once more when I was back, without a word. Now nothing
+  is counted there, and the panel says so and what to do. There is one exception: if the table of the other day has not
+  been seen since the app was started, nothing has been counted yet, and what lies at its place with cards on it is
+  taken for it.
 * **Nothing is learned through a window.** What a card has hidden since the watching began is learned only when the
   bare table around it looks as it was learned. Otherwise a window that lay over it at that moment became a part of
   the table, and later windows like it were not seen to lie there.

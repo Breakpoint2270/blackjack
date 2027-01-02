@@ -558,6 +558,46 @@ def test_equal_cards_on_their_way_off_the_table_are_told_apart_by_their_suits(pa
     assert rounds(table.events) == 1
 
 
+@pytest.mark.parametrize("part", [0.2, 0.4, 0.7])
+@pytest.mark.parametrize("zone", ["o", "p", "d"])
+@pytest.mark.parametrize(
+    "more, ten",
+    [
+        (
+            ("6o@700,400", "Qo@720,400", "8o@740,400"),
+            "10o@711,400",
+        ),  # what shows of a 6 and of a queen under an 8
+        (("5p@560,420",), "10o@550,440"),  # a 5 on its side
+    ],
+)
+def test_what_reads_as_a_ten_on_its_way_off_the_table_is_no_new_card(more, ten, zone, part):
+    """Even if it lies in the dealer's box for a moment: all the others leave, too, and no hand lay there."""
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join((*OLD_ROUND, *more)), pictures=15)
+    going = on_the_way_off((*OLD_ROUND, *more[2:]), part)
+    reads_as = re.sub("^10.", f"10{zone}", on_the_way_off([ten], part))
+    table.show(f"{going} {reads_as}", pictures=6)
+    table.show("", pictures=15)
+    assert sorted(labels(table.events)) == sorted(["10", "6", "9", "K", *(c[0] for c in more)])
+    assert rounds(table.events) == 1
+
+
+@pytest.mark.parametrize(
+    "dealt", ["6p@900,400 4p@920,400 Kd@900,100 7d@920,100", "4p@900,400 6p@920,400 Kd@900,100"]
+)
+def test_a_deal_in_which_each_hand_has_a_card_of_the_old_round_is_counted_after_a_moment(dealt):
+    """It might be the old round on its way off the table, with a card that reads as another one."""
+    table = Felt()
+    table.covered = lambda place: False
+    table.show(" ".join(OLD_ROUND), pictures=15)
+    table.show(dealt, pictures=18)
+    assert rounds(table.events) == 1
+    assert sorted(labels(table.events)[len(OLD_ROUND) :]) == sorted(
+        c.split("@")[0][:-1] for c in dealt.split()
+    )
+
+
 def test_cards_that_stop_more_than_once_on_their_way_off_the_table_are_no_new_ones():
     table = Felt()
     table.covered = lambda place: False
